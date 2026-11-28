@@ -18,6 +18,9 @@ The one entry from a list of tasks to a running plan. One task per line; blank l
 - `hold=` creates the task held. With `default=` and `until=` it goes ahead with the default at the deadline;
   `risk=irreversible|paid|publish` never auto-applies (`task hold` rules).
 - A rerun of the same list on an existing plan keeps the tasks whose title is already a key and adds the rest.
+  This is how to add several tasks at once: append the new lines to the file and rerun `plan start <plan> <file>`.
+  A line edited since its task was added (its prompt, `after`, `files` or any option) is refused by key, and the
+  message names the rerun and the one-task `task add` command that work instead.
 - The default `check` is the repo profile's `check` (or `OSRC_FACTORY_CHECK`) when one is declared.
 - It prints, per task, `starts now` or `after X (declared)`, creates the plan in the
   current repo, adds every task through `task add`, then runs one `plan run --once` pass so the first wave starts in

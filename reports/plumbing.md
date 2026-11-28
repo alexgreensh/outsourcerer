@@ -1,0 +1,145 @@
+# 0.18.1 lane `plumbing`: Devin headless checks, lane names, multi-task add, current plan per owner
+
+Base: `main` at 9a95053 (v0.18.0). Work was done in a hosted Linux session (GNU bash 5.x), with
+fake `devin`, `agy` and `tmux` binaries. No vendor CLI or network service was called.
+
+New suite: `scripts/tests/test_plumbing_lanes_plans.sh` (51 checks, added to `tests/conformance.sh`).
+- **After (this branch):** 51 passed, 0 failed (run 3 times while developing; the last 2 runs were clean).
+- **Before (the same suite run in a worktree of 9a95053):** 16 passed, 35 failed. Every item has failing
+  checks on the base (details below).
+
+## 1. Headless Devin ship tasks can run their own tests
+
+**Mechanism.** `edit` maps to `route_delegate accept-edits`. On the Devin lane, `delegate()` ran
+`devin --permission-mode accept-edits -p`. Headless accept-edits auto-accepts file edits only and rejects
+every tool call that needs confirmation, so pytest and the task's `--check` never ran. Nothing told the
+Devin lane that the job was a plan's ship task: `_task_dispatch` exported `OSRC_TASK_REF`/`OSRC_WORKTREE`,
+but not the task shape.
+
+**Change.**
+- `_task_dispatch` now exports `OSRC_TASK_SHAPE=<ship|scout>` to the launch (`factory-tasks.sh`).
+- New `lib/task-perm.sh`:
+  - `_osrc_task_headless_perm` chooses Devin's safe rung from `lib/perm.sh` (`osrc_perm_flags devin safe`,
+    i.e. `--permission-mode smart`) when the verb is accept-edits and the job is a ship task.
+    `OSRC_TASK_CHECK_PERM=off` keeps accept-edits.
+  - `_osrc_dv_headless` runs the devin call and unsets `OSRC_TASK_SHAPE` first, so the worker's own nested
+    calls do not inherit the marker. A repo comment and `references/mechanism.md` say headless devin
+    once rejected `smart`. If the installed devin refuses the mode with an argument error, this function
+    says so in one line and runs once more on accept-edits. Ordinary worker failures are not relaunched.
+  - `_osrc_task_check_rung_warn` warns at `task add` and names the fix, for a ship task on a lane that
+    cannot run a command: tokenrouter (text only), local without `OSRC_LOCAL_AGENTIC=1`, warp without
+    `OSRC_WARP_PROFILE`, and Devin with `OSRC_TASK_CHECK_PERM=off`. The other lanes' headless edit tiers
+    already run commands (cc: `--allowedTools ... Bash`; codex: workspace-write; agy: sandbox + auto-approve;
+    droid `--auto medium`; cursor `--force`; hermes; cline; pi).
+- `outsourcerer.sh`: two lines edited in place (no lines added). One applies the rung; the other routes
+  the devin call through `_osrc_dv_headless`.
+
+**Not verified:** whether the real headless devin accepts `-p --permission-mode smart`. The session lane
+(`lib/perm.sh`) already uses it. The fallback above covers a devin that refuses it.
+
+**Tests.** The fake devin records the `-p` call's argv: ship -> `smart`; scout and outside-a-plan ->
+`accept-edits`; `OSRC_TASK_CHECK_PERM=off` -> `accept-edits`; a devin that refuses `smart` -> 2 calls
+(smart, then accept-edits) plus the message; a worker failure -> 1 call; the worker env has no
+`OSRC_TASK_SHAPE`; `_task_dispatch` passes `ship`/`scout` to the launcher; the four `task add` warn/no-warn
+cases. On base: all of these fail except the plain edit cases and the no-warning cases.
+
+## 2. Every lane name works as --provider (one alias table)
+
+**Mechanism.** Jobs, plans and the hub print lane codes (`gm`, `cx`, `dv`, ...) and dispatch vehicles
+(`gmnative`, `cxnative`, `ccnative`, `ccor`, `codexor`). The `--provider` parsers stored the raw word, and
+`session start` only knows `devin|dv|codex|cx|...|gemini|gm|cc|claude`. So `--provider gmnative` died with
+"not supported for interactive sessions". The lane descriptors already declare the right provider
+(`session_provider`, `fallback_provider`, `disp_by_provider`), but no parser read them.
+
+**Change.** New `lib/provider-alias.sh`:
+- `_osrc_provider_alias <token>` keeps any value that is already a provider (so `gemini`, `cc`, `codex`
+  keep their meaning). It maps any other lane or vehicle name through its descriptor, plus a short static
+  list: `dv`->`devin`, `agy`/`antigravity`/`antigravity-agy`/`gmnative`->`gemini`.
+- `_osrc_provider_alias_list` prints the whole table.
+
+All nine `--provider` parse sites in `outsourcerer.sh` now go through it (main's global flags,
+`parse_model`, `_consume_flags`, bg's capture and own parse, `_factory_global_flags`), as does
+`task add --provider`. All are in-place edits. Documented in `references/lanes-and-models.md`
+("Lane names as --provider").
+
+**Tests.**
+- 14 aliases read through `parse_model`.
+- Every name in the table whose lane holds sessions maps into session start's accepted set.
+- `task add --provider gmnative` stores `gemini`; a leading `--provider cxnative` reaches task add as `codex`.
+- End to end, with fake tmux and agy: `session start --provider gmnative` and `--provider antigravity-agy`
+  launch `agy`. On base: `provider 'antigravity-agy' not supported for interactive sessions`.
+
+**Known edge (documented):** `--provider cxnative run` with no `-m` becomes a `codex` run. That uses
+`--provider codex`'s existing default route (OpenRouter transport, spend-gated), not native Codex.
+
+## 3. Adding several tasks to a plan at once
+
+**Real message:** `plan start: these lines changed since their tasks were added: 'a' (t1) 'b' (t2)`
+(`lib/factory-start.sh`).
+
+**Mechanism.** `cmd_plan_start` records a hash of each line on its task (`start_line`). On a rerun it
+compares each line's hash to the record. The recorded hash was computed **after** the loop had consumed
+the options field (`while [ -n "$extra" ]; do args+=...; extra="${extra#*"$us"}"; done`), so it always
+hashed an empty options field. The rerun hashes the real options. Any line with `shape=`, `verb=`,
+`model=`, `provider=`, `check=`, `retries=`, `hold=`, or `files=` (which adds `shape=ship`) therefore
+looked edited. Appending new lines to a list and rerunning, the documented way to add tasks, was refused
+for every such line.
+
+**Change.**
+- The hash is taken before the options are consumed, with a `v2:` prefix.
+- Records without the prefix are compared the old way (options field empty), so existing plans are not
+  refused.
+- A real edit is still refused. The message now gives the rerun command and the one-task
+  `task add <key> --plan <plan> --prompt "..."` command.
+- Documented in `factory-flow-cli.md`.
+
+**Tests.**
+- Appending 2 lines to a 2-line list with options and rerunning gives 4 tasks; `after=` binds to the
+  existing task.
+- An edited prompt and an edited `check=` are both refused, and the message includes the command that works.
+- A legacy-format record is not refused.
+
+On base, the append rerun fails with exactly the reported message.
+
+## 4. `plan new` no longer retargets another session's plain `task ...`
+
+**Mechanism.** One machine-wide `$OSRC_HOME/plans/current`, written unconditionally by `plan new`
+(unless `--no-use`) and by `plan use`. A second orchestrator's `plan new` moved every other session's plain
+`task add`/`task ls` to its plan.
+
+**Change.** New `lib/plan-current.sh`, replacing `_plan_current` in `factory-tasks.sh`:
+- **Owner id.** The owner is `OSRC_PLAN_OWNER`, else `CLAUDE_CODE_SESSION_ID` (the id
+  `lib/owner_scope.sh` uses). A session with an owner keeps its own pointer at
+  `plans/.current.d/<owner>` and reads it first.
+- **Who set the machine-wide plan.** `plans/current` records `owner=<id>` on line 2 when a session
+  sets it. Line 1 is unchanged, so old readers keep working.
+- **When `plan new`/`plan use` leave it alone.** Neither changes the machine-wide plan when it is a live
+  plan someone else set. With an owner, the session gets its own pointer and a one-line note. Without
+  an owner (a terminal), `plan new` leaves the current plan, says how to switch, and an explicit
+  `plan use` still switches.
+- **`plan rm`** drops every pointer to the removed plan.
+- **No other owner:** the behaviour is unchanged, and the current file is still one line.
+
+`factory-tasks.sh` loads `plan-current.sh` and `provider-alias.sh` itself, because several suites source
+it on its own. Documented in `factory-tasks-cli.md`.
+
+**Tests.**
+- With sessions A and B: A's `plan new` sets current. B's `plan new` leaves it, with a message, and each
+  session's plain `task add` lands in its own plan.
+- A terminal's `plan new` leaves A's plan current and prints the switch command; its explicit `plan use`
+  switches. A still lands in its own plan afterwards.
+- `plan rm` clears B's pointer. With no other owner, the old one-line behaviour holds.
+
+On base: B's `plan new` moves current, and A's and B's tasks land in the wrong plan.
+
+## Existing suites run (each once, niced, `env -u CLAUDE_CODE_SESSION_ID`)
+
+See the "Runs" section at the end (filled in from the logs).
+
+## Size and rules
+
+- `outsourcerer.sh` is unchanged at 18828 lines (in-place edits only); `factory-tasks.sh` went from
+  1576 to 1568 lines.
+- New files are small: `provider-alias.sh` 55 lines, `task-perm.sh` 75, `plan-current.sh` 82, the new
+  test about 255.
+- No associative arrays, mapfile or `timeout`.
