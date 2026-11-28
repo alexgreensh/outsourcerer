@@ -1,0 +1,235 @@
+# lib/agy-launch.sh: Antigravity (agy) trust settings and lean MCP launch isolation.
+#
+# 1. Workspace trust: headless `agy -p` hangs on "Trust this folder?" for fresh clones/worktrees.
+#    agy accepts `--settings <json>` (session-only, never saved) with `trustedWorkspaces: string[]`.
+#    Pre-trusting the logical and physical cwd via `--settings` avoids mutating the user's real
+#    `~/.gemini/antigravity-cli/settings.json`.
+# 2. Lean MCP launch: agy loads global MCP servers from `$HOME/.gemini/config/mcp_config.json` and
+#    has no CLI flag to override that path. By default (lean), we stage a private per-run HOME
+#    overlay that symlinks the user's home entries and `~/.gemini/antigravity-cli` (auth, settings,
+#    state) while replacing only `~/.gemini/config/mcp_config.json` with `{}` (or only the servers
+#    declared via `--with mcp=<names>` / `OSRC_LEAN_MCP_CONFIG`). `OSRC_SESSION_MCP=full` or
+#    `OSRC_AGY_USER_CONFIG=1` opts back in to the user's full MCP set.
+
+AGY_TRUST_FLAGS=()
+AGY_ENV_ARGS=()
+AGY_STAGED_HOME=""
+
+# _agy_json_escape <string> -> JSON-escaped string (without surrounding quotes), jq-free fallback.
+_agy_json_escape() {
+  printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'
+}
+
+# _agy_trust_settings_json [dir] -> compact JSON object `{"trustedWorkspaces":[...]}` for agy
+# `--settings`. Preserves any existing trustedWorkspaces from the user's settings.json when
+# readable, and appends both logical and physical paths of `dir` (covers macOS /var -> /private/var
+# and symlinked worktrees).
+_agy_trust_settings_json() {
+  local dir="${1:-$PWD}" phys="" existing=""
+  if [ -d "$dir" ]; then
+    phys="$(cd "$dir" 2>/dev/null && pwd -P)"
+  fi
+  local user_cfg="${HOME}/.gemini/antigravity-cli/settings.json"
+  if have jq; then
+    if [ -r "$user_cfg" ] && jq -e '.trustedWorkspaces | type == "array"' "$user_cfg" >/dev/null 2>&1; then
+      existing="$(jq -c '.trustedWorkspaces' "$user_cfg" 2>/dev/null)" || existing="[]"
+    else
+      existing="[]"
+    fi
+    jq -cn --argjson base "$existing" --arg d "$dir" --arg p "$phys" \
+      '{trustedWorkspaces: (($base + [$d] + (if ($p != "" and $p != $d) then [$p] else [] end)) | unique)}'
+    return 0
+  fi
+  local ed ep
+  ed="$(_agy_json_escape "$dir")"
+  if [ -n "$phys" ] && [ "$phys" != "$dir" ]; then
+    ep="$(_agy_json_escape "$phys")"
+    printf '{"trustedWorkspaces":["%s","%s"]}' "$ed" "$ep"
+  else
+    printf '{"trustedWorkspaces":["%s"]}' "$ed"
+  fi
+}
+
+# _agy_trust_flags [dir] -> populates AGY_TRUST_FLAGS with `--settings <json>` unless disabled via
+# OSRC_AGY_NO_TRUST=1.
+_agy_trust_flags() {
+  AGY_TRUST_FLAGS=()
+  [ "${OSRC_AGY_NO_TRUST:-0}" = "1" ] && return 0
+  local json; json="$(_agy_trust_settings_json "${1:-$PWD}")" || return 1
+  [ -n "$json" ] || return 1
+  AGY_TRUST_FLAGS=(--settings "$json")
+}
+
+# _session_agy_home_dir -> private per-session staged HOME path for interactive agy sessions.
+_session_agy_home_dir() {
+  printf '%s/sessions/agy-home-%s' "$OSRC_HOME" "${SESSION_NAME:-$$}"
+}
+
+# _agy_lean_home_cleanup <dir> -> remove a staged HOME overlay (symlinks are unlinked, never followed).
+_agy_lean_home_cleanup() {
+  local d="${1:-}"
+  [ -n "$d" ] || return 0
+  [ "$d" = "$HOME" ] && return 0
+  case "$d" in
+    "${OSRC_HOME%/}"/*) rm -rf "$d" 2>/dev/null || true ;;
+  esac
+}
+
+# _agy_write_mcp_config <dest-file> -> write the lean/filtered mcp_config.json (mode 600).
+# Returns nonzero on any validation/filter error so callers fail closed.
+_agy_write_mcp_config() {
+  local dest="$1" old_umask
+  if [ -n "${OSRC_LEAN_MCP_CONFIG:-}" ]; then
+    [ -f "$OSRC_LEAN_MCP_CONFIG" ] && have jq \
+      && jq -e '.mcpServers | type == "object"' "$OSRC_LEAN_MCP_CONFIG" >/dev/null 2>&1 \
+      || { echo "ERROR: lean launch: invalid MCP config ($OSRC_LEAN_MCP_CONFIG)" >&2; return 1; }
+    old_umask="$(umask)"; umask 077
+    if ! cp "$OSRC_LEAN_MCP_CONFIG" "$dest" 2>/dev/null; then
+      umask "$old_umask"
+      echo "ERROR: lean launch: cannot write $dest" >&2
+      return 1
+    fi
+    chmod 600 "$dest" 2>/dev/null || true
+    umask "$old_umask"
+    echo "[outsourcerer] MCP servers: lean, from OSRC_LEAN_MCP_CONFIG" >&2
+    return 0
+  fi
+
+  local mspec=""
+  if type _with_mcp_requested >/dev/null 2>&1 && _with_mcp_requested; then
+    mspec="$(_with_mcp_names)"
+  fi
+  if [ -n "$mspec" ]; then
+    have jq || { echo "ERROR: --with mcp=$mspec needs jq to build the filtered agy MCP config; refusing to launch with the MCP grant silently absent." >&2; return 1; }
+    local src="${HOME}/.gemini/config/mcp_config.json"
+    [ -f "$src" ] || { echo "ERROR: --with mcp=$mspec: no ~/.gemini/config/mcp_config.json to resolve the named server(s) from; refusing to launch with the MCP grant silently absent." >&2; return 1; }
+    old_umask="$(umask)"; umask 077
+    if jq -c --arg names "$mspec" '
+      (.mcpServers // {}) as $all
+      | {mcpServers: ($all | with_entries(select(.key as $k | ($names|split(",")|index($k)) != null)))}
+    ' "$src" > "$dest" 2>/dev/null; then
+      chmod 600 "$dest" 2>/dev/null || true
+      umask "$old_umask"
+      local _sn _miss=""
+      while IFS= read -r _sn; do
+        [ -n "$_sn" ] || continue
+        jq -e --arg k "$_sn" '.mcpServers | has($k)' "$dest" >/dev/null 2>&1 || _miss="$_miss $_sn"
+      done <<_OSRC_AGY_MCP_NAMES
+$(printf '%s' "$mspec" | tr ',' '\n')
+_OSRC_AGY_MCP_NAMES
+      if [ -n "$_miss" ]; then
+        rm -f "$dest"
+        echo "ERROR: --with mcp=$mspec: server(s) not found in ~/.gemini/config/mcp_config.json:$_miss - refusing to launch with a partial MCP grant." >&2
+        return 1
+      fi
+      echo "[outsourcerer] MCP servers: lean, only those declared with --with mcp=" >&2
+      return 0
+    fi
+    umask "$old_umask"
+    echo "ERROR: isolation setup: jq filter of ~/.gemini/config/mcp_config.json failed (--with mcp=$mspec)" >&2
+    return 1
+  fi
+
+  old_umask="$(umask)"; umask 077
+  if ! printf '{"mcpServers":{}}\n' > "$dest" 2>/dev/null; then
+    umask "$old_umask"
+    echo "ERROR: isolation setup: cannot write empty MCP config to $dest" >&2
+    return 1
+  fi
+  chmod 600 "$dest" 2>/dev/null || true
+  umask "$old_umask"
+  echo "[outsourcerer] MCP servers: none (lean default). A brief that needs a connector: --with mcp=<names>, or OSRC_SESSION_MCP=full" >&2
+  return 0
+}
+
+# _agy_populate_staged_home <staged-dir> -> symlink user HOME entries into <staged-dir>, keeping
+# .gemini/config/mcp_config.json isolated while preserving auth, settings, skills, and tools.
+_agy_populate_staged_home() {
+  local staged="$1" e b
+  mkdir -p "$staged/.gemini/config" || return 1
+  chmod 700 "$staged" "$staged/.gemini" "$staged/.gemini/config" 2>/dev/null || true
+  if [ -d "$HOME" ]; then
+    for e in "$HOME"/.[!.]* "$HOME"/..?* "$HOME"/*; do
+      [ -e "$e" ] || [ -L "$e" ] || continue
+      b="$(basename "$e")"
+      [ "$b" = ".gemini" ] && continue
+      ln -s "$e" "$staged/$b" 2>/dev/null || true
+    done
+  fi
+  if [ -d "$HOME/.gemini" ]; then
+    for e in "$HOME/.gemini"/.[!.]* "$HOME/.gemini"/..?* "$HOME/.gemini"/*; do
+      [ -e "$e" ] || [ -L "$e" ] || continue
+      b="$(basename "$e")"
+      [ "$b" = "config" ] && continue
+      ln -s "$e" "$staged/.gemini/$b" 2>/dev/null || true
+    done
+  fi
+  if [ -d "$HOME/.gemini/config" ]; then
+    for e in "$HOME/.gemini/config"/.[!.]* "$HOME/.gemini/config"/..?* "$HOME/.gemini/config"/*; do
+      [ -e "$e" ] || [ -L "$e" ] || continue
+      b="$(basename "$e")"
+      [ "$b" = "mcp_config.json" ] && continue
+      ln -s "$e" "$staged/.gemini/config/$b" 2>/dev/null || true
+    done
+  fi
+  return 0
+}
+
+# _agy_launch_prepare [headless|session] -> populates AGY_ENV_ARGS, AGY_TRUST_FLAGS, AGY_STAGED_HOME.
+# Honors OSRC_SESSION_MCP=full, OSRC_AGY_USER_CONFIG=1, OSRC_LEAN_LAUNCH=1, OSRC_LEAN_MCP_CONFIG,
+# and --with mcp=<names> with the same precedence as Claude's leanlaunch.sh.
+_agy_launch_prepare() {
+  local scope="${1:-headless}"
+  AGY_ENV_ARGS=(-u GEMINI_API_KEY -u GOOGLE_API_KEY)
+  AGY_TRUST_FLAGS=()
+  AGY_STAGED_HOME=""
+  _agy_trust_flags "$PWD" || die "agy launch: failed to build workspace trust settings"
+
+  local mode="${OSRC_SESSION_MCP:-lean}"
+  [ "${OSRC_AGY_USER_CONFIG:-0}" != 1 ] || mode=full
+  case "$mode" in
+    full)
+      if [ "${OSRC_LEAN_LAUNCH:-0}" != 1 ]; then
+        echo "[outsourcerer] MCP servers: full (your configured set)" >&2
+        return 0
+      fi
+      [ "${OSRC_AGY_USER_CONFIG:-0}" != 1 ] || die "lean launch requires strict MCP isolation; unset OSRC_AGY_USER_CONFIG or OSRC_LEAN_LAUNCH"
+      ;;
+    lean|'') ;;
+    *) die "OSRC_SESSION_MCP must be lean or full (got '${OSRC_SESSION_MCP}')" ;;
+  esac
+
+  _mkdir_private "$OSRC_HOME" 2>/dev/null || mkdir -p "$OSRC_HOME" || die "lean launch: cannot write $OSRC_HOME"
+  local staged=""
+  if [ "$scope" = "session" ]; then
+    _mkdir_private "$OSRC_HOME/sessions" 2>/dev/null || mkdir -p "$OSRC_HOME/sessions" || die "lean launch: cannot write $OSRC_HOME/sessions"
+    staged="$(_session_agy_home_dir)"
+    _agy_lean_home_cleanup "$staged"
+    ( umask 077; mkdir -p "$staged" ) || die "lean launch: cannot create $staged"
+  else
+    staged="$(umask 077; mktemp -d "${OSRC_HOME%/}/agy-home.XXXXXX")" || die "lean launch: cannot create staged HOME"
+  fi
+
+  if ! _agy_populate_staged_home "$staged" || ! _agy_write_mcp_config "$staged/.gemini/config/mcp_config.json"; then
+    _agy_lean_home_cleanup "$staged"
+    die "lean launch: agy MCP isolation setup failed"
+  fi
+  AGY_STAGED_HOME="$staged"
+  AGY_ENV_ARGS+=("HOME=$staged")
+  return 0
+}
+
+# _session_launch_gm -> interactive Antigravity (agy) session launch.
+# Dynamic scope: reads MODEL/MODEL_EXPLICIT from the session-start caller.
+_session_launch_gm() {
+  local gveh="${OSRC_GEMINI_VEHICLE:-}"
+  if [ -z "$gveh" ]; then gveh=agy; elif [ "$gveh" = "gemini" ]; then
+    die "gemini-cli is retired — Antigravity 'agy' replaced it. Unset OSRC_GEMINI_VEHICLE (or set it to agy); the Gemini API-key image lane is unaffected."
+  fi
+  have "$gveh" || die "OSRC_GEMINI_VEHICLE=$gveh but '$gveh' not on PATH"
+  [ "$MODEL_EXPLICIT" = "1" ] && _session_assert_model_pinnable gemini "$gveh" --help
+  SESSION_LAUNCH_ENGINE="$gveh"
+  _agy_launch_prepare session
+  SESSION_LAUNCH=(env "${AGY_ENV_ARGS[@]}" "$gveh" ${AGY_TRUST_FLAGS[@]+"${AGY_TRUST_FLAGS[@]}"})
+  if [ "$MODEL_EXPLICIT" = "1" ]; then SESSION_LAUNCH+=(--model "$MODEL"); fi
+}

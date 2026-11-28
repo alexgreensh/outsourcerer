@@ -47,6 +47,41 @@ _delegate_has_model_output() { # <out.log> <progress>
   ' "$log" 2>/dev/null
 }
 
+# _is_agy_lane <lane> -> 0 when the lane is the headless Antigravity (agy / gmnative) lane.
+_is_agy_lane() {
+  case "$(printf '%s' "${1:-}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')" in
+    gm|gmnative|agy|antigravity|gemini) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# _agy_trust_prompt_needle -> assembled at runtime so this source file never triggers itself.
+_agy_trust_prompt_needle() { printf '%s%s' 'Trust this ' 'folder'; }
+
+# _agy_fs_activity <job-dir> <job-cwd> -> 0 when any file newer than .fsmark exists in the
+# worktree/cwd or in the job directory (excluding supervisor-owned metadata files).
+_agy_fs_activity() {
+  local jd="$1" jcwd="${2:-}" hit=""
+  [ -f "$jd/.fsmark" ] || return 1
+  if [ -n "$jcwd" ] && [ -d "$jcwd" ]; then
+    hit="$(find "$jcwd" -maxdepth "${OSRC_FS_PROGRESS_DEPTH:-3}" \
+             \( -name .git -o -name node_modules -o -name .venv -o -name target -o -name dist \) -prune -o \
+             -type f -newer "$jd/.fsmark" -print 2>/dev/null | head -1)"
+    [ -n "$hit" ] && return 0
+  fi
+  if [ -d "$jd" ]; then
+    hit="$(find "$jd" -maxdepth 2 -type f -newer "$jd/.fsmark" \
+             ! -name 'out.log' ! -name 'status' ! -name 'pid' ! -name 'pgid' \
+             ! -name 'pid_start' ! -name 'supervisor_pid' ! -name 'supervisor_pid_start' \
+             ! -name 'meta.json' ! -name 'meta.json.tmp' ! -name 'reason' ! -name 'exit' \
+             ! -name 'progress' ! -name '.fsmark' ! -name '.startmark' \
+             ! -name 'nowrite_age' ! -name 'started_at' ! -name 'lockwait' \
+             ! -name 'worktree.json' ! -name 'last.txt' -print 2>/dev/null | head -1)"
+    [ -n "$hit" ] && return 0
+  fi
+  return 1
+}
+
 # _supervise <job-dir> <stall_warn> <stall_kill> <hard_timeout> -- <cmd...>
 # Byte-growth watchdog + OSRC:: semantic layer + exit contract (0 done / 2 done? / 3 blocked /
 # 124 timeout / 125 wedged / other = delegate rc).
@@ -163,7 +198,7 @@ _supervise() {
   # and parked cloud lanes can leave the child alive forever with only our disclosure header in the
   # log. Give initialization its own short, lane-agnostic deadline; after any real delegate output,
   # this arm is permanently disarmed and the existing stall/false-stall logic remains authoritative.
-  local noinit="${OSRC_NOINIT_SECS:-150}" initialized=0 qt0="$t0" ni0="$t0" ni_start="$t0" ni_cap dp_seen=0 _dp _dd
+  local noinit="${OSRC_NOINIT_SECS:-150}" initialized=0 qt0="$t0" ni0="$t0" ni_start="$t0" ni_cap dp_seen=0 _dp _dd _ni_last_cpu=""
   case "$noinit" in ''|*[!0-9]*|??????????*) noinit=150 ;; *) noinit=$((10#$noinit)) ;; esac
   while kill -0 "$pid" 2>/dev/null; do
     # PID-reuse guard: verify the process is still ours.
@@ -224,6 +259,44 @@ _supervise() {
         initialized=1
       elif [ "$_idmt" -gt "$ni0" ]; then
         ni0="$_idmt"
+      fi
+    elif [ "$initialized" = "0" ] && _is_agy_lane "$_jlane" && [ "${OSRC_AGY_LIVENESS:-1}" = "1" ]; then
+      # Headless agy prints nothing until completion; judge startup liveness by worktree/job-dir
+      # file writes or process-tree CPU progress rather than stdout output.
+      local _agy_alive=0
+      if _agy_fs_activity "$jd" "$_jcwd"; then
+        _agy_alive=1
+        : > "$jd/.fsmark" 2>/dev/null || true
+      fi
+      if [ "$_agy_alive" = "0" ] && [ "${OSRC_CPU_LIVENESS:-1}" = "1" ]; then
+        local _acpu; _acpu="$(_tree_cpu_centis "$pid")"
+        if [ -n "$_acpu" ]; then
+          if [ -z "$_ni_last_cpu" ]; then
+            _ni_last_cpu="$_acpu"
+          elif [ "$_acpu" -gt "$(( _ni_last_cpu + ${OSRC_CPU_LIVENESS_MIN:-5} ))" ]; then
+            _agy_alive=1
+            _ni_last_cpu="$_acpu"
+          fi
+        fi
+      fi
+      if [ "$_agy_alive" = "1" ]; then
+        ni_cap=$(( ni_start + 4 * noinit ))
+        [ "$now" -ge "$ni_cap" ] && initialized=1
+        ni0="$now"; last_change="$now"; idle=0
+        [ "$(cat "$jd/status" 2>/dev/null)" = "stalled?" ] && echo running > "$jd/status"
+      fi
+    fi
+    # Headless agy trust-prompt fast-fail: if an older or unconfigured agy emits a workspace trust
+    # prompt in print mode, abort immediately with a clear message instead of hanging until timeout.
+    if _is_agy_lane "$_jlane" && [ "$(cat "$jd/status" 2>/dev/null)" != "permission-blocked" ]; then
+      local _tp_esc _tp_scan
+      _tp_esc="$(printf '\033')"
+      _tp_scan="$(tail -n "${OSRC_PRINTMODE_TAIL:-25}" "$jd/out.log" 2>/dev/null | LC_ALL=C sed -E "s/${_tp_esc}\\[[0-9;]*[A-Za-z]//g")"
+      if grep -aqiF "$(_agy_trust_prompt_needle)" <<<"$_tp_scan"; then
+        echo "permission-blocked" > "$jd/status"
+        printf 'permission-blocked:agy-trust-prompt\n' > "$jd/reason" 2>/dev/null || true
+        echo "[outsourcerer] ABORT job $(basename "$jd"): agy prompted to trust the workspace in headless mode — a headless delegate cannot answer an interactive trust prompt. Pre-trust the workspace via --settings trustedWorkspaces (or unset OSRC_AGY_NO_TRUST)." >&2
+        _kill_job "$jd" "$pid"; echo 3 > "$jd/exit"; return 3
       fi
     fi
     if [ "$initialized" = "0" ] && [ $(( now - ni0 )) -ge "$noinit" ]; then
@@ -356,16 +429,23 @@ _supervise() {
     # then, this check accepts any filesystem change as liveness -- the same behavior it had before
     # the CPU gate was introduced.
     if [ "$idle" -ge "$warn" ] && [ "${OSRC_FS_PROGRESS:-1}" = "1" ] && [ -n "${_jcwd:-}" ] && [ -d "$_jcwd" ]; then
-      local _newest
-      # `-newer <file>` is POSIX; `-newermt @epoch` is a GNU extension that BSD find silently fails to
-      # parse, which would make this check quietly never fire on macOS. Compare against a marker file
-      # we re-stamp on every confirmed sign of life instead.
-      _newest="$(find "$_jcwd" -maxdepth "${OSRC_FS_PROGRESS_DEPTH:-3}" \
-                   \( -name .git -o -name node_modules -o -name .venv -o -name target -o -name dist \) -prune -o \
-                   -type f -newer "$jd/.fsmark" -print 2>/dev/null | head -1)"
-      if [ -n "$_newest" ]; then
-        last_change=$now; idle=0; : > "$jd/.fsmark"
-        [ "$(cat "$jd/status" 2>/dev/null)" = "stalled?" ] && echo running > "$jd/status"
+      if _is_agy_lane "$_jlane"; then
+        if _agy_fs_activity "$jd" "$_jcwd"; then
+          last_change=$now; idle=0; : > "$jd/.fsmark"
+          [ "$(cat "$jd/status" 2>/dev/null)" = "stalled?" ] && echo running > "$jd/status"
+        fi
+      else
+        local _newest
+        # `-newer <file>` is POSIX; `-newermt @epoch` is a GNU extension that BSD find silently fails to
+        # parse, which would make this check quietly never fire on macOS. Compare against a marker file
+        # we re-stamp on every confirmed sign of life instead.
+        _newest="$(find "$_jcwd" -maxdepth "${OSRC_FS_PROGRESS_DEPTH:-3}" \
+                     \( -name .git -o -name node_modules -o -name .venv -o -name target -o -name dist \) -prune -o \
+                     -type f -newer "$jd/.fsmark" -print 2>/dev/null | head -1)"
+        if [ -n "$_newest" ]; then
+          last_change=$now; idle=0; : > "$jd/.fsmark"
+          [ "$(cat "$jd/status" 2>/dev/null)" = "stalled?" ] && echo running > "$jd/status"
+        fi
       fi
     fi
     # DEVIN-LANE LIVENESS. The check above asks the filesystem "did the delegate write anything?",
@@ -389,11 +469,14 @@ _supervise() {
     # OSRC_CPU_LIVENESS=0 disables.
     if [ "$idle" -ge "$warn" ] && [ "${OSRC_CPU_LIVENESS:-1}" = "1" ]; then
       local _cpu; _cpu="$(_tree_cpu_centis "$pid")"
-      if [ -n "$_cpu" ] && [ -n "${_last_cpu:-}" ] && [ "$_cpu" -gt "$(( _last_cpu + ${OSRC_CPU_LIVENESS_MIN:-5} ))" ]; then
-        last_change=$now; idle=0
-        [ "$(cat "$jd/status" 2>/dev/null)" = "stalled?" ] && echo running > "$jd/status"
+      if [ -n "$_cpu" ]; then
+        if [ -z "${_last_cpu:-}" ]; then
+          _last_cpu="$_cpu"
+        elif [ "$_cpu" -gt "$(( _last_cpu + ${OSRC_CPU_LIVENESS_MIN:-5} ))" ]; then
+          last_change=$now; idle=0; _last_cpu="$_cpu"
+          [ "$(cat "$jd/status" 2>/dev/null)" = "stalled?" ] && echo running > "$jd/status"
+        fi
       fi
-      [ -n "$_cpu" ] && _last_cpu="$_cpu"
     fi
     if [ "$idle" -ge "$kill_after" ]; then
       # A job that never emitted ANYTHING past the launch banner is a different failure from one that

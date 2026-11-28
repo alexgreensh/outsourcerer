@@ -3705,20 +3705,7 @@ lane_descriptor_gm() {
 }
 _ready_probe_gm() { have agy || return 1; printf 'gemini=keyless'; }
 _fallback_ready_gm() { have agy || return 1; }
-_session_launch_gm() {
-  # Dynamic scope: reads MODEL/MODEL_EXPLICIT from the session-start caller.
-  # gemini-cli is RETIRED (Antigravity `agy` replaced it): the only vehicle is agy,
-  # even when an old `gemini` binary is still on PATH.
-  local gveh="${OSRC_GEMINI_VEHICLE:-}"
-  if [ -z "$gveh" ]; then gveh=agy; elif [ "$gveh" = "gemini" ]; then
-    die "gemini-cli is retired — Antigravity 'agy' replaced it. Unset OSRC_GEMINI_VEHICLE (or set it to agy); the Gemini API-key image lane is unaffected."
-  fi
-  have "$gveh" || die "OSRC_GEMINI_VEHICLE=$gveh but '$gveh' not on PATH"
-  [ "$MODEL_EXPLICIT" = "1" ] && _session_assert_model_pinnable gemini "$gveh" --help
-  SESSION_LAUNCH_ENGINE="$gveh"   # --perm resolves safe flags against the vehicle (agy vs gemini-cli)
-  SESSION_LAUNCH=(env -u GEMINI_API_KEY -u GOOGLE_API_KEY "$gveh")
-  if [ "$MODEL_EXPLICIT" = "1" ]; then SESSION_LAUNCH+=(--model "$MODEL"); fi
-}
+# _session_launch_gm lives in lib/agy-launch.sh.
 
 # ---- gi (Gemini API image lane on a paid GEMINI_API_KEY — metered, image-only) ----
 # Lane-side half of the `gemini` split (aliases, NOT providers): it carries the
@@ -13030,8 +13017,8 @@ delegate_gmnative() {
     die "gemini-cli is retired — Antigravity 'agy' replaced it. Unset OSRC_GEMINI_VEHICLE (or set it to agy); the Gemini API-key image lane is unaffected."
   fi
   have agy || die "Gemini lane needs the Antigravity CLI. Install it using https://antigravity.google/docs/cli/install/, then open Antigravity and sign in once so 'agy' inherits your login. (gemini-cli is retired; GEMINI_API_KEY remains only for the image lane.)"
-  _with_preamble_render "bundle"   # in-process: an unhonorable --with grant dies HERE, not in a capture subshell
-  local ttier wrapped; ttier="$(resolve_tier "$id" "${TTIER:-}")"; wrapped="$(_build_prompt "$id" "$task" "${TTIER:-}" "bundle")"
+  _with_preamble_render "bundle+mcp"   # in-process: an unhonorable --with grant dies HERE, not in a capture subshell
+  local ttier wrapped; ttier="$(resolve_tier "$id" "${TTIER:-}")"; wrapped="$(_build_prompt "$id" "$task" "${TTIER:-}" "bundle+mcp")"
   # Effort is NATIVE on agy (it takes --effort and refuses to run without one for these models) and
   # ADVISORY on gemini-cli, which still has no knob. The shared prompt keeps effort visible to both.
   if [ -n "$EFFORT" ] && [ "$vehicle" != "agy" ]; then
@@ -13067,8 +13054,9 @@ delegate_gmnative() {
     # retry grep matched nothing (the Ubuntu CI failure). Capture stderr SYNCHRONOUSLY too
     # (redirect to a file, then replay): a process-substitution tee (2> >(tee "$_aerr" >&2))
     # is still flushing when the retry grep runs, so the match can race the writer.
+    _agy_launch_prepare headless
     local _aerr _tmp_base="${TMPDIR:-/tmp}"; _aerr="$(mktemp "${_tmp_base%/}/osrc-agy.XXXXXX")"
-    _osrc_nojob env -u GEMINI_API_KEY -u GOOGLE_API_KEY agy -p "$wrapped" ${aflag[@]+"${aflag[@]}"} --model "$atok" ${aeffflag[@]+"${aeffflag[@]}"} \
+    _osrc_nojob env "${AGY_ENV_ARGS[@]}" agy -p "$wrapped" ${AGY_TRUST_FLAGS[@]+"${AGY_TRUST_FLAGS[@]}"} ${aflag[@]+"${aflag[@]}"} --model "$atok" ${aeffflag[@]+"${aeffflag[@]}"} \
         --print-timeout "${OSRC_AGY_PRINT_TIMEOUT:-5m}" 2> "$_aerr" || rc=$?
     [ -s "$_aerr" ] && cat "$_aerr" >&2
     # Self-heal the effort/model mismatch: some agy builds treat a concrete id (e.g. `gemini-3.5-flash`)
@@ -13084,7 +13072,7 @@ delegate_gmnative() {
        && grep -qiE -- '--effort.*not supported for model|not supported for model.*--effort' "$_aerr" 2>/dev/null; then
       printf '>>> [gemini] agy rejected --effort for "%s"; retrying once without it (the model runs at its own default).\n' "$atok" >&2
       aeffflag=(); rc=0; : > "$_aerr"
-      _osrc_nojob env -u GEMINI_API_KEY -u GOOGLE_API_KEY agy -p "$wrapped" ${aflag[@]+"${aflag[@]}"} --model "$atok" \
+      _osrc_nojob env "${AGY_ENV_ARGS[@]}" agy -p "$wrapped" ${AGY_TRUST_FLAGS[@]+"${AGY_TRUST_FLAGS[@]}"} ${aflag[@]+"${aflag[@]}"} --model "$atok" \
           --print-timeout "${OSRC_AGY_PRINT_TIMEOUT:-5m}" 2> "$_aerr" || rc=$?
       [ -s "$_aerr" ] && cat "$_aerr" >&2
     fi
@@ -13102,7 +13090,7 @@ delegate_gmnative() {
       printf '>>>   pin        : -m <served id>, OSRC_AGY_FLASH_DEFAULT / OSRC_AGY_PRO_DEFAULT=<id>, or a "gemini-flash|<id>|gm|mid" row in %s/models.local (wins over the built-in table, survives updates).\n' "$OSRC_HOME" >&2
       [ "${rc:-0}" = "0" ] && rc=2
     fi
-    rm -f "$_aerr" 2>/dev/null || true
+    rm -f "$_aerr" 2>/dev/null || true; _agy_lean_home_cleanup "${AGY_STAGED_HOME:-}"
     record_ledger antigravity-agy "$atok" "$ttier" "$tier" "$task" "0.000000" gm
     printf '>>> [receipt] %s.\n' "$(_lane_cost_disclosure gm)" >&2
     return "$rc"
@@ -16274,7 +16262,7 @@ _session_registry_last_event() { # <session_id>
 # event is already `end` is not re-ended (a duplicate stop or a reap after a stop is a no-op).
 _session_registry_end() { # <reason>
   local reason="${1:-ended}" last provider model effort resolved generation event
-  rm -f "$(_session_mcp_copy 2>/dev/null)" 2>/dev/null; have jq || return 1   # lib/leanlaunch.sh
+  rm -f "$(_session_mcp_copy 2>/dev/null)" 2>/dev/null; _agy_lean_home_cleanup "$(_session_agy_home_dir 2>/dev/null)"; have jq || return 1   # lib/leanlaunch.sh
   last="$(_session_registry_last_event "$SESSION_NAME" 2>/dev/null)" || return 1
   [ -n "$last" ] || return 0   # nothing to end (e.g. stop on a never-started session)
   event="$(printf '%s' "$last" | jq -r '.event // empty' 2>/dev/null)"
@@ -16309,7 +16297,7 @@ _session_registry_reap_one_if_current() { # <id> <pid> <pid-start> <generation>
       model="$(printf '%s' "$latest" | jq -r '.model // .requested_model // empty')"
       effort="$(printf '%s' "$latest" | jq -r '.effort // empty')"
       resolved="$(printf '%s' "$latest" | jq -r '.resolved_model // .model // empty')"
-      SESSION_NAME="$id" _session_registry_append end "$provider" "$model" "$effort" ended crash-reap "$resolved" "$generation" 1 || rc=1; rm -f "$(SESSION_NAME="$id" _session_mcp_copy)" 2>/dev/null
+      SESSION_NAME="$id" _session_registry_append end "$provider" "$model" "$effort" ended crash-reap "$resolved" "$generation" 1 || rc=1; rm -f "$(SESSION_NAME="$id" _session_mcp_copy)" 2>/dev/null; _agy_lean_home_cleanup "$(SESSION_NAME="$id" _session_agy_home_dir 2>/dev/null)"
     fi
   fi
   _state_lock_release "$OSRC_SESSION_REGISTRY"
