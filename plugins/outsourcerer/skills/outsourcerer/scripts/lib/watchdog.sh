@@ -36,6 +36,11 @@ _delegate_has_model_output() { # <out.log> <progress>
     /^[[:space:]]*[|\\\/⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏-][[:space:]]*$/ { next }
     # any JSON/structural line that did NOT match the assistant-provenance positives above: NOT output
     /^[[:space:]]*[\{\[]/ { next }
+    # Interactive agy workspace trust prompt is a pre-init gate, not model output.
+    {
+      _c=$0; gsub(/\033\[[0-9;]*[A-Za-z]/,"",_c); gsub(/\r/,"",_c)
+      if (tolower(_c) ~ /^[[:space:]]*([?>*-][[:space:]]+)?trust[[:space:]]+this[[:space:]]+folder/) next
+    }
     # POSITIVE 4 (last resort): substantive assistant PLAINTEXT — must contain a real
     # alpha word of >=3 letters AND total alpha>=16, after passing every denylist above.
     {
@@ -76,7 +81,7 @@ _agy_fs_activity() {
              ! -name 'meta.json' ! -name 'meta.json.tmp' ! -name 'reason' ! -name 'exit' \
              ! -name 'progress' ! -name '.fsmark' ! -name '.startmark' \
              ! -name 'nowrite_age' ! -name 'started_at' ! -name 'lockwait' \
-             ! -name 'worktree.json' ! -name 'last.txt' -print 2>/dev/null | head -1)"
+             ! -name 'worktree.json' ! -name 'last.txt' ! -name 'agy-staged-home' -print 2>/dev/null | head -1)"
     [ -n "$hit" ] && return 0
   fi
   return 1
@@ -111,7 +116,7 @@ _supervise() {
   # mis-recorded value therefore degrades to the old behaviour instead of mis-killing.
   local _mon=0; case "$-" in *m*) _mon=1 ;; esac
   [ "$_mon" = 1 ] || set -m
-  ( exec "$@" </dev/null >> "$jd/out.log" 2>&1 ) &
+  ( OSRC_JOB_DIR="$jd" exec "$@" </dev/null >> "$jd/out.log" 2>&1 ) &
   local pid=$! _pgid="" _shell_pgid=""
   _pgid="$(ps -o pgid= -p "$pid" 2>/dev/null | tr -d ' ')"
   [ "$_mon" = 1 ] || set +m
@@ -286,13 +291,17 @@ _supervise() {
         [ "$(cat "$jd/status" 2>/dev/null)" = "stalled?" ] && echo running > "$jd/status"
       fi
     fi
-    # Headless agy trust-prompt fast-fail: if an older or unconfigured agy emits a workspace trust
-    # prompt in print mode, abort immediately with a clear message instead of hanging until timeout.
-    if _is_agy_lane "$_jlane" && [ "$(cat "$jd/status" 2>/dev/null)" != "permission-blocked" ]; then
-      local _tp_esc _tp_scan
+    # Headless agy trust-prompt fast-fail: only while uninitialized, and only when the last
+    # non-blank line of out.log is the workspace trust prompt itself (so prose mentioning the
+    # phrase in model output never trips it).
+    if [ "$initialized" = "0" ] && _is_agy_lane "$_jlane" && [ "$(cat "$jd/status" 2>/dev/null)" != "permission-blocked" ]; then
+      local _tp_esc _tp_last
       _tp_esc="$(printf '\033')"
-      _tp_scan="$(tail -n "${OSRC_PRINTMODE_TAIL:-25}" "$jd/out.log" 2>/dev/null | LC_ALL=C sed -E "s/${_tp_esc}\\[[0-9;]*[A-Za-z]//g")"
-      if grep -aqiF "$(_agy_trust_prompt_needle)" <<<"$_tp_scan"; then
+      _tp_last="$(tail -n "${OSRC_PRINTMODE_TAIL:-25}" "$jd/out.log" 2>/dev/null \
+        | LC_ALL=C sed -E "s/${_tp_esc}\\[[0-9;]*[A-Za-z]//g" \
+        | tr -d '\r' \
+        | awk 'NF { last = $0 } END { print last }')"
+      if [ -n "$_tp_last" ] && printf '%s\n' "$_tp_last" | grep -aqiE "^[[:space:]]*([?>*-][[:space:]]+)?$(_agy_trust_prompt_needle)"; then
         echo "permission-blocked" > "$jd/status"
         printf 'permission-blocked:agy-trust-prompt\n' > "$jd/reason" 2>/dev/null || true
         echo "[outsourcerer] ABORT job $(basename "$jd"): agy prompted to trust the workspace in headless mode — a headless delegate cannot answer an interactive trust prompt. Pre-trust the workspace via --settings trustedWorkspaces (or unset OSRC_AGY_NO_TRUST)." >&2

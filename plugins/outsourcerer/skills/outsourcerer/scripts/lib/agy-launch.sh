@@ -14,6 +14,7 @@
 AGY_TRUST_FLAGS=()
 AGY_ENV_ARGS=()
 AGY_STAGED_HOME=""
+_AGY_ACTIVE_ERR=""
 
 # _agy_json_escape <string> -> JSON-escaped string (without surrounding quotes), jq-free fallback.
 _agy_json_escape() {
@@ -65,14 +66,140 @@ _session_agy_home_dir() {
   printf '%s/sessions/agy-home-%s' "$OSRC_HOME" "${SESSION_NAME:-$$}"
 }
 
-# _agy_lean_home_cleanup <dir> -> remove a staged HOME overlay (symlinks are unlinked, never followed).
+# _agy_current_pid -> bash 3.2-safe PID of the current shell (including subshells).
+_agy_current_pid() {
+  sh -c 'echo $PPID' 2>/dev/null || printf '%s\n' "$$"
+}
+
+# _agy_move_back <src> <dst> -> safely move a non-symlink entry created under the staged HOME back
+# into the real HOME. Returns 0 only when <src> has been preserved at <dst>; returns 1 (refusing
+# to delete <src>) on any conflict or write failure.
+_agy_move_back() {
+  local src="$1" dst="$2" parent
+  [ -n "$dst" ] || return 1
+  parent="$(dirname "$dst")"
+  mkdir -p "$parent" 2>/dev/null || return 1
+  if [ -d "$src" ] && [ ! -L "$src" ]; then
+    if [ ! -e "$dst" ] && [ ! -L "$dst" ]; then
+      mv "$src" "$dst" 2>/dev/null
+      return $?
+    elif [ -d "$dst" ] && [ ! -L "$dst" ]; then
+      ( cd "$src" && cp -Rp . "$dst/" ) 2>/dev/null || return 1
+      rm -rf "$src" 2>/dev/null
+      return $?
+    fi
+    return 1
+  fi
+  [ -d "$dst" ] && [ ! -L "$dst" ] && return 1
+  mv -f "$src" "$dst" 2>/dev/null
+}
+
+# _agy_harvest_dir <staged_dir> <real_dir> [skip_name] -> unlink symlinks and move any non-symlink
+# entries back to <real_dir>. Never deletes a non-symlink entry that cannot be moved back.
+_agy_harvest_dir() {
+  local sdir="$1" rdir="$2" skip="${3:-}" kept=0 e b
+  [ -d "$sdir" ] && [ ! -L "$sdir" ] || return 0
+  for e in "$sdir"/.[!.]* "$sdir"/..?* "$sdir"/*; do
+    [ -e "$e" ] || [ -L "$e" ] || continue
+    b="$(basename "$e")"
+    [ -n "$skip" ] && [ "$b" = "$skip" ] && continue
+    if [ -L "$e" ]; then
+      rm -f "$e" 2>/dev/null || true
+    elif [ -n "$rdir" ] && _agy_move_back "$e" "$rdir/$b"; then
+      :
+    else
+      kept=1
+      printf '[outsourcerer] WARN: agy overlay cleanup refusing to delete %s (could not move back to %s)\n' "$e" "${rdir:-<no-HOME>}/$b" >&2
+    fi
+  done
+  return "$kept"
+}
+
+# _agy_lean_home_cleanup <dir> -> harvest writes back to real HOME, delete ONLY the staged
+# mcp_config.json and symlinks, and rmdir the overlay. Refuses to delete any non-symlink entry
+# that cannot be moved back.
 _agy_lean_home_cleanup() {
-  local d="${1:-}"
+  local d="${1:-}" kept=0 real_home=""
   [ -n "$d" ] || return 0
+  [ -n "${OSRC_HOME:-}" ] || return 0
   [ "$d" = "$HOME" ] && return 0
   case "$d" in
-    "${OSRC_HOME%/}"/*) rm -rf "$d" 2>/dev/null || true ;;
+    "${OSRC_HOME%/}"/*) ;;
+    *) return 0 ;;
   esac
+  if [ ! -d "$d" ]; then
+    rm -f "${d}.pid" 2>/dev/null || true
+    return 0
+  fi
+  if [ -n "${HOME:-}" ] && [ -d "$HOME" ] && [ "$HOME" != "$d" ]; then
+    real_home="$HOME"
+  fi
+  if [ -d "$d/.gemini/config" ] && [ ! -L "$d/.gemini/config" ]; then
+    rm -f "$d/.gemini/config/mcp_config.json" 2>/dev/null || true
+    _agy_harvest_dir "$d/.gemini/config" "${real_home:+$real_home/.gemini/config}" "" || kept=1
+    rmdir "$d/.gemini/config" 2>/dev/null || kept=1
+  fi
+  if [ -d "$d/.gemini" ] && [ ! -L "$d/.gemini" ]; then
+    _agy_harvest_dir "$d/.gemini" "${real_home:+$real_home/.gemini}" "config" || kept=1
+    if [ ! -e "$d/.gemini/config" ]; then
+      rmdir "$d/.gemini" 2>/dev/null || kept=1
+    else
+      kept=1
+    fi
+  fi
+  _agy_harvest_dir "$d" "$real_home" ".gemini" || kept=1
+  if [ ! -e "$d/.gemini" ]; then
+    rmdir "$d" 2>/dev/null || kept=1
+  else
+    kept=1
+  fi
+  rm -f "${d}.pid" 2>/dev/null || true
+  return "$kept"
+}
+
+# _agy_sweep_stale_homes -> clean up any leaked agy-home.* overlays left by killed processes.
+_agy_sweep_stale_homes() {
+  [ -n "${OSRC_HOME:-}" ] && [ -d "$OSRC_HOME" ] || return 0
+  local d pf pid
+  for d in "${OSRC_HOME%/}"/agy-home.*; do
+    case "$d" in *.pid) continue ;; esac
+    [ -d "$d" ] || continue
+    pid=""
+    [ -f "${d}.pid" ] && pid="$(tr -d '[:space:]' < "${d}.pid" 2>/dev/null)"
+    case "$pid" in
+      ''|*[!0-9]*)
+        if [ -n "$(find "$d" -maxdepth 0 -mmin +1 2>/dev/null)" ]; then
+          _agy_lean_home_cleanup "$d" 2>/dev/null || true
+        fi ;;
+      *)
+        kill -0 "$pid" 2>/dev/null || _agy_lean_home_cleanup "$d" 2>/dev/null || true ;;
+    esac
+  done
+  for pf in "${OSRC_HOME%/}"/agy-home.*.pid; do
+    [ -f "$pf" ] || continue
+    [ -d "${pf%.pid}" ] || rm -f "$pf" 2>/dev/null || true
+  done
+}
+
+# _agy_cleanup_job_staged_home <job-dir> -> remove the staged HOME recorded for a supervised job.
+_agy_cleanup_job_staged_home() {
+  local jd="${1:-}" staged=""
+  [ -n "$jd" ] && [ -f "$jd/agy-staged-home" ] || return 0
+  staged="$(cat "$jd/agy-staged-home" 2>/dev/null)"
+  rm -f "$jd/agy-staged-home" 2>/dev/null || true
+  [ -n "$staged" ] && _agy_lean_home_cleanup "$staged" 2>/dev/null || true
+}
+
+# _agy_delegate_abort <code> -> signal-trap cleanup for headless delegate_gmnative.
+_agy_delegate_abort() {
+  local rc="${1:-143}"
+  [ -n "${_AGY_ACTIVE_ERR:-}" ] && rm -f "$_AGY_ACTIVE_ERR" 2>/dev/null || true
+  _AGY_ACTIVE_ERR=""
+  if [ -n "${AGY_STAGED_HOME:-}" ]; then
+    _agy_lean_home_cleanup "$AGY_STAGED_HOME" || true
+    AGY_STAGED_HOME=""
+  fi
+  exit "$rc"
 }
 
 # _agy_write_mcp_config <dest-file> -> write the lean/filtered mcp_config.json (mode 600).
@@ -207,7 +334,12 @@ _agy_launch_prepare() {
     _agy_lean_home_cleanup "$staged"
     ( umask 077; mkdir -p "$staged" ) || die "lean launch: cannot create $staged"
   else
+    _agy_sweep_stale_homes
     staged="$(umask 077; mktemp -d "${OSRC_HOME%/}/agy-home.XXXXXX")" || die "lean launch: cannot create staged HOME"
+    ( umask 077; _agy_current_pid > "${staged}.pid" ) 2>/dev/null || true
+    if [ -n "${OSRC_JOB_DIR:-}" ] && [ -d "${OSRC_JOB_DIR:-}" ]; then
+      printf '%s\n' "$staged" > "${OSRC_JOB_DIR}/agy-staged-home" 2>/dev/null || true
+    fi
   fi
 
   if ! _agy_populate_staged_home "$staged" || ! _agy_write_mcp_config "$staged/.gemini/config/mcp_config.json"; then

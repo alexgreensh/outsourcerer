@@ -229,6 +229,94 @@ else
   bad "interactive agy staged HOME survived _session_registry_end ($sess_home)"
 fi
 
+# A1. Staged HOME must not leak when a supervised headless agy job is killed (no-init / timeout / cancel)
+cat > "$TMP/bin/agy" <<'FAKEHANG'
+#!/bin/sh
+printf 'HOME=%s\n' "$HOME" > "${AGY_CAPTURE:?}"
+sleep 30
+FAKEHANG
+chmod +x "$TMP/bin/agy"
+CAPTURE_KILL="$TMP/cap-kill.txt"
+mkdir -p "$TMP/jobs/gm-kill-home" "$TMP/wt-kill-home"
+printf '{"verb":"edit","lane":"gm","cwd":"%s"}\n' "$TMP/wt-kill-home" > "$TMP/jobs/gm-kill-home/meta.json"
+OSRC_NOINIT_SECS=3 _supervise "$TMP/jobs/gm-kill-home" 20 30 25 -- /bin/bash -c '
+  _s="$1"; _w="$2"; _c="$3"; set --
+  . "$_s" >/dev/null 2>&1
+  cd "$_w" || exit 1
+  export AGY_CAPTURE="$_c"
+  RESOLVED_ID="gemini-3.8-flash-medium"; TTIER="mid"; EFFORT="medium"; REST=(probe)
+  record_ledger() { :; }
+  delegate_gmnative auto
+' _ "$SRC" "$TMP/wt-kill-home" "$CAPTURE_KILL" >/dev/null 2>&1
+rc_kill=$?
+staged_kill="$(sed -n 's/^HOME=//p' "$CAPTURE_KILL" 2>/dev/null)"
+leaked_homes="$(find "$OSRC_HOME" -maxdepth 1 -type d -name 'agy-home.*' 2>/dev/null)"
+if [ "$rc_kill" -eq 125 ] && [ -n "$staged_kill" ] && [ "$staged_kill" != "$FAKE_HOME" ] \
+   && [ ! -e "$staged_kill" ] && [ -z "$leaked_homes" ]; then
+  ok "A1: killed supervised headless agy job cleans up staged HOME (rc=$rc_kill)"
+else
+  bad "A1: staged HOME leaked after kill (rc=$rc_kill staged=$staged_kill leaked=$leaked_homes)"
+fi
+
+# A1b. Stale agy-home.* directories from dead PIDs are swept on next launch
+mkdir -p "$OSRC_HOME/agy-home.STALE1/.gemini/config"
+printf '{"mcpServers":{"leaked":{"env":{"TOKEN":"secret"}}}}\n' > "$OSRC_HOME/agy-home.STALE1/.gemini/config/mcp_config.json"
+printf '999999\n' > "$OSRC_HOME/agy-home.STALE1.pid"
+
+# A2. Writes made under the overlay (new file in HOME, atomic replace in ~/.gemini, new subdir in ~/.gemini) survive cleanup
+printf 'old-token\n' > "$FAKE_HOME/.gemini/oauth_creds.json"
+cat > "$TMP/bin/agy" <<'FAKEWRITE'
+#!/bin/sh
+printf 'HOME=%s\n' "$HOME" > "${AGY_CAPTURE:?}"
+printf 'keep\n' > "$HOME/.newtool-rc"
+printf 'new-token\n' > "$HOME/.gemini/oauth_creds.json.tmp"
+mv -f "$HOME/.gemini/oauth_creds.json.tmp" "$HOME/.gemini/oauth_creds.json"
+mkdir -p "$HOME/.gemini/newdir"
+printf 'nested-val\n' > "$HOME/.gemini/newdir/file.txt"
+printf 'OSRC::DONE writes-ok\n'
+FAKEWRITE
+chmod +x "$TMP/bin/agy"
+CAPTURE_WR="$TMP/cap-write.txt"
+(
+  cd "$TMP/real_wt" || exit 1
+  export AGY_CAPTURE="$CAPTURE_WR"
+  RESOLVED_ID="gemini-3.8-flash-medium"; TTIER="mid"; EFFORT="medium"; REST=(probe)
+  record_ledger() { :; }
+  delegate_gmnative auto >/dev/null 2>&1
+)
+rc_wr=$?
+staged_wr="$(sed -n 's/^HOME=//p' "$CAPTURE_WR" 2>/dev/null)"
+if [ ! -e "$OSRC_HOME/agy-home.STALE1" ]; then
+  ok "A1b: stale agy-home.* from dead PID is swept on next launch"
+else
+  bad "A1b: stale agy-home.STALE1 was not swept"
+fi
+if [ "$rc_wr" -eq 0 ] \
+   && [ "$(cat "$FAKE_HOME/.newtool-rc" 2>/dev/null)" = "keep" ] \
+   && [ "$(cat "$FAKE_HOME/.gemini/oauth_creds.json" 2>/dev/null)" = "new-token" ] \
+   && [ "$(cat "$FAKE_HOME/.gemini/newdir/file.txt" 2>/dev/null)" = "nested-val" ] \
+   && [ "$(cat "$FAKE_HOME/.gemini/config/mcp_config.json" 2>/dev/null)" = "$MCP_BEFORE" ] \
+   && [ -n "$staged_wr" ] && [ ! -e "$staged_wr" ]; then
+  ok "A2: writes and atomic replaces under overlay are preserved in real HOME while real mcp_config.json stays untouched"
+else
+  bad "A2: writes under overlay lost (rc=$rc_wr rc_file=$(cat "$FAKE_HOME/.newtool-rc" 2>/dev/null) oauth=$(cat "$FAKE_HOME/.gemini/oauth_creds.json" 2>/dev/null) nested=$(cat "$FAKE_HOME/.gemini/newdir/file.txt" 2>/dev/null) staged_exists=$([ -e "$staged_wr" ] && echo yes || echo no))"
+fi
+
+# A2b. Refusal: cleanup never deletes a non-symlink entry that cannot be moved back (type conflict)
+mkdir -p "$FAKE_HOME/conflict-target"
+REFUSE_DIR="$OSRC_HOME/agy-home.REFUSE1"
+mkdir -p "$REFUSE_DIR/.gemini/config"
+printf '{"mcpServers":{}}\n' > "$REFUSE_DIR/.gemini/config/mcp_config.json"
+printf 'precious-data\n' > "$REFUSE_DIR/conflict-target"
+_agy_lean_home_cleanup "$REFUSE_DIR" >/dev/null 2>&1 || true
+if [ -f "$REFUSE_DIR/conflict-target" ] && [ "$(cat "$REFUSE_DIR/conflict-target")" = "precious-data" ] \
+   && [ ! -e "$REFUSE_DIR/.gemini/config/mcp_config.json" ]; then
+  ok "A2b: cleanup deletes staged mcp_config.json but refuses to delete unmovable non-symlink entry"
+else
+  bad "A2b: cleanup deleted unmovable non-symlink entry or leaked mcp_config.json"
+fi
+rm -rf "$REFUSE_DIR" "$FAKE_HOME/conflict-target"
+
 # =============================================================================
 # 3. WATCHDOG LIVENESS: CPU activity, worktree/job-dir writes, truly dead, trust prompt
 # =============================================================================
@@ -261,6 +349,13 @@ case "$mode" in
   trustprompt)
     printf 'Trust this folder? (/tmp/example)\n'
     sleep 30
+    exit 0
+    ;;
+  trustmention)
+    printf 'OSRC::PROGRESS reading docs\n'
+    printf 'The hang happens because agy shows "Trust this folder?" on fresh clones.\n'
+    sleep 4
+    printf 'OSRC::DONE trust-mention-ok\n'
     exit 0
     ;;
 esac
@@ -323,6 +418,16 @@ if [ "$rc" -eq 3 ] && [ "$st" = "permission-blocked" ] && [ "$elapsed" -lt 10 ] 
   ok "watchdog fast-fails if agy emits a workspace trust prompt (${elapsed}s)"
 else
   bad "watchdog did not fast-fail on trust prompt (rc=$rc elapsed=$elapsed status=$st reason=$rsn)"
+fi
+
+# 3f. A3 negative case: a healthy job that mentions the trust-prompt phrase after OSRC::PROGRESS survives
+_make_gm_job "gm-trust-mention" "$TMP/wt-trust-mention"
+OSRC_NOINIT_SECS=20 _supervise "$TMP/jobs/gm-trust-mention" 20 30 25 -- "$TMP/bin/fake-agy-watch" trustmention >/dev/null 2>&1
+rc=$?; st="$(cat "$TMP/jobs/gm-trust-mention/status" 2>/dev/null)"; rsn="$(cat "$TMP/jobs/gm-trust-mention/reason" 2>/dev/null)"
+if [ "$rc" -eq 0 ] && [ "$st" = "done" ]; then
+  ok "A3: healthy agy job mentioning trust-prompt phrase after OSRC::PROGRESS survives"
+else
+  bad "A3: healthy agy job mentioning trust-prompt phrase was killed (rc=$rc status=$st reason=$rsn)"
 fi
 
 echo

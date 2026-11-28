@@ -333,6 +333,7 @@ _osrc_rc_restore() { return "${1:-0}"; }   # set $? to the captured pending stat
 _osrc_engine_exit() {
   [ "${BASH_SUBSHELL:-0}" -eq 0 ] && [ "${BASH_SUBSHELL:-0}" = "${_OSRC_ARMED_LVL:-0}" ] || return 0  # bash 3.2 fires a $( ) EXIT trap one level low; only the arming level may run the chain
   _devin_skills_lock_release 2>/dev/null
+  type _agy_lean_home_cleanup >/dev/null 2>&1 && _agy_lean_home_cleanup "${AGY_STAGED_HOME:-}" 2>/dev/null
   rm -f "$OSRC_HOME/with-mcp-$$.json" "$OSRC_HOME/.hdr.$$."* 2>/dev/null
   if [ -n "$_OSRC_CALLER_EXIT" ]; then
     # Re-assert the pending status the script was exiting with: the caller's handler must
@@ -358,7 +359,7 @@ _osrc_exit_chain() {  # <action>
       _OSRC_ARMED_LVL="${BASH_SUBSHELL:-0}"; trap '_osrc_rc=$?; '"$1"'; _osrc_engine_exit; exit "$_osrc_rc"' EXIT ;;
     '')
       if [ "$1" = "_osrc_engine_exit" ]; then
-        _OSRC_ARMED_LVL="${BASH_SUBSHELL:-0}"; trap 'if [ "${BASH_SUBSHELL:-0}" -eq 0 ] && [ "${BASH_SUBSHELL:-0}" = "${_OSRC_ARMED_LVL:-0}" ]; then _devin_skills_lock_release 2>/dev/null; rm -f "$OSRC_HOME/with-mcp-$$.json" "$OSRC_HOME/.hdr.$$."* 2>/dev/null; fi' EXIT
+        _OSRC_ARMED_LVL="${BASH_SUBSHELL:-0}"; trap 'if [ "${BASH_SUBSHELL:-0}" -eq 0 ] && [ "${BASH_SUBSHELL:-0}" = "${_OSRC_ARMED_LVL:-0}" ]; then _devin_skills_lock_release 2>/dev/null; type _agy_lean_home_cleanup >/dev/null 2>&1 && _agy_lean_home_cleanup "${AGY_STAGED_HOME:-}" 2>/dev/null; rm -f "$OSRC_HOME/with-mcp-$$.json" "$OSRC_HOME/.hdr.$$."* 2>/dev/null; fi' EXIT
       else
         trap "$1" EXIT
       fi ;;
@@ -9840,9 +9841,11 @@ _kill_job() {
     if [ "$_krc" -ne 0 ] && [ -n "$jd" ] && [ -d "$jd" ]; then
       printf 'kill-survivors-remain\n' >> "$jd/reason" 2>/dev/null || true
     fi
+    type _agy_cleanup_job_staged_home >/dev/null 2>&1 && _agy_cleanup_job_staged_home "$jd"
     return "$_krc"
   else
     _kill_tree "$pid"
+    type _agy_cleanup_job_staged_home >/dev/null 2>&1 && _agy_cleanup_job_staged_home "$jd"
   fi
 }
 
@@ -13055,7 +13058,8 @@ delegate_gmnative() {
     # (redirect to a file, then replay): a process-substitution tee (2> >(tee "$_aerr" >&2))
     # is still flushing when the retry grep runs, so the match can race the writer.
     _agy_launch_prepare headless
-    local _aerr _tmp_base="${TMPDIR:-/tmp}"; _aerr="$(mktemp "${_tmp_base%/}/osrc-agy.XXXXXX")"
+    local _aerr _tmp_base="${TMPDIR:-/tmp}" _prev_int _prev_term; _aerr="$(mktemp "${_tmp_base%/}/osrc-agy.XXXXXX")"; _AGY_ACTIVE_ERR="$_aerr"
+    _prev_int="$(trap -p INT)"; _prev_term="$(trap -p TERM)"; trap '_agy_delegate_abort 130' INT; trap '_agy_delegate_abort 143' TERM
     _osrc_nojob env "${AGY_ENV_ARGS[@]}" agy -p "$wrapped" ${AGY_TRUST_FLAGS[@]+"${AGY_TRUST_FLAGS[@]}"} ${aflag[@]+"${aflag[@]}"} --model "$atok" ${aeffflag[@]+"${aeffflag[@]}"} \
         --print-timeout "${OSRC_AGY_PRINT_TIMEOUT:-5m}" 2> "$_aerr" || rc=$?
     [ -s "$_aerr" ] && cat "$_aerr" >&2
@@ -13090,7 +13094,8 @@ delegate_gmnative() {
       printf '>>>   pin        : -m <served id>, OSRC_AGY_FLASH_DEFAULT / OSRC_AGY_PRO_DEFAULT=<id>, or a "gemini-flash|<id>|gm|mid" row in %s/models.local (wins over the built-in table, survives updates).\n' "$OSRC_HOME" >&2
       [ "${rc:-0}" = "0" ] && rc=2
     fi
-    rm -f "$_aerr" 2>/dev/null || true; _agy_lean_home_cleanup "${AGY_STAGED_HOME:-}"
+    rm -f "$_aerr" 2>/dev/null || true; _AGY_ACTIVE_ERR=""; _agy_lean_home_cleanup "${AGY_STAGED_HOME:-}" || true; AGY_STAGED_HOME=""
+    [ -n "$_prev_int" ] && eval "$_prev_int" || trap - INT; [ -n "$_prev_term" ] && eval "$_prev_term" || trap - TERM
     record_ledger antigravity-agy "$atok" "$ttier" "$tier" "$task" "0.000000" gm
     printf '>>> [receipt] %s.\n' "$(_lane_cost_disclosure gm)" >&2
     return "$rc"

@@ -34,3 +34,23 @@
   - `tests/test_noinit_cap.sh` (`/bin/bash` 3.2.57): 6 passed, 0 failed (1 run)
   - `tests/test_lean_launch.py`: 7 passed, 0 failed (1 run)
   - `python3 scripts/check_file_size.py --base origin/main`: checked before commit.
+
+## Round 2
+
+Addressed all three round-1 must-fix findings (A1, A2, A3) and the three weak-test gaps from `0.18.1-r1.md`:
+
+- **A1 (leaked staged HOME on kill)**:
+  - `lib/agy-launch.sh`: added `_agy_current_pid`, sibling `${staged}.pid` tracking, `_agy_sweep_stale_homes` (called on headless launch to reap dead-PID / stale overlays), `_agy_cleanup_job_staged_home`, `_agy_delegate_abort`, and an empty-`OSRC_HOME` guard in `_agy_lean_home_cleanup`.
+  - `lib/watchdog.sh`: `_supervise` exports `OSRC_JOB_DIR="$jd"` to the delegate and `_agy_fs_activity` ignores `agy-staged-home`.
+  - `outsourcerer.sh`: `_kill_job` invokes `_agy_cleanup_job_staged_home "$jd"` synchronously on every kill path (no-init, timeout, stall, trust-prompt abort, cancel, signal); `delegate_gmnative` arms/restores `INT`/`TERM` traps via `_agy_delegate_abort`; `_osrc_engine_exit` cleans up `AGY_STAGED_HOME` on unexpected exit.
+- **A2 (writes under overlay thrown away)**:
+  - `lib/agy-launch.sh`: replaced `rm -rf` in `_agy_lean_home_cleanup` with `_agy_harvest_dir` + `_agy_move_back` + `rmdir`. Only symlinks and the staged `.gemini/config/mcp_config.json` are deleted; any non-symlink file, directory, or atomically replaced file created under `$staged`, `$staged/.gemini`, or `$staged/.gemini/config` is moved back to real `$HOME`, or refused (left intact with a stderr warning) if moving back fails.
+- **A3 (trust-prompt detector kills healthy jobs mentioning the phrase)**:
+  - `lib/watchdog.sh`: `_delegate_has_model_output` skips bare pre-init trust-prompt lines so they do not falsely flip `initialized=1`; `_supervise` now checks for the trust prompt only while `initialized=0` and only against the last non-blank ANSI-stripped line of `out.log`.
+- **Tests (verified red before fixes, green after fixes, all run under `/bin/bash`)**:
+  - Added 5 regression tests to `tests/test_agy_headless.sh`: A1 (killed supervised job cleans up staged HOME), A1b (dead-PID stale overlay swept on next launch), A2 (new HOME file, atomic replace of `~/.gemini/oauth_creds.json`, and new `~/.gemini/newdir/file.txt` preserved while real `mcp_config.json` stays untouched), A2b (refusal to delete unmovable non-symlink entry while still deleting staged `mcp_config.json`), and A3 (healthy job mentioning `"Trust this folder?"` after `OSRC::PROGRESS` survives).
+  - `tests/test_agy_headless.sh` (`/bin/bash` 3.2): 22 passed, 0 failed
+  - `tests/test_gemini_lane.sh` (`/bin/bash` 3.2): 51 passed, 0 failed
+  - `tests/test_noinit_cap.sh` (`/bin/bash` 3.2): 6 passed, 0 failed
+  - `tests/test_lean_launch.py`: 7 passed, 0 failed
+  - `python3 scripts/check_file_size.py --base origin/main`: OK (5 changed files, limit 1000)
