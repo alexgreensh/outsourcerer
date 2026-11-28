@@ -702,7 +702,7 @@ _task_dispatch() {
   local plan="$1" tid="$2" t pj repo base shape verb model provider brief prompt wd wt=0 base_sha="" jid out errf rc=0 me now_st tok
   _factory_need_jq
   _factory_self_pid "$(_plan_dir "$plan")"; me="$_FACTORY_SELF_PID"
-  _plan_lock "$plan" || return 1
+  _task_disk_precheck "$plan" "$tid" && _plan_lock "$plan" || return 1   # a disk refusal claims nothing
   _task_claim_locked "$plan" "$tid" "$me $(_pid_start_identity "$me" 2>/dev/null)" || rc=1
   if [ "$rc" -eq 0 ]; then
     t="$(_task_get "$plan" "$tid")" || rc=1
@@ -769,7 +769,7 @@ _task_dispatch() {
   jid="$(printf '%s\n' "$out" | grep -E '^[0-9]{8}-[0-9]{6}-[0-9A-Za-z]+$' | tail -n 1)"
   if [ "$rc" -ne 0 ] || [ -z "$jid" ]; then
     [ -s "$errf" ] && grep -a -m 3 -E 'ERROR|refus|cannot|could not' "$errf" >&2
-    _task_dispatch_fail "$plan" "$tid" "the worker did not launch (details: $errf)" "$tok"
+    _task_disk_unclaim "$plan" "$tid" "$tok" "$errf" || _task_dispatch_fail "$plan" "$tid" "the worker did not launch (details: $errf)" "$tok"
     return 1
   fi
   [ -d "$OSRC_JOBS/$jid" ] && printf '%s/%s\n' "$plan" "$tid" > "$OSRC_JOBS/$jid/task_ref" 2>/dev/null

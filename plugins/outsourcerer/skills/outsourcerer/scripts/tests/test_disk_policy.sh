@@ -74,9 +74,10 @@ block() { stop_monitors; echo "=== $1 ==="; }
 echo "=== floors and settings ==="
 fl="$(osrc "$TMP/f1" '_osrc_disk_floors_kb')"; set -- $fl
 [ "$#" -eq 3 ] && [ "$3" -lt "$1" ] && [ "$2" -lt "$1" ] && ok "default floors ordered: $fl" || bad "default floors wrong: '$fl'"
-# P1: no environment variable moves a floor; an inherited export cannot open the gate.
-[ "$(OSRC_DISK_MIN_GB=0 OSRC_DISK_CRITICAL_GB=0 OSRC_DISK_POLICY_OFF=1 osrc "$TMP/f1" '_osrc_disk_floors_kb')" = "$fl" ] \
-  && ok "env floor variables are ignored" || bad "env moved a floor"
+# P1: the environment moves only the launch/pause floors; it can neither drop the critical floor nor
+# turn the policy off (an inherited export never opens the critical gate).
+set -- $fl; ec="$(OSRC_DISK_MIN_GB=0 OSRC_DISK_CRITICAL_GB=0 OSRC_DISK_POLICY_OFF=1 osrc "$TMP/f1" '_osrc_disk_floors_kb')"
+[ "$ec" = "0 $2 $3" ] && ok "env critical/policy-off ignored; env launch floor honoured" || bad "env floors: '$ec' (defaults '$fl')"
 settings "$TMP/f2" 'OSRC_DISK_MIN_GB=20
 OSRC_DISK_PAUSE_GB=6
 OSRC_DISK_CRITICAL_GB=2
@@ -249,11 +250,16 @@ osrc "$TMP/many" 'set -o pipefail; _osrc_disk_record_sweep() { :; }; _osrc_disk_
 
 block "P1: watchdog clocks skip disk-paused time (real _supervise)"
 WH="$TMP/wd"; WJ="$WH/jobs/job-w"; mkdir -p "$WJ"; settings "$WH"
+# The pauser sources the script BEFORE the job starts and pauses the moment the job is up: the
+# no-init clock (6s) must not be spent on a fresh shell sourcing the script under load.
+osrc "$WH" 'i=0; while ! { [ -s "'"$WJ"'/supervisor_pid_start" ] && [ -s "'"$WJ"'/pid_start" ]; } && [ "$i" -lt 600 ]; do sleep 0.1; i=$((i+1)); done
+  _osrc_disk_pause_job "'"$WJ"'"' >/dev/null &
+WP=$!
 OSRC_HOME="$WH" OSRC_POLL=1 OSRC_NOINIT_SECS=6 OSRC_SOURCED=1 bash -c '. "$0" >/dev/null 2>&1
   _supervise "$1" 30 45 12 -- sleep 60 >/dev/null 2>&1' "$SRC" "$WJ" >/dev/null 2>&1 &
-wait_for '[ -s "$WJ/supervisor_pid_start" ] && [ -s "$WJ/pid_start" ]' 25
+wait_for '[ -s "$WJ/supervisor_pid_start" ] && [ -s "$WJ/pid_start" ]' 300
 WS="$(cat "$WJ/supervisor_pid")"; WD="$(cat "$WJ/pid")"; KILL="$KILL $WS $WD"
-osrc "$WH" '_osrc_disk_pause_job "'"$WJ"'"' >/dev/null
+wait "$WP" 2>/dev/null
 stopped "$WS" && stopped "$WD" && ok "supervised job and its watchdog frozen" || bad "real job not paused: $(pstat "$WS") $(pstat "$WD")"
 sleep 14   # longer than both the no-init (6s) and hard (12s) deadlines
 osrc "$WH" '_osrc_disk_resume_rec "'"$WJ"'/disk-paused"' >/dev/null
@@ -265,19 +271,41 @@ wait_for 'case "$(cat "$WJ/status" 2>/dev/null)" in wedged|timeout) true ;; *) f
 
 block "foreground and tmux lanes"
 FH="$TMP/fg"; mkdir -p "$FH/jobs"; settings "$FH"; setfree 20971520
-osrc "$FH" 'route_delegate() { _osrc_disk_gate fg; }; route_delegate; sleep 300 & echo $! > "$OSRC_HOME/child"; disown; sleep 3' >/dev/null &
-LP=$!; wait_for '[ -s "$FH/child" ]' 20; FC="$(cat "$FH/child" 2>/dev/null)"; KILL="$KILL $FC"
+# Every step below waits on a handshake file, never a fixed sleep: under load a launcher can take
+# seconds just to source the script, so "sleep N" used to let it exit (or not yet pass its gate)
+# before the tick that was meant to see it. ${FG_DELAY} adds launcher start-up delay (slow host).
+FG_DELAY="${FG_DELAY:-0}"
+osrc "$FH" 'sleep '"$FG_DELAY"'; route_delegate() { _osrc_disk_gate fg; }; route_delegate; sleep 300 & echo $! > "$OSRC_HOME/child"; disown
+  i=0; while [ ! -f "$OSRC_HOME/release" ] && [ "$i" -lt 600 ]; do sleep 0.2; i=$((i+1)); done' >/dev/null &
+LP=$!; wait_for '[ -s "$FH/child" ]' 150; FC="$(cat "$FH/child" 2>/dev/null)"; KILL="$KILL $FC"
 ls "$FH"/disk-policy/procs/fg-* >/dev/null 2>&1 && ok "foreground launch registered" || bad "no fg registration"
 setfree 3145728; osrc "$FH" '_osrc_disk_monitor_tick' >/dev/null
 stopped "$FC" && ok "foreground lane's work paused" || bad "fg child not paused: $(pstat "$FC")"
 setfree 8388608; osrc "$FH" '_osrc_disk_monitor_tick' >/dev/null
 ! stopped "$FC" && ok "foreground lane resumed" || bad "fg child stranded"
-wait "$LP" 2>/dev/null
+touch "$FH/release"; wait "$LP" 2>/dev/null
 # P2: a foreground lane paused longer than its hard cap is not killed by _fg_guard on resume.
-setfree 20971520; osrc "$FH" 'route_delegate() { _osrc_disk_gate fg; }; route_delegate; f() { i=0; while [ $i -lt 6 ]; do sleep 1; i=$((i+1)); done; }
+# The pause starts only once the work is running under the guard (fg-started), so the launch gate
+# always ran at 20GB; a gate still running when free space dropped refused the launch (empty rc).
+setfree 20971520; osrc "$FH" 'sleep '"$FG_DELAY"'; route_delegate() { _osrc_disk_gate fg; }; route_delegate; f() { : > "$OSRC_HOME/fg-started"; i=0; while [ $i -lt 6 ]; do sleep 1; i=$((i+1)); done; }
   OSRC_FG_TIMEOUT=10 _fg_guard f x >/dev/null 2>&1; echo "$?" > "$OSRC_HOME/fg-rc"' >/dev/null 2>&1 &
-LP=$!; sleep 2; setfree 3145728; osrc "$FH" '_osrc_disk_monitor_tick' >/dev/null; sleep 14; setfree 8388608; osrc "$FH" '_osrc_disk_monitor_tick' >/dev/null
+LP=$!; wait_for '[ -f "$FH/fg-started" ]' 150; setfree 3145728; osrc "$FH" '_osrc_disk_monitor_tick' >/dev/null
+ls "$FH"/disk-policy/paused/fg-* >/dev/null 2>&1 && ok "guarded foreground lane paused" || bad "guarded foreground lane not paused"
+sleep 14; setfree 8388608; osrc "$FH" '_osrc_disk_monitor_tick' >/dev/null
 wait "$LP" 2>/dev/null; [ "$(cat "$FH/fg-rc" 2>/dev/null)" = 0 ] && ok "paused foreground lane survives its guard's hard cap" || bad "fg guard killed a paused lane: rc=$(cat "$FH/fg-rc" 2>/dev/null)"
+# P2: a pause whose process snapshot missed the guard (the guard forked just after it) leaves the
+# guard running while the work is stopped; the guard reads the pause record and skips that time.
+rm -f "$FH/fg-rc" "$FH/fg-started"; setfree 20971520
+osrc "$FH" 'route_delegate() { _osrc_disk_gate fg; }; route_delegate; echo "$$" > "$OSRC_HOME/fg-root"
+  f() { sh -c "echo \$PPID" > "$OSRC_HOME/fg-work"; i=0; while [ $i -lt 6 ]; do sleep 1; i=$((i+1)); done; }
+  OSRC_FG_TIMEOUT=12 _fg_guard f x >/dev/null 2>&1; echo "$?" > "$OSRC_HOME/fg-rc"' >/dev/null 2>&1 &
+LP=$!; wait_for '[ -s "$FH/fg-work" ] && [ -s "$FH/fg-root" ]' 150
+# 5GB sits between the pause and resume floors: the gate's monitor neither pauses more nor resumes.
+setfree 5242880; FR="$(cat "$FH/fg-root")"; FW="$(cat "$FH/fg-work")"; mkdir -p "$FH/disk-policy/paused"
+printf 'since|%s\nproc|d|%s|0|%s\n' "$(date +%s)" "$FW" "$(osrc "$FH" '_pid_start_identity '"$FW" | tail -1)" > "$FH/disk-policy/paused/fg-$FR"
+kill -STOP "$FW"; KILL="$KILL $FW"; sleep 16; setfree 8388608
+osrc "$FH" '_osrc_disk_resume_rec "$OSRC_HOME/disk-policy/paused/fg-'"$FR"'"' >/dev/null
+wait "$LP" 2>/dev/null; [ "$(cat "$FH/fg-rc" 2>/dev/null)" = 0 ] && ok "guard missed by the pause snapshot still skips the paused time" || bad "guard outside the snapshot killed a paused lane: rc=$(cat "$FH/fg-rc" 2>/dev/null)"
 g="$(OSRC_RUN_ID=x osrc "$TMP/fg2" 'mkdir -p "$OSRC_HOME"; _osrc_disk_register_caller fg; ls "$OSRC_HOME/disk-policy/procs" 2>/dev/null | wc -l')"
 [ "$(tail -1 <<<"$g" | tr -d ' ')" = 0 ] && ok "inside a bg job: no duplicate fg registration" || bad "bg job registered as fg: $g"
 if command -v tmux >/dev/null 2>&1; then

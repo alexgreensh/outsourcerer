@@ -103,7 +103,8 @@ grep -q 'no: .*need your decision.*OSRC_DISK_MIN_GB=0 in .*/disk-policy/settings
   && ok "L5: low disk pauses until the cleanup ASK list is acked, as at launch" || bad "L5 disk ack: $out"
 # Floors come only from the settings file (lib/disk_policy.sh): the gate's hint must name it, and an
 # inherited export must not open the gate.
-( calm; _osrc_free_kb() { echo $(( 8 * 1048576 )); }; OSRC_DISK_MIN_GB=0 _osrc_fp_gate_can_run ) 2>/dev/null && bad "L5: an OSRC_DISK_MIN_GB export opened the disk gate" || ok "L5: an OSRC_DISK_MIN_GB export does not move the floor"
+( calm; _osrc_free_kb() { echo $(( 8 * 1048576 )); }; OSRC_DISK_MIN_GB=0 OSRC_DISK_CRITICAL_GB=0 _osrc_fp_gate_can_run ) 2>/dev/null && ok "L5: OSRC_DISK_MIN_GB on the command lifts the disk pause for its launches" || bad "L5: an OSRC_DISK_MIN_GB on the command was ignored"
+( calm; _osrc_free_kb() { echo 1024; }; OSRC_DISK_MIN_GB=0 OSRC_DISK_CRITICAL_GB=0 _osrc_fp_gate_can_run ) 2>/dev/null && bad "L5: an env floor opened the critical floor" || ok "L5: env floors never open the critical floor"
 ( calm; mkdir -p "$OSRC_HOME/disk-policy"; echo OSRC_DISK_MIN_GB=0 > "$OSRC_HOME/disk-policy/settings"; _osrc_free_kb() { echo $(( 8 * 1048576 )); }
   _osrc_fp_gate_can_run; r=$?; rm -f "$OSRC_HOME/disk-policy/settings"; exit $r ) && ok "L5: OSRC_DISK_MIN_GB=0 in the settings file lifts the disk pause" || bad "L5: disk override ignored"
 # A pause prints once, not on every pass.

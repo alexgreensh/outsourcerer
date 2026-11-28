@@ -8,8 +8,10 @@
 #   pause    = OSRC_DISK_PAUSE_GB, else max(4GB, 2% of volume), always under 3/4 of launch
 #   critical = OSRC_DISK_CRITICAL_GB, else 0.5% of volume clamped to 1..4GB, under a non-zero launch
 #   resume   = pause + half the pause->launch gap (hysteresis)
-# Settings come ONLY from $OSRC_HOME/disk-policy/settings (NAME=value lines, never sourced):
-# no environment variable moves a floor, so an inherited export cannot open the gate.
+# Settings come from $OSRC_HOME/disk-policy/settings (NAME=value lines, never sourced). The launch
+# and pause floors may also be set per command in the environment (OSRC_DISK_MIN_GB/PAUSE_GB beat the
+# file; `disk status` and every refusal name the source). The critical floor and OSRC_DISK_POLICY_OFF
+# come ONLY from the file, and an env launch floor never pulls the critical floor down.
 #
 # Rules: nothing bypasses the critical floor. OSRC_DISK_OK takes only the one-use code a
 # refusal prints, binds to one command (a bg/fanout job it launches gets a one-use admit
@@ -24,8 +26,30 @@
 
 _osrc_disk_dir() { printf '%s/disk-policy' "$OSRC_HOME"; }
 
-# _osrc_disk_conf <NAME> -> setting value from the settings file. NAME is an internal literal.
-_osrc_disk_conf() { sed -n "s/^$1=//p" "$(_osrc_disk_dir)/settings" 2>/dev/null | tail -1 | tr -d '[:space:]'; }
+# _osrc_disk_conf <NAME> -> setting value: env first for the two per-command floors (unless
+# _OSRC_DISK_NOENV=1), else the settings file. _osrc_disk_conf_src <NAME> -> env|settings|"".
+# NAME is an internal literal.
+_osrc_disk_conf_file() { sed -n "s/^$1=//p" "$(_osrc_disk_dir)/settings" 2>/dev/null | tail -1 | tr -d '[:space:]'; }
+_osrc_disk_conf_env() {
+  local v=""; case "${_OSRC_DISK_NOENV:-0}:$1" in 0:OSRC_DISK_MIN_GB|0:OSRC_DISK_PAUSE_GB) eval "v=\${$1:-}" ;; esac
+  printf '%s' "$v" | tr -d '[:space:]'
+}
+_osrc_disk_conf() { local v; v="$(_osrc_disk_conf_env "$1")"; [ -n "$v" ] && { printf '%s' "$v"; return 0; }; _osrc_disk_conf_file "$1"; }
+_osrc_disk_conf_src() { if [ -n "$(_osrc_disk_conf_env "$1")" ]; then echo env; elif [ -n "$(_osrc_disk_conf_file "$1")" ]; then echo settings; fi; }
+
+# _osrc_disk_floor_src <launch|pause> -> where that floor comes from, in words.
+_osrc_disk_floor_src() {
+  local n=OSRC_DISK_MIN_GB dflt="default: 5% of the volume, at least 10G, at most 1/4 of a small volume" v f
+  [ "$1" = pause ] && { n=OSRC_DISK_PAUSE_GB; dflt="default: 2% of the volume, at least 4G, under 3/4 of the launch floor"; }
+  [ "$(_osrc_disk_conf_file OSRC_DISK_POLICY_OFF)" = 1 ] && { echo "OSRC_DISK_POLICY_OFF=1 in $(_osrc_disk_dir)/settings"; return 0; }
+  v="$(_osrc_disk_conf "$n")"; f="$(_osrc_disk_conf_file "$n")"
+  if [ -n "$v" ] && [ -z "$(_osrc_disk_gb_kb "$v")" ]; then echo "$dflt ($n=$v rejected)"; return 0; fi
+  case "$(_osrc_disk_conf_src "$n")" in
+    env) echo "$n=$v from the environment${f:+, over $n=$f in $(_osrc_disk_dir)/settings}" ;;
+    settings) echo "$n=$v in $(_osrc_disk_dir)/settings" ;;
+    *) echo "$dflt" ;;
+  esac
+}
 
 # ---- floors ----------------------------------------------------------------------
 
@@ -51,11 +75,11 @@ _osrc_disk_rejected() { # -> "NAME=value ..." for each floor setting the floors 
 _osrc_disk_floors_kb() {
   local vol launch pause="" crit
   vol="$(_osrc_disk_vol_kb)"; case "$vol" in ''|*[!0-9]*) vol=0 ;; esac
-  crit="$(_osrc_disk_gb_kb "$(_osrc_disk_conf OSRC_DISK_CRITICAL_GB)")"
+  crit="$(_osrc_disk_gb_kb "$(_osrc_disk_conf_file OSRC_DISK_CRITICAL_GB)")"
   if [ -z "$crit" ]; then
     crit=$(( vol / 200 )); [ "$crit" -lt 1048576 ] && crit=1048576; [ "$crit" -gt 4194304 ] && crit=4194304
   fi
-  if [ "$(_osrc_disk_conf OSRC_DISK_POLICY_OFF)" = "1" ]; then launch=10485760; pause=0
+  if [ "$(_osrc_disk_conf_file OSRC_DISK_POLICY_OFF)" = "1" ]; then launch=10485760; pause=0
   else launch="$(_osrc_disk_gb_kb "$(_osrc_disk_conf OSRC_DISK_MIN_GB)")"; pause="$(_osrc_disk_gb_kb "$(_osrc_disk_conf OSRC_DISK_PAUSE_GB)")"
   fi
   if [ -z "$launch" ]; then
@@ -65,7 +89,8 @@ _osrc_disk_floors_kb() {
   fi
   [ -n "$pause" ] || { pause=$(( vol * 2 / 100 )); [ "$pause" -lt 4194304 ] && pause=4194304; }
   if [ "$launch" -gt 0 ]; then
-    [ "$crit" -ge "$launch" ] && crit=$(( launch / 2 ))
+    # A launch floor from the environment never lowers the critical floor (it reads from the file only).
+    [ "$crit" -ge "$launch" ] && [ "$(_osrc_disk_conf_src OSRC_DISK_MIN_GB)" != env ] && crit=$(( launch / 2 ))
     [ "$pause" -gt $(( launch * 3 / 4 )) ] && pause=$(( launch * 3 / 4 ))
   fi
   printf '%s %s %s\n' "$launch" "$pause" "$crit"
@@ -117,6 +142,7 @@ _osrc_disk_report_oneline() {
 _osrc_disk_report() {
   local items="${1:-}" top
   printf 'disk %s\n' "$(_osrc_disk_report_oneline)"
+  printf 'launch floor from: %s\npause floor from: %s\n' "$(_osrc_disk_floor_src launch)" "$(_osrc_disk_floor_src pause)"
   top="$(_osrc_disk_rejected)"
   [ -z "$top" ] || printf 'settings rejected (not a whole number of GB, at most 7 digits), default used: %s\n' "$top"
   top="$(_timeout 20 du -sk "$OSRC_HOME"/* 2>/dev/null | sort -rn | head -3 | awk '{n=$2; sub(/.*\//,"",n); printf "%s=%sK ", n, $1}')"
@@ -195,6 +221,36 @@ _osrc_disk_override_take() {
     printf '%s\n' "$(( now + 900 ))" > "$d/admit.$a" 2>/dev/null && export _OSRC_DISK_ADMIT="$a"
   fi
   return 0
+}
+
+# _osrc_disk_override_valid -> 0 when OSRC_DISK_OK holds the live code and no other command has
+# claimed it. Reads only: the `check` gate uses it, so the launch that follows still claims it.
+_osrc_disk_override_valid() {
+  local d code exp t; d="$(_osrc_disk_dir)"
+  [ -n "${OSRC_DISK_OK:-}" ] && read -r code exp 2>/dev/null < "$d/override.code" || return 1
+  case "$code:$exp" in *[!0-9a-f:]*|:*|*:) return 1 ;; esac
+  [ "$OSRC_DISK_OK" = "$code" ] && [ "$(date +%s)" -le "$exp" ] || return 1
+  [ -e "$d/override.taken.$code" ] || return 0
+  t="$(cat "$d/override.taken.$code" 2>/dev/null)"; [ "$t" = "$$|$(_pid_start_identity "$$" 2>/dev/null)" ]
+}
+
+# _osrc_disk_consent <free_kb> <launch_kb> -> 0 when the gate may pass under the launch floor on the
+# owner's word: never for probe, a read-only look for check, the one-use claim for a launch.
+_osrc_disk_consent() {
+  case "${_OSRC_DISK_KIND:-}" in probe) return 1 ;; check) _osrc_disk_override_valid ;; *) _osrc_disk_override_take "$@" ;; esac
+}
+
+# _osrc_disk_env_audit <free_kb> <launch_kb> — a launch admitted only because OSRC_DISK_MIN_GB in the
+# environment is under the settings/default floor is logged to override.log (best effort).
+_osrc_disk_env_audit() {
+  local base
+  case "${_OSRC_DISK_KIND:-}" in probe|check) return 0 ;; esac
+  [ "$(_osrc_disk_conf_src OSRC_DISK_MIN_GB)" = env ] || return 0
+  read -r base _ _ <<<"$(_OSRC_DISK_NOENV=1 _osrc_disk_floors_kb 2>/dev/null)"
+  case "$base" in ''|*[!0-9]*) return 0 ;; esac
+  [ "$1" -lt "$base" ] || return 0
+  printf '%s\tfree_kb=%s\tlaunch_kb=%s\tpid=%s\tenv-floor OSRC_DISK_MIN_GB=%s (settings/default floor %s)\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    "$1" "$2" "$$" "$(_osrc_disk_conf_env OSRC_DISK_MIN_GB)" "$base" >> "$(_osrc_disk_dir)/override.log" 2>/dev/null || true
 }
 
 # ---- process identity + trees ----------------------------------------------------------
@@ -740,6 +796,7 @@ _osrc_disk_fleet_live() {
 _osrc_disk_monitor_loop() {
   trap '' HUP; set +m
   local d poll maxidle idle=0 dem last sz
+  _OSRC_DISK_NOENV=1   # the monitor serves every lane: its floors come from the settings file only
   d="$(_osrc_disk_dir)"
   unset OSRC_DISK_OK _OSRC_DISK_ADMIT
   exec >>"$d/monitor.log" 2>&1 || exec >/dev/null 2>&1
