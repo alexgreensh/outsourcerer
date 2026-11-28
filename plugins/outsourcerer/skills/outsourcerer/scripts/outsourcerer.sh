@@ -300,7 +300,7 @@ SCRIPT_DIR="$(dirname "$SCRIPT_PATH")"
 # ---- durable state home (jobs, model cache, ledger). NEVER /tmp. ----
 OSRC_HOME="${OSRC_HOME:-$HOME/.outsourcerer}"
 OSRC_JOBS="$OSRC_HOME/jobs"
-for _osrc_lib in "$SCRIPT_DIR"/lib/*.sh; do [ -r "$_osrc_lib" ] && . "$_osrc_lib"; done; unset _osrc_lib; _osrc_spend_failclosed() { _osrc_spend_libs_ok 2>/dev/null && return 0; for _osrc_lib in ${_OSRC_SPEND_GATE_FNS:-_osrc_spend_gate _osrc_session_spend_gate _osrc_spend_ok _osrc_lane_spendable _osrc_dv_launch_prepare _osrc_dv_launch_id _osrc_session_relaunch_gated _osrc_session_model_gate _osrc_or_member_gate _osrc_cap_gate _osrc_session_cap_gate}; do eval "$_osrc_lib() { echo \"ERROR: a spend/cap gate library under \$SCRIPT_DIR/lib is missing or damaged; refusing to launch anything. Reinstall outsourcerer.\" >&2; exit 70; }"; done; unset _osrc_lib; }; _osrc_spend_failclosed  # re-run after the last lib load (line ~18616)
+for _osrc_lib in "$SCRIPT_DIR"/lib/*.sh; do [ -r "$_osrc_lib" ] && . "$_osrc_lib"; done; unset _osrc_lib; declare -F _osrc_provider_alias >/dev/null || _osrc_provider_alias() { printf '%s' "${1:-}"; }; _osrc_spend_failclosed() { _osrc_spend_libs_ok 2>/dev/null && return 0; for _osrc_lib in ${_OSRC_SPEND_GATE_FNS:-_osrc_spend_gate _osrc_session_spend_gate _osrc_spend_ok _osrc_lane_spendable _osrc_dv_launch_prepare _osrc_dv_launch_id _osrc_session_relaunch_gated _osrc_session_model_gate _osrc_or_member_gate _osrc_cap_gate _osrc_session_cap_gate}; do eval "$_osrc_lib() { echo \"ERROR: a spend/cap gate library under \$SCRIPT_DIR/lib is missing or damaged; refusing to launch anything. Reinstall outsourcerer.\" >&2; exit 70; }"; done; unset _osrc_lib; }; _osrc_spend_failclosed  # re-run after the last lib load (line ~18616)
 OSRC_MODELS_JSON="$OSRC_HOME/models.json"
 OSRC_LEDGER="$OSRC_HOME/ledger.jsonl"
 OSRC_SESSIONS="$OSRC_HOME/sessions"
@@ -2546,7 +2546,7 @@ Finish your edits, then run the task's own unit tests and requested --check with
   # ONLY (it is consumed by parse_model, never passed to the devin CLI, which would 'unexpected argument').
   [ -n "${EFFORT:-}" ] && printf '>>> [effort] reasoning=%s (advisory: prompt directive; Devin lane has no native effort knob)\n' "$EFFORT" >&2
   need_devin
-  local sbx=(); [ -n "$sandbox" ] && sbx=(--sandbox); perm="$(_osrc_task_headless_perm devin "$perm")"   # ship tasks run their tests (lib/task-perm.sh)
+  local sbx=(); [ -n "$sandbox" ] && sbx=(--sandbox); ! declare -F _osrc_task_headless_perm >/dev/null || perm="$(_osrc_task_headless_perm devin "$perm")"   # ship tasks run their tests (lib/task-perm.sh)
   # Aliases must become real Devin ids here, at the last point before the CLI: parse_model kept the
   # token verbatim, and `devin --model glm` is a hard launch failure.
   # The id route_delegate's spend gate checked; an ungated direct call is gated here (lib/devin-free.sh).
@@ -2589,7 +2589,7 @@ Finish your edits, then run the task's own unit tests and requested --check with
   # DETECTED precisely (bug 1). _run_tee_stderr (lib/stderr-capture.sh) waits for tee, so the file is
   # complete before it is classified; stdout and devin's $? are untouched. Both dispatch paths capture.
   local _dverr="$OSRC_HOME/.dverr.$$"; : > "$_dverr" 2>/dev/null || _dverr=""
-  _osrc_dv_headless "$_dverr" "$perm" ${sbx[@]+"${sbx[@]}"} -- "$prompt" || rc=$?   # lib/task-perm.sh
+  if declare -F _osrc_dv_headless >/dev/null; then _osrc_dv_headless "$_dverr" "$perm" ${sbx[@]+"${sbx[@]}"} -- "$prompt"; else _run_tee_stderr "$_dverr" devin --model "$MODEL" --permission-mode "$perm" ${sbx[@]+"${sbx[@]}"} --respect-workspace-trust false -p "$prompt" </dev/null; fi || rc=$?   # lib/task-perm.sh
   if [ -n "$sandbox" ] && [ "$rc" -ne 0 ] && [ -n "$_dverr" ] && _devin_autonomous_policy_blocked "$_dverr"; then
     _policy_blocked=1
     _posture_set devin autonomous restricted
