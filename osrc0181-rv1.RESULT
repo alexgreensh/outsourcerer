@@ -1,0 +1,3 @@
+sha=9a950538cb9ddb435515cb41a7f07007d7ed2129
+rc=0
+Review written to reviews/r1.md (agy: CHANGES 3, plumbing: CHANGES 4). Checks run and green: test_agy_headless.sh 17/17, test_plumbing_lanes_plans.sh 51/51, check_file_size.py OK on both branches. Not run: bash 3.2 (none available here). Review commit 1eefd7bfc97cf9cee4fec16ed7992b08868e068e; the head of cloud/osrc0181-rv1 is its child, which adds only this file and the READY marker.
