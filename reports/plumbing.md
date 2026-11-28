@@ -134,7 +134,40 @@ On base: B's `plan new` moves current, and A's and B's tasks land in the wrong p
 
 ## Existing suites run (each once, niced, `env -u CLAUDE_CODE_SESSION_ID`)
 
-See the "Runs" section at the end (filled in from the logs).
+| Suite | Result |
+|---|---|
+| test_plumbing_lanes_plans (new) | 51 passed, 0 failed (base 9a95053: 16 passed, 35 failed) |
+| test_factory_tasks | 175 passed, 0 failed |
+| test_factory_flow | 216 passed, 0 failed (457 s) |
+| test_factory_land | 116 passed, 0 failed |
+| test_rv_factory | 18 passed, 0 failed |
+| test_perm_profiles | 96 passed, 0 failed |
+| test_devin_edit_note | 8 passed, 0 failed |
+| test_devin_alias_resolution | 6 passed, 0 failed |
+| test_devin_launch_gate | 16 passed, 0 failed |
+| test_devin_org_policy_posture | 12 passed, 0 failed |
+| test_devin_printmode_hang | 12 passed, 0 failed |
+| test_cc_devin_selfheal | 9 passed, 0 failed |
+| test_no_silent_escalation | 21 passed, 0 failed |
+| test_session_capabilities | 12 passed, 0 failed |
+| test_interactive_default | 16 passed, 0 failed |
+| test_perm_denial_precision | 15 passed, 0 failed |
+| test_lock_owner_probe | passed |
+| test_lean_launch | OK |
+| test_bg_provider_after_verb | 29 passed, 0 failed (after the second commit) |
+| test_lane_fallback | 20 passed, 0 failed (after the second commit) |
+
+Two suites failed on the first commit, and the second commit fixes the cause:
+- **test_bg_provider_after_verb** (16 failures). It sources a copy of the script that has no `lib/` beside
+  it, so `_osrc_provider_alias` was missing and every `--provider` read as empty. Now
+  `outsourcerer.sh` defines a pass-through fallback right after its lib loader.
+- **test_lane_fallback** (1 failure). It greps for the literal `devin --model ... --permission-mode "$perm"`
+  call. The Devin launch now falls back to that exact call when `lib/task-perm.sh` is not loaded,
+  which also keeps a lib-less copy from launching devin with an empty mode.
+
+After the fix I re-ran the affected suites: test_bg_provider_after_verb, test_lane_fallback,
+test_devin_edit_note, test_devin_alias_resolution and test_plumbing_lanes_plans are all green.
+The full conformance suite was not run here; it is left to CI.
 
 ## Size and rules
 
