@@ -72,8 +72,8 @@ settings ''
 [ "$(OSRC_DISK_POLICY_OFF=1 floors)" = "$(floors)" ] && ok "env OSRC_DISK_POLICY_OFF is ignored" || bad "env turned the policy off"
 [ "$(OSRC_DISK_PAUSE_GB=3 floors | cut -d' ' -f2)" = $(( 3 * G )) ] && ok "env OSRC_DISK_PAUSE_GB sets the pause floor" || bad "env pause floor ignored"
 [ "$(OSRC_DISK_MIN_GB=8 L '_OSRC_DISK_NOENV=1 _osrc_disk_floors_kb' | cut -d' ' -f1)" = $(( 10 * G )) ] && ok "no-env mode (the monitor) reads the file only" || bad "no-env mode read env"
-grep -q '_OSRC_DISK_NOENV=1' "$HERE/../lib/disk_policy.sh" && L 'declare -f _osrc_disk_monitor_loop' | grep -q '_OSRC_DISK_NOENV=1' \
-  && ok "the monitor loop runs in no-env mode" || bad "monitor loop honours a launcher's env floors"
+out="$(L 'declare -f _osrc_disk_monitor_loop')"
+grep -q '_OSRC_DISK_NOENV=1' <<<"$out" && ok "the monitor loop runs in no-env mode" || bad "monitor loop honours a launcher's env floors"
 
 echo "=== disk status names both sources ==="
 settings 'OSRC_DISK_MIN_GB=20

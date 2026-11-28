@@ -270,7 +270,7 @@ deleted; `lib/cleanup.sh` is the authority when this summary and the code disagr
 
 Disk gate (full rules: `jobs-and-safety.md`, "Disk pressure policy"): the launch floor scales with
 the disk, max(10GB, 5% of the volume holding `$OSRC_HOME`, capped at a quarter of a small volume),
-unless `OSRC_DISK_MIN_GB` in `$OSRC_HOME/disk-policy/settings` sets it. Below it, new lane launches
+unless `OSRC_DISK_MIN_GB` (env for one command, else `$OSRC_HOME/disk-policy/settings`) sets it. Below it, new lane launches
 (`bg`, routed delegations, `session start`, `session model`, `session control relaunch`, `session
 effort`) are refused unless there are ASK items and the current ASK list has been acknowledged
 (`cleanup --ack`), or the command carries the one-use code the refusal printed

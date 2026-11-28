@@ -142,9 +142,9 @@ _osrc_disk_report_oneline() {
 _osrc_disk_report() {
   local items="${1:-}" top
   printf 'disk %s\n' "$(_osrc_disk_report_oneline)"
-  printf 'launch floor from: %s\npause floor from: %s\n' "$(_osrc_disk_floor_src launch)" "$(_osrc_disk_floor_src pause)"
   top="$(_osrc_disk_rejected)"
   [ -z "$top" ] || printf 'settings rejected (not a whole number of GB, at most 7 digits), default used: %s\n' "$top"
+  printf 'launch floor from: %s\npause floor from: %s\n' "$(_osrc_disk_floor_src launch)" "$(_osrc_disk_floor_src pause)"
   top="$(_timeout 20 du -sk "$OSRC_HOME"/* 2>/dev/null | sort -rn | head -3 | awk '{n=$2; sub(/.*\//,"",n); printf "%s=%sK ", n, $1}')"
   printf 'top under OSRC_HOME: %s\n' "${top:-none}"
   have jq 2>/dev/null || return 0
