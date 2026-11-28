@@ -169,8 +169,11 @@ _OSRC_LIBEND_SPENDPATHS=1   # last line: the loader proves this lib loaded whole
 # the switch read which model the session now shows (the observer adapter, else the last catalog id
 # on the pane's bottom lines) and compare it with the id the gate judged (rv F5). On a mismatch it
 # switches back to the recorded model; rc0 only when the gated id is confirmed.
+# [mark] is _osrc_pane_mark taken before the switch keys were sent: on a scrolling (non alternate
+# screen) pane only lines written at or after it are read, so a footer an earlier switch left on
+# screen is never taken for this switch's pick while the TUI has not redrawn yet.
 _osrc_dv_model_verify() {
-  local pane="$1" want seen="" ids t i prev
+  local pane="$1" want seen="" ids t i prev mark="${3:-}"
   want="$(printf '%s' "${2:-}" | tr '[:upper:]' '[:lower:]')"
   ids="$(_catalog_load dv 2>/dev/null | tr '[:upper:]' '[:lower:]')"
   for i in 1 2 3; do
@@ -178,7 +181,7 @@ _osrc_dv_model_verify() {
     seen="$(_session_model_observe dv "tmux:$pane" "${SESSION_NAME:-}" 2>/dev/null | tr '[:upper:]' '[:lower:]')"
     [ "$seen" = unknown ] && seen=""
     if [ -z "$seen" ]; then
-      for t in $(tmux capture-pane -p -t "$pane" 2>/dev/null | grep -v '^[[:space:]]*$' | tail -3 | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9._:/\n-' ' '); do
+      for t in $(_osrc_pane_since "$pane" "$mark" | grep -v '^[[:space:]]*$' | tail -3 | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9._:/\n-' ' '); do
         grep -qxF -- "$t" <<<"$ids" && seen="$t"
       done
     fi
@@ -195,6 +198,31 @@ _osrc_dv_model_verify() {
   echo "ERROR: session model: the Devin picker selected $seen, not $2 (the model the spend gate judged).${prev:+ Switching back to $prev.} Re-run with the exact id:  $0 session model <id>" >&2
   [ -n "$prev" ] && _session_model_restore_devin "$pane" "$prev" >/dev/null 2>&1
   return 1
+}
+
+# _osrc_pane_mark <pane> -> the absolute line the cursor is on (history lines + cursor row), or
+# nothing on an alternate-screen pane (a full-screen TUI redraws in place, so no line goes stale by
+# scrolling) or when tmux cannot say.
+_osrc_pane_mark() {
+  local f alt hist cy
+  f="$(tmux display-message -p -t "$1" '#{alternate_on} #{history_size} #{cursor_y}' 2>/dev/null)" || return 0
+  read -r alt hist cy <<EOF
+$f
+EOF
+  [ "$alt" = 0 ] || return 0
+  case "$hist" in ''|*[!0-9]*) return 0 ;; esac
+  case "$cy" in ''|*[!0-9]*) return 0 ;; esac
+  printf '%s' "$(( hist + cy ))"
+}
+# _osrc_pane_since <pane> [mark] -> the pane's text from the mark's line to the bottom (the whole
+# visible pane when there is no mark). Lines that scrolled into history since the mark are included.
+_osrc_pane_since() {
+  local h s
+  case "${2:-}" in ''|*[!0-9]*) tmux capture-pane -p -t "$1" 2>/dev/null; return 0 ;; esac
+  h="$(tmux display-message -p -t "$1" '#{history_size}' 2>/dev/null)"
+  case "$h" in ''|*[!0-9]*) tmux capture-pane -p -t "$1" 2>/dev/null; return 0 ;; esac
+  s=$(( $2 - h ))
+  tmux capture-pane -p -t "$1" -S "$s" -E - 2>/dev/null
 }
 
 # _osrc_escalate_spend_ok <rung> -> "--spend-ok" for an escalate rung the user NAMED on the command

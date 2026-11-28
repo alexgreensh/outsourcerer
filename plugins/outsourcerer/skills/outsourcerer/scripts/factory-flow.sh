@@ -582,9 +582,9 @@ _ff_land_setup() {
   s2="$(_task_get "$1" "$3" 2>/dev/null | _ff_jq -r '.setup // ""' 2>/dev/null)"
   printf '%s' "${s1:-${s2:-$_FF_SETUP}}"
 }
-# _ff_run_land <plan> <target-tid> <setup>: cmd_land, passing --setup only when given and supported.
+# _ff_run_land <plan> <target-tid> <setup>: cmd_land, passing --setup only when given and supported (matched in-shell: no SIGPIPE).
 _ff_run_land() {
-  if [ -n "$3" ] && { declare -f _land_run 2>/dev/null; declare -f _land_usage 2>/dev/null; } | grep -q -- '--setup'; then
+  if [ -n "$3" ] && case "$(declare -f _land_run 2>/dev/null; declare -f _land_usage 2>/dev/null)" in *--setup*) true ;; *) false ;; esac; then
     cmd_land "$2" --plan "$1" --setup "$3"
   else
     cmd_land "$2" --plan "$1"

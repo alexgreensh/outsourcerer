@@ -833,9 +833,19 @@ grep -q -- "^t4 --plan su1 --setup npm ci$" "$TMP/landargs" && ok "a flow's setu
 rm -f "$TMP/landargs"; mkplan su2 't1||ship|1'
 ( cmd_plan_run su2 --interval 1 --auto-land --setup "make deps" >/dev/null 2>&1 )
 grep -q -- "^t1 --plan su2 --setup make deps$" "$TMP/landargs" && ok "plan run --setup is the default for auto-land" || bad "setup default: $(cat "$TMP/landargs" 2>/dev/null)"
-unset -f _land_usage; rm -f "$TMP/landargs"; mkplan su3 't1||ship|1'
-( cmd_plan_run su3 --interval 1 --auto-land --setup "make deps" >/dev/null 2>&1 )
+rm -f "$TMP/landargs"; mkplan su3 't1||ship|1'
+# an older land: neither its body nor its usage knows --setup
+( _land_run() { :; }; _land_usage() { echo "usage: land ... [--check CMD]"; }
+  cmd_plan_run su3 --interval 1 --auto-land --setup "make deps" >/dev/null 2>&1 )
 grep -q -- "^t1 --plan su3$" "$TMP/landargs" && ok "an older land without --setup is called without it" || bad "setup feature-detect: $(cat "$TMP/landargs" 2>/dev/null)"
+# --setup support is detected under pipefail even when the land body outgrows the pipe buffer and
+# _land_usage is absent (grep's early exit used to SIGPIPE the writer and drop the setup command)
+rm -f "$TMP/landargs"
+( unset -f _land_usage
+  eval "_land_run() { case \"\$1\" in --setup) : ;; esac; $(i=0; while [ "$i" -lt 3000 ]; do printf ': pad line %s of a long land body;\n' "$i"; i=$((i + 1)); done) }"
+  _ff_run_land su3 t1 "make deps" >/dev/null 2>&1 )
+grep -q -- "^t1 --plan su3 --setup make deps$" "$TMP/landargs" && ok "a long land body under pipefail still gets --setup" || bad "setup detect under pipefail: $(cat "$TMP/landargs" 2>/dev/null)"
+unset -f _land_usage
 # a land that holds its target (merge conflict) never has that state overwritten
 _hold_land() { _task_update "$3" "$1" '.state = "held" | .hold.reason = "merge conflict with main: a.txt"' >/dev/null; echo "merge conflict"; return 1; }
 mkplan su4 't1||ship|1'

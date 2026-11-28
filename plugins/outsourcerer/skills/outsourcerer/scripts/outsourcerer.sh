@@ -15915,7 +15915,7 @@ _managed_session_clear() { # <session-id>
 }
 
 _managed_session_model() { # <session-id> [model-name/filter]
-  local session_id="$1" filter="${2:-}" pane="$1" key prov rc=0
+  local session_id="$1" filter="${2:-}" pane="$1" key prov rc=0 mark=""   # mark: verify reads only what the switch drew
   _managed_endpoint_live "$session_id" "$pane" || return 1
   # Switching is TUI-specific, so branch on the harness this session was launched with, not a guess.
   prov="$(_state_jsonl_read "$OSRC_SESSION_REGISTRY" 2>/dev/null | jq -r --arg id "$session_id" 'select(.event=="start" and .session_id==$id) | .provider // empty' | tail -1)"
@@ -15925,7 +15925,7 @@ _managed_session_model() { # <session-id> [model-name/filter]
   _managed_endpoint_live "$session_id" "$pane" || { _endpoint_mutation_unlock "$key"; return 1; }
   case "$prov" in
     devin|dv)
-      tmux send-keys -t "$pane" Escape || { _endpoint_mutation_unlock "$key"; return 1; }; sleep 1
+      [ -z "$filter" ] || mark="$(_osrc_pane_mark "$pane")"; tmux send-keys -t "$pane" Escape || { _endpoint_mutation_unlock "$key"; return 1; }; sleep 1
       tmux send-keys -t "$pane" M-m || { _endpoint_mutation_unlock "$key"; return 1; }
       sleep 1
       if [ -n "$filter" ]; then
@@ -15934,7 +15934,7 @@ _managed_session_model() { # <session-id> [model-name/filter]
         sleep 1
       fi
       tmux send-keys -t "$pane" Enter || { _endpoint_mutation_unlock "$key"; return 1; }
-      [ -z "$filter" ] || _osrc_dv_model_verify "$pane" "$filter" || rc=1   # fuzzy pick: confirm the gated id (lib/spend-paths.sh)
+      [ -z "$filter" ] || _osrc_dv_model_verify "$pane" "$filter" "$mark" || rc=1   # fuzzy pick: confirm the gated id (lib/spend-paths.sh)
       ;;
     cc|claude)
       # Claude-native uses the /model picker; a target model name is required (there is no blind switch).
