@@ -76,7 +76,7 @@ Mainly timing assumptions in the test, plus one narrow real window in the produc
 ### Parallel proof (fixed tree, commit 405bf7a)
 
 5 parallel copies, `nice -n 10`, plus 1 busy loop, 10 rounds back to back: see the table at the
-end (ROUNDS).
+end.
 
 ## diskgate: the override path
 
@@ -124,6 +124,22 @@ audited.
 New suite `tests/test_disk_gate_env.sh`: 32 checks. On base it fails 25 of 32 (env ignored, the task
 marked `failed 1`, no retry line, no floor source, plan run ignores env). After the change: 32/32.
 
-## Other suites run (fixed tree, one at a time, nice -n 10)
+## Run counts
 
-ROUNDS
+| run | result |
+|---|---|
+| base, 5 parallel + 4 busy loops, 1 round | 5/5 copies failed |
+| fixed (405bf7a), 5 parallel, nice -n 10, + 1 busy loop, 10 rounds back to back | 10/10 rounds clean, 50/50 copies at 100/100 |
+| fixed final HEAD, test_disk_policy solo | 100/100 |
+| test_disk_gate_env (new) | 32/32 (base: 7/32) |
+| test_disk_gate_failsafe | 54/54 |
+| test_disk_r2 | 22/22 (base: 21/22, host-volume dependent) |
+| test_disk_r3 | 10/10 |
+| test_rv_disk | 32/32 |
+| test_disk_settings_lint | 3/3 |
+| test_disk_monitor_proc | 5/5 |
+| test_hermetic_disk_home | 0 unhermetic homes |
+| test_factory_tasks | 175/175 |
+| test_factory_flow (includes the edited L5 env checks) | 217/217 |
+
+Not run: the full conformance suite (left to CI), and bash 3.2 (download blocked, see top).
