@@ -23,13 +23,16 @@ cleanup_all() {
   for f in "$TMP"/*/disk-policy/monitor.lock/owner; do [ -f "$f" ] && kill "$(cut -d'|' -f1 "$f")" 2>/dev/null; done
   for p in $KILL; do kill -CONT "$p" 2>/dev/null; kill -9 "$p" 2>/dev/null; done
   [ -n "${TMUX_TMPDIR:-}" ] && tmux kill-server 2>/dev/null
-  sleep 0.2; rm -rf "$TMP"
+  sleep 0.2; rm -rf "$TMP" "${SOCK:-}"
 }
 trap cleanup_all EXIT
 export HOME="$TMP/home" XDG_CONFIG_HOME="$TMP/xdg"
 # tmux: a private server per copy from the first line on (parallel copies, or an orchestrator that
 # runs inside tmux, must never share a socket; cleanup_all's kill-server then only hits ours).
-export TMUX_TMPDIR="$TMP/tmux"; unset TMUX; mkdir -p "$TMP/tmux"
+# A unix socket path is capped at 104 bytes on macOS, and the gate's tmux shim adds a long socket
+# name, so the socket directory lives under a short /tmp path rather than the scratch directory.
+SOCK="$(mktemp -d /tmp/.osrc-dp.XXXXXX)" || { echo "FAIL: cannot create socket directory" >&2; exit 1; }
+export TMUX_TMPDIR="$SOCK"; unset TMUX
 export GIT_CONFIG_GLOBAL="$TMP/gitconfig" GIT_CONFIG_NOSYSTEM=1 OUTSOURCERER_DEPTH=0 OSRC_CATALOG_VALIDATE=0
 export OSRC_DISK_POLICY_POLL=1 OSRC_DISK_MONITOR_IDLE_TICKS=1 FREEF="$TMP/free_kb"
 mkdir -p "$HOME" "$XDG_CONFIG_HOME"
