@@ -66,11 +66,6 @@ _session_agy_home_dir() {
   printf '%s/sessions/agy-home-%s' "$OSRC_HOME" "${SESSION_NAME:-$$}"
 }
 
-# _agy_current_pid -> bash 3.2-safe PID of the current shell (including subshells).
-_agy_current_pid() {
-  sh -c 'echo $PPID' 2>/dev/null || printf '%s\n' "$$"
-}
-
 # _agy_move_back <src> <dst> -> safely move a non-symlink entry created under the staged HOME back
 # into the real HOME. Returns 0 only when <src> has been preserved at <dst>; returns 1 (refusing
 # to delete <src>) on any conflict or write failure.
@@ -336,7 +331,12 @@ _agy_launch_prepare() {
   else
     _agy_sweep_stale_homes
     staged="$(umask 077; mktemp -d "${OSRC_HOME%/}/agy-home.XXXXXX")" || die "lean launch: cannot create staged HOME"
-    ( umask 077; _agy_current_pid > "${staged}.pid" ) 2>/dev/null || true
+    # Record the pid of the shell that runs the delegate and outlives it, so a sweep from another
+    # launch sees the overlay as live. The command substitution execs sh, whose parent is this shell
+    # (subshells included); bash 3.2 has no BASHPID. Falls back to $$.
+    local _owner; _owner="$(exec sh -c 'echo $PPID' 2>/dev/null)"
+    case "$_owner" in ''|*[!0-9]*) _owner="$$" ;; esac
+    ( umask 077; printf '%s\n' "$_owner" > "${staged}.pid" ) 2>/dev/null || true
     if [ -n "${OSRC_JOB_DIR:-}" ] && [ -d "${OSRC_JOB_DIR:-}" ]; then
       printf '%s\n' "$staged" > "${OSRC_JOB_DIR}/agy-staged-home" 2>/dev/null || true
     fi

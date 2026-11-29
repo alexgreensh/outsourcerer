@@ -317,6 +317,32 @@ else
 fi
 rm -rf "$REFUSE_DIR" "$FAKE_HOME/conflict-target"
 
+# A1c. A live overlay survives a stale-home sweep run by a second, concurrent launch
+LIVE_OUT="$TMP/live-overlay.txt"
+(
+  cd "$TMP/real_wt" || exit 1
+  unset OSRC_JOB_DIR
+  _agy_launch_prepare headless >/dev/null 2>&1 || exit 1
+  me="$(exec sh -c 'echo $PPID')"
+  rec="$(tr -d '[:space:]' < "${AGY_STAGED_HOME}.pid" 2>/dev/null)"
+  ( _agy_sweep_stale_homes ) >/dev/null 2>&1
+  if [ -d "$AGY_STAGED_HOME" ] && [ -L "$AGY_STAGED_HOME/.gemini/antigravity-cli" ] \
+     && [ -f "$AGY_STAGED_HOME/.gemini/config/mcp_config.json" ]; then st=kept; else st=gone; fi
+  printf 'me=%s rec=%s overlay=%s\n' "$me" "$rec" "$st" > "$LIVE_OUT"
+  _agy_lean_home_cleanup "$AGY_STAGED_HOME" >/dev/null 2>&1 || true
+)
+live="$(cat "$LIVE_OUT" 2>/dev/null)"
+case "$live" in
+  *overlay=kept*)
+    me_pid="${live#me=}"; me_pid="${me_pid%% *}"; rec_pid="${live#*rec=}"; rec_pid="${rec_pid%% *}"
+    if [ -n "$me_pid" ] && [ "$me_pid" = "$rec_pid" ]; then
+      ok "A1c: overlay of a running launch survives a sweep from another process and records the live owner pid"
+    else
+      bad "A1c: overlay pid file does not name the launching shell ($live)"
+    fi ;;
+  *) bad "A1c: sweep from a second launch removed a live overlay ($live)" ;;
+esac
+
 # =============================================================================
 # 3. WATCHDOG LIVENESS: CPU activity, worktree/job-dir writes, truly dead, trust prompt
 # =============================================================================
