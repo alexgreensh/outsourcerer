@@ -241,7 +241,7 @@ sleep 1; osrc "$JH" 'printf "%s" "$(_osrc_disk_paused_secs '"$JD"')"' > "$TMP/ps
 [ "$(cat "$TMP/ps1")" -ge 1 ] 2>/dev/null && ok "watchdog can read paused seconds while paused" || bad "paused_secs: $(cat "$TMP/ps1")"
 t="$(tick 8388608)"
 ! stopped "$DEL" && ! stopped "$SUP" && ! stopped "$D2" && ! stopped "$S2" && ! stopped "$GC" && ok "all resumed on recovery" || bad "still stopped after recovery"
-[ ! -f "$JD/disk-paused" ] && [ "$(cat "$JD/disk-paused-secs" 2>/dev/null)" -ge 1 ] && ok "record retired, pause time banked" || bad "record/secs wrong"
+[ ! -f "$JD/disk-paused" ] && [ "$(head -1 "$JD/disk-paused-secs" 2>/dev/null)" -ge 1 ] && ok "record retired, pause time banked" || bad "record/secs wrong"
 grep -q '"disk-resumed"' "$JH/wake-queue.jsonl" && ok "resume wake" || bad "no resume wake"
 # P2: a second episode gets a new event id.
 t="$(tick 3145728)"

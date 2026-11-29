@@ -256,9 +256,14 @@ _osrc_disk_env_audit() {
 # ---- process identity + trees ----------------------------------------------------------
 
 # _osrc_disk_same <pid> <identity> -> 0 when pid is alive and still that process.
+# ps prints start times in the caller's time zone, so an identity recorded by a process with another TZ
+# is also checked in the system zone and in UTC before the process counts as a different one.
 _osrc_disk_same() {
   case "$1" in ''|*[!0-9]*) return 1 ;; esac
-  [ -n "$2" ] && kill -0 "$1" 2>/dev/null && [ "$(_pid_start_identity "$1" 2>/dev/null)" = "$2" ]
+  [ -n "$2" ] && kill -0 "$1" 2>/dev/null || return 1
+  [ "$(_pid_start_identity "$1" 2>/dev/null)" = "$2" ] && return 0
+  [ "$( unset TZ; _pid_start_identity "$1" 2>/dev/null)" = "$2" ] && return 0
+  [ "$( TZ=UTC0; export TZ; _pid_start_identity "$1" 2>/dev/null)" = "$2" ]
 }
 
 # _osrc_disk_etime <pid> -> seconds since the process started ("" when unknown).
@@ -515,9 +520,10 @@ _osrc_disk_resume_rec() {
   me="${BASHPID:-$(exec sh -c 'echo "$PPID"')}"; cl="${rec%/*}/.resuming.${rec##*/}.$me.$(_osrc_disk_claim_ck "$me")"
   if ! mv "$rec" "$cl" 2>/dev/null; then [ -f "$rec" ] && return 1; return 0; fi   # gone: another resume owns it
   if [ -n "$jd" ]; then
-    now="$(date +%s)"; t="$(_osrc_disk_paused_secs "$jd")"; s="$(sed -n 's/^since|//p' "$cl" 2>/dev/null | head -1)"
-    case "$s" in ''|*[!0-9]*) : ;; *) t=$(( t + now - s )) ;; esac
-    if printf '%s\n' "$t" > "$jd/disk-paused-secs" 2>/dev/null; then rm -f "$jd"/disk-paused.unbanked.* 2>/dev/null
+    # The bank is "total / since of the last banked pause / banked up to": a claim adopted after a
+    # resumer died past its bank write adds only the time since that write, never the pause again.
+    now="$(date +%s)"; t="$(_osrc_disk_paused_secs "$jd" "$now")"; s="$(sed -n 's/^since|//p' "$cl" 2>/dev/null | head -1)"
+    if printf '%s\n%s\n%s\n' "$t" "$s" "$now" > "$jd/disk-paused-secs" 2>/dev/null; then rm -f "$jd"/disk-paused.unbanked.* 2>/dev/null
     else banked=0; s="$jd/disk-paused.unbanked.${_OSRC_DISK_ME:-$$}.$now"   # a link keeps the claim adoptable
       ln "$cl" "$s" 2>/dev/null || { mv -f "$cl" "$s" 2>/dev/null && cl="$s"; }; fi
   fi
@@ -550,13 +556,19 @@ _osrc_disk_resume_all() {
 
 # _osrc_disk_paused_secs <jd> -> total seconds the job has spent disk-paused, including an
 # ongoing pause. The watchdog subtracts this from its wall-clock deadlines.
-_osrc_disk_paused_secs() {
-  local t s f e
-  t="$(cat "$1/disk-paused-secs" 2>/dev/null)"; case "$t" in ''|*[!0-9]*) t=0 ;; esac
-  s="$(sed -n 's/^since|//p' "$1/disk-paused" 2>/dev/null)"
-  case "$s" in ''|*[!0-9]*) : ;; *) t=$(( t + $(date +%s) - s )) ;; esac
+_osrc_disk_paused_secs() { # <jd> [now]; the ongoing pause is read from the record or a claim on it
+  local t="" bs="" bu="" s f e c now="${2:-$(date +%s)}"
+  { read -r t; read -r bs; read -r bu; } 2>/dev/null < "$1/disk-paused-secs"; case "$t" in ''|*[!0-9]*) t=0 ;; esac
+  s="$(sed -n 's/^since|//p' "$1/disk-paused" "$1"/.resuming.disk-paused.* 2>/dev/null | head -1)"
+  case "$s" in ''|*[!0-9]*) s="" ;; esac
+  if [ -n "$s" ]; then
+    case "$bu" in ''|*[!0-9]*) bu=0 ;; esac
+    [ "$s" = "$bs" ] && [ "$bu" -gt "$s" ] && s="$bu"   # this pause is banked up to bu already
+    [ "$now" -gt "$s" ] && t=$(( t + now - s ))
+  fi
   for f in "$1"/disk-paused.unbanked.*; do   # pauses whose bank write failed (full disk)
-    [ -f "$f" ] || continue; e="${f##*.}"; s="$(sed -n 's/^since|//p' "$f" 2>/dev/null)"
+    [ -f "$f" ] || continue; for c in "$1"/.resuming.disk-paused.*; do [ "$c" -ef "$f" ] && continue 2; done   # counted as the claim
+    e="${f##*.}"; s="$(sed -n 's/^since|//p' "$f" 2>/dev/null)"
     case "$e:$s" in *[!0-9:]*|:*|*:) continue ;; esac; [ "$e" -ge "$s" ] && t=$(( t + e - s ))
   done
   printf '%s' "$t"

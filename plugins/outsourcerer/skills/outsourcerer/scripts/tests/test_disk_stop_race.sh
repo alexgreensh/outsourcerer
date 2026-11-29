@@ -85,7 +85,7 @@ for p in $KIDS; do kill -CONT "$p" 2>/dev/null; done; rm -f "$H/fired" "$H/disk-
 echo "=== a job record: bank through the claim ==="
 J="$H/jobs/j1"; mkdir -p "$J"; printf 'since|%s\n' "$(( $(date +%s) - 30 ))" > "$J/disk-paused"
 osrc "$H" '_osrc_disk_resume_rec "'"$J"'/disk-paused"' >/dev/null
-s="$(cat "$J/disk-paused-secs" 2>/dev/null)"
+s="$(head -1 "$J/disk-paused-secs" 2>/dev/null)"
 [ ! -f "$J/disk-paused" ] && [ "${s:-0}" -ge 30 ] && [ -z "$(ls -A "$J" | grep -v '^disk-paused-secs$' | grep -v '^out.log$')" ] \
   && ok "banked ${s}s once, record and claim gone" || bad "bank: secs=$s files=$(ls -A "$J" | tr '\n' ' ')"
 s2="$(osrc "$H" '_osrc_disk_resume_rec "'"$J"'/disk-paused"; _osrc_disk_paused_secs "'"$J"'"')"
@@ -124,6 +124,24 @@ for via in disk-resume monitor-exit self-exit tick; do
   [ -z "$(claims "$J2")" ] && [ ! -f "$J2/disk-paused" ] && ok "$via: no claim or record left" || bad "$via: left: $(claims "$J2") $(ls -A "$J2" | tr '\n' ' ')"
   kill -CONT "$P4" 2>/dev/null; rm -f "$H/disk-policy/hold"
 done
+
+echo "=== a resumer that dies after its bank write banks that pause once ==="
+mkjob "$J2" "$P4"; rm -f "$J2/disk-paused-secs"
+osrc "$H" '_OSRC_DISK_BUSY=" "; _osrc_disk_pause_job "'"$J2"'"' >/dev/null
+sed -i.bak "s/^since|.*/since|$(( $(date +%s) - 1000 ))/" "$J2/disk-paused"; rm -f "$J2/disk-paused.bak"
+osrc "$H" '( _osrc_disk_same() { exit 143; }; _osrc_disk_resume_rec "'"$J2"'/disk-paused" )' >/dev/null
+osrc "$H" '_osrc_disk_cmd resume' >/dev/null
+b1="$(head -1 "$J2/disk-paused-secs" 2>/dev/null)"
+! stopped "$P4" && [ "${b1:-0}" -ge 1000 ] && [ "${b1:-0}" -le 1060 ] && ok "adopted pause banked once (${b1}s for a 1000s pause)" || bad "adopted pause banked ${b1}s for a 1000s pause ($(pstat "$P4"))"
+kill -CONT "$P4" 2>/dev/null; rm -f "$J2/disk-paused-secs"
+
+echo "=== a resume run under another time zone still continues the job ==="
+mkjob "$J2" "$P4"
+osrc "$H" '_OSRC_DISK_BUSY=" "; _osrc_disk_pause_job "'"$J2"'"' >/dev/null
+for z in UTC0 JST-9; do [ "$(TZ=$z date +%H)" != "$(date +%H)" ] && break; done
+stopped "$P4" && out="$(TZ=$z osrc "$H" '_osrc_disk_cmd resume')"
+! stopped "$P4" && ok "resume under TZ=$z continued the job" || bad "TZ=$z resume left the job stopped: $out"
+kill -CONT "$P4" 2>/dev/null; rm -f "$J2/disk-paused-secs" "$J2/disk-paused"
 
 echo "=== a resumer that dies after a failed bank write (full disk) ==="
 mkjob "$J2" "$P4"; rm -rf "$J2/disk-paused-secs"; mkdir "$J2/disk-paused-secs"   # the bank write fails

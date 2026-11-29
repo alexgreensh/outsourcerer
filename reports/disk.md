@@ -377,3 +377,16 @@ claim is hard-linked as `disk-paused.unbanked.*` instead of renamed, so a resume
 still leaves an adoptable `.resuming.*` claim; adoption drops the linked unbanked span (the restored
 record carries that time again). test_disk_stop_race: 23/23; on the previous libs 21 passed, 2 failed
 (job left stopped).
+
+Round 4 fixes (orchestrator, from reviews/0.18.1-r4.md):
+- D3: the bank is now three lines (total, since of the pause it covers, banked-up-to). A pause
+  adopted after its resumer died past the bank write adds only the time since that write.
+  Readers take line 1. New test: a 1000 s pause banks 1001 s (2001 s on 9b3ba91).
+- Time zone (pre-existing, from the same review): `ps -o lstart` follows TZ, so a resume run under
+  another TZ read every recorded process as a different one and retired the record with the job
+  still stopped. `_osrc_disk_same` now also checks the identity in the system zone and in UTC;
+  claim checksums are taken in UTC. New test: resume under TZ=UTC0 continues the job (stopped on
+  9b3ba91).
+- An unbanked link is not counted while its claim is still in place.
+test_disk_stop_race 25/25, test_rv_disk 32/32, disk_policy 102/102, failsafe 54/54, r2 22/22,
+r3 10/10, gate_env 38/38, monitor_proc 5/5, declare_f_roundtrip 4/4.
