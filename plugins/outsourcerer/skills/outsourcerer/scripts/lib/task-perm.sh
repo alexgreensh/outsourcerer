@@ -64,9 +64,9 @@ _osrc_task_check_rung_warn() {
   [ -n "$why" ] || return 0
   printf 'warning: this ship task cannot run its own tests on --provider %s: %s. Outsourcerer still runs the --check after the worker ends. Fix: %s\n' \
     "${p:-devin}" "$why" "$(case "$p" in
-      devin|dv|'') echo 'unset OSRC_TASK_CHECK_PERM (ship tasks then use --permission-mode smart)' ;;
-      local) echo 'export OSRC_LOCAL_AGENTIC=1, or pick --provider devin|cc|codex' ;;
-      warp) echo 'export OSRC_WARP_PROFILE=<profile id from `oz agent profile list`>' ;;
-      *) echo 'pick --provider devin|cc|codex|gemini for ship tasks' ;;
+      (devin|dv|'') echo 'unset OSRC_TASK_CHECK_PERM (ship tasks then use --permission-mode smart)' ;;
+      (local) echo 'export OSRC_LOCAL_AGENTIC=1, or pick --provider devin|cc|codex' ;;
+      (warp) echo 'export OSRC_WARP_PROFILE=<profile id from `oz agent profile list`>' ;;
+      (*) echo 'pick --provider devin|cc|codex|gemini for ship tasks' ;;
     esac)" >&2
 }

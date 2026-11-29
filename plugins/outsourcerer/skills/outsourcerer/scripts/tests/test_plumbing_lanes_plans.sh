@@ -31,6 +31,24 @@ ok()  { echo "PASS: $1"; pass=$((pass + 1)); }
 bad() { echo "FAIL: $1"; fail=$((fail + 1)); }
 O() { bash "$SRC" "$@"; }
 
+# ---------------------------------------------------------------- 0. the new libs parse everywhere
+# bash -n under each bash on hand (OSRC_TEST_BASH and /bin/bash when set/present), plus a static
+# check bash 4+ cannot do: before 4.0 a `$(case ...)` ends at the first bare `pattern)`, so every
+# pattern inside a command-substituted case must use the `(pattern)` form.
+for f in "$HERE"/../lib/task-perm.sh "$HERE"/../lib/plan-current.sh "$HERE"/../lib/provider-alias.sh; do
+  n="$(basename "$f")"
+  for b in bash ${OSRC_TEST_BASH:-} /bin/bash; do
+    command -v "$b" >/dev/null 2>&1 || [ -x "$b" ] || continue
+    "$b" -n "$f" 2>"$TMP/syn.err" && ok "$b -n $n" || bad "$b -n $n: $(head -2 "$TMP/syn.err")"
+  done
+  bare="$(awk '
+    /\$\(case[ \t]/ { inc = 1; if ($0 ~ /esac/) inc = 0; next }
+    inc && /^[ \t]*esac/ { inc = 0; next }
+    inc { l = $0; sub(/^[ \t]+/, "", l); if (l != "" && l !~ /^[(#]/ && l ~ /^[^ \t]*\)/) print NR": "l }
+  ' "$f")"
+  [ -z "$bare" ] && ok "$n: every \$(case ...) pattern uses the (pattern) form" || bad "$n: bare pattern in \$(case ...), bash 3.2 ends the substitution there: $bare"
+done
+
 # Fake devin: answers `auth status`, records every other argv (one line per call) and, when
 # DEVIN_REFUSE_MODE names a mode, fails that call the way clap reports a bad value.
 cat > "$TMP/bin/devin" <<'EOF'
