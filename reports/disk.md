@@ -390,3 +390,18 @@ Round 4 fixes (orchestrator, from reviews/0.18.1-r4.md):
 - An unbanked link is not counted while its claim is still in place.
 test_disk_stop_race 25/25, test_rv_disk 32/32, disk_policy 102/102, failsafe 54/54, r2 22/22,
 r3 10/10, gate_env 38/38, monitor_proc 5/5, declare_f_roundtrip 4/4.
+
+Round 4b fixes (orchestrator, from reviews/0.18.1-r4.md Round 4b):
+- T1: disk records, registrations and the monitor lock now store identities in UTC
+  (`_osrc_disk_ident`, new lib/disk_bank.sh); `_osrc_disk_same` tries UTC first, then the caller's
+  and the system zone for records written before. Test: paused under TZ=JST-9 with the launcher in
+  the same zone, resumed in the system zone: continued (left stopped on 9ddedfa).
+- N9: the job's pid_start written by a launcher in another zone is matched in the caller's, system
+  and UTC zones (`_osrc_disk_file_match`), so such a job can be paused.
+- N7: an unbanked span whose since is the already-banked pause counts only from banked-to. Test:
+  1000 s pause banked once, adopted, then the bank write fails: 1000 s (2001 s on 9ddedfa).
+- N8: the bank write's stderr redirect now precedes the file redirect.
+- `_osrc_disk_same` and `_osrc_disk_paused_secs` moved to lib/disk_bank.sh (disk_policy.sh 997 -> 966);
+  the gate's loaded-libs probe includes it.
+test_disk_stop_race 27/27, disk_policy 102/102, rv_disk 32/32, failsafe 54/54, r2 22/22, r3 10/10,
+gate_env 38/38, monitor_proc 5/5, declare_f_roundtrip 4/4, cleanup_manifest 85/85.

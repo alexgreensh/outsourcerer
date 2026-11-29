@@ -717,8 +717,8 @@ _osrc_disk_gate() {
   # and a preflight child must not consume the one-use override code or register itself.
   [ "${OSRC_PREFLIGHT:-0}" = 1 ] && return 0
   # The last function of each lib: proves the files parsed to the end.
-  declare -F cmd_gc _osrc_disk_cmd _osrc_disk_rec_taken >/dev/null 2>&1 \
-    || _osrc_disk_refuse "outsourcerer: the disk policy library did not load (lib/cleanup.sh, lib/disk_policy.sh, lib/disk_claims.sh); refusing new lane launches. Reinstall or update Outsourcerer."
+  declare -F cmd_gc _osrc_disk_cmd _osrc_disk_rec_taken _osrc_disk_paused_secs >/dev/null 2>&1 \
+    || _osrc_disk_refuse "outsourcerer: the disk policy library did not load (lib/cleanup.sh, lib/disk_policy.sh, lib/disk_claims.sh, lib/disk_bank.sh); refusing new lane launches. Reinstall or update Outsourcerer."
   read -r launch_kb pause_kb crit_kb <<<"$(_osrc_disk_floors_kb 2>/dev/null)"
   # A broken policy must never wedge a session, nor drop the critical floor: flat 10GB / 1GB.
   case "$launch_kb:$pause_kb:$crit_kb" in *[!0-9:]*|:*|*::*|*:) launch_kb=10485760; crit_kb=1048576 ;; esac

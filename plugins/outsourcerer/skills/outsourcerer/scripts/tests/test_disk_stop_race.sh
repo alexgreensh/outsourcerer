@@ -135,13 +135,29 @@ b1="$(head -1 "$J2/disk-paused-secs" 2>/dev/null)"
 ! stopped "$P4" && [ "${b1:-0}" -ge 1000 ] && [ "${b1:-0}" -le 1060 ] && ok "adopted pause banked once (${b1}s for a 1000s pause)" || bad "adopted pause banked ${b1}s for a 1000s pause ($(pstat "$P4"))"
 kill -CONT "$P4" 2>/dev/null; rm -f "$J2/disk-paused-secs"
 
-echo "=== a resume run under another time zone still continues the job ==="
-mkjob "$J2" "$P4"
+echo "=== pauser and resumer in different time zones ==="
+# The pauser's zone is neither the system zone nor UTC; resumes run in the system zone and in UTC.
+Z=""; for z in JST-9 NPT-5:45 HST10; do [ "$(TZ=$z date +%H%M)" != "$(date +%H%M)" ] && [ "$(TZ=$z date +%H%M)" != "$(TZ=UTC0 date +%H%M)" ] && { Z=$z; break; }; done
+# Case 1: the launcher shares the pauser's zone. Case 2: it wrote pid_start in the system zone.
+for rz in system UTC0; do
+  mkjob "$J2" "$P4"; [ $rz = system ] && TZ=$Z LC_ALL=C ps -o lstart= -p "$P4" > "$J2/pid_start"
+  TZ=$Z osrc "$H" '_OSRC_DISK_BUSY=" "; _osrc_disk_pause_job "'"$J2"'"' >/dev/null
+  stopped "$P4" || { bad "TZ fixture: pause under TZ=$Z did not stop the job"; continue; }
+  if [ $rz = system ]; then out="$(env -u TZ OSRC_HOME="$H" OSRC_SOURCED=1 bash -c '. "$0" >/dev/null 2>&1; _osrc_disk_cmd resume' "$SRC" 2>&1)"
+  else out="$(TZ=$rz osrc "$H" '_osrc_disk_cmd resume')"; fi
+  ! stopped "$P4" && ok "paused under TZ=$Z, resumed under $rz: job continued" || bad "paused under TZ=$Z, resumed under $rz: left stopped: $out"
+  kill -CONT "$P4" 2>/dev/null; rm -f "$J2/disk-paused-secs" "$J2/disk-paused"
+done
+
+echo "=== a pause banked once, then adopted, whose next bank write fails ==="
+mkjob "$J2" "$P4"; rm -rf "$J2/disk-paused-secs"
 osrc "$H" '_OSRC_DISK_BUSY=" "; _osrc_disk_pause_job "'"$J2"'"' >/dev/null
-for z in UTC0 JST-9; do [ "$(TZ=$z date +%H)" != "$(date +%H)" ] && break; done
-stopped "$P4" && out="$(TZ=$z osrc "$H" '_osrc_disk_cmd resume')"
-! stopped "$P4" && ok "resume under TZ=$z continued the job" || bad "TZ=$z resume left the job stopped: $out"
-kill -CONT "$P4" 2>/dev/null; rm -f "$J2/disk-paused-secs" "$J2/disk-paused"
+sed -i.bak "s/^since|.*/since|$(( $(date +%s) - 1000 ))/" "$J2/disk-paused"; rm -f "$J2/disk-paused.bak"
+osrc "$H" '( _osrc_disk_same() { exit 143; }; _osrc_disk_resume_rec "'"$J2"'/disk-paused" )' >/dev/null
+chmod a-w "$J2/disk-paused-secs"; osrc "$H" '_osrc_disk_cmd resume' >/dev/null 2>&1; chmod u+w "$J2/disk-paused-secs"
+b2="$(osrc "$H" '_osrc_disk_paused_secs "'"$J2"'"')"
+! stopped "$P4" && [ "${b2:-0}" -ge 1000 ] && [ "${b2:-0}" -le 1060 ] && ok "unbanked span after a banked one counts once (${b2}s)" || bad "unbanked after banked: ${b2}s for a 1000s pause ($(pstat "$P4")) $(ls -A "$J2" | tr '\n' ' ')"
+kill -CONT "$P4" 2>/dev/null; rm -rf "$J2/disk-paused-secs" "$J2"/disk-paused.unbanked.* "$J2/disk-paused" "$J2"/.resuming.*
 
 echo "=== a resumer that dies after a failed bank write (full disk) ==="
 mkjob "$J2" "$P4"; rm -rf "$J2/disk-paused-secs"; mkdir "$J2/disk-paused-secs"   # the bank write fails

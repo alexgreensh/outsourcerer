@@ -9,7 +9,7 @@
 # _osrc_disk_claim_ck <pid> -> checksum of that process's start identity, 0 when it cannot be read.
 _osrc_disk_claim_ck() {
   local id c=""
-  id="$( TZ=UTC0; export TZ; _pid_start_identity "$1" 2>/dev/null)" || { printf 0; return 0; }   # same in every TZ
+  id="$(_osrc_disk_ident "$1")" || { printf 0; return 0; }
   read -r c _ <<<"$(printf '%s' "$id" | cksum 2>/dev/null)"
   case "$c" in ''|*[!0-9]*) c=0 ;; esac
   printf '%s' "$c"
