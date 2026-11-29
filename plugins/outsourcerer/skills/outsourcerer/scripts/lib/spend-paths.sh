@@ -165,15 +165,16 @@ _osrc_task_spend_own() {  # <task-json> <dispatch-model> -> rc0 when the task's 
 
 _OSRC_LIBEND_SPENDPATHS=1   # last line: the loader proves this lib loaded whole (_osrc_spend_libs_ok)
 
-# _osrc_dv_model_verify <pane> <gated-id> -> Devin's picker selects by fuzzy search text, so after
-# the switch read which model the session now shows (the observer adapter, else the last catalog id
-# on the pane's bottom lines) and compare it with the id the gate judged (rv F5). On a mismatch it
+# _osrc_dv_model_verify <pane> <gated-id> [mark] -> Devin's picker selects by fuzzy search text, so
+# after the switch read which model the session now shows (the observer adapter, else the last
+# catalog id on the pane) and compare it with the id the gate judged (rv F5). On a mismatch it
 # switches back to the recorded model; rc0 only when the gated id is confirmed.
-# [mark] is _osrc_pane_mark taken before the switch keys were sent: on a scrolling (non alternate
-# screen) pane only lines written at or after it are read, so a footer an earlier switch left on
-# screen is never taken for this switch's pick while the TUI has not redrawn yet.
+# [mark] is _osrc_pane_mark taken before the switch keys were sent. With it, a footer an earlier
+# switch left on screen is never taken for this switch's pick: first the lines written at or after
+# the marked row are read, then (when they hold no catalog id) the visible lines that were not on
+# the pane before the keys, which covers a full history and a frame repainted on the same rows.
 _osrc_dv_model_verify() {
-  local pane="$1" want seen="" ids t i prev mark="${3:-}"
+  local pane="$1" want seen="" ids i prev mark="${3:-}"
   want="$(printf '%s' "${2:-}" | tr '[:upper:]' '[:lower:]')"
   ids="$(_catalog_load dv 2>/dev/null | tr '[:upper:]' '[:lower:]')"
   for i in 1 2 3; do
@@ -181,9 +182,8 @@ _osrc_dv_model_verify() {
     seen="$(_session_model_observe dv "tmux:$pane" "${SESSION_NAME:-}" 2>/dev/null | tr '[:upper:]' '[:lower:]')"
     [ "$seen" = unknown ] && seen=""
     if [ -z "$seen" ]; then
-      for t in $(_osrc_pane_since "$pane" "$mark" | grep -v '^[[:space:]]*$' | tail -3 | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9._:/\n-' ' '); do
-        grep -qxF -- "$t" <<<"$ids" && seen="$t"
-      done
+      seen="$(_osrc_pane_since "$pane" "$mark" | _osrc_dv_pane_id "$ids")"
+      [ -n "$seen" ] || [ -z "$mark" ] || seen="$(_osrc_pane_new "$pane" "$mark" | _osrc_dv_pane_id "$ids")"
     fi
     [ "$seen" = "$want" ] && return 0
   done
@@ -199,30 +199,55 @@ _osrc_dv_model_verify() {
   [ -n "$prev" ] && _session_model_restore_devin "$pane" "$prev" >/dev/null 2>&1
   return 1
 }
+# _osrc_dv_pane_id <ids> -> the last catalog id (lowercase) on the last 3 non-blank lines of stdin.
+_osrc_dv_pane_id() {
+  local t seen=""
+  for t in $(grep -v '^[[:space:]]*$' | tail -3 | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9._:/\n-' ' '); do
+    grep -qxF -- "$t" <<<"$1" && seen="$t"
+  done
+  printf '%s' "$seen"
+}
 
-# _osrc_pane_mark <pane> -> the absolute line the cursor is on (history lines + cursor row), or
-# nothing on an alternate-screen pane (a full-screen TUI redraws in place, so no line goes stale by
-# scrolling) or when tmux cannot say.
+# _osrc_pane_mark <pane> -> nothing on an alternate-screen pane (a full-screen TUI redraws in place)
+# or when tmux cannot say; else two parts: line 1 is the absolute line the cursor is on (history
+# lines + cursor row), or "-" once the history is full (lines then drop off the top, so a row number
+# no longer follows the text); the lines after it are the visible pane as it is now.
 _osrc_pane_mark() {
-  local f alt hist cy
-  f="$(tmux display-message -p -t "$1" '#{alternate_on} #{history_size} #{cursor_y}' 2>/dev/null)" || return 0
-  read -r alt hist cy <<EOF
+  local f alt hist cy lim row
+  f="$(tmux display-message -p -t "$1" '#{alternate_on} #{history_size} #{cursor_y} #{history_limit}' 2>/dev/null)" || return 0
+  read -r alt hist cy lim <<EOF
 $f
 EOF
   [ "$alt" = 0 ] || return 0
   case "$hist" in ''|*[!0-9]*) return 0 ;; esac
   case "$cy" in ''|*[!0-9]*) return 0 ;; esac
-  printf '%s' "$(( hist + cy ))"
+  row="$(( hist + cy ))"
+  case "$lim" in ''|*[!0-9]*) row=- ;; esac
+  [ "$row" = - ] || [ "$hist" -lt "$lim" ] || row=-
+  printf '%s\n%s' "$row" "$(tmux capture-pane -p -t "$1" 2>/dev/null)"
 }
-# _osrc_pane_since <pane> [mark] -> the pane's text from the mark's line to the bottom (the whole
+# _osrc_pane_since <pane> [mark] -> the pane's text from the marked row to the bottom (the whole
 # visible pane when there is no mark). Lines that scrolled into history since the mark are included.
+# Nothing when the mark has no row or the history is full now (the row no longer follows the text).
 _osrc_pane_since() {
-  local h s
-  case "${2:-}" in ''|*[!0-9]*) tmux capture-pane -p -t "$1" 2>/dev/null; return 0 ;; esac
-  h="$(tmux display-message -p -t "$1" '#{history_size}' 2>/dev/null)"
-  case "$h" in ''|*[!0-9]*) tmux capture-pane -p -t "$1" 2>/dev/null; return 0 ;; esac
-  s=$(( $2 - h ))
-  tmux capture-pane -p -t "$1" -S "$s" -E - 2>/dev/null
+  local h lim row="${2%%$'\n'*}"
+  [ -n "${2:-}" ] || { tmux capture-pane -p -t "$1" 2>/dev/null; return 0; }
+  case "$row" in ''|*[!0-9]*) return 0 ;; esac
+  h="$(tmux display-message -p -t "$1" '#{history_size} #{history_limit}' 2>/dev/null)"
+  lim="${h#* }"; h="${h%% *}"
+  case "$h$lim" in ''|*[!0-9]*) return 0 ;; esac
+  [ "$h" -lt "$lim" ] || return 0
+  tmux capture-pane -p -t "$1" -S "$(( row - h ))" -E - 2>/dev/null
+}
+# _osrc_pane_new <pane> <mark> -> the visible non-blank lines that were not on the pane when the mark
+# was taken (each line of the mark's copy cancels one equal line now), in screen order. A line the
+# switch did not change, wherever it moved, is left out.
+_osrc_pane_new() {
+  local snap="" sep=$'\001osrc-pane-mark'
+  case "$2" in *$'\n'*) snap="${2#*$'\n'}" ;; esac
+  { printf '%s\n%s\n' "$snap" "$sep"; tmux capture-pane -p -t "$1" 2>/dev/null; } |
+    awk -v sep="$sep" 'f == 0 { if ($0 == sep) f = 1; else if ($0 !~ /^[[:space:]]*$/) c[$0]++; next }
+      /^[[:space:]]*$/ { next }  c[$0] > 0 { c[$0]--; next }  { print }'
 }
 
 # _osrc_escalate_spend_ok <rung> -> "--spend-ok" for an escalate rung the user NAMED on the command
