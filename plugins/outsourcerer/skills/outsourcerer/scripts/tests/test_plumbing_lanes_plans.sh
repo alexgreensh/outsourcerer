@@ -80,16 +80,16 @@ dv_mode() {   # <env assignments...> -> the --permission-mode of the last devin 
   env "$@" bash -c ". '$DLIB'; OSRC_SPEND_OK=1 OSRC_DEVIN_EDIT_NOTE=0 delegate accept-edits '' -m swe 'fix it' " > "$TMP/dv.out" 2>&1
   tail -1 "$DEVIN_ARGV" | sed -n 's/.*--permission-mode \([^ ]*\).*/\1/p'
 }
-got="$(dv_mode OSRC_TASK_SHAPE=ship)"
+got="$(dv_mode OSRC_JOB_TASK_SHAPE=ship)"
 [ "$got" = smart ] && ok "ship task: headless devin edit launches with --permission-mode smart" \
   || bad "ship task: devin got --permission-mode '${got:-<none>}' (want smart): $(tail -3 "$TMP/dv.out")"
-got="$(dv_mode OSRC_TASK_SHAPE=scout)"
+got="$(dv_mode OSRC_JOB_TASK_SHAPE=scout)"
 [ "$got" = accept-edits ] && ok "no ship task: plain edit keeps accept-edits" || bad "plain edit got '$got'"
 got="$(dv_mode X=1)"
 [ "$got" = accept-edits ] && ok "outside a plan: edit keeps accept-edits" || bad "outside a plan got '$got'"
-got="$(dv_mode OSRC_TASK_SHAPE=ship OSRC_TASK_CHECK_PERM=off)"
+got="$(dv_mode OSRC_JOB_TASK_SHAPE=ship OSRC_TASK_CHECK_PERM=off)"
 [ "$got" = accept-edits ] && ok "OSRC_TASK_CHECK_PERM=off keeps accept-edits" || bad "CHECK_PERM=off got '$got'"
-got="$(dv_mode OSRC_TASK_SHAPE=ship DEVIN_REFUSE_MODE=smart)"
+got="$(dv_mode OSRC_JOB_TASK_SHAPE=ship DEVIN_REFUSE_MODE=smart)"
 calls="$(grep -c -- '^--model' "$DEVIN_ARGV")"
 if [ "$got" = accept-edits ] && [ "$calls" = 2 ] && grep -q "refused --permission-mode smart" "$TMP/dv.out"; then
   ok "a devin that refuses smart: says so and runs once more on accept-edits"
@@ -109,7 +109,7 @@ for rc in 1 2; do
            "rm: cannot remove x: Invalid argument (permission denied)" \
            "FAILED tests/test_smart.py::test_x - ValueError: invalid literal"; do
     : > "$DEVIN_ARGV"
-    DEVIN_ERR="$e" DEVIN_RC=$rc PATH="$TMP/bin2:$PATH" OSRC_TASK_SHAPE=ship bash -c ". '$DLIB'; OSRC_SPEND_OK=1 delegate accept-edits '' -m swe 'fix it'" > "$TMP/dv.out" 2>&1
+    DEVIN_ERR="$e" DEVIN_RC=$rc PATH="$TMP/bin2:$PATH" OSRC_JOB_TASK_SHAPE=ship bash -c ". '$DLIB'; OSRC_SPEND_OK=1 delegate accept-edits '' -m swe 'fix it'" > "$TMP/dv.out" 2>&1
     [ "$(grep -c -- '^--model' "$DEVIN_ARGV")" = 1 ] && ok "a worker failure (rc=$rc, '$e') is not relaunched" || bad "worker failure relaunched (rc=$rc, '$e'): $(cat "$DEVIN_ARGV")"
   done
 done
@@ -122,11 +122,46 @@ cat > "$TMP/bin2/devin" <<'EOF'
 #!/usr/bin/env bash
 [ "${1:-}" = auth ] && { echo "Logged in"; exit 0; }
 case " $* " in *" -p "*) ;; *) exit 0 ;; esac
-printf 'shape=%s\n' "${OSRC_TASK_SHAPE:-}" >> "$DEVIN_ARGV"; echo ok
+printf 'shape=%s%s%s\n' "${OSRC_TASK_SHAPE:-}" "${OSRC_JOB_TASK_SHAPE:-}" "${_OSRC_TASK_SHAPE:-}" >> "$DEVIN_ARGV"; echo ok
 EOF
 chmod +x "$TMP/bin2/devin"; : > "$DEVIN_ARGV"
-PATH="$TMP/bin2:$PATH" OSRC_TASK_SHAPE=ship bash -c ". '$DLIB'; OSRC_SPEND_OK=1 delegate accept-edits '' -m swe 'fix it'" > "$TMP/dv.out" 2>&1
+PATH="$TMP/bin2:$PATH" OSRC_JOB_TASK_SHAPE=ship bash -c ". '$DLIB'; OSRC_SPEND_OK=1 delegate accept-edits '' -m swe 'fix it'" > "$TMP/dv.out" 2>&1
 [ "$(cat "$DEVIN_ARGV")" = "shape=" ] && ok "the devin worker does not inherit OSRC_TASK_SHAPE" || bad "worker env: $(cat "$DEVIN_ARGV")"
+# A nested call that finds OSRC_TASK_SHAPE=ship in its environment (what a worker on any lane
+# inherited before run_job dropped it) is not the plan's ship task: it keeps accept-edits.
+got="$(dv_mode OSRC_TASK_SHAPE=ship)"
+[ "$got" = accept-edits ] && ok "a stray OSRC_TASK_SHAPE=ship in the environment does not raise the mode" || bad "stray OSRC_TASK_SHAPE=ship got '$got'"
+# The job child keeps the shape in a variable it never exports.
+v="$(OSRC_JOB_TASK_SHAPE=ship bash -c ". '$DLIB'; . '$HERE/../lib/task-perm.sh'; printf '%s|' \"\${_OSRC_TASK_SHAPE:-}\"; env | grep -c 'TASK_SHAPE='" 2>/dev/null)"
+[ "$v" = "ship|0" ] && ok "the job child reads the shape once, keeps it across a re-source, exports none of it" || bad "job child shape/env: $v"
+
+# End to end through run_job: a ship job on a non-Devin lane (droid) whose worker calls
+# outsourcerer on the Devin lane. The worker sees no shape and the nested Devin call keeps
+# accept-edits; a Devin ship job itself still runs on smart.
+E2E="$TMP/e2e"; mkdir -p "$E2E/bin"
+git -C "$E2E" init -q 2>/dev/null; echo a > "$E2E/a"; git -C "$E2E" add a; git -C "$E2E" commit -q -m i
+for b in droid devin; do cat > "$E2E/bin/$b" <<'EOF'
+#!/usr/bin/env bash
+[ "${1:-}" = auth ] && { echo "Logged in"; exit 0; }
+case "$*" in *outer*|*nested*) ;; *) exit 0 ;; esac
+m=""; p=""; for a in "$@"; do [ "$p" = --permission-mode ] && m="$a"; p="$a"; done
+printf '%s mode=%s env=%s%s%s\n' "$(basename "$0")" "$m" "${OSRC_TASK_SHAPE:-}" "${OSRC_JOB_TASK_SHAPE:-}" "${_OSRC_TASK_SHAPE:-}" >> "$E2E_LOG"
+case "$*" in *outer*) bash "$NESTED_SRC" --provider devin --spend-ok --cloud-ack edit -m swe 'nested' </dev/null >> "$E2E_LOG.nested" 2>&1 ;; esac
+echo done
+EOF
+chmod +x "$E2E/bin/$b"; done
+e2e() {   # <provider> -> the worker log once both calls (or 30s) are done
+  : > "$TMP/e2e.log"
+  (cd "$E2E" && PATH="$E2E/bin:$PATH" E2E_LOG="$TMP/e2e.log" NESTED_SRC="$SRC" OUTSOURCERER_MAX_DEPTH=3 OSRC_TASK_SHAPE=ship \
+     bash "$SRC" --provider "$1" --spend-ok --cloud-ack bg edit -m "$2" 'outer' >/dev/null 2>&1)
+  local i=0; while [ "$i" -lt 30 ] && [ "$(wc -l < "$TMP/e2e.log")" -lt 2 ]; do sleep 1; i=$((i + 1)); done
+  cat "$TMP/e2e.log"
+}
+log="$(e2e droid droid-default)"
+case "$log" in *"droid mode= env="*) ok "a droid ship worker does not see the task shape" ;; *) bad "droid worker env: $log" ;; esac
+case "$log" in *"devin mode=accept-edits env="*) ok "a nested Devin call under a droid ship task keeps accept-edits" ;; *) bad "nested devin under droid: $log $(grep -m2 ERROR "$TMP/e2e.log.nested" 2>/dev/null)" ;; esac
+log="$(e2e devin swe)"
+case "$log" in *"devin mode=smart env="*"devin mode=accept-edits env="*) ok "a Devin ship job runs on smart through run_job; its nested Devin call keeps accept-edits" ;; *) bad "devin e2e: $log" ;; esac
 
 # _task_dispatch hands the task's shape to the launcher (the seam into bg).
 REPO="$TMP/repo"; mkdir -p "$REPO"

@@ -2,7 +2,7 @@
 #
 # A ship task must be able to run its own tests. Headless Devin under accept-edits rejects every
 # tool call that needs confirmation (pytest, npm test, ...), so its worker could never run the
-# task's check. _task_dispatch exports OSRC_TASK_SHAPE to the worker; for a ship task the Devin
+# task's check. _task_dispatch exports OSRC_TASK_SHAPE to the job (see below); for a ship task the Devin
 # lane then launches on the safe rung from lib/perm.sh (`--permission-mode smart`: test, build
 # and read commands run, while installs, mutating git, deletes and secrets still need a person,
 # which a headless run refuses). OSRC_TASK_CHECK_PERM=off keeps accept-edits.
@@ -10,10 +10,19 @@
 # Lanes whose headless edit tier already runs commands (cc, codex, agy, droid, cursor, hermes,
 # cline, pi) need nothing. Lanes with no rung that can run a command get a warning at `task add`.
 
+# The task shape this process runs under. run_job reads OSRC_TASK_SHAPE (set by _task_dispatch for
+# this one job), unsets it, and hands it to its job child only, as OSRC_JOB_TASK_SHAPE. The child
+# keeps it here in a variable that is never exported, so no worker and no nested outsourcerer call
+# the worker makes (on any lane) sees it. Re-sourcing this file keeps the value already read.
+case "$(declare -p _OSRC_TASK_SHAPE 2>/dev/null)" in ("declare -x"*) unset _OSRC_TASK_SHAPE ;; esac
+if [ -n "${OSRC_JOB_TASK_SHAPE+x}" ]; then
+  _OSRC_TASK_SHAPE="$OSRC_JOB_TASK_SHAPE"; unset OSRC_JOB_TASK_SHAPE
+fi
+
 # _osrc_task_headless_perm <engine> <perm> -> the perm to launch with.
 _osrc_task_headless_perm() {
   local eng="${1:-}" perm="${2:-}"
-  if [ "$perm" = accept-edits ] && [ "${OSRC_TASK_SHAPE:-}" = ship ] && [ "${OSRC_TASK_CHECK_PERM:-smart}" != off ]; then
+  if [ "$perm" = accept-edits ] && [ "${_OSRC_TASK_SHAPE:-}" = ship ] && [ "${OSRC_TASK_CHECK_PERM:-smart}" != off ]; then
     case "$eng" in
       devin|dv)
         local f; f="$(osrc_perm_flags devin safe "$PWD" 2>/dev/null | sed -n 2p)"
@@ -40,8 +49,7 @@ _osrc_dv_mode_refused() {
 # as an argument error, says so and runs once more on accept-edits (the worker then cannot run
 # commands that need confirmation, and the message names that).
 _osrc_dv_headless() {
-  local errf="$1" perm="$2" rc=0 shape="${OSRC_TASK_SHAPE:-}"; shift 2
-  unset OSRC_TASK_SHAPE   # the worker's own nested outsourcerer calls are not this ship task
+  local errf="$1" perm="$2" rc=0 shape="${_OSRC_TASK_SHAPE:-}"; shift 2
   local -a sbx=()
   while [ $# -gt 0 ] && [ "$1" != -- ]; do sbx+=("$1"); shift; done
   [ "${1:-}" = -- ] && shift
