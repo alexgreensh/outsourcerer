@@ -259,5 +259,5 @@ engine lanes) map to themselves, so they were not affected.
   - Against the old `bg-pin.sh` these new checks fail 9 ways. With the fix the file passes 88/88.
 
 Runs: `tests/test_plumbing_lanes_plans.sh` (88/88; and once with the old lib to confirm the new
-checks catch the bug), `tests/test_p56_r2.sh` (the bg pin suite; result below). No conformance
+checks catch the bug), `tests/test_p56_r2.sh` (the bg pin suite, 66/66). No conformance
 suite. Run on this host's Linux bash only; no bash 3.2 here.
