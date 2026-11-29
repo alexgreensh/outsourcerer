@@ -305,5 +305,73 @@ O plan rm ph --force >/dev/null 2>&1; O plan rm pst --force >/dev/null 2>&1; O p
 (cd "$REPO" && O plan new fresh --goal f >/dev/null 2>&1)
 [ "$(cat "$OSRC_HOME/plans/current")" = fresh ] && ok "with no other owner, plan new behaves as before (one-line current file)" || bad "fresh: $(cat "$OSRC_HOME/plans/current")"
 
+# ---------------------------------------------------------------- 5. pinned bg jobs and the alias table
+# bg pins the preflight's vehicle and hands the child `--provider <vehicle>`; the child's argv parse
+# aliases that (gmnative -> gemini, cxnative -> codex, ccnative -> cc). The pin compares canonical
+# names from the one alias table, so every alias of a lane dispatches, and a different canonical
+# provider is still refused.
+PIN_LANES="devin codexor ccor ccnative cxnative gmnative local claudex droid cursor hermes warp cline pi grokbot tokenrouter opencode"
+pin_out="$(bash -c ". '$DLIB'
+  _route_check_cc() { :; }; _route_check_cx() { :; }; _route_provider_claudex() { :; }; _lane_cli_gate() { :; }
+  resolve_model_row() { :; }; lane_from_name() { return 1; }; _provider_owns_catalog() { return 0; }
+  canon() { _osrc_provider_alias \"\$1\"; }
+  while IFS='=' read -r t p; do printf '%s %s\n' \"\$t\" \"\$p\"; done <<EOF_A > '$TMP/pin-aliases'
+\$(_osrc_provider_alias_list)
+EOF_A
+  for d in $PIN_LANES; do
+    want=\"\$(canon \"\$(_osrc_pin_provider \"\$d\")\")\"
+    n=0
+    while read -r t p; do
+      [ \"\$p\" = \"\$want\" ] || continue
+      ( MODEL=m; _OSRC_PIN_MODEL=m; _OSRC_PIN_DISP=\"\$d\"; parse_model --provider \"\$t\" x >/dev/null 2>&1; MODEL=m
+        _osrc_pinned_resolve >/dev/null 2>&1 && [ \"\$disp\" = \"\$d\" ] ) || echo \"REFUSED \$d \$t\"
+      n=\$((n + 1))
+    done < '$TMP/pin-aliases'
+    ( MODEL=m; _OSRC_PIN_MODEL=m; _OSRC_PIN_DISP=\"\$d\"; PROVIDER=\"\$d\"; parse_model --provider \"\$d\" x >/dev/null 2>&1; MODEL=m
+      _osrc_pinned_resolve >/dev/null 2>&1 && [ \"\$disp\" = \"\$d\" ] ) || echo \"REFUSED \$d \$d\"
+    for other in devin droid gemini codex cc; do
+      [ \"\$(canon \$other)\" = \"\$want\" ] && continue
+      e=\"\$( MODEL=m; _OSRC_PIN_MODEL=m; _OSRC_PIN_DISP=\"\$d\"; PROVIDER=\"\$other\"; _osrc_pinned_resolve 2>&1 >/dev/null )\" && echo \"ACCEPTED \$d \$other\"
+      case \"\$e\" in *'pinned provider changed'*) ;; *) echo \"WRONGERR \$d \$other: \$e\" ;; esac
+    done
+    echo \"COUNT \$d \$n\"
+  done" 2>&1)"
+pin_bad="$(printf '%s\n' "$pin_out" | grep -E '^(REFUSED|ACCEPTED|WRONGERR)')"
+[ -z "$pin_bad" ] && ok "every alias of every pinned lane passes the pin; every other canonical provider is refused" || bad "pin vs alias table: $pin_bad"
+pin_counts="$(printf '%s\n' "$pin_out" | awk '/^COUNT (gmnative|cxnative|ccnative) /{printf "%s=%s ", $2, $3}')"
+case "$pin_counts" in *"gmnative=0"*|*"cxnative=0"*|*"ccnative=0"*|"") bad "native lanes had no aliases to check: $pin_counts" ;; *) ok "the native lanes were checked under their aliases ($pin_counts)" ;; esac
+
+# End to end through bg, run_job and the pinned child, with fake agy/codex/claude.
+PB="$TMP/pinbin"; PW="$TMP/pinwork"; mkdir -p "$PB" "$PW"; git -C "$PW" init -q 2>/dev/null
+for c in agy codex claude; do cat > "$PB/$c" <<EOF
+#!/usr/bin/env bash
+case "\${1:-}" in -p|exec|--print) echo "$c" >> "\$PIN_RAN"; echo 'OSRC::DONE fixture'; exit 0 ;; esac
+case " \$* " in *" -p "*) echo "$c" >> "\$PIN_RAN"; echo 'OSRC::DONE fixture'; exit 0 ;; esac
+echo 'Logged in using ChatGPT'
+EOF
+chmod +x "$PB/$c"; done
+pin_e2e() {   # <expected cli> <bg args...> -> ok when the job dispatched to that CLI, no pin refusal
+  local want="$1"; shift
+  local out id log
+  : > "$TMP/pin.ran"
+  out="$(cd "$PW" && PATH="$PB:$PATH" PIN_RAN="$TMP/pin.ran" OSRC_CLOUD_ACK=1 bash "$SRC" "$@" 'pinned alias fixture' 2>&1)"
+  id="$(printf '%s\n' "$out" | awk 'NF==1 && $1 ~ /^[0-9]{8}-[0-9]{6}-/ {print $1; exit}')"
+  [ -n "$id" ] || { bad "$*: no job: $(printf '%s' "$out" | tail -2)"; return; }
+  (PATH="$PB:$PATH" PIN_RAN="$TMP/pin.ran" timeout 60 bash "$SRC" wait "$id" >/dev/null 2>&1)
+  log="$(cat "$OSRC_HOME/jobs/$id/out.log" 2>/dev/null)"
+  if grep -q 'pinned provider changed' <<<"$log"; then bad "$*: pinned provider changed"
+  elif grep -qx "$want" "$TMP/pin.ran"; then ok "$* dispatches to $want through the pin"
+  else bad "$*: $want never ran: $(grep -m1 -i error <<<"$log")"; fi
+}
+for t in gemini gm gmnative agy antigravity antigravity-agy; do pin_e2e agy --provider "$t" bg --spend-ok edit; done
+pin_e2e codex bg --spend-ok edit -m sol
+pin_e2e claude bg --spend-ok edit -m opus
+# A pinned child whose --provider names a different provider still dies before dispatch.
+: > "$TMP/pin.ran"
+e="$(cd "$PW" && PATH="$PB:$PATH" PIN_RAN="$TMP/pin.ran" OSRC_CLOUD_ACK=1 bash "$SRC" --osrc-pinned-route gmnative gemini-pro --provider devin --spend-ok edit -m gemini-pro 'changed provider' 2>&1)"
+if grep -q 'pinned provider changed' <<<"$e" && [ ! -s "$TMP/pin.ran" ]; then ok "a pinned gmnative child given --provider devin is refused"; else bad "changed provider accepted: $(tail -2 <<<"$e")"; fi
+e="$(cd "$PW" && PATH="$PB:$PATH" PIN_RAN="$TMP/pin.ran" OSRC_CLOUD_ACK=1 bash "$SRC" --osrc-pinned-route cxnative sol --provider cc --spend-ok edit -m sol 'changed provider' 2>&1)"
+if grep -q 'pinned provider changed' <<<"$e" && [ ! -s "$TMP/pin.ran" ]; then ok "a pinned cxnative child given --provider cc is refused"; else bad "cx->cc accepted: $(tail -2 <<<"$e")"; fi
+
 echo "plumbing lanes/plans: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
