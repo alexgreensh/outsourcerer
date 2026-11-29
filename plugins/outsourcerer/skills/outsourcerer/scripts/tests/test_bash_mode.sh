@@ -47,7 +47,8 @@ if [ -z "${OSRC_BASH_MODE_NESTED:-}" ]; then
   run_gate() {   # <evidence-file> <log> [env assignments...]
     local ev="$1" log="$2"; shift 2
     rm -f "$ev"
-    env -u OSRC_TEST_BASH -u OSRC_TEST_TMPDIR_LINK "$@" OSRC_BASH_MODE_NESTED=1 OSRC_BASH_MODE_EVIDENCE="$ev" \
+    # Nested gates never run the live lane matrix: it spends quota and tokens.
+    env -u OSRC_TEST_BASH -u OSRC_TEST_TMPDIR_LINK OSRC_CONFORMANCE_LIVE=0 "$@" OSRC_BASH_MODE_NESTED=1 OSRC_BASH_MODE_EVIDENCE="$ev" \
       OSRC_CONFORMANCE_SUITES=test_bash_mode OSRC_CONFORMANCE_JOBS=1 OSRC_SUITE_TIMEOUT=120 \
       bash "$CONF" > "$log" 2>&1
   }
@@ -66,6 +67,9 @@ if [ -z "${OSRC_BASH_MODE_NESTED:-}" ]; then
   [ "$(ev_get "$W/ev1" link)" = yes ] && ok "wrapper mode: suite saw a symlinked TMPDIR" || bad "wrapper mode: TMPDIR link=$(ev_get "$W/ev1" link)"
   [ "$(ev_get "$W/ev1" test_bash)" = "$W/wrapbash" ] && ok "wrapper mode: OSRC_TEST_BASH reached the suite" || bad "wrapper mode: suite saw OSRC_TEST_BASH=$(ev_get "$W/ev1" test_bash)"
 
+  grep -q '^after teardown: .* stale=none$' "$W/gate1.log" && ok "wrapper mode: PATH and TMPDIR restored after the unit suites" \
+    || bad "wrapper mode: teardown left stale PATH/TMPDIR: $(grep '^after teardown' "$W/gate1.log")"
+
   # 2. The system bash, named explicitly: same result, no wrapper calls.
   : > "$W/wrap.log"
   run_gate "$W/ev2" "$W/gate2.log" OSRC_TEST_BASH="$sysbash"; rc=$?
@@ -76,8 +80,11 @@ if [ -z "${OSRC_BASH_MODE_NESTED:-}" ]; then
   [ ! -s "$W/wrap.log" ] && ok "system bash mode: wrapper not used" || bad "system bash mode: wrapper ran"
   [ "$(ev_get "$W/ev2" link)" = yes ] && ok "system bash mode: symlinked TMPDIR" || bad "system bash mode: link=$(ev_get "$W/ev2" link)"
 
-  # 3. Default mode: unchanged behaviour, no shim, TMPDIR resolved.
-  run_gate "$W/ev3" "$W/gate3.log"; rc=$?
+  # 3. Default mode: unchanged behaviour, no shim, TMPDIR resolved. The caller asks for the live
+  # matrix here; a nested gate must still skip it.
+  OSRC_CONFORMANCE_LIVE=1 run_gate "$W/ev3" "$W/gate3.log"; rc=$?
+  grep -q 'live lane probes skipped' "$W/gate3.log" && ok "nested gate skips the live matrix under OSRC_CONFORMANCE_LIVE=1" \
+    || bad "nested gate ran the live lane matrix"
   grep -q '^PASS: unit suite test_bash_mode green' "$W/gate3.log" && ok "default mode: suite green" || bad "default mode: suite not green (rc=$rc)"
   ! grep -q '^test bash:' "$W/gate3.log" && ok "default mode: no test-bash banner" || bad "default mode printed a test-bash banner"
   [ ! -s "$W/wrap.log" ] && ok "default mode: wrapper not used" || bad "default mode: wrapper ran"
@@ -96,7 +103,7 @@ if [ -z "${OSRC_BASH_MODE_NESTED:-}" ]; then
       || bad "bad OSRC_TEST_BASH '$b': rc=$rc $(head -2 "$W/gate5.log" | tr '\n' ' ')"
   done
   # An unknown suite name fails the gate.
-  env -u OSRC_TEST_BASH OSRC_CONFORMANCE_SUITES=test_no_such_suite bash "$CONF" > "$W/gate6.log" 2>&1; rc=$?
+  env -u OSRC_TEST_BASH OSRC_CONFORMANCE_LIVE=0 OSRC_CONFORMANCE_SUITES=test_no_such_suite bash "$CONF" > "$W/gate6.log" 2>&1; rc=$?
   [ "$rc" -ne 0 ] && grep -q 'unknown suite: test_no_such_suite' "$W/gate6.log" && ok "unknown OSRC_CONFORMANCE_SUITES name fails" \
     || bad "unknown suite name: rc=$rc"
 fi

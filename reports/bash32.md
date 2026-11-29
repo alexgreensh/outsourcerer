@@ -82,3 +82,20 @@ On this host `/bin/bash` is bash 5.2, so the bash 3.2 parse proof is the Mac run
   the interpreter switch).
 - Building bash 3.2 on aarch64 Linux may need `OSRC_BASH32_CONFIGURE_ARGS=--build=aarch64-unknown-linux-gnu`
   plus a newer config.sub; untested.
+
+## Round 3
+
+Fixed by the orchestrator on macOS bash 3.2 (the round-3 cloud session did not push).
+
+- Live matrix after teardown: `_conf_tmux_end` removed the bash shim and the linked TMPDIR but left
+  PATH and TMPDIR pointing at them, so the live matrix's `mktemp -d` failed and its probes ran in
+  the caller's directory under the default bash. The gate now saves PATH and TMPDIR before the
+  switch and restores both in the teardown, prints `after teardown: ... stale=none|path|tmpdir`
+  and fails on a stale value. The live matrix fails loudly and runs no probe when `mktemp -d`
+  fails, and says that live probes use the default bash in OSRC_TEST_BASH mode.
+- Nested gates in test_bash_mode passed the caller's `OSRC_CONFORMANCE_LIVE` through, so a live
+  conformance run re-ran the live matrix inside them. `run_gate` and the unknown-suite call now set
+  `OSRC_CONFORMANCE_LIVE=0`; case 3 runs with `OSRC_CONFORMANCE_LIVE=1` and checks the nested gate
+  skipped it.
+- Tests: test_bash_mode 21/21 (the teardown check fails on the previous conformance.sh: 20/1);
+  OSRC_TEST_BASH=/bin/bash gate over test_bash_mode, test_atomic_mkdir_claim, test_proof: 23 passed.

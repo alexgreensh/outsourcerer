@@ -400,6 +400,7 @@ fi
 # OSRC_TEST_TMPDIR_LINK=1 tells lib_scratch.sh to keep the link instead of resolving it, so the
 # product sees a symlinked scratch path. OSRC_TEST_TMPDIR_LINK=0 keeps the old resolved TMPDIR.
 _conf_bash=bash; _conf_bash_dir=""; _conf_tmp_real=""
+_conf_path_prev="$PATH"; _conf_tmpdir_had="${TMPDIR+1}"; _conf_tmpdir_prev="${TMPDIR-}"
 if [ -n "${OSRC_TEST_BASH:-}" ]; then
   case "$OSRC_TEST_BASH" in /*) ;; *) echo "FAIL: OSRC_TEST_BASH must be an absolute path: $OSRC_TEST_BASH"; exit 1 ;; esac
   [ -f "$OSRC_TEST_BASH" ] && [ -x "$OSRC_TEST_BASH" ] || { echo "FAIL: OSRC_TEST_BASH is not an executable file: $OSRC_TEST_BASH"; exit 1; }
@@ -438,6 +439,11 @@ _conf_tmux_end() {
   rm -rf "$_conf_tmux_dir" "$_conf_shim_dir"
   [ -n "$_conf_bash_dir" ] && rm -rf "$_conf_bash_dir"
   [ -n "$_conf_tmp_real" ] && rm -rf "$_conf_tmp_real.link" "$_conf_tmp_real"
+  # The shims and the linked TMPDIR are gone: point PATH and TMPDIR back at what the caller had,
+  # so nothing after the unit suites resolves a deleted directory.
+  PATH="$_conf_path_prev"; export PATH
+  if [ -n "$_conf_tmpdir_had" ]; then TMPDIR="$_conf_tmpdir_prev"; export TMPDIR; else unset TMPDIR; fi
+  unset OSRC_TEST_TMPDIR_LINK
 }
 _conf_tmux_had="${TMUX_TMPDIR+1}"; _conf_tmux_prev="${TMUX_TMPDIR-}"
 export TMUX_TMPDIR="$_conf_tmux_dir"; unset TMUX TMUX_PANE
@@ -580,15 +586,22 @@ done
 
 _conf_tmux_end
 if [ -n "$_conf_tmux_had" ]; then export TMUX_TMPDIR="$_conf_tmux_prev"; else unset TMUX_TMPDIR; fi
+_conf_stale=""; case ":$PATH:" in *":$_conf_bash_dir:"*|*":$_conf_shim_dir:"*) _conf_stale=path ;; esac
+[ -z "${TMPDIR:-}" ] || [ -d "$TMPDIR" ] || _conf_stale="$_conf_stale tmpdir"
+echo "after teardown: bash=$(command -v bash) TMPDIR=${TMPDIR:-unset} stale=${_conf_stale:-none}"
+[ -z "$_conf_stale" ] || bad "teardown left PATH or TMPDIR pointing at a removed directory:$_conf_stale"
 trap '_gate_int_sweep; exit 130' INT
 
 echo
 echo "=== LIVE lane matrix (effort x tools x real-repo) ==="
 if [ "${OSRC_CONFORMANCE_LIVE:-0}" != "1" ]; then
   note "live lane probes skipped (set OSRC_CONFORMANCE_LIVE=1 to run; uses quota/tokens)"
+elif ! FIX="$(mktemp -d)" || [ ! -d "$FIX" ]; then
+  bad "live lane probes not run: mktemp -d failed (TMPDIR=${TMPDIR:-unset})"
 else
   # Build a tiny real-repo fixture with a nonce the lane must READ (proves a real tool call).
-  FIX="$(mktemp -d)"; trap 'rm -rf "$FIX"' EXIT
+  [ -n "$_conf_bash_dir" ] && note "live lane probes run under the default bash, not OSRC_TEST_BASH"
+  trap 'rm -rf "$FIX"' EXIT
   nonce="OSRC-$$-CONFORMANCE"
   printf '%s\n' "$nonce" > "$FIX/nonce.txt"
   probe_lane() { # <label> <args...>
