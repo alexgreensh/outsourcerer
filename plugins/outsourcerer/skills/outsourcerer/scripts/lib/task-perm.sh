@@ -23,11 +23,16 @@ _osrc_task_headless_perm() {
   printf '%s' "$perm"
 }
 
-# _osrc_dv_mode_refused <stderr-file> <mode> -> rc 0 when devin refused the permission mode itself
-# (an argument error naming the mode), not the task.
+# _osrc_dv_mode_refused <stderr-file> <mode> <rc> -> rc 0 only when devin refused the permission
+# mode itself: the run ended with the usage exit code (2, or 64) and stderr has the argument error
+# for --permission-mode naming that mode, e.g. "invalid value 'smart' for '--permission-mode'".
+# Anything the worker printed while it ran (a model error, "permission denied", a failing test)
+# is not that error.
 _osrc_dv_mode_refused() {
-  [ -s "${1:-}" ] || return 1
-  grep -Eqi "(invalid|unknown|unsupported|not supported|possible values|isn't a valid|is not a valid).*(permission|mode|$2)|(permission-mode|$2).*(invalid|unknown|unsupported|not supported|rejected)" "$1"
+  [ -s "${1:-}" ] && [ -n "${2:-}" ] || return 1
+  case "${3:-}" in (2|64) ;; (*) return 1 ;; esac
+  grep -F -- '--permission-mode' "$1" 2>/dev/null | grep -Fw -- "$2" \
+    | grep -Eqi "(invalid|unknown|unsupported|unrecognized|not supported|not a valid|isn't a valid) (value|argument|mode|permission mode)"
 }
 
 # _osrc_dv_headless <stderr-file> <perm> <sandbox-flags...> -- <prompt>
@@ -42,7 +47,7 @@ _osrc_dv_headless() {
   [ "${1:-}" = -- ] && shift
   local prompt="${1:-}"
   _run_tee_stderr "$errf" devin --model "$MODEL" --permission-mode "$perm" ${sbx[@]+"${sbx[@]}"} --respect-workspace-trust false -p "$prompt" </dev/null || rc=$?
-  if [ "$rc" -ne 0 ] && [ "$perm" != accept-edits ] && [ "$shape" = ship ] && _osrc_dv_mode_refused "$errf" "$perm"; then
+  if [ "$rc" -ne 0 ] && [ "$perm" != accept-edits ] && [ "$shape" = ship ] && _osrc_dv_mode_refused "$errf" "$perm" "$rc"; then
     printf '>>> [perm] this devin refused --permission-mode %s; running once more on accept-edits, where the worker cannot run tests that need confirmation (Outsourcerer still runs the task check). Update devin, or set OSRC_TASK_CHECK_PERM=off to skip this try.\n' "$perm" >&2
     rc=0
     _run_tee_stderr "$errf" devin --model "$MODEL" --permission-mode accept-edits ${sbx[@]+"${sbx[@]}"} --respect-workspace-trust false -p "$prompt" </dev/null || rc=$?

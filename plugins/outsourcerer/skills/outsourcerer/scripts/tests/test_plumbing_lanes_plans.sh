@@ -95,17 +95,28 @@ if [ "$got" = accept-edits ] && [ "$calls" = 2 ] && grep -q "refused --permissio
   ok "a devin that refuses smart: says so and runs once more on accept-edits"
 else bad "refused smart: calls=$calls last=$got out=$(tail -3 "$TMP/dv.out")"; fi
 head -1 "$DEVIN_ARGV" | grep -q -- '--permission-mode smart' && ok "the refused first try really asked for smart" || bad "first try: $(head -1 "$DEVIN_ARGV")"
-# A real failure (not a refused mode) is not retried.
+# A real failure (not a refused mode) is not retried, even when stderr mentions model, permission,
+# mode or the word smart, and even when it ends with the usage exit code.
 cat > "$TMP/bin/devin-fail" <<'EOF'
 #!/usr/bin/env bash
 [ "${1:-}" = auth ] && { echo "Logged in"; exit 0; }
 case " $* " in *" -p "*) ;; *) exit 0 ;; esac
-printf '%s\n' "$*" >> "$DEVIN_ARGV"; echo "tests failed" >&2; exit 1
+printf '%s\n' "$*" >> "$DEVIN_ARGV"; printf '%s\n' "$DEVIN_ERR" >&2; exit "${DEVIN_RC:-1}"
 EOF
 chmod +x "$TMP/bin/devin-fail"; mkdir -p "$TMP/bin2"; cp "$TMP/bin/devin-fail" "$TMP/bin2/devin"
-: > "$DEVIN_ARGV"
-PATH="$TMP/bin2:$PATH" OSRC_TASK_SHAPE=ship bash -c ". '$DLIB'; OSRC_SPEND_OK=1 delegate accept-edits '' -m swe 'fix it'" > "$TMP/dv.out" 2>&1
-[ "$(grep -c -- '^--model' "$DEVIN_ARGV")" = 1 ] && ok "an ordinary worker failure is not relaunched" || bad "worker failure relaunched: $(cat "$DEVIN_ARGV")"
+for rc in 1 2; do
+  for e in "Error: unsupported model 'glm-9'" "pytest: error: unknown marker 'slow' in strict mode" \
+           "rm: cannot remove x: Invalid argument (permission denied)" \
+           "FAILED tests/test_smart.py::test_x - ValueError: invalid literal"; do
+    : > "$DEVIN_ARGV"
+    DEVIN_ERR="$e" DEVIN_RC=$rc PATH="$TMP/bin2:$PATH" OSRC_TASK_SHAPE=ship bash -c ". '$DLIB'; OSRC_SPEND_OK=1 delegate accept-edits '' -m swe 'fix it'" > "$TMP/dv.out" 2>&1
+    [ "$(grep -c -- '^--model' "$DEVIN_ARGV")" = 1 ] && ok "a worker failure (rc=$rc, '$e') is not relaunched" || bad "worker failure relaunched (rc=$rc, '$e'): $(cat "$DEVIN_ARGV")"
+  done
+done
+# The argument error alone is not enough: it must come with the usage exit code.
+printf "error: invalid value 'smart' for '--permission-mode <MODE>'\n" > "$TMP/refused.err"
+bash -c ". '$DLIB'; _osrc_dv_mode_refused '$TMP/refused.err' smart 2" && ok "the argument error with rc 2 counts as a refused mode" || bad "argument error with rc 2 not recognised"
+bash -c ". '$DLIB'; _osrc_dv_mode_refused '$TMP/refused.err' smart 1" && bad "argument error with rc 1 counted as a refused mode" || ok "the argument error with a non-usage rc is not a refused mode"
 # The worker devin itself must not inherit the ship marker (its own nested calls are not this task).
 cat > "$TMP/bin2/devin" <<'EOF'
 #!/usr/bin/env bash
