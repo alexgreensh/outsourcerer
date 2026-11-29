@@ -223,3 +223,41 @@ dispatch.` (lane gmnative). Not checked on main.
 Runs: `tests/test_plumbing_lanes_plans.sh` once per fix (4 runs, all green at the end of each
 round), plus ad hoc fake-CLI end-to-end runs. No other suite touched; the full conformance suite
 was not run.
+
+## Round 3
+
+**Pinned bg jobs died on every native lane.** `outsourcerer --provider gemini bg edit ...` (and
+`gm`, `gmnative`, `agy`, `antigravity`, `antigravity-agy`) failed in the job with `bg: pinned
+provider changed; refusing to dispatch.`. So did `bg edit -m sol` (Codex native) and
+`bg edit -m opus` (Claude native). Mechanism: the bg parent pins the preflight's vehicle and
+launches the child with `--provider <vehicle>` (`gmnative`, `cxnative`, `ccnative`). The child's
+argv parse sends that through the round-1 alias table (`gmnative -> gemini`, `cxnative -> codex`,
+`ccnative -> cc`). `_osrc_pinned_resolve` then compared the aliased `$PROVIDER` with the raw
+`_osrc_pin_provider` output. The other pinned lanes (devin, codexor, ccor, local, claudex and the
+engine lanes) map to themselves, so they were not affected.
+
+- **Pre-existing?** No. It came in with this lane's round 1 (efb4070, the alias table). Reproduced
+  with fake `agy`/`codex`/`claude` in a test home on 9c24fed: gemini, gm, gmnative, agy,
+  antigravity, `-m sol` and `-m opus` all fail. On main (9a95053) gemini, gm, `-m sol` and
+  `-m opus` all dispatch. main has no `lib/provider-alias.sh`.
+- **Fix** (`lib/bg-pin.sh`, one line plus a guard): compare
+  `_osrc_provider_alias "$PROVIDER"` with `_osrc_provider_alias "$(_osrc_pin_provider "$_OSRC_PIN_DISP")"`.
+  The same alias table is used on both sides. The dispatch vehicle (`disp`) and the model are
+  still pinned exactly, and a pinned route that names no known lane now dies explicitly. Note:
+  "same canonical provider" follows the alias table. A pinned `ccnative` child therefore accepts
+  `--provider ccor`/`or`/`openrouter`, which the table maps to `cc`. It still dispatches on
+  `ccnative`, because `disp` is pinned.
+- **Tests** (`tests/test_plumbing_lanes_plans.sh`, section 5):
+  - Unit: for each of the 17 pinned lanes, every token in `_osrc_provider_alias_list` that
+    canonicalizes to that lane's provider passes `_osrc_pinned_resolve` (parsed through
+    `parse_model --provider`) with `disp` unchanged. devin/droid/gemini/codex/cc, when their
+    canonical name differs, die with `pinned provider changed`.
+  - End to end through `bg` -> `run_job` -> the pinned child: each Gemini alias reaches fake
+    `agy -p`, `-m sol` reaches `codex exec`, and `-m opus` reaches `claude -p`.
+  - A pinned child given a genuinely different `--provider` is refused before any CLI runs:
+    gmnative+devin, and cxnative+cc.
+  - Against the old `bg-pin.sh` these new checks fail 9 ways. With the fix the file passes 88/88.
+
+Runs: `tests/test_plumbing_lanes_plans.sh` (88/88; and once with the old lib to confirm the new
+checks catch the bug), `tests/test_p56_r2.sh` (the bg pin suite; result below). No conformance
+suite. Run on this host's Linux bash only; no bash 3.2 here.
