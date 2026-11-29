@@ -1,0 +1,3 @@
+sha=9a950538cb9ddb435515cb41a7f07007d7ed2129
+rc=0
+bash32 done at work head 4bc448f: OSRC_TEST_BASH conformance mode with symlinked TMPDIR, OSRC_CONFORMANCE_SUITES, scripts/ci/build-bash32.sh (pinned SHA-256, fails closed), tests test_bash_mode (19/19) and test_build_bash32 (16/16), mode run of 8 suites 27 passed 0 failed, docs in references/remote-and-review.md, report reports/bash32.md. Real bash 3.2 build not run here (GNU mirrors 403); pinned hash unverified against a download.
