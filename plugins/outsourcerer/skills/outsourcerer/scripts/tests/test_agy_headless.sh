@@ -377,6 +377,15 @@ case "$mode" in
     sleep 30
     exit 0
     ;;
+  tick)
+    # Speaks once, then stays silent while a keepalive-style timer burns about 0.4s CPU per second:
+    # never enough in one poll to count as work, but enough to pile up across the stall window.
+    printf 'OSRC::PROGRESS connecting\n'
+    perl -MTime::HiRes=time,sleep -e 'my $stop = time() + 22;
+      while (time() < $stop) { my $e = time() + 0.4; 1 while time() < $e; sleep 0.6; }'
+    printf 'OSRC::DONE tick-finished\n'
+    exit 0
+    ;;
   trustmention)
     printf 'OSRC::PROGRESS reading docs\n'
     printf 'The hang happens because agy shows "Trust this folder?" on fresh clones.\n'
@@ -454,6 +463,19 @@ if [ "$rc" -eq 0 ] && [ "$st" = "done" ]; then
   ok "A3: healthy agy job mentioning trust-prompt phrase after OSRC::PROGRESS survives"
 else
   bad "A3: healthy agy job mentioning trust-prompt phrase was killed (rc=$rc status=$st reason=$rsn)"
+fi
+
+# 3g. Non-agy lane: a slow CPU trickle spread across polls does not hold off the stall kill
+mkdir -p "$TMP/jobs/cc-tick" "$TMP/wt-cc-tick"
+printf '{"verb":"edit","lane":"cc","cwd":"%s"}\n' "$TMP/wt-cc-tick" > "$TMP/jobs/cc-tick/meta.json"
+t0=$(date +%s)
+unset _last_cpu
+OSRC_CPU_LIVENESS_MIN=150 _supervise "$TMP/jobs/cc-tick" 2 8 40 -- "$TMP/bin/fake-agy-watch" tick >/dev/null 2>&1
+rc=$?; elapsed=$(( $(date +%s) - t0 )); rsn="$(cat "$TMP/jobs/cc-tick/reason" 2>/dev/null)"
+if [ "$rc" -eq 125 ] && [ "$rsn" = "stall-kill" ] && [ "$elapsed" -lt 20 ]; then
+  ok "non-agy delegate with a sub-threshold CPU trickle is stall-killed on time (${elapsed}s)"
+else
+  bad "non-agy CPU trickle held off the stall kill (rc=$rc elapsed=$elapsed reason=$rsn)"
 fi
 
 echo

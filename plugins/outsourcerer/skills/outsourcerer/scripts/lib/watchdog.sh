@@ -203,7 +203,7 @@ _supervise() {
   # and parked cloud lanes can leave the child alive forever with only our disclosure header in the
   # log. Give initialization its own short, lane-agnostic deadline; after any real delegate output,
   # this arm is permanently disarmed and the existing stall/false-stall logic remains authoritative.
-  local noinit="${OSRC_NOINIT_SECS:-150}" initialized=0 qt0="$t0" ni0="$t0" ni_start="$t0" ni_cap dp_seen=0 _dp _dd _ni_last_cpu=""
+  local noinit="${OSRC_NOINIT_SECS:-150}" initialized=0 qt0="$t0" ni0="$t0" ni_start="$t0" ni_cap dp_seen=0 _dp _dd _ni_last_cpu="" _last_cpu=""
   case "$noinit" in ''|*[!0-9]*|??????????*) noinit=150 ;; *) noinit=$((10#$noinit)) ;; esac
   while kill -0 "$pid" 2>/dev/null; do
     # PID-reuse guard: verify the process is still ours.
@@ -478,12 +478,16 @@ _supervise() {
     # OSRC_CPU_LIVENESS=0 disables.
     if [ "$idle" -ge "$warn" ] && [ "${OSRC_CPU_LIVENESS:-1}" = "1" ]; then
       local _cpu; _cpu="$(_tree_cpu_centis "$pid")"
+      # Non-agy lanes compare against the previous poll, so a delegate must burn more than
+      # OSRC_CPU_LIVENESS_MIN within one poll to count as alive; a keepalive timer ticking slowly
+      # across the stall window is not work. The agy lane keeps its baseline until the threshold is
+      # crossed, because its headless worker computes in short bursts between quiet polls.
       if [ -n "$_cpu" ]; then
-        if [ -z "${_last_cpu:-}" ]; then
-          _last_cpu="$_cpu"
-        elif [ "$_cpu" -gt "$(( _last_cpu + ${OSRC_CPU_LIVENESS_MIN:-5} ))" ]; then
+        if [ -n "${_last_cpu:-}" ] && [ "$_cpu" -gt "$(( _last_cpu + ${OSRC_CPU_LIVENESS_MIN:-5} ))" ]; then
           last_change=$now; idle=0; _last_cpu="$_cpu"
           [ "$(cat "$jd/status" 2>/dev/null)" = "stalled?" ] && echo running > "$jd/status"
+        elif [ -z "${_last_cpu:-}" ] || ! _is_agy_lane "$_jlane"; then
+          _last_cpu="$_cpu"
         fi
       fi
     fi
