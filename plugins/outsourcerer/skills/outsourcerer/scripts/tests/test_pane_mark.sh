@@ -40,7 +40,7 @@ feed() { printf "$2" >> "$TMP/$1.feed"; }
 shown() {
   local i=0
   while [ $i -lt 50 ]; do
-    tmux capture-pane -p -t "keep:$1" | grep -v '^[[:space:]]*$' | tail -1 | grep -qF -- "$2" && return 0
+    tmux capture-pane -p -t "keep:$1" | grep -v '^[[:space:]]*$' | tail -1 | grep -F -- "$2" >/dev/null && return 0
     sleep 0.1; i=$((i+1))
   done
   return 1
@@ -69,7 +69,7 @@ feed inplace 'Devin ready >\nmodel: old-model\n\n'
 shown inplace 'model: old-model' || bad "inplace: pane never drew its frame"
 mark="$(_osrc_pane_mark keep:inplace)"
 feed inplace '\033[3A\r\033[2KDevin ready >\n\033[2Kmodel: new-model\n\n'
-i=0; while [ $i -lt 50 ]; do tmux capture-pane -p -t keep:inplace | grep -qF 'model: new-model' && break; sleep 0.1; i=$((i+1)); done
+i=0; while [ $i -lt 50 ]; do tmux capture-pane -p -t keep:inplace | grep -F 'model: new-model' >/dev/null && break; sleep 0.1; i=$((i+1)); done
 if verify inplace new-model "$mark"; then ok "in-place repaint: the redrawn footer is read and confirmed"
 else bad "in-place repaint: correct switch read as $(tr '\n' ' ' < "$TMP/err")"; fi
 [ -s "$TMP/restore.log" ] && bad "in-place repaint: a confirmed switch was undone ($(cat "$TMP/restore.log"))"
@@ -80,7 +80,7 @@ feed inother 'Devin ready >\nmodel: old-model\n\n'
 shown inother 'model: old-model' || bad "inother: pane never drew its frame"
 mark="$(_osrc_pane_mark keep:inother)"
 feed inother '\033[3A\r\033[2KDevin ready >\n\033[2Kmodel: other-model\n\n'
-i=0; while [ $i -lt 50 ]; do tmux capture-pane -p -t keep:inother | grep -qF 'model: other-model' && break; sleep 0.1; i=$((i+1)); done
+i=0; while [ $i -lt 50 ]; do tmux capture-pane -p -t keep:inother | grep -F 'model: other-model' >/dev/null && break; sleep 0.1; i=$((i+1)); done
 if verify inother new-model "$mark"; then bad "in-place other pick: confirmed a model the picker did not select"
 else grep -q 'selected other-model, not new-model' "$TMP/err" && ok "in-place other pick: the selected model is named and undone" \
   || bad "in-place other pick: $(tr '\n' ' ' < "$TMP/err")"; fi
