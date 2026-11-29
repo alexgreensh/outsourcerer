@@ -101,3 +101,45 @@ Totals: factory_flow base 0/1 clean (new check fails); fix 10/10 clean. spend_at
   files that are already over the limit.
 - `bash -n` on every changed script: OK.
 - `test_reverdict_residuals.sh` (greps `_managed_session_model`): 9 passed, 0 failed.
+
+## Round 3
+
+### Pane read after a Devin switch: full history and in-place repaint (review r2)
+
+The row mark (`history_size + cursor_y`) stopped following the marked line in two cases, and the
+verifier then read nothing and undid a correct switch:
+1. The pane's history was full (`history_size` = `history_limit`). The size stops growing while
+   lines still scroll, so the start row pointed below the new reply.
+2. The TUI repainted its frame on the same rows (cursor up + erase line) with the cursor parked
+   under the frame, so the new footer landed above the marked row.
+
+Fix (lib/spend-paths.sh only; outsourcerer.sh unchanged):
+- `_osrc_pane_mark` now returns the row on line 1 and a copy of the visible pane after it. The row
+  is `-` when the history is already full, or when tmux cannot report `#{history_limit}`. An
+  alternate-screen pane, or a tmux that lacks the formats, still gets no mark (main's read).
+- `_osrc_pane_since` reads from the row only while the history is below its limit; otherwise it
+  returns nothing.
+- When the row read holds no catalog id, the verifier reads `_osrc_pane_new`: the visible non-blank
+  lines that were not on the pane before the keys. Each line in the copy cancels one equal line
+  now, so an earlier footer is left out wherever it scrolled. The verifier's id rule is unchanged
+  (last 3 non-blank lines, last catalog id wins). It is now a helper, `_osrc_dv_pane_id`.
+- Fail-closed behaviour is unchanged: rc 0 only when the id read equals the gated id; an empty read
+  restores the recorded model and returns 1.
+
+Known limit, fails closed: if the pick's footer text is identical to a line already on screen
+before the keys, and the old copy scrolled off the visible pane during the switch, both reads come
+back empty. The switch is then reported UNVERIFIED and undone, never confirmed.
+
+Test: `tests/test_pane_mark.sh` (new, registered in conformance.sh). It runs a private tmux server
+with `history-limit 10` and covers a full-history scroll, an in-place repaint to the gated id, an
+in-place repaint to another id, a stale footer with no redraw yet (both on a short pane and on a
+full history), and no mark.
+- Before the fix (ccba639 lib): **3 passed, 5 failed**. Both review inputs read as UNVERIFIED and
+  were undone, and the in-place repaint to another id was not named.
+- After: **6 passed, 0 failed**, 4 runs in a row.
+- `test_spend_attack.sh` after the fix: see the run line below. `test_launch_sites.sh`: 23 passed,
+  0 failed. `check_file_size.py --base cloud/osrc0181-flakes`: OK. lib/spend-paths.sh is 271 lines.
+- bash 3.2 was not available here; the new code avoids assoc arrays, mapfile, case-in-$( ) and pipes
+  into `grep -q`. `awk` does the line diff, and the `$'...'` strings are bash 3.2 syntax.
+- Run line: `test_spend_attack.sh` (one run, `nice -n 10`): **69 passed, 0 failed**, rc 0. Its
+  unreadable-pick and fuzzy-mismatch cases go through the new reads.
