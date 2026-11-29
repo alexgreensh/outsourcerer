@@ -449,6 +449,9 @@ _conf_tmux_end() {
 }
 _conf_tmux_had="${TMUX_TMPDIR+1}"; _conf_tmux_prev="${TMUX_TMPDIR-}"
 export TMUX_TMPDIR="$_conf_tmux_dir"; unset TMUX TMUX_PANE
+# The gate itself loads the machine; the factory's load brake would then pause the very launches a
+# suite is testing. Suites that test the brake set or unset it themselves.
+export OSRC_FACTORY_LOAD_MAX="${OSRC_FACTORY_LOAD_MAX:-0}"
 # How many suites run at once. 1 is the original one-at-a-time gate. Suites share nothing but the
 # machine: each already gets its own OSRC_HOME, and in parallel each also gets its own tmux server.
 _conf_cpus="$(getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 1)"

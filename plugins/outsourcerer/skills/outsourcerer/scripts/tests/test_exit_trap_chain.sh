@@ -76,8 +76,9 @@ mcp_gone "$SB" && ok "bare: engine cleanup runs unchanged with no caller trap" |
 [ ! -f "$SB/count" ] && ok "bare: nothing phantom-fired without a caller trap" || bad "bare: count file appeared"
 
 # --- (c2) no prior trap: the armed EXIT trap is the engine's plain cleanup trap,
-# byte-identical to the pre-chain form (no _osrc_rc capture, no trailing exit) --
-exp='trap -- '"'"'if [ "${BASH_SUBSHELL:-0}" -eq 0 ] && [ "${BASH_SUBSHELL:-0}" = "${_OSRC_ARMED_LVL:-0}" ]; then _devin_skills_lock_release 2>/dev/null; rm -f "$OSRC_HOME/with-mcp-$$.json" "$OSRC_HOME/.hdr.$$."* 2>/dev/null; fi'"'"' EXIT'
+# byte-identical to the pre-chain form (no _osrc_rc capture, no trailing exit), plus the
+# Antigravity staged-home cleanup --
+exp='trap -- '"'"'if [ "${BASH_SUBSHELL:-0}" -eq 0 ] && [ "${BASH_SUBSHELL:-0}" = "${_OSRC_ARMED_LVL:-0}" ]; then _devin_skills_lock_release 2>/dev/null; type _agy_lean_home_cleanup >/dev/null 2>&1 && _agy_lean_home_cleanup "${AGY_STAGED_HOME:-}" 2>/dev/null; rm -f "$OSRC_HOME/with-mcp-$$.json" "$OSRC_HOME/.hdr.$$."* 2>/dev/null; fi'"'"' EXIT'
 SB="$BASE/c2"; run_child notrap "$SB" 0
 [ "$(cat "$SB/trapout" 2>/dev/null)" = "$exp" ] \
   && ok "notrap: trap -p is byte-identical to the plain engine cleanup trap" \

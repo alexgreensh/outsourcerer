@@ -17,6 +17,8 @@ export GIT_CEILING_DIRECTORIES="$(dirname "$TMP")"
 HOME="$TMP/home"; export HOME; mkdir -p "$HOME"
 trap "[ -n \"${KEEP:-}\" ] || rm -rf \"$TMP\"" EXIT
 export OSRC_HOME="$TMP/state"; mkdir -p "$OSRC_HOME"
+# Host free space must not decide a test: the floor is off in this private state home.
+mkdir -p "$OSRC_HOME/disk-policy" && printf 'OSRC_DISK_MIN_GB=0\nOSRC_DISK_PAUSE_GB=0\n' > "$OSRC_HOME/disk-policy/settings"
 export OSRC_FLEET_SUPERVISION=0 OSRC_HEARTBEAT_DISABLED=1 OSRC_BLIND_TURN_GUARD=0
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
 pass=0; fail=0

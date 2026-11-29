@@ -20,6 +20,7 @@ lib/cloudrun.sh|_cloudrun_start|_cloudrun_launch|_osrc_spend_gate@_cloudrun_star
 lib/cloudrun.sh|_cloudrun_launch|tmux-new-session|_osrc_spend_gate@_cloudrun_start
 lib/leanlaunch.sh|_session_create_pane|tmux-new-session|_osrc_session_spend_gate@session
 lib/plan-probe.sh|_osrc_probe_agy_screen|tmux-new-session|none|plan-meter read: opens agy, types /usage, sends no prompt
+lib/plan-probe-tui.sh|_osrc_probe_tui_screen|tmux-new-session|none|plan-meter read: opens devin (types /usage) or droid (reads its start screen), sends no prompt
 lib/spend-paths.sh|_osrc_session_relaunch_gated|_session_control_relaunch|_osrc_spend_gate@_osrc_session_relaunch_gated
 outsourcerer.sh|_autodetach_run|tmux-new-session|_osrc_spend_gate@route_delegate
 outsourcerer.sh|_session_control_relaunch|tmux-respawn-pane|_osrc_spend_gate@_osrc_session_relaunch_gated

@@ -16,6 +16,7 @@ ok()  { echo "PASS: $1"; pass=$((pass+1)); }
 bad() { echo "FAIL: $1"; fail=$((fail+1)); }
 
 TMP="$(mktemp -d "${TMPDIR%/}/.test-pane-mark.XXXXXX")" || { echo "FAIL: cannot create scratch directory" >&2; exit 1; }
+HOME="$TMP/home"; export HOME; mkdir -p "$HOME"
 # A unix socket path is capped at 104 bytes on macOS, and the gate's tmux shim adds a long socket
 # name, so the socket directory lives under a short /tmp path rather than the scratch directory.
 SOCK="$(mktemp -d /tmp/.osrc-pm.XXXXXX)" || { echo "FAIL: cannot create socket directory" >&2; exit 1; }

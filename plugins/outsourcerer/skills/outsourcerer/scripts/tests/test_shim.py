@@ -15,8 +15,18 @@ from threading import Thread
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SHIM = os.path.join(os.path.dirname(HERE), "anthropic-openai-shim.py")
-MOCK_PORT = 8791
-SHIM_PORT = 8792
+
+
+def _free_port():
+    # Fixed ports collide with whatever else listens on the machine; let the OS pick one.
+    import socket
+    with socket.socket() as sk:
+        sk.bind(("127.0.0.1", 0))
+        return sk.getsockname()[1]
+
+
+MOCK_PORT = _free_port()
+SHIM_PORT = _free_port()
 
 
 class Mock(BaseHTTPRequestHandler):
