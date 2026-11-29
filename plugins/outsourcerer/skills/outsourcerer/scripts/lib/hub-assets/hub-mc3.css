@@ -67,14 +67,22 @@
 .hx-note { margin: 0 0 10px; font-size: .9rem; }
 .hx section { margin-top: 28px; }
 @media (max-width: 720px) { .hx-list li { grid-template-columns: 18px minmax(0, 1fr) auto; } .hx-t { white-space: normal; } .hx-m { grid-column: 2; grid-row: 2; } .hx-d { grid-column: 3; grid-row: 1; } }
-/* Plans card. One line per plan window (5 hours, week, model groups), each with its renew time;
-   the pill never clips and the name never truncates at the 260px rail or a 390px phone. */
-.lrow .lwins { grid-column: 2 / 4; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.lrow .lwin { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; font-size: .8rem; line-height: 1.3; min-width: 0; }
-.lrow .lwl { font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
-.lrow .lwv { font-family: var(--mono); font-weight: 700; white-space: nowrap; }
-.lrow .lwr { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
-.lrow .lwr svg { width: 12px; height: 12px; }
+/* Plans card. One bar per plan window (5 hours, week, today, model groups) with its renew time;
+   the name never truncates at the 260px rail or a 390px phone. */
+/* One grid per plan so every bar of that plan starts and ends on the same line. */
+.lrow .lwins { grid-column: 2 / 4; display: grid; grid-template-columns: auto minmax(28px, 1fr) 2.6em; gap: 3px 6px; align-items: center; min-width: 0; margin-top: 2px; font-size: .78rem; line-height: 1.3; }
+.lrow .lwin { display: contents; }
+.lrow .lwl { grid-column: 1; font-weight: 600; min-width: 0; max-width: 10.5em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lrow .lwv { font-family: var(--mono); font-weight: 700; white-space: nowrap; text-align: right; }
+.lrow .lwn { grid-column: 2 / 4; text-align: left; font-weight: 500; overflow-wrap: anywhere; white-space: normal; }
+.lrow .lwr { grid-column: 2 / 4; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; font-size: .74rem; opacity: .8; margin: -2px 0 2px; }
+.lrow .lwr svg { width: 11px; height: 11px; }
+.lbar { display: block; height: 6px; border-radius: 999px; background: var(--thumb); overflow: hidden; min-width: 28px; }
+.lbar .lbf { display: block; height: 100%; border-radius: inherit; background: var(--dot-ok); }
+.lbar.lbl .lbf { background: var(--hi); }
+.lbar.lbo .lbf { background: var(--dot-out); }
+.lrow .lwhy { grid-column: 2 / 4; font-size: .78rem; line-height: 1.3; font-weight: 500; overflow-wrap: anywhere; }
+.lrow:has(.lwins) .lf { font-size: .95rem; }
 .lrow .tags .paidtag { white-space: nowrap; }
 #hc .lwins { display: flex; flex-direction: column; gap: 2px; margin: 6px 0; }
 #hc .lwin { display: flex; flex-wrap: wrap; gap: 2px 8px; font-size: .85rem; }
@@ -112,3 +120,7 @@
 [data-wait]:focus { outline: 3px solid var(--hi-line); outline-offset: 2px; }
 .kb-help { position: fixed; right: 16px; bottom: 16px; z-index: 60; max-width: min(340px, calc(100vw - 32px)); display: flex; flex-direction: column; gap: 8px; }
 .kb-help ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; }
+/* The plans check button: one small pill, so "Checked 12:25" keeps its room on the 260px rail. */
+#checkplans { flex: none; margin-left: auto; padding: 2px 9px; border: 1.5px solid var(--line); border-radius: 999px; background: none; color: inherit; font: inherit; font-size: .72rem; font-weight: 600; white-space: nowrap; cursor: pointer; }
+#checkplans:disabled { opacity: .7; cursor: default; }
+.lrow.lmore { overflow-wrap: anywhere; text-align: left; }

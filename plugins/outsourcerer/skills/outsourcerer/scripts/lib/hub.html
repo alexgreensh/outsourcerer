@@ -764,7 +764,7 @@ a.pill svg { width: 13px; height: 13px; }
     const shown = open ? limits : working;
     const at = Math.max(plansChecked, ...limits.map((l) => Date.parse(l.updatedAt || '') || 0));
     const localHM = (ms) => (H && H.localStamp ? H.localStamp(ms) : new Date(ms).toTimeString().slice(0, 5));
-    const ls = $('lstamp'), hm = at > 0 ? localHM(at) : ''; ls.replaceChildren(); const lchecking = $('checkplans') && $('checkplans').dataset.state === 'checking'; if (hm && !lchecking) { ls.append(el('span', 'lstt', /^\d/.test(hm) ? 'Checked ' + hm : hm)); ls.title = 'Plans checked ' + hm; }   // short, one line; while a check runs the button's 'Checking…' is the one state
+    const ls = $('lstamp'), hm = at > 0 ? localHM(at) : ''; ls.replaceChildren(); const lchecking = $('checkplans') && $('checkplans').dataset.state === 'checking'; if (hm && !lchecking) { ls.append(el('span', 'lstt', hm)); ls.title = 'Plans checked ' + hm; }   // short, one line; while a check runs the button's 'Checking…' is the one state
     ls.dataset.at = at > 0 ? new Date(at).toISOString() : ''; ls.dataset.live = '1'; ls.dataset.rk = 'limits'; staleCheck();
     if (!open && !working.length) box.appendChild(el('p', 'lnone', 'Nothing has room right now.'));
     shown.forEach((l) => {
@@ -788,7 +788,7 @@ a.pill svg { width: 13px; height: 13px; }
       box.appendChild(r);
     });
     const rest = limits.length - working.length;
-    if (!open && rest > 0) { const m = el('button', 'lrow lmore', 'Show ' + rest + ' more (out or no reading)'); m.type = 'button'; m.style.display = 'block'; m.addEventListener('click', (e) => { e.stopPropagation(); setLimitsOpen(true); }); box.appendChild(m); }
+    if (!open && rest > 0) { const hid = limits.filter((l) => !working.includes(l)).map((l) => (l.name || l.id) + (l.left ? ': ' + l.left : '')); const m = el('button', 'lrow lmore', 'Show ' + (hid.length <= 2 ? hid.join(', ') : rest + ' more (out or no reading)')); m.type = 'button'; m.style.display = 'block'; m.addEventListener('click', (e) => { e.stopPropagation(); setLimitsOpen(true); }); box.appendChild(m); }
   }
 
   const grown = new Set();   // bars animate the first time only; a re-render sets the width directly

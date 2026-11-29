@@ -216,8 +216,9 @@ URL only for a key it retired; no key, an unknown key or the current key gets 40
 mc" text. `GET /reopen` is always 403. The strip also lists needs-you rows from the export (`alerts`: a lane
 still stalled after its autonudge, a READY lane queued 15+ min with its age) and `No watcher for N min`
 (export `watcher`). The hub writes `hub/serve.json` (pid, port) and stamps `hub/tab.seen` on every data call
-with the current key. `session start`, a delegation or `fleet` opens the page once per hub process when no
-tab fetched data in 2 minutes, starting a hub if none runs (`OSRC_MC_AUTO_OPEN=0` disables; never in CI or
+with the current key. `session start`, a delegation or `fleet` prints the page's link in the terminal once per hub process
+when no tab fetched data in 2 minutes, starting a hub (without a tab) if none runs. `OSRC_MC_AUTO_OPEN=1`
+opens the browser instead, `OSRC_MC_AUTO_OPEN=0` does neither (never in CI or
 over SSH, on Linux without a display, on macOS when the console user is someone else, from a delegate, or
 under a HOME that is not the account's own). `mc` always opens it.
 

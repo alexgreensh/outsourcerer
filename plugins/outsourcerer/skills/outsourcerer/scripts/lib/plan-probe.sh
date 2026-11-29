@@ -34,6 +34,8 @@ _osrc_probe_ttl() {
   case "$1" in
     codex) t="${OSRC_PROBE_TTL_CODEX:-300}" ;;
     agy)   t="${OSRC_PROBE_TTL_AGY:-600}" ;;
+    devin) t="${OSRC_PROBE_TTL_DEVIN:-600}" ;;   # opens the Devin TUI to read /usage
+    droid) t="${OSRC_PROBE_TTL_DROID:-600}" ;;
     *)     t="${OSRC_PROBE_TTL:-1800}" ;;
   esac
   case "$t" in ''|*[!0-9]*) t=300 ;; esac
@@ -76,10 +78,15 @@ _osrc_probe_fetch() {
         python3 -I "$py" run "$secs" devin models > "$m" 2>/dev/null
         # Only the plan and login lines leave the probe; names, emails and ids never do.
         python3 -I "$py" run "$secs" devin auth status 2>/dev/null | grep -E '^[[:space:]]*(Plan|Tier):|[Ll]ogged in' > "$a"
-        out="$(python3 -I "$py" devin-parse "$m" "$a" 2>/dev/null)"
+        type _osrc_probe_devin_screen >/dev/null 2>&1 && _osrc_probe_devin_screen > "$d/usage" 2>/dev/null
+        out="$(python3 -I "$py" devin-parse "$m" "$a" "$d/usage" 2>/dev/null)"
         rm -rf "$d"
       fi ;;
-    droid) out="$(python3 -I "$py" run "$secs" droid doctor --json --checks auth 2>/dev/null | python3 -I "$py" droid-parse 2>/dev/null)" ;;
+    droid)
+      local b; b="$(mktemp "$(_osrc_probe_dir)/.droid.XXXXXX" 2>/dev/null)" || b=/dev/null
+      [ "$b" != /dev/null ] && type _osrc_probe_droid_screen >/dev/null 2>&1 && _osrc_probe_droid_screen > "$b" 2>/dev/null
+      out="$(python3 -I "$py" run "$secs" droid doctor --json --checks auth 2>/dev/null | python3 -I "$py" droid-parse "$b" "$HOME/.factory/settings.json" 2>/dev/null)"
+      [ "$b" != /dev/null ] && rm -f "$b" ;;
     *) out='{"ok":false,"why":"no probe"}' ;;
   esac
   case "$out" in '{'*) ;; *) out="{\"ok\":false,\"why\":\"$id probe gave no answer\"}" ;; esac

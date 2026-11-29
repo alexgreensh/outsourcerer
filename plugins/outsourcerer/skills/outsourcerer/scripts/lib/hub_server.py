@@ -45,6 +45,7 @@ SNAP_EXPORT_SECS = int(os.environ.get("OSRC_HUB_SNAP_SECS") or 25)
 # so the page (15 s fetch abort) keeps "Loading" and asks again instead of failing.
 STARTING_WAIT = float(os.environ.get("OSRC_HUB_STARTING_WAIT") or 10)
 IDLE_SECS = int(os.environ.get("OSRC_HUB_IDLE_SECS") or 300)
+LIMITS_SECS = max(5, int(os.environ.get("OSRC_HUB_LIMITS_SECS") or 15))
 ANSWER_MAX = 16384
 # Directories whose mtimes count as "state changed" for the refresh loop.
 # Every tree the export reads must be here or a change under it never wakes
@@ -380,7 +381,8 @@ class Hub:
             env["OSRC_HUB_REFRESH"] = "1"
         if check_plans:
             env.update(OSRC_HUB_CHECK_PLANS="1", OSRC_PROBE_SYNC="1", OSRC_PROBE_TTL="0",
-                       OSRC_PROBE_TTL_CODEX="0", OSRC_PROBE_TTL_AGY="0")
+                       OSRC_PROBE_TTL_CODEX="0", OSRC_PROBE_TTL_AGY="0",
+                       OSRC_PROBE_TTL_DEVIN="0", OSRC_PROBE_TTL_DROID="0")
         proc = subprocess.run(
             [self.engine, "hub", "export"],
             capture_output=True, encoding="utf-8", errors="replace", timeout=timeout, env=env,
@@ -411,6 +413,35 @@ class Hub:
             except Exception as e:  # keep serving last good cache; surface the error
                 self.note_error(e)
             time.sleep(REFRESH_SECS)
+
+    def limits_loop(self):
+        # Plans move on their own clocks; a full export is too slow to carry them. While a tab is
+        # watching, re-read only the plans card and splice it into the served document.
+        while True:
+            time.sleep(LIMITS_SECS)
+            try:
+                if time.time() - self.last_poll > IDLE_SECS or not self.first_export.is_set():
+                    continue
+                # Never beside an export: one engine at a time. A running export carries the plans itself.
+                if not self.export_lock.acquire(blocking=False):
+                    continue
+                try:
+                    env = dict(os.environ, OSRC_HOME=self.osrc_home, OSRC_HUB_FAST="1")
+                    proc = subprocess.run([self.engine, "hub", "limits"], capture_output=True, encoding="utf-8",
+                                          errors="replace", timeout=60, env=env)
+                finally:
+                    self.export_lock.release()
+                if proc.returncode != 0:
+                    continue
+                doc = json.loads(proc.stdout)
+                rows = doc.get("limits") if isinstance(doc, dict) else None
+                if not isinstance(rows, list):
+                    continue
+                with self.lock:
+                    if self.cache is not None and self.cache.get("limits") != rows:
+                        self.cache = dict(self.cache, limits=rows)
+            except Exception:
+                pass   # the full export still carries the plans; this loop only makes them sooner
 
     def note_error(self, e):
         with self.lock:
@@ -928,6 +959,7 @@ def main():
             sys.stderr.flush()
         hub.refresh_loop()
     threading.Thread(target=first_then_loop, daemon=True).start()
+    threading.Thread(target=hub.limits_loop, daemon=True).start()
 
     if not args.no_open and os.environ.get("OSRC_HUB_NO_OPEN") != "1":
         try:

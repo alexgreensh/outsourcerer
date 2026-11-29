@@ -19,7 +19,7 @@ def renew($t): if ($t | type) != "number" or $t <= $now then null
   else (lday($t) - lday($now)) as $d
   | if $d == 0 then "today · " + ($t | strflocaltime("%H:%M")) elif $d == 1 then "tomorrow · " + ($t | strflocaltime("%H:%M"))
     else "in \($d) days · " + ($t | strflocaltime("%a %e %b") | gsub("  +"; " ")) end end;
-def wlabel: if . == "claude5h" or . == "codex5h" then "5 hours" else "Week" end;
+def wlabel: if . == "claude5h" or . == "codex5h" then "5 hours" elif . == "devinday" then "Today" else "Week" end;
 # The newest reading wins: a cached live probe only replaces a row that already has its own reading
 # (the session log) when the probe is not older than it.
 def row_age: ([.windows[]?.age_s | numbers] | min);
@@ -99,8 +99,15 @@ def agy_fix:
 
 def devin_fix:
   ($p.devin // {}) as $d
-  | if $d.ok == true and (($d.free // []) | length) > 0 then
-      . + {state: "ok", left: ((if ($d.plan // "") != "" then "\($d.plan) " else "" end) + "subscription"),
+  | (($d.windows // {}) | to_entries | map(select((.value.used | type) == "number"))
+     | map({k: .key, label: (.key | wlabel), used: .value.used, renews_at: (.value.renews_at | epoch)})) as $ws
+  | if $d.ok == true and ($ws | length) > 0 then
+      ("Checked live from Devin's /usage screen" + (if ($d.plan // "") != "" then " (\($d.plan) plan)" else "" end) + "."
+       + (if (($d.free // []) | length) > 0 then " \($d.free | length) models run with no per-use charge (\($d.free[0:3] | join(", ")))." else "" end)
+       + " Devin Cloud runs use a separate cloud quota, shown at app.devin.ai.") as $why
+      | . + from_windows($ws; $why) | . + {note: (.note // $why), source: "devin /usage"} | checked($d.checked // $now)
+    elif $d.ok == true and (($d.free // []) | length) > 0 then
+      . + {state: "ok", left: ((if ($d.plan // "") != "" then "\($d.plan) " else "" end) + "subscription"), short: "Usage meter not read this time",
            note: ("Devin " + (if ($d.plan // "") != "" then "\($d.plan) " else "" end) + "subscription (paid monthly, not free)"
             + ": \($d.free | length) models come with no per-use charge (\($d.free[0:3] | join(", "))). Other models bill per token on top."
             + " Devin Cloud runs use your plan's cloud quota, which the Devin CLI does not report: see it at app.devin.ai."),
@@ -113,7 +120,14 @@ def devin_fix:
 def droid_fix:
   ($p.droid // {}) as $d
   | (if (.cap // "") != "" then " Your cap: \(.cap)." else " No cap set in Outsourcerer." end) as $cap
-  | if $d.ok == true then
+  | if $d.ok == true and ($d.plan // "") == "none" and ($d.own_models // 0) == 0 then
+      . + {state: "out", left: "No plan", short: "Can't take work: no Factory plan or API key", source: "droid start screen",
+           note: ("Droid says \"No plan yet\": this Factory account has no plan and no model on your own API key, so Droid cannot take work."
+                  + " Subscribe with /billing in Droid, or add a key with /model.")} | checked($d.checked // $now)
+    elif $d.ok == true and ($d.plan // "") == "none" then
+      . + {state: "ok", left: "Your own key", short: "No plan; billed on your own API key", billing: "metered", source: "droid start screen",
+           note: ("No Factory plan. Droid runs on \($d.own_models) model(s) on your own API key, billed by that provider per use." + $cap)} | checked($d.checked // $now)
+    elif $d.ok == true then
       . + {state: "ok", left: "Subscription", source: "droid doctor",
            note: ("Signed in to Factory" + (if ($d.token_until // "") != "" then " (token valid until \($d.token_until | epoch | if . then strflocaltime("%a %d %b %H:%M") else "later" end))" else "" end)
                   + ". Factory is a monthly subscription; the CLI shows no remaining balance." + $cap)} | checked($d.checked // $now)

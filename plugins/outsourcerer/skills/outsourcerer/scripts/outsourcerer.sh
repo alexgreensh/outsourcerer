@@ -18760,7 +18760,7 @@ main() {
       [ "$PROVIDER" = "devin" ] || die "continue is Devin-only for now (provider=$PROVIDER). For OR interactive follow-ups use the sibling tmux harness: scripts/run-or-{model,codex}.sh"
       continue_turn "$@" ;;
     session)
-      [ "${1:-}" != start ] || _osrc_hub_daily_hint; session "$@" ;;   # provider-aware: devin | codex | cc (see session start)
+      [ "${1:-}" != start ] || case " $* " in *" -h "*|*" --help "*) awk 'NR > 1 && !/^#/ { exit } NR > 1' "$0" | sed 's/^# \{0,1\}//' | grep -i 'session'; exit 0 ;; esac; [ "${1:-}" != start ] || _osrc_hub_daily_hint; session "$@" ;;   # help never launches; provider-aware: devin | codex | cc
     parity)
       [ "$PROVIDER" = "devin" ] || die "parity syncs into Devin only. cc inherits your Claude skills/MCP natively; codex uses its own AGENTS.md + MCP."
       parity ;;

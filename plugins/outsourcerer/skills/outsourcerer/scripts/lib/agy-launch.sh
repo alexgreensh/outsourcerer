@@ -22,26 +22,16 @@ _agy_json_escape() {
 }
 
 # _agy_trust_settings_json [dir] -> compact JSON object `{"trustedWorkspaces":[...]}` for agy
-# `--settings`. Preserves any existing trustedWorkspaces from the user's settings.json when
-# readable, and appends both logical and physical paths of `dir` (covers macOS /var -> /private/var
-# and symlinked worktrees).
+# `--settings`, naming only `dir` by its logical and physical paths (covers macOS /var -> /private/var
+# and symlinked worktrees). agy applies --settings to this session only and never writes it back, so
+# the user's saved trust list stays as it is. The list is kept to this one folder on purpose: the
+# session launch types the whole command into a shell, and copying a long saved list made it
+# many kilobytes long, so the engine never started.
 _agy_trust_settings_json() {
-  local dir="${1:-$PWD}" phys="" existing=""
+  local dir="${1:-$PWD}" phys="" ed ep
   if [ -d "$dir" ]; then
     phys="$(cd "$dir" 2>/dev/null && pwd -P)"
   fi
-  local user_cfg="${HOME}/.gemini/antigravity-cli/settings.json"
-  if have jq; then
-    if [ -r "$user_cfg" ] && jq -e '.trustedWorkspaces | type == "array"' "$user_cfg" >/dev/null 2>&1; then
-      existing="$(jq -c '.trustedWorkspaces' "$user_cfg" 2>/dev/null)" || existing="[]"
-    else
-      existing="[]"
-    fi
-    jq -cn --argjson base "$existing" --arg d "$dir" --arg p "$phys" \
-      '{trustedWorkspaces: (($base + [$d] + (if ($p != "" and $p != $d) then [$p] else [] end)) | unique)}'
-    return 0
-  fi
-  local ed ep
   ed="$(_agy_json_escape "$dir")"
   if [ -n "$phys" ] && [ "$phys" != "$dir" ]; then
     ep="$(_agy_json_escape "$phys")"

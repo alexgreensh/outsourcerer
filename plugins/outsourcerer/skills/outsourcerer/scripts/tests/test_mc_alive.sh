@@ -44,14 +44,19 @@ hl true; [ "$?" = 1 ] && ok "inside tmux on a desktop (launchctl: Background, co
 CONSOLE_USER=someone hl true; [ "$?" = 0 ] && ok "someone else at the console: headless" || no "other console user read as desktop"
 ( PATH="$TMP/fake-mac:$PATH"; SSH_CONNECTION="1 2 3 4" lib _osrc_mc_headless ); [ "$?" = 0 ] && ok "over SSH: headless" || no "ssh read as desktop"
 
-echo "=== work starting opens Mission Control once per hub process ==="
+echo "=== OSRC_MC_AUTO_OPEN=1: work starting opens Mission Control once per hub process ==="
 # A live "hub": a process whose argv names hub_server.py for this OSRC_HOME (the identity every opener
 # checks); serve.json is what hub_server.py writes.
 fakehub() { bash -c "sleep 300; : hub_server.py --osrc-home $OSRC_HOME" & HUBPID=$!; sleep 0.2; }
 fakehub
 printf '{"pid":%s,"port":8799,"started":1}\n' "$HUBPID" > "$OSRC_HOME/hub/serve.json"
 printf '0123456789abcdef0123456789abcdef\n' > "$OSRC_HOME/hub/token"
-desk() { OSRC_HUB_NO_OPEN=0 OSRC_MC_OPEN_CMD="$TMP/bin/open-rec" OSRC_MC_ASSUME_DESKTOP=1 "$@"; }
+echo "=== by default the link is printed, and no browser tab opens ==="
+lk="$(OSRC_HUB_NO_OPEN=0 OSRC_MC_OPEN_CMD="$TMP/bin/open-rec" OSRC_MC_ASSUME_DESKTOP=1 lib osrc_mc_cmd_hook session start 2>&1 >/dev/null)"
+[ "$(opens)" = 0 ] && grep -q 'Mission Control: http://127.0.0.1:8799/?t=0123456789abcdef0123456789abcdef' <<<"$lk" \
+  && ok "default: prints the live hub's link, opens nothing" || no "default: opens=$(opens) out=[$lk]"
+rm -f "$OSRC_HOME/hub/opened.$HUBPID"
+desk() { OSRC_MC_AUTO_OPEN="${OSRC_MC_AUTO_OPEN:-1}" OSRC_HUB_NO_OPEN=0 OSRC_MC_OPEN_CMD="$TMP/bin/open-rec" OSRC_MC_ASSUME_DESKTOP=1 "$@"; }
 desk lib osrc_mc_cmd_hook session start 2>/dev/null
 [ "$(opens)" = 1 ] && grep -qx 'http://127.0.0.1:8799/?t=0123456789abcdef0123456789abcdef' "$OSRC_HOME/opened.log" \
   && ok "session start with no tab watching: the page opens at the live hub's URL" || no "open: $(cat "$OSRC_HOME/opened.log" 2>/dev/null)"

@@ -969,6 +969,7 @@ cmd_hub() {
   case "$sub" in
     export) shift; cmd_hub_export "$@" ;;
     serve) shift; cmd_hub_serve "$@" ;;
+    limits) shift; type cmd_hub_limits >/dev/null 2>&1 || die "hub limits: lib/hub-limits.sh is missing"; cmd_hub_limits "$@" ;;
     report) shift; type cmd_hub_report >/dev/null 2>&1 || die "hub report: lib/hub-report.sh is missing"; cmd_hub_report "$@" ;;
     *) die "hub: export [--project SLUG] | serve [--port N] [--no-open] [--new-token] | report --status/--pct/--eta/--next/--name/--ask/--done-ask" ;;
   esac

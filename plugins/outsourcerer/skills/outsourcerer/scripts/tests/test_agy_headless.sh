@@ -80,9 +80,9 @@ settings_json="$(sed -n 's/^SETTINGS=//p' "$CAPTURE" 2>/dev/null)"
 phys_wt="$(cd "$TMP/link_wt" && pwd -P)"
 log_wt="$(cd "$TMP/link_wt" && pwd -L)"
 if [ "$rc" -eq 0 ] && jq -e --arg a "$log_wt" --arg b "$phys_wt" \
-     '(.trustedWorkspaces | index($a) != null) and (.trustedWorkspaces | index($b) != null) and (.trustedWorkspaces | index("/existing/trusted") != null)' \
+     '(.trustedWorkspaces | index($a) != null) and (.trustedWorkspaces | index($b) != null) and (.trustedWorkspaces | index("/existing/trusted") == null)' \
      <<<"$settings_json" >/dev/null 2>&1; then
-  ok "headless agy passes --settings trustedWorkspaces with logical, physical, and existing paths"
+  ok "headless agy passes --settings trustedWorkspaces with only this folder (logical + physical), not the saved list"
 else
   bad "headless trust settings wrong (rc=$rc settings=$settings_json)"
 fi

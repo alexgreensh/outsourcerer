@@ -5,9 +5,10 @@
 #  Watcher warning: every `session` / `review` / `hub` / `mc` call by an orchestrator whose lanes have
 #  had no supervise armed for over 2 minutes prints one line (osrc_watcher_warn, lib/stall.sh). The hub
 #  export carries the same gap (osrc_mc_alerts), so Mission Control shows "no watcher for N min".
-#  Auto-open: `session start`, a delegation (run/explore/research/edit/yolo/bg/fanout) or `fleet` opens
-#  Mission Control once per hub process when no tab fetched data in the last 2 minutes.
-#  OSRC_MC_AUTO_OPEN=0 disables. Never in CI or over SSH, never without a desktop (Linux without DISPLAY
+#  Auto-open: `session start`, a delegation (run/explore/research/edit/yolo/bg/fanout) or `fleet` points
+#  at Mission Control once per hub process when no tab fetched data in the last 2 minutes. By default
+#  it prints the page's link (a browser tab appearing on its own surprised people);
+#  OSRC_MC_AUTO_OPEN=1 opens the browser instead, OSRC_MC_AUTO_OPEN=0 does neither. Never in CI or over SSH, never without a desktop (Linux without DISPLAY
 #  or WAYLAND_DISPLAY; macOS when the console user is someone else), never from a delegate, and never
 #  under a HOME that is not the account's own (every test suite sets HOME to a scratch dir).
 #
@@ -220,8 +221,12 @@ osrc_mc_auto_open() {
     ( set -C; : > "$m" ) 2>/dev/null || return 0   # once per hub process
     local tok; tok="$(tr -d ' \n' < "$d/token" 2>/dev/null)"
     case "$tok" in ''|*[!0-9a-fA-F]*) return 0 ;; esac
-    _osrc_mc_open_url "http://127.0.0.1:${live##* }/?t=$tok"
-    printf '[outsourcerer] opened Mission Control (no tab was watching)\n' >&2
+    if [ "${OSRC_MC_AUTO_OPEN:-link}" = 1 ]; then
+      _osrc_mc_open_url "http://127.0.0.1:${live##* }/?t=$tok"
+      printf '[outsourcerer] opened Mission Control (no tab was watching)\n' >&2
+    else
+      printf '[outsourcerer] Mission Control: http://127.0.0.1:%s/?t=%s\n' "${live##* }" "$tok" >&2
+    fi
     return 0
   fi
   # No hub yet: start one and open it, at most once per 2 minutes, detached so work never waits.
@@ -229,8 +234,13 @@ osrc_mc_auto_open() {
   mkdir -p "$d" 2>/dev/null || return 0
   [ -n "$(find "$m" -mmin -2 2>/dev/null)" ] && return 0
   : > "$m" 2>/dev/null || return 0
-  ( nohup bash "${_OSRC_FACTORY_DIR:-$SCRIPT_DIR}/outsourcerer.sh" mc >/dev/null 2>&1 & ) >/dev/null 2>&1
-  printf '[outsourcerer] starting Mission Control in your browser (OSRC_MC_AUTO_OPEN=0 turns this off)\n' >&2
+  if [ "${OSRC_MC_AUTO_OPEN:-link}" = 1 ]; then
+    ( nohup bash "${_OSRC_FACTORY_DIR:-$SCRIPT_DIR}/outsourcerer.sh" mc >/dev/null 2>&1 & ) >/dev/null 2>&1
+    printf '[outsourcerer] starting Mission Control in your browser (OSRC_MC_AUTO_OPEN=0 turns this off)\n' >&2
+  else
+    ( OSRC_HUB_NO_OPEN=1 nohup bash "${_OSRC_FACTORY_DIR:-$SCRIPT_DIR}/outsourcerer.sh" mc >/dev/null 2>&1 & ) >/dev/null 2>&1
+    printf '[outsourcerer] Mission Control is starting; `outsourcerer mc` opens it\n' >&2
+  fi
   return 0
 }
 

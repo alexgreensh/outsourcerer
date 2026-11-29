@@ -7,8 +7,11 @@ object on stdout: {"ok": true, ...} or {"ok": false, "why": "<short reason>"}.
   plan_probe.py codex <secs>       codex app-server JSON-RPC account/rateLimits/read
   plan_probe.py run <secs> cmd...  run cmd with a hard bound (whole process group), pass stdout through
   plan_probe.py agy-parse          stdin: Antigravity `/usage` screen text -> quota groups
-  plan_probe.py devin-parse <models-file> <auth-file>   plan name + free model ids
-  plan_probe.py droid-parse        stdin: `droid doctor --json --checks auth` -> sign-in state
+  plan_probe.py devin-parse <models-file> <auth-file> [usage-screen-file]
+                                   plan name + free model ids (+ daily/weekly usage windows)
+  plan_probe.py droid-parse [banner-file [settings.json]]
+                                   stdin: `droid doctor --json --checks auth` -> sign-in state
+                                   (+ whether Droid has a plan or models on the user's own key)
 """
 import json
 import os
@@ -228,6 +231,52 @@ def droid_parse(txt):
             "token_ok": exp.get("status") == "pass"}
 
 
+def _rel_secs(txt):
+    """"6d 22h", "22h 2m", "45m" -> seconds, or None."""
+    parts = re.findall(r"(\d+)\s*([dhms])", txt or "")
+    if not parts:
+        return None
+    mult = {"d": 86400, "h": 3600, "m": 60, "s": 1}
+    return sum(int(n) * mult[u] for n, u in parts)
+
+
+def devin_usage(screen, now=None):
+    """Devin's `/usage` screen (and its start banner) -> plan name + daily/weekly windows.
+
+    Banner: " Pro · 97% remaining (resets in 22h 2m)". Usage lines:
+    " Daily   ■■■■  3% used · resets in 22h 2m" and " Weekly  ■■■■  1% used · resets in 6d 22h".
+    """
+    now = int(now if now is not None else time.time())
+    plan, wins = "", {}
+    m = re.search(r"^\s*([A-Za-z][\w+ -]{0,30}?)\s+·\s+(\d+(?:\.\d+)?)% remaining(?:\s*\(resets in ([^)]*)\))?", screen, re.M)
+    if m:
+        plan = m.group(1).strip()
+    for key, label in (("devinday", "Daily"), ("devinwk", "Weekly")):
+        w = re.search(r"^\s*%s\b[^\n]*?(\d+(?:\.\d+)?)%% used(?:[^\n]*?resets in ([0-9dhms ]+))?" % label, screen, re.M)
+        if w:
+            secs = _rel_secs(w.group(2))
+            wins[key] = {"used": float(w.group(1)), "renews_at": now + secs if secs else None}
+    if "devinday" not in wins and m:   # no /usage screen: the banner still carries the daily window
+        secs = _rel_secs(m.group(3))
+        wins["devinday"] = {"used": round(100 - float(m.group(2)), 1), "renews_at": now + secs if secs else None}
+    return {"plan": plan[:40], "windows": wins}
+
+
+def droid_plan(banner, settings_txt):
+    """Droid's start banner + ~/.factory/settings.json -> whether Factory gives it anything to run on.
+
+    The banner says "No plan yet" when the account has no Factory plan; models on the user's own
+    API key are listed under customModels. Only counts leave this function, never keys or names."""
+    own = 0
+    try:
+        own = len(json.loads(settings_txt or "{}").get("customModels") or [])
+    except Exception:
+        pass
+    if not banner.strip():
+        return {"plan": "", "own_models": own}
+    return {"plan": "none" if re.search(r"\bNo plan yet\b", banner) else "signed-in", "own_models": own}
+
+
 def _read(path):
     try:
         with open(path, "rb") as f:
@@ -250,10 +299,19 @@ def main(argv):
         out(agy_parse(sys.stdin.buffer.read().decode("utf-8", "replace"), argv[2] if len(argv) > 2 else None))
         return 0
     if cmd == "devin-parse":
-        out(devin_parse(_read(argv[2]), _read(argv[3])))
+        res = devin_parse(_read(argv[2]), _read(argv[3]))
+        if res.get("ok") and len(argv) > 4:
+            u = devin_usage(_read(argv[4]))
+            res["windows"] = u["windows"]
+            if u["plan"] and not res.get("plan"):
+                res["plan"] = u["plan"]
+        out(res)
         return 0
     if cmd == "droid-parse":
-        out(droid_parse(sys.stdin.buffer.read().decode("utf-8", "replace")))
+        res = droid_parse(sys.stdin.buffer.read().decode("utf-8", "replace"))
+        if res.get("ok") and len(argv) > 2:
+            res.update(droid_plan(_read(argv[2]), _read(argv[3]) if len(argv) > 3 else ""))
+        out(res)
         return 0
     return fail("unknown probe")
 

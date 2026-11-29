@@ -19,12 +19,12 @@ test('opening, recurring and manual checks share progress and retry feedback', a
   assert.equal(requests, 1);
   finish.resolve();
   await new Promise(setImmediate);
-  assert.equal(button.textContent, 'Check again');
+  assert.equal(button.textContent, 'Recheck');
   assert.equal(delay, 300000);
   const recurring = tick();
   finish.reject(new Error('offline'));
   await recurring;
-  assert.equal(button.textContent, 'Retry check');
+  assert.equal(button.textContent, 'Retry');
   const manual = button.onclick();
   finish.resolve();
   await manual;

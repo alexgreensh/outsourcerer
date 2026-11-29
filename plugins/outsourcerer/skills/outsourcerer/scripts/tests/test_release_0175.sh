@@ -669,7 +669,7 @@ res();
 setTimeout(() => console.log(JSON.stringify({ during, after: { state: btn.dataset.state, text: btn.textContent, disabled: btn.disabled } })), 50);
 EOF
 )"
-  jq -e '.during.state == "checking" and .during.text == "Checking…" and .after.state == "idle" and .after.text == "Check again" and .after.disabled == false' >/dev/null 2>&1 <<<"$plr" \
+  jq -e '.during.state == "checking" and .during.text == "Checking…" and .after.state == "idle" and .after.text == "Recheck" and .after.disabled == false' >/dev/null 2>&1 <<<"$plr" \
     && ok "hub-plans.js exposes dataset.state checking->idle so the plans stamp yields to one 'Checking…' state" || bad "plans state: $plr"
   grep -q "dataset.state === 'checking'" "$LIB/hub.html" \
     && ok "hub.html renderLimits suppresses the 'Checked …' stamp while a plans check runs" || bad "plans stamp suppression missing"
