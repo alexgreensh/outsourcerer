@@ -2,6 +2,42 @@
 
 All notable changes to the Outsourcerer plugin are documented here.
 
+## 0.18.1
+
+### Added and fixed
+
+- **Disk protection works on macOS.** When space runs low, heavy jobs on a Mac now pause and resume on their own, as they already did on Linux.
+- **Antigravity runs headless.** Fresh clones no longer hang on "Trust this folder?", quiet jobs aren't killed as "never started", and lanes launch without your MCP servers unless you add them with `--with mcp=<name>`.
+- **Devin ship tasks can run their tests.** Ship tasks get a permission rung that allows test and build commands, while deletes and everything else still ask.
+- **Your disk floor reaches every launch.** `OSRC_DISK_MIN_GB` set on a plan carries through to each task it starts. A launch refused for space leaves the task ready, with the one-line retry.
+- **Fewer surprises across lanes.** Every lane name a plan prints, `gmnative` included, works with `session start`, and `plan new` no longer takes over another session's current plan.
+
+### Changed
+
+- A paused lane always resumes: an interrupted resume is picked up by the next one, and a pause and resume run in different time zones now agree.
+- A stalled delegate that only ticks a timer is stall-killed again on every lane. Antigravity alone gets the longer check, since it prints nothing until it finishes.
+- Several Mac-only (bash 3.2) bugs are fixed: a wrong process id in the disk and Antigravity paths, a test helper the Mac doesn't ship, and a lane check that could fail under parallel load.
+- Contributors can run the test gate under any bash with `OSRC_TEST_BASH=/path/to/bash bash tests/conformance.sh`, to catch Mac-only bugs on Linux.
+
+## 0.18.0
+
+### Added and fixed
+
+- **Paid models always ask first.** Every launch path (run, sessions, relaunch, model switch, continue, fallbacks, probes) now checks the exact model that actually runs, so a paid model can never slip through as free.
+- **Parallel by default.** Say "use Outsourcerer" and independent work fans out across lanes at once, and one held question never stalls the rest of the plan.
+- **A watcher you can't lose.** One command installs a standing supervisor that covers every job, session and cloud lane and resumes work on its own after a limit resets. Until it's installed, Outsourcerer says so.
+- **Your disk and files stay safe.** Each person gets a floor scaled to their disk, heavy jobs pause instead of dying when space runs low, merged lanes are reclaimed first, and cleanup never deletes a worktree holding untracked or ignored files like a `.env`.
+- **Mission Control tells the truth.** Hover any track to see its lane, model, issue and PR; cards refresh from live state, and a stale card nudges its orchestrator.
+
+### Changed
+
+- Interactive Claude lanes start without MCP servers, which keeps them light. Add `--with mcp=<name>` or set `OSRC_SESSION_MCP=full` for a lane that needs a connector.
+- A lane cap whose meter has no fresh reading now refuses launches on that lane, and the refusal names the fix.
+- `loop escalate --spend-ok` consents only the rungs you named; a paid default rung stops and asks.
+- `cleanup <id>` refuses a worktree with untracked, ignored or hidden files and names them. Rebuildable caches (`node_modules`, `.venv`, `__pycache__`) don't block it, and `--force` still removes it.
+
+Thanks to @danikdanik for the reports and fixes this release builds on (#83, #84, #86, #88).
+
 ## 0.17.6
 
 ### Fixed
