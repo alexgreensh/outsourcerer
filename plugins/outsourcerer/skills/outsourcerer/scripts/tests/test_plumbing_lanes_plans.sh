@@ -357,7 +357,7 @@ pin_e2e() {   # <expected cli> <bg args...> -> ok when the job dispatched to tha
   out="$(cd "$PW" && PATH="$PB:$PATH" PIN_RAN="$TMP/pin.ran" OSRC_CLOUD_ACK=1 bash "$SRC" "$@" 'pinned alias fixture' 2>&1)"
   id="$(printf '%s\n' "$out" | awk 'NF==1 && $1 ~ /^[0-9]{8}-[0-9]{6}-/ {print $1; exit}')"
   [ -n "$id" ] || { bad "$*: no job: $(printf '%s' "$out" | tail -2)"; return; }
-  (PATH="$PB:$PATH" PIN_RAN="$TMP/pin.ran" timeout 60 bash "$SRC" wait "$id" >/dev/null 2>&1)
+  (PATH="$PB:$PATH" PIN_RAN="$TMP/pin.ran" perl -e 'alarm 60; exec @ARGV' bash "$SRC" wait "$id" >/dev/null 2>&1)
   log="$(cat "$OSRC_HOME/jobs/$id/out.log" 2>/dev/null)"
   if grep -q 'pinned provider changed' <<<"$log"; then bad "$*: pinned provider changed"
   elif grep -qx "$want" "$TMP/pin.ran"; then ok "$* dispatches to $want through the pin"
