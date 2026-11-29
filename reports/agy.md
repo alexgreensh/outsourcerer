@@ -54,3 +54,16 @@ Addressed all three round-1 must-fix findings (A1, A2, A3) and the three weak-te
   - `tests/test_noinit_cap.sh` (`/bin/bash` 3.2): 6 passed, 0 failed
   - `tests/test_lean_launch.py`: 7 passed, 0 failed
   - `python3 scripts/check_file_size.py --base origin/main`: OK (5 changed files, limit 1000)
+
+## Round 3
+
+Fixed both must-fix findings from the round-2 review. Not-must-fix notes (the A3 residual) left as they are.
+
+- **AGY-1 (second launch removed a live overlay)**: `lib/agy-launch.sh`. The overlay pid file named a `( ... )` subshell that exited at once, so `_agy_sweep_stale_homes` treated every live overlay as leaked. The launch now records the pid of the shell that runs the delegate, read with `$(exec sh -c 'echo $PPID')` outside any subshell, falling back to `$$`. Removed `_agy_current_pid`.
+  - Test A1c: inside a live shell, prepare a headless overlay, run the sweep from a second process, check the overlay (auth symlink, lean `mcp_config.json`) survives and that the pid file names the live shell. Red on 123b1b7 (`me=4802 rec=4815 overlay=gone`), green after.
+- **AGY-2 (stall kill no longer fired on any lane)**: `lib/watchdog.sh`. Non-agy lanes go back to the per-poll CPU baseline (refreshed on every poll), as on main. The agy lane keeps the accumulating baseline. `_last_cpu` is now local to each `_supervise` call, so one job's baseline no longer carries into the next job supervised by the same shell.
+  - Test 3g: a `cc`-lane job speaks once, then one long-lived process burns about 0.4 s CPU per second (`OSRC_CPU_LIVENESS_MIN=150`, warn 2 s, kill 8 s). Red before (`rc=0 elapsed=23`, ran to completion), green after (stall-killed at about 11 s, reason `stall-kill`).
+- Checks (run here on GNU bash 5.2; this host has no bash 3.2, and the code uses no 4.x features):
+  - `tests/test_agy_headless.sh`: 24 passed, 0 failed
+  - `tests/test_wrapper_liveness.sh`: 22 passed, 0 failed
+  - `python3 scripts/check_file_size.py --base origin/main`: OK. `outsourcerer.sh` is unchanged (18821 lines); `lib/agy-launch.sh` 367, `lib/watchdog.sh` 618, `tests/test_agy_headless.sh` 483.
