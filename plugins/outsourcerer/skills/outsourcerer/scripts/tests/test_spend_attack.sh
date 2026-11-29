@@ -52,9 +52,10 @@ esac
 case " $* " in *" -p "*|*" -c "*) exit 0 ;; esac
 echo "Devin ready >"
 # after a picker pick it shows "model: <id>" like a footer: the typed id, or the contents of
-# $STUB_LOG.pick (a fuzzy match landing on another row)
+# $STUB_LOG.pick (a fuzzy match landing on another row); $STUB_LOG.pickdelay holds back that redraw
 while IFS= read -r l; do echo "tui-input $l" >> "${STUB_LOG:-/dev/null}"
-  case "$l" in *$'\e'm*) p="${l##*$'\e'm}"; [ -s "${STUB_LOG:-/dev/null}.pick" ] && p="$(cat "$STUB_LOG.pick")"; echo "model: $p" ;; esac; done
+  case "$l" in *$'\e'm*) p="${l##*$'\e'm}"; [ -s "${STUB_LOG:-/dev/null}.pick" ] && p="$(cat "$STUB_LOG.pick")"
+    [ -s "${STUB_LOG:-/dev/null}.pickdelay" ] && sleep "$(cat "$STUB_LOG.pickdelay")"; echo "model: $p" ;; esac; done
 exec sleep 60
 EOF
 # claude: not logged in (billing unprovable = unknown); any launch is logged.
@@ -296,12 +297,14 @@ if wait_log 'swe-1-7-max --respect' && [ "$rc" -eq 0 ]; then
     ok "model:a picker that selects another model than the gated id is caught and switched back"
   else bad "model:unverified pick (rc=$rc): $(printf '%s' "$out" | tail -2)"; fi
   rm -f "$LOG.pick"
-  # the picker's choice cannot be read (no catalog id on screen): undone, back to the recorded model (rv N4)
-  printf 'zz unreadable row\nzz\nzz\nzz\n' > "$LOG.pick"; : > "$LOG"; out="$(engine session model swe-1-7-high)"; rc=$?
+  # the picker's choice cannot be read (no catalog id on screen): undone, back to the recorded model (rv N4).
+  # Its redraw comes later than the verify window, so the previous switch's footer (a catalog id) is
+  # still the newest id on screen: it must never be read as this switch's pick.
+  printf 'zz unreadable row\nzz\nzz\nzz\n' > "$LOG.pick"; echo 6 > "$LOG.pickdelay"; : > "$LOG"; out="$(engine session model swe-1-7-high)"; rc=$?
   if [ "$rc" -ne 0 ] && grep -q 'UNVERIFIED and was undone (back to swe-1-7-max)' <<<"$out" && wait_log 'tui-input.*swe-1-7-max'; then
     ok "model:an unreadable picker choice is undone back to the recorded model"
   else bad "model:unreadable pick left in place (rc=$rc): $(printf '%s' "$out" | tail -2)"; fi
-  rm -f "$LOG.pick"
+  rm -f "$LOG.pick" "$LOG.pickdelay"; sleep 7   # let the held-back redraws finish before the next case
   : > "$LOG"; out="$(engine session model)"; rc=$?
   sleep 2
   if grep -q 'tui-input' "$LOG"; then bad "model:bare session model drove the picker with no consent (choice unknown)"

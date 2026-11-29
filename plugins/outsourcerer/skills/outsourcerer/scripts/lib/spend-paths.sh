@@ -165,12 +165,17 @@ _osrc_task_spend_own() {  # <task-json> <dispatch-model> -> rc0 when the task's 
 
 _OSRC_LIBEND_SPENDPATHS=1   # last line: the loader proves this lib loaded whole (_osrc_spend_libs_ok)
 
-# _osrc_dv_model_verify <pane> <gated-id> -> Devin's picker selects by fuzzy search text, so after
-# the switch read which model the session now shows (the observer adapter, else the last catalog id
-# on the pane's bottom lines) and compare it with the id the gate judged (rv F5). On a mismatch it
+# _osrc_dv_model_verify <pane> <gated-id> [mark] -> Devin's picker selects by fuzzy search text, so
+# after the switch read which model the session now shows (the observer adapter, else the last
+# catalog id on the pane) and compare it with the id the gate judged (rv F5). On a mismatch it
 # switches back to the recorded model; rc0 only when the gated id is confirmed.
+# [mark] is _osrc_pane_mark taken before the switch keys were sent. With it, a footer an earlier
+# switch left on screen is never taken for this switch's pick: first the lines written at or after
+# the marked row are read, then (when they hold no catalog id) _osrc_pane_new compares the footer
+# ids on the visible pane with the mark's copy, which covers a full history and a frame repainted
+# on the same rows.
 _osrc_dv_model_verify() {
-  local pane="$1" want seen="" ids t i prev
+  local pane="$1" want seen="" ids i prev mark="${3:-}"
   want="$(printf '%s' "${2:-}" | tr '[:upper:]' '[:lower:]')"
   ids="$(_catalog_load dv 2>/dev/null | tr '[:upper:]' '[:lower:]')"
   for i in 1 2 3; do
@@ -178,9 +183,8 @@ _osrc_dv_model_verify() {
     seen="$(_session_model_observe dv "tmux:$pane" "${SESSION_NAME:-}" 2>/dev/null | tr '[:upper:]' '[:lower:]')"
     [ "$seen" = unknown ] && seen=""
     if [ -z "$seen" ]; then
-      for t in $(tmux capture-pane -p -t "$pane" 2>/dev/null | grep -v '^[[:space:]]*$' | tail -3 | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9._:/\n-' ' '); do
-        grep -qxF -- "$t" <<<"$ids" && seen="$t"
-      done
+      seen="$(_osrc_pane_since "$pane" "$mark" | _osrc_dv_pane_id "$ids")"
+      [ -n "$seen" ] || [ -z "$mark" ] || seen="$(_osrc_pane_new "$pane" "$mark" "$ids")"
     fi
     [ "$seen" = "$want" ] && return 0
   done
@@ -195,6 +199,65 @@ _osrc_dv_model_verify() {
   echo "ERROR: session model: the Devin picker selected $seen, not $2 (the model the spend gate judged).${prev:+ Switching back to $prev.} Re-run with the exact id:  $0 session model <id>" >&2
   [ -n "$prev" ] && _session_model_restore_devin "$pane" "$prev" >/dev/null 2>&1
   return 1
+}
+# _osrc_dv_pane_id <ids> -> the last catalog id (lowercase) on the last 3 non-blank lines of stdin.
+_osrc_dv_pane_id() {
+  local t seen=""
+  for t in $(grep -v '^[[:space:]]*$' | tail -3 | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9._:/\n-' ' '); do
+    grep -qxF -- "$t" <<<"$1" && seen="$t"
+  done
+  printf '%s' "$seen"
+}
+
+# _osrc_pane_mark <pane> -> nothing on an alternate-screen pane (a full-screen TUI redraws in place)
+# or when tmux cannot say; else two parts: line 1 is the absolute line the cursor is on (history
+# lines + cursor row), or "-" once the history is full (lines then drop off the top, so a row number
+# no longer follows the text); the lines after it are the visible pane as it is now.
+_osrc_pane_mark() {
+  local f alt hist cy lim row
+  f="$(tmux display-message -p -t "$1" '#{alternate_on} #{history_size} #{cursor_y} #{history_limit}' 2>/dev/null)" || return 0
+  read -r alt hist cy lim <<EOF
+$f
+EOF
+  [ "$alt" = 0 ] || return 0
+  case "$hist" in ''|*[!0-9]*) return 0 ;; esac
+  case "$cy" in ''|*[!0-9]*) return 0 ;; esac
+  row="$(( hist + cy ))"
+  case "$lim" in ''|*[!0-9]*) row=- ;; esac
+  [ "$row" = - ] || [ "$hist" -lt "$lim" ] || row=-
+  printf '%s\n%s' "$row" "$(tmux capture-pane -p -t "$1" 2>/dev/null)"
+}
+# _osrc_pane_since <pane> [mark] -> the pane's text from the marked row to the bottom (the whole
+# visible pane when there is no mark). Lines that scrolled into history since the mark are included.
+# Nothing when the mark has no row or the history is full now (the row no longer follows the text).
+_osrc_pane_since() {
+  local h lim row="${2%%$'\n'*}"
+  [ -n "${2:-}" ] || { tmux capture-pane -p -t "$1" 2>/dev/null; return 0; }
+  case "$row" in ''|*[!0-9]*) return 0 ;; esac
+  h="$(tmux display-message -p -t "$1" '#{history_size} #{history_limit}' 2>/dev/null)"
+  lim="${h#* }"; h="${h%% *}"
+  case "$h$lim" in ''|*[!0-9]*) return 0 ;; esac
+  [ "$h" -lt "$lim" ] || return 0
+  tmux capture-pane -p -t "$1" -S "$(( row - h ))" -E - 2>/dev/null
+}
+# _osrc_pane_new <pane> <mark> <ids> -> the model id a footer drawn since the mark names, or nothing.
+# Only footer lines count ("model: <id>", after any leading border or blank, id in the catalog); a
+# line that merely holds an id, such as the typed filter echoed in a prompt or search box, never
+# does. It prints the last footer id on the pane now only when the mark's copy showed a footer and
+# none of that copy's footers named this id: the pane must have moved from another model to it.
+# A footer that was already on screen, repainted or reprinted with a changed counter, spinner or
+# clock next to it, reads as nothing, and so does a re-assert of the model already shown.
+_osrc_pane_new() {
+  local snap="" sep=$'\001osrc-pane-mark'
+  case "$2" in *$'\n'*) snap="${2#*$'\n'}" ;; esac
+  { printf '%s\n%s\n%s\n%s\n' "${3:-}" "$sep" "$snap" "$sep"; tmux capture-pane -p -t "$1" 2>/dev/null; } |
+    LC_ALL=C awk -v sep="$sep" '$0 == sep { part++; next }
+      part == 0 { if ($0 != "") cat[tolower($0)] = 1; next }
+      { l = tolower($0); if (!match(l, /^[^a-z0-9]*model:[ \t]*/)) next
+        t = substr(l, RSTART + RLENGTH); sub(/[^a-z0-9._:\/-].*$/, "", t)
+        if (t == "" || !(t in cat)) next
+        if (part == 1) { was[t] = 1; last0 = t } else last1 = t }
+      END { if (last1 != "" && last0 != "" && !(last1 in was)) print last1 }'
 }
 
 # _osrc_escalate_spend_ok <rung> -> "--spend-ok" for an escalate rung the user NAMED on the command
