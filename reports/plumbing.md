@@ -176,3 +176,50 @@ The full conformance suite was not run here; it is left to CI.
 - New files are small: `provider-alias.sh` 55 lines, `task-perm.sh` 75, `plan-current.sh` 82, the new
   test about 255.
 - No associative arrays, mapfile or `timeout`.
+
+## Round 2
+
+Fixes for the review of 19edf39. Each has a check in `tests/test_plumbing_lanes_plans.sh` that
+fails on 19edf39 and passes now. Final suite run: 76 passed, 0 failed (was 51).
+
+- **P1, `$(case ...)` in `lib/task-perm.sh`.** The four patterns inside the command-substituted
+  `case` in `_osrc_task_check_rung_warn` now use the `(pattern)` form, like `lib/limits.sh`.
+  New section 0 of the suite runs `bash -n` on `task-perm.sh`, `plan-current.sh` and
+  `provider-alias.sh` under `bash`, `$OSRC_TEST_BASH` and `/bin/bash` (whichever exist). It also
+  runs a static awk check that every pattern inside a `$(case ...)` starts with `(`, which catches
+  the 3.2 problem even on Linux where bash 4+ parses the bare form. On 19edf39 the awk check names
+  lines 67-70. This was not run under bash 3.2 here (no bash 3.2 in this cloud).
+- **P2, the "devin refused the mode" check.** `_osrc_dv_mode_refused <file> <mode> <rc>` now
+  returns 0 only when rc is the usage code (2, or 64) **and** a stderr line has `--permission-mode`,
+  the mode as a whole word, and an argument-error phrase ("invalid value", "unknown value", ...).
+  Test: the four reviewer lines (`unsupported model`, `unknown marker ... strict mode`,
+  `permission denied`, `test_smart.py ... invalid literal`) under rc 1 and rc 2 each give exactly
+  one devin call (8 checks; on 19edf39 every one matched). The real clap error with rc 2 still
+  falls back once; the same error with rc 1 does not.
+- **P3, ownerless `plan new`.** A caller without an owner always makes its new plan the
+  machine-wide current plan, as on main. A caller with an owner still keeps another owner's
+  machine-wide plan and gets its own pointer. Tests: after session A's `plan new pa`, a terminal
+  `plan new ph` exits 0, makes `ph` current, and the next plain `task add` reports and lands in
+  `ph` with `pa` untouched. A terminal `plan start` also makes its plan current. Session A's next
+  plain `task add` still lands in `pa`.
+- **P4, `OSRC_TASK_SHAPE` leaking into nested calls.** `run_job` reads `OSRC_TASK_SHAPE`, unsets it
+  with the other per-job markers, and passes the value to its job child only, as
+  `OSRC_JOB_TASK_SHAPE`. When `lib/task-perm.sh` is sourced in the child, it moves that value into
+  `_OSRC_TASK_SHAPE`, which is never exported, and unsets the handoff. It also unsets an exported
+  `_OSRC_TASK_SHAPE` inherited from the environment, and keeps the value if the libs are sourced
+  again. `_osrc_task_headless_perm` and `_osrc_dv_headless` read only `_OSRC_TASK_SHAPE`. Tests
+  (end to end through `bg`/`run_job` with fake CLIs):
+  - A droid ship job's worker sees no shape variable.
+  - That worker's nested `outsourcerer --provider devin edit` launches devin on accept-edits.
+    On 19edf39 the worker saw `ship` and the nested devin got `smart`.
+  - A Devin ship job still runs on `smart`, and its nested call keeps accept-edits.
+  - A stray `OSRC_TASK_SHAPE=ship` in the environment no longer raises the mode.
+  `outsourcerer.sh` stays at 18828 lines.
+
+Seen while testing, not fixed: in a test home, `outsourcerer --provider gemini bg edit ...` (and
+`--provider gm`) launched a job that failed with `bg: pinned provider changed; refusing to
+dispatch.` (lane gmnative). Not checked on main.
+
+Runs: `tests/test_plumbing_lanes_plans.sh` once per fix (4 runs, all green at the end of each
+round), plus ad hoc fake-CLI end-to-end runs. No other suite touched; the full conformance suite
+was not run.

@@ -10848,10 +10848,8 @@ run_job() {
   fi
   # The worktree decision is made: these switches were for THIS job only. Leaving them exported would
   # make every nested outsourcerer call the delegate makes inherit them (a nested job pinned to our
-  # base commit, or refusing to run without a worktree).
-  # The task shape goes to this job's child only (lib/task-perm.sh), never to nested calls.
-  local _run_shape="${OSRC_TASK_SHAPE:-}"
-  unset OSRC_WORKTREE OSRC_WORKTREE_REQUIRED OSRC_WORKTREE_BASE OSRC_TASK_REF OSRC_TASK_ATTEMPT OSRC_TASK_SHAPE OSRC_JOB_TASK_SHAPE
+  # base commit, or refusing to run without a worktree). The task shape goes to the job child only.
+  local _run_shape="${OSRC_TASK_SHAPE:-}"; unset OSRC_WORKTREE OSRC_WORKTREE_REQUIRED OSRC_WORKTREE_BASE OSRC_TASK_REF OSRC_TASK_ATTEMPT OSRC_TASK_SHAPE OSRC_JOB_TASK_SHAPE
   # peek model/tier for windows + meta (non-fatal)
   _consume_flags "$@" 2>/dev/null || true
   # Classify from the REAL task text (REST), not the "job:<id>" placeholder record_ledger sees.
