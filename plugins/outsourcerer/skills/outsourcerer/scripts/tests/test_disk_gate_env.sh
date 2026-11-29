@@ -134,11 +134,34 @@ grep -q 'critical floor' <<<"$out" && grep -q 'Free disk space, then: outsourcer
 
 echo "=== a launch refused after the precheck is unclaimed, not failed ==="
 ( cd "$TMP/work" && bash "$SRC" plan new r --no-repo >/dev/null 2>&1 && bash "$SRC" task add 'scout late' --plan r >/dev/null 2>&1 )
+# Free space drops between the precheck and the launch: the precheck passes at 50G, then the REAL
+# launch gate (_osrc_disk_gate job, reached through the _task_bg_launch seam) refuses. One run per
+# refusal shape the gate has; each must leave the task ready with no attempt used.
+LATE='eval "$(declare -f _task_disk_precheck | sed "1s/_task_disk_precheck/_real_precheck/")"
+  _task_disk_precheck() { _real_precheck "$@"; local rc=$?; printf "%s" "$DROP" > "$FREEF"; return $rc; }'
+for shape in nothing-pending safe-items ask-items scan-failed critical unreadable lib-missing; do
+  setfree 50; DROP=$(( 9 * G )); stub=""; want='nothing Outsourcerer-created is pending cleanup'
+  case "$shape" in
+    safe-items)  want='SAFE to delete'; stub='_osrc_cleanup_items() { echo "{\"verdict\":\"SAFE\",\"kind\":\"tmp\",\"path\":\"/nowhere\",\"session\":\"x\"}"; }' ;;
+    ask-items)   want='need your decision'; stub='_osrc_cleanup_items() { echo "{\"verdict\":\"ASK\",\"kind\":\"tmp\",\"path\":\"/nowhere\",\"session\":\"x\"}"; }' ;;
+    scan-failed) want='scan did not finish'; stub='_osrc_cleanup_items() { return 1; }' ;;
+    critical)    want='under the critical floor'; DROP=0 ;;
+    unreadable)  want='cannot read free disk'; DROP="" ;;
+    lib-missing) want='did not load'; stub='eval "$(declare -f _task_bg_launch | sed "1s/_task_bg_launch/_real_launch/")"; _task_bg_launch() { unset -f _osrc_disk_cmd; _real_launch "$@"; }' ;;
+  esac
+  export DROP
+  out="$(cd "$TMP/work" && L "$LATE
+    $stub
+    cmd_task start t1 --plan r; echo rc=\$?")"
+  grep -q 'disk-gate-refused' <<<"$out" && grep -q "$want" "$(find "$OSRC_HOME/plans/r" -name launch.log | head -1)" 2>/dev/null \
+    || bad "$shape: the real launch gate did not refuse with '$want': $out"
+  [ "$(tstate r .state)" = todo ] && [ "$(tstate r '.attempts // 0')" = 0 ] && grep -q 'was not started and is still ready (not failed)' <<<"$out" \
+    && ok "late refusal ($shape): task ready, no attempt used, retry line printed" || bad "late refusal ($shape): $(tstate r '.state + " attempts=" + ((.attempts//0)|tostring)') $out"
+  if [ "$(tstate r .state)" != todo ]; then   # reset a failed task so the next shape starts from ready
+    jq '.state = "todo" | .attempts = 0 | .launch_failed = false' "$OSRC_HOME/plans/r/tasks/t1.json" > "$TMP/t1.json" && mv "$TMP/t1.json" "$OSRC_HOME/plans/r/tasks/t1.json"
+  fi
+done
 setfree 50
-out="$(cd "$TMP/work" && L '_task_bg_launch() { echo "ERROR: outsourcerer: free disk is 9.0G (< 10.0G launch floor, default); refusing new lane launches. To launch this one command anyway: OSRC_DISK_OK=0123abcd <same command>" >&2; return 1; }
-  cmd_task start t1 --plan r; echo rc=$?')"
-[ "$(tstate r .state)" = todo ] && [ "$(tstate r '.attempts // 0')" = 0 ] && grep -q 'OSRC_DISK_OK=0123abcd outsourcerer task start t1 --plan r' <<<"$out" \
-  && ok "a gate refusal inside the launch undoes the claim and prints the retry" || bad "late refusal: $(tstate r '.state') $out"
 out="$(cd "$TMP/work" && L '_task_bg_launch() { echo "ERROR: something else broke" >&2; return 1; }; cmd_task start t1 --plan r; echo rc=$?')"
 [ "$(tstate r .state)" = failed ] && ok "any other launch failure still fails the task" || bad "other failure: $(tstate r .state)"
 

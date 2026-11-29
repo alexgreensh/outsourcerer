@@ -301,3 +301,73 @@ What the orchestrator's Mac rerun should show:
 - If a lane is ever left stopped again, no copy hangs: the bounded wait prints a `FAIL ... still
   running after Ns` line, followed by `tree:` lines with each process state and `record ...:` lines.
   A `T` there with no record naming it is the stranded process.
+
+## Round 3
+
+### Resume claims are recoverable
+
+Mechanism: `_osrc_disk_resume_rec` claims a record by renaming it to a dot file before it banks and
+SIGCONTs. Nothing read that file again, so a resumer that died between the rename and its last SIGCONT
+(a `disk resume`/`cancel`/`cleanup <id>` interrupted, SIGKILL, or the monitor's TERM trap firing
+mid-resume, whose EXIT handler then listed no record) left the processes SIGSTOPped with no record.
+
+Change (new `lib/disk_claims.sh`, 73 lines; `disk_policy.sh` stays at 984, `outsourcerer.sh` unchanged):
+
+- The claim name is `.resuming.<record>.<pid>.<ck>`: pid is the real resuming process (BASHPID, or
+  `$(exec sh -c 'echo "$PPID"')` on bash 3.2, so a subshell resumer is named, not its parent), ck a
+  cksum of its start identity (0 when unreadable).
+- `_osrc_disk_claim_live`: the claimer is alive and has the same start identity (a reused pid counts
+  as gone). A claim this process made, seen outside the resume that made it (the monitor's or any
+  shell's EXIT trap after an exit mid-resume), counts as gone.
+- `_osrc_disk_claim_adopt` renames a gone claim back to the record name (hard link, never over an
+  existing record) and logs it. `_osrc_disk_records` adopts first, so the tick, `disk resume`, the
+  record sweep and the monitor exit handler all see the record again and continue its processes.
+  `_osrc_disk_resume_rec` (the cancel/cleanup path), `_osrc_disk_target_paused` and
+  `_osrc_disk_paused_live` adopt the claim on their own record.
+- The claim is still removed only after the SIGCONT loop and pane restore.
+- Pause guard: `_osrc_disk_pause_job` / `_osrc_disk_pause_reg` treat a live claim on their record as
+  "being resumed" (`_osrc_disk_rec_taken`), so a pause no longer re-records processes a running
+  resume is continuing.
+- The gate's lib-load check also requires `_osrc_disk_rec_taken` (the last function of the new lib).
+
+Not covered: the unbanked path (bank write fails on a full disk, the claim becomes
+`disk-paused.unbanked.<me>.<epoch>`) still has no recovery if the resumer then dies before SIGCONT.
+
+### Disk refusals carry one fixed marker
+
+Mechanism: `_task_disk_unclaim` recognised a disk refusal by the phrase "refusing new lane launches",
+which the SAFE-items and "nothing Outsourcerer-created is pending cleanup" refusals lack, so a launch
+refused after a passing precheck marked the task failed with an attempt used. The suite hid it by
+stubbing `_task_bg_launch` with a hand-written message.
+
+Change: every refusal in `_osrc_disk_gate` (all 8) goes through `_osrc_disk_refuse`, which prints the
+fixed line `[outsourcerer] disk-gate-refused: the disk policy refused this launch` before the
+message and exits 1. `_task_disk_unclaim` matches the marker through `_osrc_disk_refused_in`
+(lib/cleanup.sh), never the wording. The message stays the last line, so `tail -1` readers (precheck
+reason, plan-run probe) are unchanged.
+
+### Tests
+
+`tests/test_disk_stop_race.sh`: pause a job with the real `_osrc_disk_pause_job`, kill the resumer
+after the claim and before its first SIGCONT, then recover through `disk resume`, the monitor exit
+handler (as the monitor, `_OSRC_DISK_ME` set), the same exit trap in a non-monitor shell, and a monitor
+tick. Each checks the process is continued and no claim or record is left. Plus: a live claimer's
+claim is not adopted and blocks a re-pause; a claim naming a live pid with another start identity is
+adopted.
+
+`tests/test_disk_gate_env.sh`: the fabricated-message test is replaced. Free space is 50G at the
+precheck and drops right after it; the launch then runs the real `_osrc_disk_gate job` through the
+`_task_bg_launch` seam. One run per refusal shape (nothing pending, SAFE items, ASK items, scan
+failed, critical floor, unreadable df, lib missing), each checking the shape's own wording in
+launch.log, the marker, task `todo` with attempts 0, and the retry line.
+
+| run (macOS, /bin/bash 3.2.57) | result |
+|---|---|
+| `test_disk_stop_race`, 2cb6d02 product + new tests | 10 passed, 10 failed: all 4 recovery paths leave the job `T` with `.resuming.disk-paused.<pid>` behind (`disk resume` prints "resumed 0"), and the live-claim guard re-pauses |
+| `test_disk_stop_race`, fixed | 20/20 |
+| `test_disk_gate_env`, 2cb6d02 product + new tests | 36 passed, 9 failed: nothing-pending and SAFE-items end `failed attempts=1`; all 7 shapes lack the marker |
+| `test_disk_gate_env`, fixed | 38/38 |
+| test_disk_policy / gate_failsafe / monitor_proc / declare_f_roundtrip / no_subst_ppid / disk_r2 / disk_r3 / cleanup_manifest | 102/102, 54/54, 5/5, 4/4, 4/4, 22/22, 10/10, 85/85 |
+| test_no_pipe_grep_q / test_hermetic_disk_home | pass / pass (0 unhermetic homes) |
+| test_no_gnu_timeout | not present in this tree |
+| `scripts/check_file_size.py --base origin/main` | OK |

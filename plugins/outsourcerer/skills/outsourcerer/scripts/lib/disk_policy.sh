@@ -288,7 +288,7 @@ _osrc_disk_tree() {
 # Jobs: $OSRC_JOBS/<id>/disk-paused. Foreground/tmux lanes: disk-policy/paused/<reg>.
 
 _osrc_disk_records() {
-  local f
+  local f; _osrc_disk_claims_adopt
   for f in "$OSRC_JOBS"/*/disk-paused "$(_osrc_disk_dir)"/paused/*; do [ -f "$f" ] && printf '%s\n' "$f"; done
 }
 _osrc_disk_any_paused() { [ -n "$(_osrc_disk_records)" ]; }
@@ -367,7 +367,7 @@ _osrc_disk_stop_rec() {
 _osrc_disk_pause_job() {
   local jd="$1" pid="" spid did sid grp=0 own c q st=""
   read -r st 2>/dev/null < "$jd/status"; _osrc_disk_terminal_status "$st" && return 1
-  [ -f "$jd/disk-paused" ] && return 1
+  _osrc_disk_rec_taken "$jd/disk-paused" && return 1
   read -r pid 2>/dev/null < "$jd/pid"; case "$pid" in ''|*[!0-9]*) return 1 ;; esac
   kill -0 "$pid" 2>/dev/null || return 1
   [ "$pid" != "$$" ] && [ "$pid" != "${_OSRC_DISK_ME:-$$}" ] || return 1
@@ -449,7 +449,7 @@ _osrc_disk_reg_root() {
 _osrc_disk_pause_reg() {
   local r="$1" key root c q have_pids tty="" st="" name
   key="${r##*/}"
-  [ -f "$(_osrc_disk_dir)/paused/$key" ] && return 1
+  _osrc_disk_rec_taken "$(_osrc_disk_dir)/paused/$key" && return 1
   root="$(_osrc_disk_reg_root "$r")" || return 1
   have_pids=" $(_osrc_disk_recorded_pids | tr '\n' ' ') "
   c="since|$(date +%s)"$'\n'
@@ -501,7 +501,7 @@ _osrc_disk_pane_restore() {
 # ---- resume -----------------------------------------------------------------------------
 
 # _osrc_disk_resume_rec <record> -> 0 when retired. The record is first claimed by an atomic rename
-# (to a dot file no record glob lists), so a pause sweep still SIGSTOPping it sees the change and
+# (to .resuming.<record>.<pid>.<ck>, which no record glob lists and lib/disk_claims.sh restores to the record if this resumer dies before it is done), so a pause sweep still SIGSTOPping it sees the change and
 # undoes its own stops (_osrc_disk_stop_rec), and two resumes never both bank. Then SIGCONTs every
 # recorded process that is still the same process (and the group of a dead group leader). A job's pause
 # time is banked BEFORE any SIGCONT, so the watchdog never counts it twice or misses it; when the bank
@@ -509,10 +509,10 @@ _osrc_disk_pane_restore() {
 # new blocks), which keeps the span for the job's clocks without reading as paused. A required
 # SIGCONT that fails puts the record back (a job's since restarts at now) and returns 1.
 _osrc_disk_resume_rec() {
-  local rec="$1" tag a b c d keep=0 banked=1 live="" panes="" jd="" cl t s now
-  [ -f "$rec" ] || return 0
+  local rec="$1" tag a b c d keep=0 banked=1 live="" panes="" jd="" cl t s now me
+  _osrc_disk_rec_taken "$rec"; [ -f "$rec" ] || return 0   # an abandoned claim on it is the record again
   case "$rec" in */disk-paused) jd="${rec%/disk-paused}" ;; esac
-  cl="${rec%/*}/.resuming.${rec##*/}.${_OSRC_DISK_ME:-$$}"
+  me="${BASHPID:-$(exec sh -c 'echo "$PPID"')}"; cl="${rec%/*}/.resuming.${rec##*/}.$me.$(_osrc_disk_claim_ck "$me")"
   if ! mv "$rec" "$cl" 2>/dev/null; then [ -f "$rec" ] && return 1; return 0; fi   # gone: another resume owns it
   if [ -n "$jd" ]; then
     now="$(date +%s)"; t="$(_osrc_disk_paused_secs "$jd")"; s="$(sed -n 's/^since|//p' "$cl" 2>/dev/null | head -1)"
@@ -912,7 +912,7 @@ _osrc_disk_heartbeat() {
 # _osrc_disk_target_paused <id> -> 0 when the job or tmux lane <id> is disk-paused right now
 # (supervise and the watcher report it as paused, never stalled).
 _osrc_disk_target_paused() {
-  case "${1:-}" in ''|*/*) return 1 ;; esac
+  case "${1:-}" in ''|*/*) return 1 ;; esac; _osrc_disk_rec_taken "$OSRC_JOBS/$1/disk-paused"; _osrc_disk_rec_taken "$(_osrc_disk_dir)/paused/tmux-$1"
   [ -f "$OSRC_JOBS/$1/disk-paused" ] && grep -q '^since|' "$OSRC_JOBS/$1/disk-paused" 2>/dev/null && return 0
   [ -f "$(_osrc_disk_dir)/paused/tmux-$1" ]
 }
@@ -923,7 +923,7 @@ _osrc_disk_target_paused() {
 # stale (nothing it names is stopped, e.g. a tmux session killed while paused): retired here.
 _osrc_disk_paused_live() {
   local rec tag role pid grp sid st since
-  rec="$OSRC_JOBS/${1:-}/disk-paused"; [ -f "$rec" ] || rec="$(_osrc_disk_dir)/paused/tmux-${1:-}"
+  _osrc_disk_target_paused "${1:-}"; rec="$OSRC_JOBS/${1:-}/disk-paused"; [ -f "$rec" ] || rec="$(_osrc_disk_dir)/paused/tmux-${1:-}"
   [ -f "$rec" ] || return 1
   since="$(_osrc_disk_pause_since "$1")"; case "$since" in ''|*[!0-9]*) since=0 ;; esac
   [ $(( $(date +%s) - since )) -ge 60 ] && [ -n "$(ps -o stat= -p "$$" 2>/dev/null)" ] \

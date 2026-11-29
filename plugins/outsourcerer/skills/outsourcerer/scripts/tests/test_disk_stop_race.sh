@@ -91,6 +91,52 @@ s="$(cat "$J/disk-paused-secs" 2>/dev/null)"
 s2="$(osrc "$H" '_osrc_disk_resume_rec "'"$J"'/disk-paused"; _osrc_disk_paused_secs "'"$J"'"')"
 [ "$s2" = "$s" ] && ok "a second resume banks nothing twice" || bad "second resume changed the bank: $s -> $s2"
 
+echo "=== a resumer that dies after its claim, before its first SIGCONT ==="
+# mkjob <dir> <pid>: a running job the real _osrc_disk_pause_job can pause.
+mkjob() { mkdir -p "$1"; echo running > "$1/status"; echo "$2" > "$1/pid"; LC_ALL=C ps -o lstart= -p "$2" > "$1/pid_start"; rm -f "$1"/.resuming.* "$1/disk-paused"; }
+claims() { ls -A "$1" 2>/dev/null | grep '^\.resuming\.' | tr '\n' ' '; }
+sleep 300 & P4=$!; KILL="$KILL $P4"; disown $P4 2>/dev/null
+J2="$H/jobs/j2"
+# The resumer is cut short two ways: a subshell that exits (disk resume / cancel / Ctrl-C), whose
+# claim the next `disk resume` or monitor tick must adopt; and the process itself exiting mid-resume
+# into its own EXIT trap (the monitor's TERM path, and the same in a shell that is not the monitor).
+for via in disk-resume monitor-exit self-exit tick; do
+  mkjob "$J2" "$P4"
+  out="$(osrc "$H" '_OSRC_DISK_BUSY=" "; _osrc_disk_pause_job "'"$J2"'"; echo pause-rc=$?')"
+  grep -q 'pause-rc=0' <<<"$out" && stopped "$P4" || { bad "$via: fixture pause failed: $out $(pstat "$P4")"; continue; }
+  if [ "$via" != disk-resume ] && [ "$via" != tick ]; then
+    me=""; [ "$via" = monitor-exit ] && me='_OSRC_DISK_ME=$$;'
+    out="$(osrc "$H" 'eval "$(declare -f _osrc_disk_same | sed "1s/_osrc_disk_same/_real_same/")"
+      _osrc_disk_same() { [ -e "$OSRC_HOME/died" ] || { : > "$OSRC_HOME/died"; exit 0; }; _real_same "$@"; }
+      _osrc_disk_exit_may_resume() { return 0; }; _OSRC_DISK_OWNER=1; '"$me"' trap _osrc_disk_monitor_exit EXIT
+      _osrc_disk_resume_rec "'"$J2"'/disk-paused"; echo not-reached')"
+    rm -f "$H/died"
+    grep -q not-reached <<<"$out" && bad "$via: the injected death did not happen"
+  else
+    osrc "$H" '( _osrc_disk_same() { exit 143; }; _osrc_disk_resume_rec "'"$J2"'/disk-paused" ); echo sub-rc=$?' >/dev/null
+    stopped "$P4" && [ ! -f "$J2/disk-paused" ] && [ -n "$(claims "$J2")" ] || bad "$via: fixture: resumer did not die holding the claim ($(pstat "$P4"), $(claims "$J2"))"
+    case "$via" in
+      disk-resume) out="$(osrc "$H" '_osrc_disk_cmd resume')" ;;
+      tick) out="$(osrc "$H" '_osrc_free_kb() { echo 999999999; }; _osrc_disk_floors_kb() { echo "10 5 1"; }; _osrc_disk_monitor_tick; echo tick-done')" ;;
+    esac
+  fi
+  ! stopped "$P4" && ok "$via: the abandoned claim is adopted and the job continued" || bad "$via: job left stopped ($(pstat "$P4")): $out"
+  [ -z "$(claims "$J2")" ] && [ ! -f "$J2/disk-paused" ] && ok "$via: no claim or record left" || bad "$via: left: $(claims "$J2") $(ls -A "$J2" | tr '\n' ' ')"
+  kill -CONT "$P4" 2>/dev/null; rm -f "$H/disk-policy/hold"
+done
+
+echo "=== a live resume's claim is not adopted, and blocks a new pause of that record ==="
+mkjob "$J2" "$P4"
+LIVE="$(osrc "$H" 'echo "'"$J2"'/.resuming.disk-paused.'"$P1"'.$(_osrc_disk_claim_ck '"$P1"')"')"
+printf 'since|1\nproc|d|%s|0|x\n' "$P4" > "$LIVE"
+out="$(osrc "$H" '_osrc_disk_records; _OSRC_DISK_BUSY=" "; _osrc_disk_pause_job "'"$J2"'"; echo pause-rc=$?')"
+[ -f "$LIVE" ] && ! grep -q "$J2" <<<"$out" && ok "a claim whose resumer runs stays a claim" || bad "live claim adopted: $out"
+grep -q 'pause-rc=1' <<<"$out" && ! stopped "$P4" && [ ! -f "$J2/disk-paused" ] && ok "a pause waits while that resume runs" || bad "re-paused under a live resume: $out $(pstat "$P4")"
+REUSED="$J2/.resuming.disk-paused.$P1.12345"; mv "$LIVE" "$REUSED"
+osrc "$H" '_osrc_disk_records' >/dev/null
+[ ! -f "$REUSED" ] && [ -f "$J2/disk-paused" ] && ok "a claim naming a reused pid (other start identity) is adopted" || bad "reused-pid claim: $(claims "$J2")"
+rm -f "$J2/disk-paused" "$J2"/.resuming.*
+
 echo "=== foreground launcher whose watchdog is disk-paused when the work ends ==="
 # The work stops its own guard (the state a pause snapshot leaves when it caught the watchdog and
 # the work finished meanwhile), then returns. The launcher must return, not wait on the watchdog.

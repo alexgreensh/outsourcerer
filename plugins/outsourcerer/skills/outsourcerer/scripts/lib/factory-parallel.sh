@@ -284,7 +284,7 @@ _task_disk_precheck() {
 # disk gate (space dropped after the precheck): the claim is undone (back to todo, the attempt not
 # counted) instead of failing the task, and the retry line is printed. rc1: not a disk refusal.
 _task_disk_unclaim() {
-  grep -q 'refusing new lane launches' "$4" 2>/dev/null || return 1
+  _osrc_disk_refused_in "$4" 2>/dev/null || return 1   # the gate's fixed refusal marker (lib/cleanup.sh)
   FACTORY_EVENT_NOTE="disk gate refused the launch; back to ready" _task_update "$1" "$2" \
     'if .state != "running" or (.job // "") != "" or (.attempt_token // "") != $tok then error("moved on")
      else .state = "todo" | .attempts = ([((.attempts // 1) - 1), 0] | max) | .claimed_by = "" | .claimed_at = 0 | .launch_failed = false end' \

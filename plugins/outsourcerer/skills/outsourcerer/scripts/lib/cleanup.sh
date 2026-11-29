@@ -691,6 +691,12 @@ _osrc_cleanup_tick() {
   return 0
 }
 
+# _osrc_disk_refuse <message> — every disk-gate refusal goes through here: one fixed marker line
+# (disk-gate-refused), then the message, then exit 1. Callers that captured the output tell a disk
+# refusal from any other launch failure by the marker (_osrc_disk_refused_in), never by the wording.
+_osrc_disk_refuse() { printf '[outsourcerer] disk-gate-refused: the disk policy refused this launch\n' >&2; die "$1"; }
+_osrc_disk_refused_in() { grep -q 'disk-gate-refused' "$1" 2>/dev/null; }   # <file>
+
 # _osrc_disk_gate <fg|job|tmux|tmux-respawn|probe> -> refuse new lane launches under the
 # disk-policy floors (lib/disk_policy.sh). The kind says what is launching: fg (route_delegate),
 # job (_bg_launch), tmux (session start / model switch), tmux-respawn (relaunch / effort: the
@@ -710,9 +716,9 @@ _osrc_disk_gate() {
   # A bg route preflight is a dry dispatch check, not a launch: _bg_launch gates right after it,
   # and a preflight child must not consume the one-use override code or register itself.
   [ "${OSRC_PREFLIGHT:-0}" = 1 ] && return 0
-  # The last function of each lib: proves both files parsed to the end.
-  declare -F cmd_gc _osrc_disk_cmd >/dev/null 2>&1 \
-    || die "outsourcerer: the disk policy library did not load (lib/cleanup.sh, lib/disk_policy.sh); refusing new lane launches. Reinstall or update Outsourcerer."
+  # The last function of each lib: proves the files parsed to the end.
+  declare -F cmd_gc _osrc_disk_cmd _osrc_disk_rec_taken >/dev/null 2>&1 \
+    || _osrc_disk_refuse "outsourcerer: the disk policy library did not load (lib/cleanup.sh, lib/disk_policy.sh, lib/disk_claims.sh); refusing new lane launches. Reinstall or update Outsourcerer."
   read -r launch_kb pause_kb crit_kb <<<"$(_osrc_disk_floors_kb 2>/dev/null)"
   # A broken policy must never wedge a session, nor drop the critical floor: flat 10GB / 1GB.
   case "$launch_kb:$pause_kb:$crit_kb" in *[!0-9:]*|:*|*::*|*:) launch_kb=10485760; crit_kb=1048576 ;; esac
@@ -722,15 +728,15 @@ _osrc_disk_gate() {
   free_kb="$(_osrc_free_kb)"
   case "$free_kb" in ''|*[!0-9]*)
     _osrc_disk_consent "?" "$launch_kb" && { _osrc_disk_admit; return 0; }
-    die "outsourcerer: cannot read free disk for $OSRC_HOME ('df -kP' failed or printed no number); refusing new lane launches. Check: df -kP \"$OSRC_HOME\"$(_osrc_disk_override_offer 2>/dev/null)" ;;
+    _osrc_disk_refuse "outsourcerer: cannot read free disk for $OSRC_HOME ('df -kP' failed or printed no number); refusing new lane launches. Check: df -kP \"$OSRC_HOME\"$(_osrc_disk_override_offer 2>/dev/null)" ;;
   esac
   free_h="$(_osrc_disk_fmt_kb "$free_kb")"
   if [ "$crit_kb" -gt 0 ] && [ "$free_kb" -lt "$crit_kb" ]; then
-    die "outsourcerer: free disk is ${free_h} — under the critical floor (${crit_h}); refusing new lane launches, not even with --ack or OSRC_DISK_OK. Free space first: '$0 cleanup --apply', then '$0 cleanup' for what remains. $(_osrc_disk_report_oneline 2>/dev/null)"
+    _osrc_disk_refuse "outsourcerer: free disk is ${free_h} — under the critical floor (${crit_h}); refusing new lane launches, not even with --ack or OSRC_DISK_OK. Free space first: '$0 cleanup --apply', then '$0 cleanup' for what remains. $(_osrc_disk_report_oneline 2>/dev/null)"
   fi
   [ "$free_kb" -lt "$launch_kb" ] || { _osrc_disk_env_audit "$free_kb" "$launch_kb"; [ "$_OSRC_DISK_KIND" = check ] || unset OSRC_DISK_OK _OSRC_DISK_ADMIT; _osrc_disk_admit; return 0; }
   _osrc_disk_consent "$free_kb" "$launch_kb" && { _osrc_disk_admit; return 0; }
-  items="$(_osrc_cleanup_items --no-size 2>/dev/null)" || die "outsourcerer: free disk is ${free_h} (< ${launch_h} launch floor, ${lsrc}) and the cleanup scan did not finish, so the leftover list is unknown — refusing new lane launches. Run '$0 cleanup' to see what can go, then '$0 cleanup --apply' and/or '$0 cleanup --ack'.$(_osrc_disk_override_offer 2>/dev/null)"
+  items="$(_osrc_cleanup_items --no-size 2>/dev/null)" || _osrc_disk_refuse "outsourcerer: free disk is ${free_h} (< ${launch_h} launch floor, ${lsrc}) and the cleanup scan did not finish, so the leftover list is unknown — refusing new lane launches. Run '$0 cleanup' to see what can go, then '$0 cleanup --apply' and/or '$0 cleanup --ack'.$(_osrc_disk_override_offer 2>/dev/null)"
   # Issue #86: the gate decides from THIS live scan, never the persisted file, so a failed write
   # (full disk, exactly when the gate runs) cannot let an old ack admit a changed list. Best effort.
   _osrc_cleanup_state_write "$items" || true
@@ -743,16 +749,16 @@ _osrc_disk_gate() {
       # The scan can take minutes; another build may have drained the disk meanwhile.
       free_kb="$(_osrc_free_kb)"; case "$free_kb" in ''|*[!0-9]*) free_kb=0 ;; esac
       [ "$crit_kb" -gt 0 ] && [ "$free_kb" -lt "$crit_kb" ] \
-        && die "outsourcerer: free disk fell to $(_osrc_disk_fmt_kb "$free_kb") during the cleanup scan — under the critical floor (${crit_h}); refusing new lane launches even with --ack. $(_osrc_disk_report_oneline 2>/dev/null)"
+        && _osrc_disk_refuse "outsourcerer: free disk fell to $(_osrc_disk_fmt_kb "$free_kb") during the cleanup scan — under the critical floor (${crit_h}); refusing new lane launches even with --ack. $(_osrc_disk_report_oneline 2>/dev/null)"
       _osrc_disk_admit; return 0
     fi
-    die "outsourcerer: free disk is ${free_h} (< ${launch_h} launch floor, ${lsrc}); ${an} leftover item(s) need your decision — refusing new lane launches. Run '$0 cleanup' (dry run), then '$0 cleanup --apply' and/or '$0 cleanup --ack'.$(_osrc_disk_override_offer 2>/dev/null)"
+    _osrc_disk_refuse "outsourcerer: free disk is ${free_h} (< ${launch_h} launch floor, ${lsrc}); ${an} leftover item(s) need your decision — refusing new lane launches. Run '$0 cleanup' (dry run), then '$0 cleanup --apply' and/or '$0 cleanup --ack'.$(_osrc_disk_override_offer 2>/dev/null)"
   fi
   top="$(_timeout 20 du -sk "$OSRC_HOME"/* 2>/dev/null | sort -rn | head -3 | awk '{printf "%s(%sK) ", $2, $1}')"
   if [ "${ns:-0}" -gt 0 ]; then
-    die "outsourcerer: free disk is ${free_h} (< ${launch_h} launch floor, ${lsrc}); ${ns} recorded item(s) are SAFE to delete — run '$0 cleanup --apply' (no ASK items need acknowledging). Biggest under OSRC_HOME: ${top:-unknown}$(_osrc_disk_override_offer 2>/dev/null)"
+    _osrc_disk_refuse "outsourcerer: free disk is ${free_h} (< ${launch_h} launch floor, ${lsrc}); ${ns} recorded item(s) are SAFE to delete — run '$0 cleanup --apply' (no ASK items need acknowledging). Biggest under OSRC_HOME: ${top:-unknown}$(_osrc_disk_override_offer 2>/dev/null)"
   fi
-  die "outsourcerer: free disk is ${free_h} (< ${launch_h} launch floor, ${lsrc}) and nothing Outsourcerer-created is pending cleanup — the space is held elsewhere. Biggest under OSRC_HOME: ${top:-unknown} Free space outside Outsourcerer, or lower the floor for one command (OSRC_DISK_MIN_GB=<n> <command>) or for all in $OSRC_HOME/disk-policy/settings (OSRC_DISK_MIN_GB=<n>).$(_osrc_disk_override_offer 2>/dev/null)"
+  _osrc_disk_refuse "outsourcerer: free disk is ${free_h} (< ${launch_h} launch floor, ${lsrc}) and nothing Outsourcerer-created is pending cleanup — the space is held elsewhere. Biggest under OSRC_HOME: ${top:-unknown} Free space outside Outsourcerer, or lower the floor for one command (OSRC_DISK_MIN_GB=<n> <command>) or for all in $OSRC_HOME/disk-policy/settings (OSRC_DISK_MIN_GB=<n>).$(_osrc_disk_override_offer 2>/dev/null)"
 }
 
 _osrc_disk_admit() { case "${_OSRC_DISK_KIND:-probe}" in probe|check) ;; *) _osrc_disk_register_caller "$_OSRC_DISK_KIND" || true ;; esac; }
