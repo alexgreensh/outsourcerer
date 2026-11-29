@@ -248,9 +248,17 @@ O_B task add 'from B' --shape scout --prompt p >/dev/null 2>&1
 [ "$(O task ls --plan pa --json | jq -r '.[0].title // ""')" = "from A" ] && ok "A's plain task add lands in A's plan" || bad "A's task: $(O task ls --plan pa --json)"
 [ "$(O task ls --plan pb --json | jq -r '.[0].title // ""')" = "from B" ] && ok "B's plain task add lands in B's plan" || bad "B's task: $(O task ls --plan pb --json)"
 [ "$(O task ls --plan pa --json | jq 'length')" = 1 ] && ok "B's task did not land in A's plan" || bad "pa holds $(O task ls --plan pa --json | jq 'length') tasks"
-out="$(cd "$REPO" && O plan new ph --goal h 2>&1)"
-[ "$(cur)" = pa ] && ok "a terminal without a session id does not take another session's current plan on plan new" || bad "terminal plan new moved current to $(cur)"
-case "$out" in *"was not made current"*"plan use ph"*) ok "...and says how to switch" ;; *) bad "terminal plan new message: $out" ;; esac
+# A terminal (no session id) gets the plan it just made, and its next plain task add goes there.
+(cd "$REPO" && O plan new ph --goal h >/dev/null 2>&1); rc=$?
+[ "$rc" = 0 ] && [ "$(cur)" = ph ] && ok "a terminal plan new makes its plan current, as before" || bad "terminal plan new: rc=$rc current=$(cur)"
+out="$(cd "$REPO" && O task add 'from terminal' --shape scout --prompt p 2>&1)"
+case "$out" in *"plan 'ph'"*) ok "the terminal's next task add goes into the plan it just made" ;; *) bad "terminal task add: $out" ;; esac
+[ "$(O task ls --plan ph --json | jq -r '.[0].title // ""')" = "from terminal" ] && [ "$(O task ls --plan pa --json | jq 'length')" = 1 ] \
+  && ok "...and not into session A's plan" || bad "terminal task: ph=$(O task ls --plan ph --json) pa=$(O task ls --plan pa --json | jq length)"
+# plan start (which calls plan new quietly) does the same.
+printf 'x | start task | shape=scout\n' > "$TMP/st.txt"
+(cd "$REPO" && O plan start pst "$TMP/st.txt" >/dev/null 2>&1)
+[ "$(cur)" = pst ] && ok "a terminal plan start makes its plan current" || bad "terminal plan start: current=$(cur)"
 (cd "$REPO" && O plan use ph >/dev/null 2>&1)
 [ "$(cur)" = ph ] && ok "an explicit plan use in a terminal still switches the current plan" || bad "plan use: $(cur)"
 O_A task add 'A again' --shape scout --prompt p >/dev/null 2>&1
@@ -258,7 +266,7 @@ O_A task add 'A again' --shape scout --prompt p >/dev/null 2>&1
 O plan rm pb --force >/dev/null 2>&1
 [ ! -e "$OSRC_HOME/plans/.current.d/sessB" ] && ok "plan rm drops the owner pointers to the removed plan" || bad "sessB pointer kept: $(cat "$OSRC_HOME/plans/.current.d/sessB")"
 (cd "$REPO" && O plan new solo --goal s >/dev/null 2>&1)
-O plan rm ph --force >/dev/null 2>&1; O plan rm pa --force >/dev/null 2>&1; O plan rm solo --force >/dev/null 2>&1
+O plan rm ph --force >/dev/null 2>&1; O plan rm pst --force >/dev/null 2>&1; O plan rm pa --force >/dev/null 2>&1; O plan rm solo --force >/dev/null 2>&1
 (cd "$REPO" && O plan new fresh --goal f >/dev/null 2>&1)
 [ "$(cat "$OSRC_HOME/plans/current")" = fresh ] && ok "with no other owner, plan new behaves as before (one-line current file)" || bad "fresh: $(cat "$OSRC_HOME/plans/current")"
 

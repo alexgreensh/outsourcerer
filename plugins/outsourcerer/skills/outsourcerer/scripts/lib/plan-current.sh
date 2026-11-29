@@ -7,8 +7,10 @@
 #
 # The owner is OSRC_PLAN_OWNER, else CLAUDE_CODE_SESSION_ID (the id lib/owner_scope.sh uses).
 # A caller with an owner reads its own file first, so another session's `plan new` never moves
-# its plain `task ...` commands. `plan new` moves the machine-wide plan only when nobody else set
-# it; otherwise it keeps it, says so, and still makes the new plan current for its own owner.
+# its plain `task ...` commands. A caller with an owner moves the machine-wide plan only when
+# nobody else set it; otherwise it keeps it, says so, and makes the new plan current for its own
+# owner. A caller without an owner (a plain terminal, a script) always moves the machine-wide plan,
+# as before, so its next plain `task add` goes into the plan it just made.
 
 _plan_owner_id() {
   local o="${OSRC_PLAN_OWNER:-${CLAUDE_CODE_SESSION_ID:-}}"
@@ -44,12 +46,12 @@ _plan_current() {
   _plan_current_line "$(_plans_root)/current"
 }
 
-# _plan_set_current <name> <new|use> -> rc 1 when nothing could be saved. The machine-wide plan is
-# kept when it is a live plan that someone else set: always for a caller with an owner (it gets
-# its own pointer instead), and on `plan new` for a caller without one (a typed `plan use` still
-# switches it). Prints one line saying which plan stayed current.
+# _plan_set_current <name> <new|use> -> rc 1 when nothing could be saved. For a caller with an
+# owner, the machine-wide plan is kept when it is a live plan someone else set (the caller gets its
+# own pointer instead, and one line says which plan stayed machine-wide). A caller without an owner
+# always moves it; sessions that set their own pointer keep reading that.
 _plan_set_current() {
-  local name="$1" why="${2:-use}" o="" holder cur
+  local name="$1" o="" holder cur   # $2 (new|use) is accepted; both behave the same
   o="$(_plan_owner_id)" || o=""
   if [ -n "$o" ]; then
     _mkdir_private "$(_plans_root)/.current.d" || return 1
@@ -57,10 +59,9 @@ _plan_set_current() {
   fi
   holder="$(_plan_current_holder)"
   cur="$(_plan_current_line "$(_plans_root)/current" 2>/dev/null)" || cur=""
-  if [ -n "$cur" ] && [ "$cur" != "$name" ] && [ "$holder" != "$o" ] && [ -f "$(_plan_dir "$cur")/plan.json" ] \
-     && { [ -n "$o" ] || [ "$why" = new ]; }; then
-    if [ -n "$o" ]; then echo "plan '$cur' stays the machine-wide current plan (set elsewhere); '$name' is current for this session only."
-    else echo "plan '$cur' stays the current plan (another session set it), so '$name' was not made current. Pass --plan $name, or switch with: outsourcerer plan use $name"; fi
+  if [ -n "$o" ] && [ -n "$cur" ] && [ "$cur" != "$name" ] && [ "$holder" != "$o" ] \
+     && [ -f "$(_plan_dir "$cur")/plan.json" ]; then
+    echo "plan '$cur' stays the machine-wide current plan (set elsewhere); '$name' is current for this session only."
     return 0
   fi
   if [ -n "$o" ]; then printf '%s\nowner=%s\n' "$name" "$o"; else printf '%s\n' "$name"; fi \
