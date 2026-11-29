@@ -95,7 +95,7 @@ echo "=== foreground launcher whose watchdog is disk-paused when the work ends =
 # The work stops its own guard (the state a pause snapshot leaves when it caught the watchdog and
 # the work finished meanwhile), then returns. The launcher must return, not wait on the watchdog.
 FH="$TMP/fg"; mkdir -p "$FH"
-osrc "$FH" 'f() { local me g; me="$(sh -c "echo \$PPID")"
+osrc "$FH" 'f() { local me g; me="$(exec sh -c "echo \$PPID")"
     for g in $(ps -axo pid=,ppid=,comm= | awk -v l=$$ -v m="$me" '"'"'$2==l && $1!=m && $3 !~ /tee$/ {print $1}'"'"'); do kill -STOP "$g"; echo "$g" >> "$OSRC_HOME/stopped"; done; }
   OSRC_FG_TIMEOUT=60 _fg_guard f x >/dev/null 2>&1; echo "$?" > "$OSRC_HOME/fg-rc"' >/dev/null 2>&1 &
 LP=$!

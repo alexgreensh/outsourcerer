@@ -890,7 +890,7 @@ _osrc_disk_monitor_ensure() {
   if [ "${OSRC_PLATFORM:-}" = windows ]; then
     ( i=3; while [ "$i" -lt 32 ]; do eval "exec $i>&-"; i=$((i+1)); done; _osrc_disk_monitor_exec ) </dev/null >/dev/null 2>&1 &
   else
-    ( set -m; _OSRC_DISK_FORKER="${BASHPID:-$(sh -c 'echo "$PPID"')}"; ( i=3; while [ "$i" -lt 32 ]; do eval "exec $i>&-"; i=$((i+1)); done; _osrc_disk_monitor_exec ) </dev/null >/dev/null 2>&1 & ) </dev/null >/dev/null 2>&1
+    ( set -m; _OSRC_DISK_FORKER="${BASHPID:-$(exec sh -c 'echo "$PPID"')}"; ( i=3; while [ "$i" -lt 32 ]; do eval "exec $i>&-"; i=$((i+1)); done; _osrc_disk_monitor_exec ) </dev/null >/dev/null 2>&1 & ) </dev/null >/dev/null 2>&1
   fi
   return 0
 }
