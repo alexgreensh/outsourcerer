@@ -15,6 +15,8 @@
 #       OSRC_CONFORMANCE_LIVE=1 bash conformance.sh   # + live lane probes (uses quota/tokens)
 #       OSRC_CONFORMANCE_JOBS=1 bash conformance.sh   # suites one at a time (default: up to 4 at once)
 #       OSRC_CONFORMANCE_VERBOSE=1 bash conformance.sh # print the tail of any failed suite
+#       OSRC_TEST_BASH=/path/to/bash bash conformance.sh # every suite under that bash, symlinked TMPDIR
+#       OSRC_CONFORMANCE_SUITES="test_a test_b" bash conformance.sh # only these unit suites
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -146,7 +148,7 @@ _ALL_SUITES="$_ALL_SUITES test_lane_plan_limit"
 _ALL_SUITES="$_ALL_SUITES test_failover_pick"
 _ALL_SUITES="$_ALL_SUITES test_job_rc_guard_leak"
 _ALL_SUITES="$_ALL_SUITES test_devin_edit_note"
-_ALL_SUITES="$_ALL_SUITES test_conformance_suite_timeout"
+_ALL_SUITES="$_ALL_SUITES test_conformance_suite_timeout test_bash_mode test_build_bash32"
 _ALL_SUITES="$_ALL_SUITES test_timeout_capture"
 _ALL_SUITES="$_ALL_SUITES test_session_probe_sigpipe"
 _ALL_SUITES="$_ALL_SUITES test_exit_trap_chain"
@@ -292,7 +294,7 @@ _run_unit_suite_bounded() {   # <suite.sh>; results in _suite_out, _suite_rc, _s
   # the suite, THIS shell would print a "Terminated: 15" diagnostic for its foreground child into
   # the gate log, which is exactly the noise the timeout report replaces. The suite's own stderr
   # is unaffected (its command redirect sends it to the capture file).
-  { HOME="$_home/home" OSRC_HOME="$_home" OSRC_HEARTBEAT_DISABLED=1 bash -c 'echo "$$ $PPID" > "$1"; case "$2" in *.py) exec python3 "$2" ;; *) exec bash "$2" ;; esac' _ "$pid_file" "$suite" >"$out_file" 2>&1; _suite_rc=$?; } 2>/dev/null
+  { HOME="$_home/home" OSRC_HOME="$_home" OSRC_HEARTBEAT_DISABLED=1 "${_conf_bash:-bash}" -c 'echo "$$ $PPID" > "$1"; case "$2" in *.py) exec python3 "$2" ;; *) exec "$3" "$2" ;; esac' _ "$pid_file" "$suite" "${_conf_bash:-bash}" >"$out_file" 2>&1; _suite_rc=$?; } 2>/dev/null
   _suite_pid_file=""
   if [ -n "$wd_pid" ] && [ -f "$expired" ]; then
     # Timer won: let the watchdog finish its kill, then walk the tree once more so a descendant
@@ -382,6 +384,42 @@ if [ "$_osrc_sigint_rc" -ne 0 ]; then
   done
   _RUN_SUITES="$_kept"
 fi
+# OSRC_CONFORMANCE_SUITES="a b": run only these unit suites (names from the list above; an unknown
+# name fails the gate; a shard or the INT skip above still filters). The static checks still run.
+if [ -n "${OSRC_CONFORMANCE_SUITES:-}" ]; then
+  _sel=""
+  for t in $OSRC_CONFORMANCE_SUITES; do
+    case " $_ALL_SUITES " in *" $t "*) ;; *) echo "FAIL: OSRC_CONFORMANCE_SUITES names an unknown suite: $t"; exit 1 ;; esac
+    case " ${_RUN_SUITES-$_ALL_SUITES} " in *" $t "*) _sel="$_sel $t" ;; esac   # keeps shard / INT-skip filtering
+  done
+  _RUN_SUITES="$_sel"
+fi
+# OSRC_TEST_BASH=/path/to/bash: every suite runs under that interpreter. The gate launches each
+# suite with it, and a `bash` shim at the front of PATH sends every nested `bash ...` call and every
+# `#!/usr/bin/env bash` script to it too. Scripts that name /bin/bash directly are not switched.
+# In this mode TMPDIR is a symlink to a real directory (macOS's /var -> /private/var shape), and
+# OSRC_TEST_TMPDIR_LINK=1 tells lib_scratch.sh to keep the link instead of resolving it, so the
+# product sees a symlinked scratch path. OSRC_TEST_TMPDIR_LINK=0 keeps the old resolved TMPDIR.
+_conf_bash=bash; _conf_bash_dir=""; _conf_tmp_real=""
+_conf_path_prev="$PATH"; _conf_tmpdir_had="${TMPDIR+1}"; _conf_tmpdir_prev="${TMPDIR-}"
+if [ -n "${OSRC_TEST_BASH:-}" ]; then
+  case "$OSRC_TEST_BASH" in /*) ;; *) echo "FAIL: OSRC_TEST_BASH must be an absolute path: $OSRC_TEST_BASH"; exit 1 ;; esac
+  [ -f "$OSRC_TEST_BASH" ] && [ -x "$OSRC_TEST_BASH" ] || { echo "FAIL: OSRC_TEST_BASH is not an executable file: $OSRC_TEST_BASH"; exit 1; }
+  _conf_bash_ver="$("$OSRC_TEST_BASH" -c 'printf %s "$BASH_VERSION"' 2>/dev/null)"
+  [ -n "$_conf_bash_ver" ] || { echo "FAIL: OSRC_TEST_BASH did not report a BASH_VERSION: $OSRC_TEST_BASH"; exit 1; }
+  _conf_bash_dir="$(mktemp -d "${TMPDIR%/}/osrc-conf-bash.XXXXXX")" || { echo "FAIL: mktemp for the bash shim"; exit 1; }
+  printf '#!/bin/sh\nexec "%s" "$@"\n' "$OSRC_TEST_BASH" > "$_conf_bash_dir/bash"
+  chmod +x "$_conf_bash_dir/bash"
+  PATH="$_conf_bash_dir:$PATH"; export PATH OSRC_TEST_BASH
+  _conf_bash="$OSRC_TEST_BASH"
+  echo "test bash: $OSRC_TEST_BASH (BASH_VERSION $_conf_bash_ver)"
+  if [ "${OSRC_TEST_TMPDIR_LINK:-1}" != 0 ]; then
+    _conf_tmp_real="$(mktemp -d "${TMPDIR%/}/osrc-conf-tmp.XXXXXX")" || { echo "FAIL: mktemp for the linked TMPDIR"; exit 1; }
+    ln -s "$_conf_tmp_real" "$_conf_tmp_real.link" || { echo "FAIL: cannot symlink TMPDIR"; exit 1; }
+    TMPDIR="$_conf_tmp_real.link"; OSRC_TEST_TMPDIR_LINK=1; export TMPDIR OSRC_TEST_TMPDIR_LINK
+    echo "test TMPDIR: $TMPDIR -> $_conf_tmp_real"
+  fi
+fi
 _conf_tmux_dir="$(mktemp -d "${TMPDIR%/}/osrc-conf-tmux.XXXXXX")" || { echo "FAIL: mktemp for the tmux sandbox"; exit 1; }
 [ -d "$_conf_tmux_dir" ] || { echo "FAIL: tmux sandbox missing"; exit 1; }
 # A PATH shim routes EVERY tmux call a suite makes — its own and the engine's — onto a private
@@ -400,6 +438,13 @@ _conf_tmux_end() {
   env -u TMUX -u TMUX_PANE tmux -L osrc-test-$$ kill-server >/dev/null 2>&1
   for d in "$_conf_tmux_dir"/*/; do [ -d "$d" ] && env -u TMUX -u TMUX_PANE TMUX_TMPDIR="${d%/}" tmux -L osrc-test-$$ kill-server >/dev/null 2>&1; done
   rm -rf "$_conf_tmux_dir" "$_conf_shim_dir"
+  [ -n "$_conf_bash_dir" ] && rm -rf "$_conf_bash_dir"
+  [ -n "$_conf_tmp_real" ] && rm -rf "$_conf_tmp_real.link" "$_conf_tmp_real"
+  # The shims and the linked TMPDIR are gone: point PATH and TMPDIR back at what the caller had,
+  # so nothing after the unit suites resolves a deleted directory.
+  PATH="$_conf_path_prev"; export PATH
+  if [ -n "$_conf_tmpdir_had" ]; then TMPDIR="$_conf_tmpdir_prev"; export TMPDIR; else unset TMPDIR; fi
+  unset OSRC_TEST_TMPDIR_LINK
 }
 _conf_tmux_had="${TMUX_TMPDIR+1}"; _conf_tmux_prev="${TMUX_TMPDIR-}"
 export TMUX_TMPDIR="$_conf_tmux_dir"; unset TMUX TMUX_PANE
@@ -542,15 +587,26 @@ done
 
 _conf_tmux_end
 if [ -n "$_conf_tmux_had" ]; then export TMUX_TMPDIR="$_conf_tmux_prev"; else unset TMUX_TMPDIR; fi
+# Only a removed directory that is still on PATH counts: an empty dir name would match "::".
+_conf_stale=""
+for _d in "$_conf_bash_dir" "$_conf_shim_dir"; do
+  [ -n "$_d" ] && case ":$PATH:" in *":$_d:"*) _conf_stale=path ;; esac
+done
+[ -z "${TMPDIR:-}" ] || [ -d "$TMPDIR" ] || _conf_stale="$_conf_stale tmpdir"
+echo "after teardown: bash=$(command -v bash) TMPDIR=${TMPDIR:-unset} stale=${_conf_stale:-none}"
+[ -z "$_conf_stale" ] || bad "teardown left PATH or TMPDIR pointing at a removed directory:$_conf_stale"
 trap '_gate_int_sweep; exit 130' INT
 
 echo
 echo "=== LIVE lane matrix (effort x tools x real-repo) ==="
 if [ "${OSRC_CONFORMANCE_LIVE:-0}" != "1" ]; then
   note "live lane probes skipped (set OSRC_CONFORMANCE_LIVE=1 to run; uses quota/tokens)"
+elif ! FIX="$(mktemp -d)" || [ ! -d "$FIX" ]; then
+  bad "live lane probes not run: mktemp -d failed (TMPDIR=${TMPDIR:-unset})"
 else
   # Build a tiny real-repo fixture with a nonce the lane must READ (proves a real tool call).
-  FIX="$(mktemp -d)"; trap 'rm -rf "$FIX"' EXIT
+  [ -n "$_conf_bash_dir" ] && note "live lane probes run under the default bash, not OSRC_TEST_BASH"
+  trap 'rm -rf "$FIX"' EXIT
   nonce="OSRC-$$-CONFORMANCE"
   printf '%s\n' "$nonce" > "$FIX/nonce.txt"
   probe_lane() { # <label> <args...>

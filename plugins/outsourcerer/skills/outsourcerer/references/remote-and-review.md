@@ -40,6 +40,34 @@ lane ls | show <id> | poll [id] | rm <id> | events
   succeeded (stale data is "can't check", never stalled).
 - `failed ... never started`: a lane that never pushed its branch within `OSRC_REMOTE_NEVER_START` minutes (45), reported once. Until then a missing branch (gh HTTP 404/422) is "starting", not an error. `lane ls` shows `starting` / `stale` from evidence (age, push), not the cached `live`.
 
+### Linux cloud lanes test under bash 3.2
+
+macOS runs `/bin/bash` 3.2.57 with TMPDIR under `/var -> /private/var`. A Linux lane with bash 5
+and a plain `/tmp` misses both, so a cloud lane that runs the suites must use this mode:
+
+```
+bash scripts/ci/build-bash32.sh /opt/bash32        # once per container; repo root
+OSRC_TEST_BASH=/opt/bash32/bin/bash bash plugins/outsourcerer/skills/outsourcerer/scripts/tests/conformance.sh
+```
+
+- `scripts/ci/build-bash32.sh <prefix>` downloads bash-3.2.57 from ftp.gnu.org, checks it against
+  the SHA-256 pinned in the script (no environment override), then builds into `<prefix>`. It fails
+  closed: a missing tool (hash tool, C compiler, tar, gzip, make, curl/wget) exits 3, a failed
+  download 4, a hash mismatch 5 (nothing is extracted), a failed build 6, a binary that is not
+  3.2.57 exits 7. `OSRC_BASH32_TARBALL=<file>` uses a local copy (still hash-checked);
+  `OSRC_BASH32_URL` names a mirror; `OSRC_BASH32_CONFIGURE_ARGS` passes e.g. `--build=<triplet>`
+  where the 2014 `config.guess` does not know the host.
+- `OSRC_TEST_BASH=/abs/path/to/bash` (conformance.sh): every suite is launched with that bash, and a
+  `bash` shim first on PATH sends nested `bash ...` calls and `#!/usr/bin/env bash` scripts to it.
+  Scripts that name `/bin/bash` directly are not switched. A relative, missing or non-bash path
+  fails the gate before any suite runs. Unset: unchanged behaviour.
+- In that mode TMPDIR is a symlink to a real directory, so each suite's OSRC_HOME and scratch
+  files sit behind a symlink as on a Mac; `tests/lib_scratch.sh` keeps the link
+  (`OSRC_TEST_TMPDIR_LINK=1`). `OSRC_TEST_TMPDIR_LINK=0` keeps the interpreter switch only.
+- `OSRC_CONFORMANCE_SUITES="test_a test_b"` runs only those suites (an unknown name fails the gate).
+  `tests/test_bash_mode.sh` proves the switch: it runs the gate with a wrapper interpreter that
+  logs each call and checks the suite and its nested `bash` calls went through it.
+
 ## Review queue (one reviewer, one item in flight)
 
 For a design review, start a fresh reviewer with the browser tools and required design skills available at launch, or provide screenshots captured beforehand. Keep the same design checks and evidence in either case.
