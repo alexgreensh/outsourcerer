@@ -143,3 +143,161 @@ marked `failed 1`, no retry line, no floor source, plan run ignores env). After 
 | test_factory_flow (includes the edited L5 env checks) | 217/217 |
 
 Not run: the full conformance suite (left to CI), and bash 3.2 (download blocked, see top).
+
+## Round 2
+
+Input: the Mac run of a3ac196 (macOS /bin/bash 3.2.57, 8 cores, 5 parallel copies of
+`tests/test_disk_policy.sh` under `nice -n 10`, host load about 9 to 25). Four copies hung after
+`PASS: guarded foreground lane paused`. The fifth finished with 6 failures. This host is Linux
+(bash 5.2, 4 cores), so the Mac-only steps below are reasoned from the code and from Linux runs under
+CPU starvation, not observed on macOS.
+
+### What the round 1 test really ran: two tickers
+
+Every foreground launcher in the test calls the real launch gate. `_osrc_disk_gate` calls
+`_osrc_disk_monitor_ensure` before it reads free space (lib/cleanup.sh), so each launcher started a
+detached monitor. The suite exports `OSRC_DISK_POLICY_POLL=1`, so that monitor ticked every second,
+reading the same `$FREEF`. Meanwhile the test ran its own `_osrc_disk_monitor_tick` calls and forged
+a pause record. The product never has two tickers: `monitor.lock` keeps one monitor per
+`OSRC_HOME`, and nothing else calls `_osrc_disk_monitor_tick`. A tick reads free space first and acts
+on that reading seconds later. On a loaded Mac, where a niced process gets a few percent of a core, a
+tick can stall for seconds between the read and the action. So the monitor's tick routinely acted on
+a reading the test had already changed. On idle Linux the same tick takes about 0.1s, so the window
+is almost never hit (Round 1 measured 50/50 clean copies here).
+
+### The 6 failures of copy 5, one by one
+
+1. `fg child stranded`. The test set 3G, its own tick paused the lane, then it set 8G and its tick
+   resumed it. A monitor tick had read 3G before the switch. It was starved past the test's resume.
+   It then found no record (the test had just retired it), took a new snapshot, and SIGSTOPped the
+   lane again. The test checked immediately and saw `T`. The monitor's next tick would have resumed
+   it, but the check had already run.
+2. `guarded foreground lane not paused`. The lane's work was a fixed 6s timer
+   (`while [ $i -lt 6 ]; do sleep 1`). The test then started a fresh shell that sources the 18k-line
+   script (about 0.2s CPU here, seconds under the Mac's load) before it ticks. The work finished
+   first. Reproduced on Linux: 5 copies, nice 10, 6 busy loops on 4 cores, 3 rounds, 15 of 15 copies.
+   In every copy the launcher had already exited when the tick ran (`kill -0 $LP` failed).
+3. `guard outside the snapshot killed a paused lane: rc=124`. The forged-record check set 5G
+   ("between the floors, the monitor does nothing"), wrote `paused/fg-<root>` and then sent
+   `kill -STOP` to the work. The gate's monitor had read 20G just before the `setfree 5242880` and
+   was starved. It then reached `free >= resume` with the stale 20G, found the forged record, and
+   ran `_osrc_disk_resume_all`. That SIGCONTed the not-yet-stopped work and deleted the record.
+   The test's `kill -STOP` landed after that, so the work stayed stopped with no record. With nothing
+   to read, the guard counted the whole 16s as active time, passed its 12s cap and killed the lane:
+   rc=124. The guard's product logic is right whenever the record exists. A second ticker working
+   from a stale reading deleted it.
+4. `monitor did not pause: SN`, `job still frozen after heartbeat`, `stale lock kept: ` (empty).
+   These three share one cause: a new monitor did not reach its first tick within the 8s budget
+   (`wait_for ... 40`). A monitor `exec`s a fresh bash and parses a snapshot of every function
+   before it can take the lock. Measured here: the snapshot is 2,192,818 bytes, 0.12s to parse on
+   idle Linux bash 5. Bash 3.2 at nice 10 on a host at load 9 to 25 runs at a few percent of a core,
+   so the parse alone can take several seconds. Then come the lock claim and a full tick (df, ps, a
+   find under `OSRC_HOME`). An empty `stale lock kept:` means the owner file did not exist yet: no
+   monitor had claimed the lock within 8s. It does not mean another copy held it.
+   - Shared state audit, done as asked:
+     - Every path the disk policy writes is under `$OSRC_HOME` (each copy's own `mktemp -d`).
+     - `_fg_guard` names its files in `$TMPDIR` as `osrc.fg.<launcher $$>.<RANDOM>`. They are per
+       launcher, and the macOS `/var/folders` to `/private/var/folders` symlink is already resolved
+       by `lib_scratch.sh`.
+     - The stale owner pid `999999` is above the macOS pid limit (99999), so `kill -0` can never
+       match it.
+     - No pid files or locks live outside `OSRC_HOME`.
+     - One real leak: the tmux socket. `TMUX_TMPDIR` was exported only when the tmux block started,
+       and `cleanup_all` ran `tmux kill-server` whenever `TMUX_TMPDIR` was set. A copy run from an
+       orchestrator that itself exports `TMUX_TMPDIR`, and that exits before the tmux block, would
+       therefore kill the orchestrator's tmux server. The suite now exports its private
+       `TMUX_TMPDIR` and unsets `TMUX` on its first lines.
+
+### The hang (4 copies, `wait "$LP"` after the guarded pause)
+
+`wait "$LP"` ends only when the launcher returns. The launcher's last steps are `wait $prod`,
+`kill $gd; wait $gd` and `wait $tp`. If any process of the lane (work, its `sleep`, the guard, the
+guard's `sleep`, `tee`) stays SIGSTOPped with no pause record left naming it, no tick ever continues
+it, and the launcher waits forever. A TERM sent to a stopped process never lands. The product has a
+real way to reach that state:
+
+- **Stop/resume race (product bug, all platforms).** A pause writes its record, then SIGSTOPs each
+  process in turn. A resume (`disk resume`, `cancel`, a second ticker) that runs during that loop
+  SIGCONTs the processes it finds stopped and deletes the record. The pause loop then stops the rest.
+  Those processes stay stopped, and no record names them. Through the `disk resume` hold path the
+  pause even "undoes" itself afterwards: `_osrc_disk_held && _osrc_disk_resume_rec "$rec"`. By then
+  the record is gone, so nothing happens. In the test the second ticker (the gate's monitor) is a
+  resumer. Under the Mac's starvation, a stop loop that takes seconds (an identity `ps` per process)
+  overlapping a stale-reading resume is exactly the interleaving the load produces.
+- **Launcher blocked on its own watchdog (product).** When a pause snapshot caught the guard and the
+  work ended anyway, `_fg_guard` sent TERM to its stopped watchdog and `wait`ed. The launcher then
+  sat there until disk recovery, or forever if the record was lost.
+
+The new deterministic suite reproduces both on Linux by forcing the interleaving through a `kill`
+wrapper. On base: two of three processes left stopped with no record; one lane process stranded
+through `disk resume`; the launcher still blocked after 30s. A macOS-only mechanism that this host
+cannot exercise is not ruled out (bash 3.2 `wait`, XNU stop/continue of a child whose parent is
+stopped). For that reason every wait in the suite is now bounded and prints the stuck tree with
+each process state, so a recurrence on the Mac names the process instead of hanging.
+
+### Fixes
+
+Product (`lib/disk_policy.sh`, `outsourcerer.sh`):
+
+- `_osrc_disk_resume_rec` claims the record first: an atomic rename to
+  `.resuming.<record>.<me>`, which no record glob lists. Only then does it bank and SIGCONT. Two
+  resumes can no longer both bank or both continue. A failed bank renames the claim to
+  `disk-paused.unbanked.<me>.<epoch>`, which keeps the same span semantics as before. A failed
+  required SIGCONT puts the record back (a job's `since` restarts now) and returns 1, as before.
+- `_osrc_disk_stop_rec` re-reads its record after the last SIGSTOP. If the record changed (a resume
+  claimed it), it SIGCONTs every process it stopped and returns 1. `pause_job` and `pause_reg` then
+  report "nothing paused". The two ordering rules close the race: claim before the first CONT, check
+  after the last STOP. Either every STOP precedes the claim (the resume continues them), or the
+  check sees the claim (the pauser continues them).
+- `_fg_guard`: `kill -CONT "$gd"` before `kill "$gd"`, on the same line (size ratchet). The
+  watchdog writes nothing, so continuing it to end it is safe.
+
+Test (`tests/test_disk_policy.sh`), no check loosened:
+
+- Each foreground launcher stubs `_osrc_disk_monitor_ensure`. There is one ticker, as in the product.
+- Ticks run in one pre-sourced shell (`tk`), and the pause lands as soon as the work starts.
+- The lanes' work ends on a handshake (`fg-finish`), never on a 6s timer.
+- A new check, `guarded lane still paused past its 10s cap`, proves the pause really spanned the cap.
+- A new check, `work stopped under a pause record that does not name the guard`, proves the
+  forged-record case really stopped the work.
+- `bwait` and `bfile` replace every bare `wait`. On timeout they FAIL, print the tree (pid, ppid,
+  pgid, stat, command) and every pause record, then CONT and kill the tree.
+- Monitor budgets are 60s.
+- The tmux socket is private from line 1.
+
+New `tests/test_disk_stop_race.sh` (deterministic, interleavings forced, every wait bounded):
+
+| check | base a3ac196 | fixed |
+|---|---|---|
+| resume between two SIGSTOPs leaves nothing stopped | FAIL (2 stranded) | PASS |
+| the sweep reports the pause as not applied | FAIL | PASS |
+| record claimed before the first SIGCONT | FAIL | PASS |
+| claimed resume continues every process | PASS | PASS |
+| no record or claim left behind | PASS | PASS |
+| `disk resume` mid-pause leaves no lane process stopped | FAIL (1 stranded) | PASS |
+| bank through the claim, once | PASS | PASS |
+| a second resume banks nothing twice | PASS | PASS |
+| launcher returns rc 0 with a stopped watchdog | FAIL (blocked >30s, bounded) | PASS |
+
+Base: 4 passed, 6 failed (the bounded wait adds one FAIL line). Fixed: 9/9.
+
+### Round 2 run counts (Linux, bash 5.2, 4 cores)
+
+| run | result |
+|---|---|
+| round 1 test, fg block only, 5 copies, nice 10, 6 busy loops, 3 rounds | 15/15 copies `guarded foreground lane not paused` (work ended before the tick) |
+| new `test_disk_stop_race`, base a3ac196 product | 4 passed, 6 failed (see table) |
+| new `test_disk_stop_race`, fixed | 9/9 |
+| `test_disk_policy` solo, fixed | 102/102 |
+| `test_disk_policy`, 5 parallel copies, nice 10, 6 busy loops on 4 cores (load 13), round 1 | no hang; 5/5 copies 101/102: `bg job status running` (20s budget; the job finished later) |
+| same, after the bg budget went to 60s | 5/5 copies 102/102, no hang |
+| test_disk_gate_failsafe / r3 / rv_disk / monitor_proc / r2 / gate_env / settings_lint / hermetic_disk_home | 54/54, 10/10, 32/32, 5/5, 22/22, 32/32, 3/3, clean |
+| scripts/check_file_size.py --base a3ac196 | pass |
+
+Not run: macOS and bash 3.2 (not available here), and the full conformance suite (left to CI).
+What the orchestrator's Mac rerun should show:
+
+- Every foreground and monitor check passes.
+- If a lane is ever left stopped again, no copy hangs: the bounded wait prints a `FAIL ... still
+  running after Ns` line, followed by `tree:` lines with each process state and `record ...:` lines.
+  A `T` there with no record naming it is the stranded process.
