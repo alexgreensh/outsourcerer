@@ -344,13 +344,22 @@ _osrc_disk_rec_busy() {
 # SIGSTOP: a resume that wrote its hold meanwhile may have listed the records before this one.
 _osrc_disk_held() { [ "${_OSRC_DISK_HONOR_HOLD:-0}" = 1 ] && [ -f "$(_osrc_disk_dir)/hold" ]; }
 
-# _osrc_disk_stop_rec <record> — SIGSTOP every process the (already persisted) record names.
+# _osrc_disk_stop_rec <record> -> 0 when every process the (already persisted) record names is
+# SIGSTOPped under it. A resume (`disk resume`, cancel, another ticker) claims a record by renaming it
+# BEFORE its first SIGCONT, so a record that changed under this loop means a STOP may have landed after
+# that resume's SIGCONT: every process stopped here is continued again (1), never left stopped unrecorded.
 _osrc_disk_stop_rec() {
-  local tag role pid grp id
+  local tag role pid grp id c sent="" s
+  c="$(cat "$1" 2>/dev/null)" || return 1
   while IFS='|' read -r tag role pid grp id; do
     [ "$tag" = proc ] && _osrc_disk_same "$pid" "$id" || continue
     if [ "$grp" = 1 ]; then kill -STOP -- "-$pid" 2>/dev/null; else kill -STOP "$pid" 2>/dev/null; fi
-  done < "$1"
+    sent="$sent $grp:$pid"
+  done <<<"$c"
+  [ "$(cat "$1" 2>/dev/null)" = "$c" ] && return 0
+  for s in $sent; do [ "${s%%:*}" = 1 ] && kill -CONT -- "-${s#*:}" 2>/dev/null; kill -CONT "${s#*:}" 2>/dev/null; done
+  _osrc_disk_log "pause of $1 was resumed while it was being applied; its processes were continued"
+  return 1
 }
 
 # _osrc_disk_pause_job <jd> -> 0 paused, 1 nothing to pause, 2 unverifiable, 3 record failed,
@@ -378,7 +387,7 @@ _osrc_disk_pause_job() {
   _osrc_disk_rec_busy "$c" && { _osrc_disk_log "deferred pause of $jd: it holds a lock or runs git"; return 4; }
   _osrc_disk_rec_write "$jd/disk-paused" "$c"; q=$?; [ "$q" = 2 ] && return 1
   [ "$q" = 0 ] || { _osrc_disk_log "cannot record pause of $jd; left running"; return 3; }
-  _osrc_disk_stop_rec "$jd/disk-paused"
+  _osrc_disk_stop_rec "$jd/disk-paused" || return 1
   _osrc_disk_held && { _osrc_disk_resume_rec "$jd/disk-paused"; return 1; }
   _osrc_disk_keepalive "$jd" "paused under the disk pause floor; resumes automatically when space returns, or now: $0 disk resume"
 }
@@ -459,7 +468,7 @@ _osrc_disk_pause_reg() {
   _mkdir_private "$(_osrc_disk_dir)/paused" >/dev/null 2>&1
   _osrc_disk_rec_write "$(_osrc_disk_dir)/paused/$key" "$c"; q=$?; [ "$q" = 2 ] && return 1
   [ "$q" = 0 ] || { _osrc_disk_log "cannot record pause of $key; left running"; return 3; }
-  _osrc_disk_stop_rec "$(_osrc_disk_dir)/paused/$key"
+  _osrc_disk_stop_rec "$(_osrc_disk_dir)/paused/$key" || return 1
   _osrc_disk_held && { _osrc_disk_resume_rec "$(_osrc_disk_dir)/paused/$key"; return 1; }
   return 0
 }
@@ -491,20 +500,26 @@ _osrc_disk_pane_restore() {
 
 # ---- resume -----------------------------------------------------------------------------
 
-# _osrc_disk_resume_rec <record> -> 0 when retired. SIGCONTs every recorded process that is
-# still the same process (and the group of a dead group leader); keeps the record if any
-# required SIGCONT fails. A job's pause time is banked BEFORE any SIGCONT, so the watchdog
-# reading _osrc_disk_paused_secs never counts it twice or misses it.
+# _osrc_disk_resume_rec <record> -> 0 when retired. The record is first claimed by an atomic rename
+# (to a dot file no record glob lists), so a pause sweep still SIGSTOPping it sees the change and
+# undoes its own stops (_osrc_disk_stop_rec), and two resumes never both bank. Then SIGCONTs every
+# recorded process that is still the same process (and the group of a dead group leader). A job's pause
+# time is banked BEFORE any SIGCONT, so the watchdog never counts it twice or misses it; when the bank
+# cannot be written (full disk) the claim becomes disk-paused.unbanked.<me>.<epoch> (a rename needs no
+# new blocks), which keeps the span for the job's clocks without reading as paused. A required
+# SIGCONT that fails puts the record back (a job's since restarts at now) and returns 1.
 _osrc_disk_resume_rec() {
-  local rec="$1" tag a b c d keep=0 banked=1 live="" panes="" jd="" t
+  local rec="$1" tag a b c d keep=0 banked=1 live="" panes="" jd="" cl t s now
   [ -f "$rec" ] || return 0
-  case "$rec" in */disk-paused)
-    jd="${rec%/disk-paused}"; t="$rec.${_OSRC_DISK_ME:-$$}"   # a failed rewrite keeps the old record
-    printf '%s\n' "$(_osrc_disk_paused_secs "$jd")" > "$jd/disk-paused-secs" 2>/dev/null \
-      && rm -f "$jd"/disk-paused.unbanked.* 2>/dev/null || banked=0   # now inside the bank
-    [ "$banked" = 1 ] \
-      && grep -v '^since|' "$rec" > "$t" 2>/dev/null && mv -f "$t" "$rec" 2>/dev/null || rm -f "$t" 2>/dev/null ;;
-  esac
+  case "$rec" in */disk-paused) jd="${rec%/disk-paused}" ;; esac
+  cl="${rec%/*}/.resuming.${rec##*/}.${_OSRC_DISK_ME:-$$}"
+  if ! mv "$rec" "$cl" 2>/dev/null; then [ -f "$rec" ] && return 1; return 0; fi   # gone: another resume owns it
+  if [ -n "$jd" ]; then
+    now="$(date +%s)"; t="$(_osrc_disk_paused_secs "$jd")"; s="$(sed -n 's/^since|//p' "$cl" 2>/dev/null | head -1)"
+    case "$s" in ''|*[!0-9]*) : ;; *) t=$(( t + now - s )) ;; esac
+    if printf '%s\n' "$t" > "$jd/disk-paused-secs" 2>/dev/null; then rm -f "$jd"/disk-paused.unbanked.* 2>/dev/null
+    else banked=0; mv -f "$cl" "$jd/disk-paused.unbanked.${_OSRC_DISK_ME:-$$}.$now" 2>/dev/null && cl="$jd/disk-paused.unbanked.${_OSRC_DISK_ME:-$$}.$now"; fi
+  fi
   while IFS='|' read -r tag a b c d; do
     case "$tag" in
       proc)
@@ -514,18 +529,15 @@ _osrc_disk_resume_rec() {
         live="$live $b" ;;
       pane) panes="$panes$a|$b|$c"$'\n' ;;
     esac
-  done < "$rec"
+  done < "$cl"
   if [ "$keep" = 1 ]; then
-    [ -n "$jd" ] && printf 'since|%s\n' "$(date +%s)" >> "$rec" 2>/dev/null
+    if [ -n "$jd" ]; then t="since|$(date +%s)"$'\n'"$(grep -v '^since|' "$cl" 2>/dev/null)"$'\n'; else t="$(cat "$cl" 2>/dev/null)"$'\n'; fi
+    _osrc_disk_rec_write "$rec" "$t"; [ "$banked" = 1 ] && rm -f "$cl" 2>/dev/null
     _osrc_disk_log "SIGCONT failed for $rec; record kept"; return 1
   fi
   while IFS='|' read -r a b c; do [ -n "$a" ] && _osrc_disk_pane_restore "$a" "$b" "$c" "$live"; done <<<"$panes"
   [ -n "$jd" ] && _osrc_disk_keepalive "$jd" resumed
-  # Bank lost (full disk): a rename needs no new data blocks. disk-paused.unbanked
-  # (named .<pid>.<epoch>) keeps the pause span for the job's clocks without reading as paused; the record stays only
-  # if even the rename fails.
-  [ "$banked" = 1 ] && { rm -f "$rec" 2>/dev/null; return 0; }
-  [ -n "$jd" ] && mv -f "$rec" "$jd/disk-paused.unbanked.${_OSRC_DISK_ME:-$$}.$(date +%s)" 2>/dev/null
+  [ "$banked" = 1 ] && rm -f "$cl" 2>/dev/null
   return 0
 }
 

@@ -10061,7 +10061,7 @@ _fg_guard() {
   # them made a Ctrl-C read as rc=124, which callers retry). The end-of-function cleanup removes them.
   trap 'echo interrupt > "'"$hit"'"; _kill_tree "'"$prod"'" 2>/dev/null; kill "'"$gd"'" "'"$tp"'" 2>/dev/null' INT TERM
   wait "$prod" 2>/dev/null
-  kill "$gd" 2>/dev/null; wait "$gd" 2>/dev/null; wait "$tp" 2>/dev/null
+  kill -CONT "$gd" 2>/dev/null; kill "$gd" 2>/dev/null; wait "$gd" 2>/dev/null; wait "$tp" 2>/dev/null   # CONT: a TERM never lands on a disk-paused watchdog
   trap - INT TERM
   export OSRC_FG_GUARD_ACTIVE=0
   # Missing OR non-numeric/empty rc file -> 124 (killed). `cat || echo` alone is not enough: an
