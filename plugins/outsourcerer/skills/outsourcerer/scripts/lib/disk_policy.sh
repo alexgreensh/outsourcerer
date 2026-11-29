@@ -867,8 +867,13 @@ _osrc_disk_monitor_exec() {
         fl="${line#declare -}"; case "${fl%% *}" in *x*) continue ;; esac   # exported: already in the env
         printf '%s\n' "$line"
       done; } > "$snap" 2>/dev/null
-    shopt -s execfail
-    exec -a osrc-disk-monitor "$BASH" -c '. "$1" 2>/dev/null; rm -f "$1"; _osrc_disk_monitor_loop' osrc-disk-monitor "$snap"
+    # A dump this bash cannot read back would load only part of the functions and none of the
+    # variables after the error: the monitor would see no jobs and never pause. Run in-process then.
+    if "$BASH" -n "$snap" 2>/dev/null; then
+      shopt -s execfail
+      exec -a osrc-disk-monitor "$BASH" -c '. "$1" 2>/dev/null; rm -f "$1"; _osrc_disk_monitor_loop' osrc-disk-monitor "$snap"
+    fi
+    _osrc_disk_log "monitor snapshot did not parse under bash ${BASH_VERSION:-?}; monitor runs in-process"
     rm -f "$snap"
   fi
   _osrc_disk_monitor_loop
