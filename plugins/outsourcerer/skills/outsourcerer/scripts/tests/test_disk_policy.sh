@@ -27,6 +27,9 @@ cleanup_all() {
 }
 trap cleanup_all EXIT
 export HOME="$TMP/home" XDG_CONFIG_HOME="$TMP/xdg"
+# tmux: a private server per copy from the first line on (parallel copies, or an orchestrator that
+# runs inside tmux, must never share a socket; cleanup_all's kill-server then only hits ours).
+export TMUX_TMPDIR="$TMP/tmux"; unset TMUX; mkdir -p "$TMP/tmux"
 export GIT_CONFIG_GLOBAL="$TMP/gitconfig" GIT_CONFIG_NOSYSTEM=1 OUTSOURCERER_DEPTH=0 OSRC_CATALOG_VALIDATE=0
 export OSRC_DISK_POLICY_POLL=1 OSRC_DISK_MONITOR_IDLE_TICKS=1 FREEF="$TMP/free_kb"
 mkdir -p "$HOME" "$XDG_CONFIG_HOME"
@@ -58,6 +61,23 @@ osrc() {
 settings() { mkdir -p "$1/disk-policy"; printf 'OSRC_DISK_MIN_GB=10\nOSRC_DISK_PAUSE_GB=4\nOSRC_DISK_CRITICAL_GB=1\n%s' "${2:-}" > "$1/disk-policy/settings"; }
 owner_pid() { cut -d'|' -f1 "$1/disk-policy/monitor.lock/owner" 2>/dev/null; }
 wait_for() { local i=0; while [ "$i" -lt "${2:-50}" ]; do eval "$1" && return 0; sleep 0.2; i=$((i+1)); done; return 1; }
+# bwait <pid> <secs> <label> -> every wait on a child is bounded: past <secs> the check FAILS loudly,
+# prints the process tree with each state (T = stopped) and the pause records, then CONTs and kills
+# the tree so the suite goes on. Never a bare `wait`: a lane left stopped must not hang the suite.
+bwait() {
+  local i=0 p t
+  while kill -0 "$1" 2>/dev/null && [ "$i" -lt $(( $2 * 5 )) ]; do sleep 0.2; i=$((i+1)); done
+  kill -0 "$1" 2>/dev/null || { wait "$1" 2>/dev/null; return 0; }
+  bad "$3: still running after $2s (tree and pause records below)"
+  t="$(ps -axo pid=,ppid=,pgid=,stat=,command= 2>/dev/null | awk -v r="$1" '{ pp[$1]=$2; l[$1]=$0 }
+    END { for (p in pp) { q=p; d=0; while ((q in pp) && d++ < 32) { if (q == r) { print l[p]; break } q=pp[q] } } }')"
+  printf '%s\n' "$t" | sed 's/^/  tree: /'
+  for p in "$TMP"/*/disk-policy/paused/* "$TMP"/*/jobs/*/disk-paused; do [ -f "$p" ] && sed "s|^|  record $p: |" "$p"; done
+  for p in $(printf '%s\n' "$t" | awk '{print $1}'); do kill -CONT "$p" 2>/dev/null; kill -9 "$p" 2>/dev/null; done
+  wait "$1" 2>/dev/null; return 1
+}
+# bfile <file> <secs> <label> -> wait (bounded) for a handshake file; FAIL loudly when it never comes.
+bfile() { wait_for '[ -e "'"$1"'" ]' $(( $2 * 5 )) && return 0; bad "$3: no $1 after $2s"; return 1; }
 # Monitors are detached (not our children): TERM each lock owner and poll until it is gone, so no
 # block's monitor keeps ticking into the next block.
 stop_monitors() {
@@ -259,7 +279,7 @@ OSRC_HOME="$WH" OSRC_POLL=1 OSRC_NOINIT_SECS=6 OSRC_SOURCED=1 bash -c '. "$0" >/
   _supervise "$1" 30 45 12 -- sleep 60 >/dev/null 2>&1' "$SRC" "$WJ" >/dev/null 2>&1 &
 wait_for '[ -s "$WJ/supervisor_pid_start" ] && [ -s "$WJ/pid_start" ]' 300
 WS="$(cat "$WJ/supervisor_pid")"; WD="$(cat "$WJ/pid")"; KILL="$KILL $WS $WD"
-wait "$WP" 2>/dev/null
+bwait "$WP" 120 "watchdog-block pauser"
 stopped "$WS" && stopped "$WD" && ok "supervised job and its watchdog frozen" || bad "real job not paused: $(pstat "$WS") $(pstat "$WD")"
 sleep 14   # longer than both the no-init (6s) and hard (12s) deadlines
 osrc "$WH" '_osrc_disk_resume_rec "'"$WJ"'/disk-paused"' >/dev/null
@@ -274,42 +294,61 @@ FH="$TMP/fg"; mkdir -p "$FH/jobs"; settings "$FH"; setfree 20971520
 # Every step below waits on a handshake file, never a fixed sleep: under load a launcher can take
 # seconds just to source the script, so "sleep N" used to let it exit (or not yet pass its gate)
 # before the tick that was meant to see it. ${FG_DELAY} adds launcher start-up delay (slow host).
-FG_DELAY="${FG_DELAY:-0}"
-osrc "$FH" 'sleep '"$FG_DELAY"'; route_delegate() { _osrc_disk_gate fg; }; route_delegate; sleep 300 & echo $! > "$OSRC_HOME/child"; disown
+# ONE ticker, as in the product (monitor.lock): each launcher stubs _osrc_disk_monitor_ensure, so the
+# gate starts no 1s-poll monitor beside the test's own ticks. Round 1 on the Mac: that monitor's tick
+# read free space, was starved for seconds, then acted on the stale reading after the test had moved
+# on (re-paused a resumed lane; deleted the forged record of the next check). reports/disk.md, Round 2.
+# The ticks run in one pre-sourced shell (tk), so a tick never waits for an 18k-line source, and the
+# lanes' work ends on a handshake (fg-finish), never on a timer a slow tick can outlast.
+FG_DELAY="${FG_DELAY:-0}"; NOMON='_osrc_disk_monitor_ensure() { :; }'
+TKD="$TMP/tk"; mkdir -p "$TKD"; TKN=0
+osrc "$FH" 'n=0; while [ ! -f "'"$TKD"'/stop" ]; do n=$((n+1)); i=0
+    while [ ! -f "'"$TKD"'/cmd.$n" ] && [ ! -f "'"$TKD"'/stop" ] && [ $i -lt 9000 ]; do sleep 0.1; i=$((i+1)); done
+    [ -f "'"$TKD"'/cmd.$n" ] || break
+    ( eval "$(cat "'"$TKD"'/cmd.$n")" ) > "'"$TKD"'/out.$n" 2>&1; : > "'"$TKD"'/ack.$n"; done' >/dev/null 2>&1 &
+TKP=$!; KILL="$KILL $TKP"
+tk() { TKN=$((TKN+1)); printf '%s\n' "$1" > "$TKD/c.tmp" && mv "$TKD/c.tmp" "$TKD/cmd.$TKN"; bfile "$TKD/ack.$TKN" "${2:-120}" "tick $TKN"; }
+osrc "$FH" 'sleep '"$FG_DELAY"'; '"$NOMON"'; route_delegate() { _osrc_disk_gate fg; }; route_delegate; sleep 300 & echo $! > "$OSRC_HOME/child"; disown
   i=0; while [ ! -f "$OSRC_HOME/release" ] && [ "$i" -lt 600 ]; do sleep 0.2; i=$((i+1)); done' >/dev/null &
 LP=$!; wait_for '[ -s "$FH/child" ]' 150; FC="$(cat "$FH/child" 2>/dev/null)"; KILL="$KILL $FC"
 ls "$FH"/disk-policy/procs/fg-* >/dev/null 2>&1 && ok "foreground launch registered" || bad "no fg registration"
-setfree 3145728; osrc "$FH" '_osrc_disk_monitor_tick' >/dev/null
+setfree 3145728; tk '_osrc_disk_monitor_tick'
 stopped "$FC" && ok "foreground lane's work paused" || bad "fg child not paused: $(pstat "$FC")"
-setfree 8388608; osrc "$FH" '_osrc_disk_monitor_tick' >/dev/null
+setfree 8388608; tk '_osrc_disk_monitor_tick'
 ! stopped "$FC" && ok "foreground lane resumed" || bad "fg child stranded"
-touch "$FH/release"; wait "$LP" 2>/dev/null
+touch "$FH/release"; bwait "$LP" 120 "first foreground launcher"
 # P2: a foreground lane paused longer than its hard cap is not killed by _fg_guard on resume.
 # The pause starts only once the work is running under the guard (fg-started), so the launch gate
 # always ran at 20GB; a gate still running when free space dropped refused the launch (empty rc).
-setfree 20971520; osrc "$FH" 'sleep '"$FG_DELAY"'; route_delegate() { _osrc_disk_gate fg; }; route_delegate; f() { : > "$OSRC_HOME/fg-started"; i=0; while [ $i -lt 6 ]; do sleep 1; i=$((i+1)); done; }
+FWORK='i=0; while [ ! -f "$OSRC_HOME/fg-finish" ] && [ $i -lt 600 ]; do sleep 0.2; i=$((i+1)); done'
+setfree 20971520; osrc "$FH" 'sleep '"$FG_DELAY"'; '"$NOMON"'; route_delegate() { _osrc_disk_gate fg; }; route_delegate; f() { : > "$OSRC_HOME/fg-started"; '"$FWORK"'; }
   OSRC_FG_TIMEOUT=10 _fg_guard f x >/dev/null 2>&1; echo "$?" > "$OSRC_HOME/fg-rc"' >/dev/null 2>&1 &
-LP=$!; wait_for '[ -f "$FH/fg-started" ]' 150; setfree 3145728; osrc "$FH" '_osrc_disk_monitor_tick' >/dev/null
+LP=$!; tk 'i=0; while [ ! -f "$OSRC_HOME/fg-started" ] && [ $i -lt 1500 ]; do sleep 0.1; i=$((i+1)); done
+  printf 3145728 > "$FREEF"; _osrc_disk_monitor_tick' 200
 ls "$FH"/disk-policy/paused/fg-* >/dev/null 2>&1 && ok "guarded foreground lane paused" || bad "guarded foreground lane not paused"
-sleep 14; setfree 8388608; osrc "$FH" '_osrc_disk_monitor_tick' >/dev/null
-wait "$LP" 2>/dev/null; [ "$(cat "$FH/fg-rc" 2>/dev/null)" = 0 ] && ok "paused foreground lane survives its guard's hard cap" || bad "fg guard killed a paused lane: rc=$(cat "$FH/fg-rc" 2>/dev/null)"
+sleep 14; [ ! -f "$FH/fg-rc" ] && ok "guarded lane still paused past its 10s cap" || bad "guarded lane ended while paused: rc=$(cat "$FH/fg-rc")"
+setfree 8388608; tk '_osrc_disk_monitor_tick; : > "$OSRC_HOME/fg-finish"'
+bwait "$LP" 120 "resumed guarded foreground lane" && [ "$(cat "$FH/fg-rc" 2>/dev/null)" = 0 ] && ok "paused foreground lane survives its guard's hard cap" || bad "fg guard killed a paused lane: rc=$(cat "$FH/fg-rc" 2>/dev/null)"
 # P2: a pause whose process snapshot missed the guard (the guard forked just after it) leaves the
 # guard running while the work is stopped; the guard reads the pause record and skips that time.
-rm -f "$FH/fg-rc" "$FH/fg-started"; setfree 20971520
-osrc "$FH" 'route_delegate() { _osrc_disk_gate fg; }; route_delegate; echo "$$" > "$OSRC_HOME/fg-root"
-  f() { sh -c "echo \$PPID" > "$OSRC_HOME/fg-work"; i=0; while [ $i -lt 6 ]; do sleep 1; i=$((i+1)); done; }
+rm -f "$FH/fg-rc" "$FH/fg-started" "$FH/fg-finish"; setfree 20971520
+osrc "$FH" ''"$NOMON"'; route_delegate() { _osrc_disk_gate fg; }; route_delegate; echo "$$" > "$OSRC_HOME/fg-root"
+  f() { sh -c "echo \$PPID" > "$OSRC_HOME/fg-work"; '"$FWORK"'; }
   OSRC_FG_TIMEOUT=12 _fg_guard f x >/dev/null 2>&1; echo "$?" > "$OSRC_HOME/fg-rc"' >/dev/null 2>&1 &
-LP=$!; wait_for '[ -s "$FH/fg-work" ] && [ -s "$FH/fg-root" ]' 150
-# 5GB sits between the pause and resume floors: the gate's monitor neither pauses more nor resumes.
-setfree 5242880; FR="$(cat "$FH/fg-root")"; FW="$(cat "$FH/fg-work")"; mkdir -p "$FH/disk-policy/paused"
-printf 'since|%s\nproc|d|%s|0|%s\n' "$(date +%s)" "$FW" "$(osrc "$FH" '_pid_start_identity '"$FW" | tail -1)" > "$FH/disk-policy/paused/fg-$FR"
-kill -STOP "$FW"; KILL="$KILL $FW"; sleep 16; setfree 8388608
-osrc "$FH" '_osrc_disk_resume_rec "$OSRC_HOME/disk-policy/paused/fg-'"$FR"'"' >/dev/null
-wait "$LP" 2>/dev/null; [ "$(cat "$FH/fg-rc" 2>/dev/null)" = 0 ] && ok "guard missed by the pause snapshot still skips the paused time" || bad "guard outside the snapshot killed a paused lane: rc=$(cat "$FH/fg-rc" 2>/dev/null)"
+LP=$!; tk 'i=0; while ! { [ -s "$OSRC_HOME/fg-work" ] && [ -s "$OSRC_HOME/fg-root" ]; } && [ $i -lt 1500 ]; do sleep 0.1; i=$((i+1)); done
+  FR="$(cat "$OSRC_HOME/fg-root")"; FW="$(cat "$OSRC_HOME/fg-work")"; mkdir -p "$OSRC_HOME/disk-policy/paused"
+  printf "since|%s\nproc|d|%s|0|%s\n" "$(date +%s)" "$FW" "$(_pid_start_identity "$FW")" > "$OSRC_HOME/disk-policy/paused/fg-$FR"
+  kill -STOP "$FW" && echo "$FW" > "$OSRC_HOME/fg-stopped"' 200
+FW="$(cat "$FH/fg-stopped" 2>/dev/null)"; KILL="$KILL $FW"
+[ -n "$FW" ] && stopped "$FW" && ok "work stopped under a pause record that does not name the guard" || bad "work not stopped: '$FW' $(pstat "$FW")"
+sleep 16; setfree 8388608
+tk '_osrc_disk_resume_rec "$OSRC_HOME/disk-policy/paused/fg-$(cat "$OSRC_HOME/fg-root")"; : > "$OSRC_HOME/fg-finish"'
+bwait "$LP" 120 "lane whose guard the snapshot missed" && [ "$(cat "$FH/fg-rc" 2>/dev/null)" = 0 ] && ok "guard missed by the pause snapshot still skips the paused time" || bad "guard outside the snapshot killed a paused lane: rc=$(cat "$FH/fg-rc" 2>/dev/null)"
+touch "$TKD/stop"; bwait "$TKP" 30 "pre-sourced ticker"
 g="$(OSRC_RUN_ID=x osrc "$TMP/fg2" 'mkdir -p "$OSRC_HOME"; _osrc_disk_register_caller fg; ls "$OSRC_HOME/disk-policy/procs" 2>/dev/null | wc -l')"
 [ "$(tail -1 <<<"$g" | tr -d ' ')" = 0 ] && ok "inside a bg job: no duplicate fg registration" || bad "bg job registered as fg: $g"
 if command -v tmux >/dev/null 2>&1; then
-  export TMUX_TMPDIR="$TMP/tmux"; mkdir -p "$TMUX_TMPDIR"; unset TMUX
+  mkdir -p "$TMUX_TMPDIR"
   TH="$TMP/tui"; mkdir -p "$TH/jobs"
   # Product panes run the login shell itself (pane_pid = the job-control shell). tmux runs a pane
   # command through "$SHELL -c", and dash forks rather than exec'ing, so `exec` keeps that shape.
@@ -369,7 +408,9 @@ t0="$(date +%s)"
 out="$(OSRC_DISK_MONITOR_IDLE_TICKS=30 osrc "$MH" 'exec 5>&1 12>&1; _osrc_disk_monitor_ensure; echo launched')"
 el=$(( $(date +%s) - t0 ))
 [ "$el" -lt 8 ] && grep -q launched <<<"$out" && ok "captured launch returns while the monitor runs (${el}s)" || bad "caller blocked ${el}s"
-wait_for '[ -n "$(owner_pid "$MH")" ] && stopped '"$MJ" 40
+# Monitor budgets are 60s: a fresh monitor execs bash and parses a ~2MB function snapshot before its
+# first tick; on a loaded Mac (nice 10, bash 3.2) that alone took longer than the old 8s (Round 2).
+wait_for '[ -n "$(owner_pid "$MH")" ] && stopped '"$MJ" 300
 M1="$(owner_pid "$MH")"
 [ -n "$M1" ] && kill -0 "$M1" 2>/dev/null && ok "live verified monitor owner $M1" || bad "no live monitor owner"
 stopped "$MJ" && ok "running monitor paused the job" || bad "monitor did not pause: $(pstat "$MJ")"
@@ -380,7 +421,7 @@ for i in 1 2 3; do osrc "$MH" '_osrc_disk_monitor_ensure' >/dev/null; done; slee
 # P1: TERM resumes everything it paused once space is back over the pause floor (under it the
 # records stay for the next monitor: tests/test_disk_gate_failsafe.sh).
 setfree 5242880; kill -TERM "$M1"
-wait_for '! kill -0 '"$M1"' 2>/dev/null' 40 && ok "monitor $M1 exited on TERM" || bad "monitor ignored TERM"
+wait_for '! kill -0 '"$M1"' 2>/dev/null' 300 && ok "monitor $M1 exited on TERM" || bad "monitor ignored TERM"
 ! stopped "$MJ" && ok "TERM exit resumed the paused job" || bad "job frozen after monitor exit"
 [ ! -d "$MH/disk-policy/monitor.lock" ] && ok "lock released on exit" || bad "lock left behind"
 # P1: abrupt death -> heartbeat brings a monitor back, which resumes once space returns.
@@ -388,15 +429,15 @@ setfree 3145728; osrc "$MH" '_osrc_disk_monitor_tick' >/dev/null; stopped "$MJ" 
 mkdir -p "$MH/disk-policy/monitor.lock"; echo "999999|Mon Jan  1 00:00:00 2001" > "$MH/disk-policy/monitor.lock/owner"
 setfree 8388608
 osrc "$MH" '_osrc_disk_heartbeat' >/dev/null
-wait_for '! stopped '"$MJ" 40 && ok "heartbeat recovered a dead monitor's pause" || bad "job still frozen after heartbeat"
+wait_for '! stopped '"$MJ" 300 && ok "heartbeat recovered a dead monitor's pause" || bad "job still frozen after heartbeat"
 M2="$(owner_pid "$MH")"
 [ -n "$M2" ] && [ "$M2" != 999999 ] && ok "stale owner replaced by verified monitor $M2" || bad "stale lock kept: $M2"
 # P3: with nothing live it exits on its own; a later launch gets a new one.
 kill -9 "$MJ" 2>/dev/null; echo done > "$MJD/status"
-wait_for '! kill -0 '"$M2"' 2>/dev/null' 50 && ok "monitor $M2 exits when idle" || bad "monitor $M2 never exited"
+wait_for '! kill -0 '"$M2"' 2>/dev/null' 300 && ok "monitor $M2 exits when idle" || bad "monitor $M2 never exited"
 ns="$(grep -c 'started' "$MH/disk-policy/monitor.log")"
 osrc "$MH" '_osrc_disk_monitor_ensure' >/dev/null
-wait_for '[ "$(grep -c started "$MH/disk-policy/monitor.log")" -gt '"$ns"' ]' 25 && ok "launch after idle exit gets a fresh monitor" || bad "no respawn"
+wait_for '[ "$(grep -c started "$MH/disk-policy/monitor.log")" -gt '"$ns"' ]' 300 && ok "launch after idle exit gets a fresh monitor" || bad "no respawn"
 
 # P2: two claimants that both judged an owner-less lock stale: exactly one wins, no debris.
 LH="$TMP/lk"; mkdir -p "$LH/disk-policy/monitor.lock"; sleep 300 & LV=$!; KILL="$KILL $LV"; disown "$LV" 2>/dev/null
