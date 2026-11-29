@@ -167,7 +167,7 @@ _OSRC_LIBEND_SPENDPATHS=1   # last line: the loader proves this lib loaded whole
 
 # _osrc_dv_model_verify <pane> <gated-id> [mark] -> Devin's picker selects by fuzzy search text, so
 # after the switch read which model the session now shows (the observer adapter, else the last
-# catalog id on the pane) and compare it with the id the gate judged (rv F5). On a mismatch it
+# catalog id on the pane) and compare it with the id the gate judged. On a mismatch it
 # switches back to the recorded model; rc0 only when the gated id is confirmed.
 # [mark] is _osrc_pane_mark taken before the switch keys were sent. With it, a footer an earlier
 # switch left on screen is never taken for this switch's pick: first the lines written at or after

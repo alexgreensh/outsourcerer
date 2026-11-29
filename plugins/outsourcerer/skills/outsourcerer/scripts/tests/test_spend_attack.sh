@@ -291,13 +291,13 @@ if wait_log 'swe-1-7-max --respect' && [ "$rc" -eq 0 ]; then
   : > "$LOG"; out="$(engine session model swe-1-7-high)"; rc=$?
   wait_log 'tui-input.*swe-1-7-high' && ok "model:switch to the exact Free swe-1-7-high needs no consent" \
     || bad "model:Free switch blocked (rc=$rc): $(printf '%s' "$out" | tail -2)"
-  # the picker's fuzzy filter lands on a paid sibling: say so, switch back, exit nonzero (rv F5)
+  # the picker's fuzzy filter lands on a paid sibling: say so, switch back, exit nonzero
   echo swe-2-1-high > "$LOG.pick"; : > "$LOG"; out="$(engine session model swe-1-7-high)"; rc=$?
   if [ "$rc" -ne 0 ] && grep -q 'selected swe-2-1-high, not swe-1-7-high' <<<"$out" && wait_log 'tui-input.*swe-1-7-max'; then
     ok "model:a picker that selects another model than the gated id is caught and switched back"
   else bad "model:unverified pick (rc=$rc): $(printf '%s' "$out" | tail -2)"; fi
   rm -f "$LOG.pick"
-  # the picker's choice cannot be read (no catalog id on screen): undone, back to the recorded model (rv N4).
+  # the picker's choice cannot be read (no catalog id on screen): undone, back to the recorded model.
   # Its redraw comes later than the verify window, so the previous switch's footer (a catalog id) is
   # still the newest id on screen: it must never be read as this switch's pick.
   printf 'zz unreadable row\nzz\nzz\nzz\n' > "$LOG.pick"; echo 6 > "$LOG.pickdelay"; : > "$LOG"; out="$(engine session model swe-1-7-high)"; rc=$?

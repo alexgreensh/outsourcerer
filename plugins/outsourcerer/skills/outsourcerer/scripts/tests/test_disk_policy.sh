@@ -295,9 +295,9 @@ FH="$TMP/fg"; mkdir -p "$FH/jobs"; settings "$FH"; setfree 20971520
 # seconds just to source the script, so "sleep N" used to let it exit (or not yet pass its gate)
 # before the tick that was meant to see it. ${FG_DELAY} adds launcher start-up delay (slow host).
 # ONE ticker, as in the product (monitor.lock): each launcher stubs _osrc_disk_monitor_ensure, so the
-# gate starts no 1s-poll monitor beside the test's own ticks. Round 1 on the Mac: that monitor's tick
-# read free space, was starved for seconds, then acted on the stale reading after the test had moved
-# on (re-paused a resumed lane; deleted the forged record of the next check). reports/disk.md, Round 2.
+# gate starts no 1s-poll monitor beside the test's own ticks. On a loaded Mac such a monitor's tick read free space, was starved for
+# seconds, then acted on the stale reading after the test had moved on (re-paused a resumed lane;
+# deleted the forged record of the next check).
 # The ticks run in one pre-sourced shell (tk), so a tick never waits for an 18k-line source, and the
 # lanes' work ends on a handshake (fg-finish), never on a timer a slow tick can outlast.
 FG_DELAY="${FG_DELAY:-0}"; NOMON='_osrc_disk_monitor_ensure() { :; }'
@@ -409,7 +409,7 @@ out="$(OSRC_DISK_MONITOR_IDLE_TICKS=30 osrc "$MH" 'exec 5>&1 12>&1; _osrc_disk_m
 el=$(( $(date +%s) - t0 ))
 [ "$el" -lt 8 ] && grep -q launched <<<"$out" && ok "captured launch returns while the monitor runs (${el}s)" || bad "caller blocked ${el}s"
 # Monitor budgets are 60s: a fresh monitor execs bash and parses a ~2MB function snapshot before its
-# first tick; on a loaded Mac (nice 10, bash 3.2) that alone took longer than the old 8s (Round 2).
+# first tick; on a loaded Mac (nice 10, bash 3.2) that alone took longer than the old 8s.
 wait_for '[ -n "$(owner_pid "$MH")" ] && stopped '"$MJ" 300
 M1="$(owner_pid "$MH")"
 [ -n "$M1" ] && kill -0 "$M1" 2>/dev/null && ok "live verified monitor owner $M1" || bad "no live monitor owner"

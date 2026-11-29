@@ -2,7 +2,7 @@
 . "$(dirname "${BASH_SOURCE[0]}")/lib_scratch.sh" || exit 1
 # test_disk_stop_race.sh -- a resume that lands while a pause sweep is still SIGSTOPping a record
 # (`disk resume`, a cancel, a second ticker) must never leave a process stopped with no record, and a
-# foreground launcher must never wait forever on its own disk-paused watchdog (reports/disk.md, Round 2).
+# foreground launcher must never wait forever on its own disk-paused watchdog.
 # Deterministic: the interleaving is forced through a `kill` wrapper, no timing involved. Every wait
 # is bounded and fails loudly.
 set -uo pipefail
