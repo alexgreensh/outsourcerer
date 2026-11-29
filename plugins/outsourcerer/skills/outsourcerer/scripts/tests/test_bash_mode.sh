@@ -81,8 +81,11 @@ if [ -z "${OSRC_BASH_MODE_NESTED:-}" ]; then
   [ "$(ev_get "$W/ev2" link)" = yes ] && ok "system bash mode: symlinked TMPDIR" || bad "system bash mode: link=$(ev_get "$W/ev2" link)"
 
   # 3. Default mode: unchanged behaviour, no shim, TMPDIR resolved. The caller asks for the live
-  # matrix here; a nested gate must still skip it.
-  OSRC_CONFORMANCE_LIVE=1 run_gate "$W/ev3" "$W/gate3.log"; rc=$?
+  # matrix here; a nested gate must still skip it. PATH carries an empty element, which must not
+  # read as a stale shim directory.
+  PATH="$PATH:" OSRC_CONFORMANCE_LIVE=1 run_gate "$W/ev3" "$W/gate3.log"; rc=$?
+  grep -q '^after teardown: .* stale=none$' "$W/gate3.log" && ok "default mode: an empty PATH element is not a stale shim" \
+    || bad "default mode: $(grep '^after teardown' "$W/gate3.log")"
   grep -q 'live lane probes skipped' "$W/gate3.log" && ok "nested gate skips the live matrix under OSRC_CONFORMANCE_LIVE=1" \
     || bad "nested gate ran the live lane matrix"
   grep -q '^PASS: unit suite test_bash_mode green' "$W/gate3.log" && ok "default mode: suite green" || bad "default mode: suite not green (rc=$rc)"

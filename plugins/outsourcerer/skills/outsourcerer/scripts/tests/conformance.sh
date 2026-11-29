@@ -586,7 +586,11 @@ done
 
 _conf_tmux_end
 if [ -n "$_conf_tmux_had" ]; then export TMUX_TMPDIR="$_conf_tmux_prev"; else unset TMUX_TMPDIR; fi
-_conf_stale=""; case ":$PATH:" in *":$_conf_bash_dir:"*|*":$_conf_shim_dir:"*) _conf_stale=path ;; esac
+# Only a removed directory that is still on PATH counts: an empty dir name would match "::".
+_conf_stale=""
+for _d in "$_conf_bash_dir" "$_conf_shim_dir"; do
+  [ -n "$_d" ] && case ":$PATH:" in *":$_d:"*) _conf_stale=path ;; esac
+done
 [ -z "${TMPDIR:-}" ] || [ -d "$TMPDIR" ] || _conf_stale="$_conf_stale tmpdir"
 echo "after teardown: bash=$(command -v bash) TMPDIR=${TMPDIR:-unset} stale=${_conf_stale:-none}"
 [ -z "$_conf_stale" ] || bad "teardown left PATH or TMPDIR pointing at a removed directory:$_conf_stale"
