@@ -26,6 +26,9 @@ OSRC_SOURCED=1 . "$SRC" >/dev/null 2>&1
 export OSRC_HEARTBEAT_DISABLED=1
 # Load and disk vary per machine: the scheduler gate is tested on its own below, off elsewhere.
 export OSRC_FACTORY_GATE=off
+# Free disk on the host never decides a result: the suite sees a roomy disk, and the disk-floor
+# checks in the L5 part set their own free-space numbers.
+_osrc_free_kb() { echo $(( 500 * 1048576 )); }
 
 # Review content precedes the engine's completion protocol. Fenced examples are never verdicts.
 mkdir -p "$OSRC_JOBS/verdict-regression"
