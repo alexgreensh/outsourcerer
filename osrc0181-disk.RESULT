@@ -1,0 +1,3 @@
+sha=9a950538cb9ddb435515cb41a7f07007d7ed2129
+rc=0
+diskrace + diskgate done on cloud/osrc0181-disk; work head bf2dd2c (this RESULT commit sits on top). Every suite run passed; bash 3.2 not built (ftp.gnu.org blocked by the network policy).

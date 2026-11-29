@@ -174,7 +174,7 @@ _osrc_fp_gate_can_run() {   # [plan]
   # exactly as it does at launch. It dies when it refuses, hence the subshell; a missing gate holds.
   if ! out="$( _osrc_disk_gate probe 2>&1 )"; then
     out="$(printf '%s' "$out" | tail -1 | sed 's/^ERROR: //; s/^outsourcerer: //' | cut -c1-400)"
-    _OSRC_FP_GATE_REASON="${out:-free disk is low}. To lift the floor: OSRC_DISK_MIN_GB=0 in $OSRC_HOME/disk-policy/settings"; return 1
+    _OSRC_FP_GATE_REASON="${out:-free disk is low}. To lift the floor: OSRC_DISK_MIN_GB=0 in $OSRC_HOME/disk-policy/settings, or OSRC_DISK_MIN_GB=<n> on this plan run"; return 1
   fi
   n="$(_osrc_fp_ncpu)"; l="$(_osrc_fp_load1)"
   if [ -n "$n" ] && [ -n "$l" ] && [ -z "$(printf '%s' "$l" | tr -d '0-9.')" ]; then
@@ -255,6 +255,42 @@ _osrc_fp_escalation_approve() {
 
 # ================================================================ scheduler (moved from factory-flow.sh)
 # Defined before the factory scripts are sourced but only CALLED at run time (see header).
+
+# _task_disk_retry_line <plan> <tid> <refusal> -> the one line that retries a disk-refused start.
+_task_disk_retry_line() {
+  local code; code="$(printf '%s' "$3" | sed -n 's/.*OSRC_DISK_OK=\([0-9a-f]\{8\}\).*/\1/p' | head -1)"
+  if [ -n "$code" ]; then
+    printf 'outsourcerer: %s was not started and is still ready (not failed). Retry it once past the disk floor: OSRC_DISK_OK=%s outsourcerer task start %s --plan %s\n' "$2" "$code" "$2" "$1"
+  else
+    printf 'outsourcerer: %s was not started and is still ready (not failed). Free disk space, then: outsourcerer task start %s --plan %s\n' "$2" "$2" "$1"
+  fi
+}
+
+# _task_disk_precheck <plan> <tid> -> rc0 when a launch would pass the disk gate (OSRC_DISK_OK is
+# checked, not claimed: the launch claims it). Otherwise nothing is claimed: the task stays ready,
+# the full refusal goes to its launch.log, an event and stderr, with the exact retry line.
+_task_disk_precheck() {
+  local out reason
+  declare -F _osrc_disk_gate >/dev/null 2>&1 || return 0   # the launch path refuses a missing gate itself
+  out="$( _osrc_disk_gate check 2>&1 )" && return 0
+  printf '%s\n' "$out" > "$(_task_dir "$1" "$2")/launch.log" 2>/dev/null
+  reason="$(printf '%s' "$out" | tail -1 | sed 's/^ERROR: //; s/^outsourcerer: //' | cut -c1-300)"
+  _task_event_full "$1" "$2" disk-refused "" "" "$reason" 2>/dev/null || true
+  printf '%s\n' "$out" >&2; _task_disk_retry_line "$1" "$2" "$out" >&2
+  return 1
+}
+
+# _task_disk_unclaim <plan> <tid> <attempt-token> <launch.log> -> rc0 when the launch failed at the
+# disk gate (space dropped after the precheck): the claim is undone (back to todo, the attempt not
+# counted) instead of failing the task, and the retry line is printed. rc1: not a disk refusal.
+_task_disk_unclaim() {
+  _osrc_disk_refused_in "$4" 2>/dev/null || return 1   # the gate's fixed refusal marker (lib/cleanup.sh)
+  FACTORY_EVENT_NOTE="disk gate refused the launch; back to ready" _task_update "$1" "$2" \
+    'if .state != "running" or (.job // "") != "" or (.attempt_token // "") != $tok then error("moved on")
+     else .state = "todo" | .attempts = ([((.attempts // 1) - 1), 0] | max) | .claimed_by = "" | .claimed_at = 0 | .launch_failed = false end' \
+    --arg tok "$3" >/dev/null 2>&1 || return 1
+  _task_disk_retry_line "$1" "$2" "$(cat "$4" 2>/dev/null)" >&2
+}
 
 # _task_worker_prompt <plan> <tid> <brief-path> -> the SHORT prompt passed on the worker's command
 # line: the task title, the plan goal's first line, and the absolute path of the full brief to read

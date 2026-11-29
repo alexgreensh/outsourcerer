@@ -147,8 +147,8 @@ o="$(osrc "_osrc_disk_target_paused $J && echo paused; _osrc_disk_paused_secs \"
 rmdir "$JD/disk-paused-secs"
 osrc "_osrc_disk_pause_job \"$JD\"; _osrc_disk_resume_rec \"$JD/disk-paused\"" >/dev/null
 o="$(osrc "_osrc_disk_paused_secs \"$JD\"")"
-[ "$(cat "$JD/disk-paused-secs" 2>/dev/null)" -ge 100 ] && [ "$o" -ge 100 ] && [ "$o" -lt 200 ] \
-  && [ -z "$(ls "$JD" | grep unbanked)" ] && ok "the next bank folds the span in once ($o)" || bad "next bank: secs=$(cat "$JD/disk-paused-secs" 2>/dev/null) total=$o files=$(ls "$JD")"
+[ "$(head -1 "$JD/disk-paused-secs" 2>/dev/null)" -ge 100 ] && [ "$o" -ge 100 ] && [ "$o" -lt 200 ] \
+  && [ -z "$(ls "$JD" | grep unbanked)" ] && ok "the next bank folds the span in once ($o)" || bad "next bank: secs=$(head -1 "$JD/disk-paused-secs" 2>/dev/null) total=$o files=$(ls "$JD")"
 
 echo "=== F20: supervise trusts a pause record only while its process is really stopped ==="
 svk() { osrc "SCRIPT_PATH=x; _sv_observe $1 \$(date +%s) >/dev/null 2>&1; echo \"k=\$SV_K\"" | tail -1; }

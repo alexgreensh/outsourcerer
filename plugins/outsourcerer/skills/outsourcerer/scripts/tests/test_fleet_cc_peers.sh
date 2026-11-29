@@ -117,7 +117,7 @@ if (
   export OSRC_FLEET_SELF_PID=999998
   set --; . "$SRC" >/dev/null 2>&1
   tmux(){ return 1; }
-  pane_pid="$(sh -c 'printf "%s\n" "$PPID"')"
+  pane_pid="$(exec sh -c 'printf "%s\n" "$PPID"')"
   command sleep 30 & peer_pid=$!
   trap 'kill "$peer_pid" 2>/dev/null || true' EXIT
   peer_start="$(_pid_start_identity "$peer_pid")"

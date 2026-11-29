@@ -75,7 +75,9 @@ _osrc_proof_note_pass() { # <lane>
 # is not a summary, so a green run trusts its exit code. src "tally": TAP "ok N"/"not ok N" and per-line
 # "PASS:"/"FAIL:" counts (display only). src "none": nothing seen.
 _osrc_proof_counts() { # <logfile>
-  python3 - "$1" <<'PY' 2>/dev/null || printf -- '- - none'
+  # Nothing follows the heredoc on its line: bash 3.2's `declare -f` moves a trailing `|| ...` below
+  # the terminator, and that dump no longer parses (the disk monitor re-sources one).
+  if ! python3 - "$1" 2>/dev/null <<'PY'
 import re, sys
 lines = open(sys.argv[1], encoding="utf-8", errors="replace").read().splitlines()
 W = r"passed|passing|pass|ok|failed|failing|fail|failures?|errors?|skipped|skips?|todo|total|xfailed|xpassed|warnings?|deselected|pending"
@@ -115,6 +117,7 @@ tp = sum(1 for l in lines if re.match(r"\s*(PASS:|ok \d)", l))
 tf = sum(1 for l in lines if re.match(r"\s*(FAIL:|not ok \d)", l))
 print("%d %d tally" % (tp, tf) if tp or tf else "- - none")
 PY
+  then printf -- '- - none'; fi
 }
 
 # ---- base pin: the lane's base resolved to a sha ONCE, at lane start --------------------------------

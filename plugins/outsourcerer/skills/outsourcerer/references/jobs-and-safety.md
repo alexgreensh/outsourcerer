@@ -92,12 +92,20 @@ volume), capped at a quarter of a small volume so an empty small disk is never b
 **pause** = max(4GB, 2%), kept under the launch floor; **critical** = 0.5% clamped to 1–4GB. A
 **resume** floor sits halfway between pause and launch so a hovering disk cannot flap jobs.
 
-**Settings.** Floors come only from `$OSRC_HOME/disk-policy/settings`, one `NAME=value` per line
+**Settings.** Floors come from `$OSRC_HOME/disk-policy/settings`, one `NAME=value` per line
 (read, never sourced): `OSRC_DISK_MIN_GB` (launch floor; `0` turns launch blocking off, the
 critical floor stays), `OSRC_DISK_PAUSE_GB`, `OSRC_DISK_CRITICAL_GB`, `OSRC_DISK_RECLAIM_MAX`
 (lanes reclaimed per pressure episode, default 10, `0` disables), `OSRC_DISK_POLICY_OFF=1` (flat
-10GB launch gate, no pause or reclaim, critical floor kept). Environment variables of these names
-are ignored, so an inherited export cannot open the gate.
+10GB launch gate, no pause or reclaim, critical floor kept). `OSRC_DISK_MIN_GB` and
+`OSRC_DISK_PAUSE_GB` may also be set for one command in the environment
+(`OSRC_DISK_MIN_GB=8 outsourcerer plan run p`); the env value beats the file and reaches every
+launch that command makes (`task start`, each `plan run` dispatch, the bg job's own gate). The
+critical floor and `OSRC_DISK_POLICY_OFF` come only from the file, an env launch floor never pulls
+the critical floor down, and the detached monitor (it serves every lane) uses the file only. A
+launch admitted only because an env floor is under the file/default floor is logged to
+`disk-policy/override.log` (`env-floor`). `disk status` names where each floor came from (default,
+env, or settings file, and the file value an env value overrides); every refusal names the floor
+and its source.
 
 **Launch gate.** Below the critical floor nothing launches — not `cleanup --ack`, not an override.
 If free space cannot be read (`df -kP` fails or prints no number), the launch is refused with that
@@ -114,6 +122,11 @@ later refusals while it is unclaimed with more than two minutes left (so one orc
 never kills the code another just showed), is removed from the environment before any delegate
 runs, and is refused unless its use is appended to `disk-policy/override.log`. A `bg` or `fanout`
 job it launches gets a one-use admit token for the job's own gate, logged as `job-admit`.
+`task start` checks the gate before it claims the task: a refusal leaves the task ready (todo, no
+attempt used, never failed), writes the refusal to the task's `launch.log` and a `disk-refused`
+event at once, and prints the one retry line, `OSRC_DISK_OK=<code> outsourcerer task start <tid>
+--plan <plan>`. The check reads the code without claiming it, so the launch it admits claims it as
+usual; a refusal inside the launch (space dropped after the check) undoes the claim the same way.
 
 **While jobs run.** A detached monitor (one per `$OSRC_HOME`, owned through
 `disk-policy/monitor.lock`) watches supervised bg jobs, foreground launches and tmux sessions

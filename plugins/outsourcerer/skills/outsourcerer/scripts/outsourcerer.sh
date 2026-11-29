@@ -10035,23 +10035,23 @@ _fg_guard() {
   tee "$cap" < "$fifo" & local tp=$!
   # The rc file is written from an EXIT trap, so an internal `exit` (die) still records its rc instead
   # of reading as 124 (hard timeout, which callers retry). Only a hard-killed subshell writes nothing,
-  # so 124-by-default means exactly "killed"; the hard/teardown/interrupt arms below override rc.
-  # (TERM/INT map to 143/130 first: a bare TERM would make the EXIT trap record $?=0.)
+  # so 124-by-default means exactly "killed"; the hard/teardown/interrupt arms below override rc
+  # (TERM/INT map to 143/130 first: a bare TERM would make the EXIT trap record $?=0).
   ( trap 'exit 143' TERM; trap 'exit 130' INT; trap 'echo $? > "$rcf"' EXIT; "$fn" </dev/null > "$fifo" ) & local prod=$!   # stdout->fifo (streamed+captured); stderr stays on terminal
-  ( local t0 now mk=0 p; t0=$(date +%s); p=$t0
+  # Disk pause skips both clocks: a gap >10s (this guard was frozen) or the launcher's pause record (fg-$$).
+  ( local t0 now mk=0 p pr="${OSRC_HOME:+$OSRC_HOME/disk-policy/paused/fg-$$}"; t0=$(date +%s); p=$t0
     while kill -0 "$prod" 2>/dev/null; do
-      sleep 2; now=$(date +%s)   # a gap >10s means this guard was frozen (disk pause): both clocks skip it
-      [ $((now-p)) -gt 10 ] && { t0=$((t0+now-p)); [ "$mk" = 0 ] || mk=$((mk+now-p)); }; p=$now
+      sleep 2; now=$(date +%s)   # both clocks skip paused time
+      if [ $((now-p)) -gt 10 ] || { [ -n "$pr" ] && [ -f "$pr" ]; }; then t0=$((t0+now-p)); [ "$mk" = 0 ] || mk=$((mk+now-p)); fi; p=$now
       [ "$mk" = 0 ] && [ -n "$(_fg_teardown_seen "$cap")" ] && mk=$now
       if [ "$mk" != 0 ] && [ $((now-mk)) -ge "$tdl" ]; then echo teardown > "$hit"; _kill_tree "$prod"; break; fi
       if [ $((now-t0)) -ge "$hard" ];               then echo hard     > "$hit"; _kill_tree "$prod"; break; fi
     done ) & local gd=$!
-  # NB: the trap must NOT delete $base.* : it records `interrupt` into $hit, and the read below turns
-  # that into rc=130. Deleting them made a Ctrl-C read as rc=124 (hard timeout), which callers retry.
-  # The end-of-function cleanup removes these files on every return path.
+  # NB: the trap must NOT delete $base.* : it records `interrupt` into $hit (read below as rc=130; deleting
+  # them made a Ctrl-C read as rc=124, which callers retry). The end-of-function cleanup removes them.
   trap 'echo interrupt > "'"$hit"'"; _kill_tree "'"$prod"'" 2>/dev/null; kill "'"$gd"'" "'"$tp"'" 2>/dev/null' INT TERM
   wait "$prod" 2>/dev/null
-  kill "$gd" 2>/dev/null; wait "$gd" 2>/dev/null; wait "$tp" 2>/dev/null
+  kill -CONT "$gd" 2>/dev/null; kill "$gd" 2>/dev/null; wait "$gd" 2>/dev/null; wait "$tp" 2>/dev/null   # CONT: a TERM never lands on a disk-paused watchdog
   trap - INT TERM
   export OSRC_FG_GUARD_ACTIVE=0
   # Missing OR non-numeric/empty rc file -> 124 (killed). `cat || echo` alone is not enough: an
