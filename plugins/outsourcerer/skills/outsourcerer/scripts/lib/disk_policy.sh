@@ -505,8 +505,8 @@ _osrc_disk_pane_restore() {
 # undoes its own stops (_osrc_disk_stop_rec), and two resumes never both bank. Then SIGCONTs every
 # recorded process that is still the same process (and the group of a dead group leader). A job's pause
 # time is banked BEFORE any SIGCONT, so the watchdog never counts it twice or misses it; when the bank
-# cannot be written (full disk) the claim becomes disk-paused.unbanked.<me>.<epoch> (a rename needs no
-# new blocks), which keeps the span for the job's clocks without reading as paused. A required
+# cannot be written (full disk) the claim is hard-linked as disk-paused.unbanked.<me>.<epoch> (a link needs no
+# new data blocks), which keeps the span for the job's clocks without reading as paused. A required
 # SIGCONT that fails puts the record back (a job's since restarts at now) and returns 1.
 _osrc_disk_resume_rec() {
   local rec="$1" tag a b c d keep=0 banked=1 live="" panes="" jd="" cl t s now me
@@ -518,7 +518,8 @@ _osrc_disk_resume_rec() {
     now="$(date +%s)"; t="$(_osrc_disk_paused_secs "$jd")"; s="$(sed -n 's/^since|//p' "$cl" 2>/dev/null | head -1)"
     case "$s" in ''|*[!0-9]*) : ;; *) t=$(( t + now - s )) ;; esac
     if printf '%s\n' "$t" > "$jd/disk-paused-secs" 2>/dev/null; then rm -f "$jd"/disk-paused.unbanked.* 2>/dev/null
-    else banked=0; mv -f "$cl" "$jd/disk-paused.unbanked.${_OSRC_DISK_ME:-$$}.$now" 2>/dev/null && cl="$jd/disk-paused.unbanked.${_OSRC_DISK_ME:-$$}.$now"; fi
+    else banked=0; s="$jd/disk-paused.unbanked.${_OSRC_DISK_ME:-$$}.$now"   # a link keeps the claim adoptable
+      ln "$cl" "$s" 2>/dev/null || { mv -f "$cl" "$s" 2>/dev/null && cl="$s"; }; fi
   fi
   while IFS='|' read -r tag a b c d; do
     case "$tag" in
@@ -532,12 +533,12 @@ _osrc_disk_resume_rec() {
   done < "$cl"
   if [ "$keep" = 1 ]; then
     if [ -n "$jd" ]; then t="since|$(date +%s)"$'\n'"$(grep -v '^since|' "$cl" 2>/dev/null)"$'\n'; else t="$(cat "$cl" 2>/dev/null)"$'\n'; fi
-    _osrc_disk_rec_write "$rec" "$t"; [ "$banked" = 1 ] && rm -f "$cl" 2>/dev/null
+    _osrc_disk_rec_write "$rec" "$t"; case "$cl" in */.resuming.*) rm -f "$cl" 2>/dev/null ;; esac
     _osrc_disk_log "SIGCONT failed for $rec; record kept"; return 1
   fi
   while IFS='|' read -r a b c; do [ -n "$a" ] && _osrc_disk_pane_restore "$a" "$b" "$c" "$live"; done <<<"$panes"
   [ -n "$jd" ] && _osrc_disk_keepalive "$jd" resumed
-  [ "$banked" = 1 ] && rm -f "$cl" 2>/dev/null
+  case "$cl" in */.resuming.*) rm -f "$cl" 2>/dev/null ;; esac
   return 0
 }
 

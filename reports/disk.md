@@ -371,3 +371,9 @@ launch.log, the marker, task `todo` with attempts 0, and the retry line.
 | test_no_pipe_grep_q / test_hermetic_disk_home | pass / pass (0 unhermetic homes) |
 | test_no_gnu_timeout | not present in this tree |
 | `scripts/check_file_size.py --base origin/main` | OK |
+
+Follow-up (orchestrator): the full-disk branch is now recoverable too. When the bank write fails, the
+claim is hard-linked as `disk-paused.unbanked.*` instead of renamed, so a resumer that dies after it
+still leaves an adoptable `.resuming.*` claim; adoption drops the linked unbanked span (the restored
+record carries that time again). test_disk_stop_race: 23/23; on the previous libs 21 passed, 2 failed
+(job left stopped).

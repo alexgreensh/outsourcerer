@@ -125,6 +125,17 @@ for via in disk-resume monitor-exit self-exit tick; do
   kill -CONT "$P4" 2>/dev/null; rm -f "$H/disk-policy/hold"
 done
 
+echo "=== a resumer that dies after a failed bank write (full disk) ==="
+mkjob "$J2" "$P4"; rm -rf "$J2/disk-paused-secs"; mkdir "$J2/disk-paused-secs"   # the bank write fails
+out="$(osrc "$H" '_OSRC_DISK_BUSY=" "; _osrc_disk_pause_job "'"$J2"'"; echo pause-rc=$?')"
+osrc "$H" '( _osrc_disk_same() { exit 143; }; _osrc_disk_resume_rec "'"$J2"'/disk-paused" )' >/dev/null
+stopped "$P4" && [ -n "$(claims "$J2")" ] && ok "unbanked: the dead resumer's claim survives the failed bank write" \
+  || bad "unbanked fixture: $(pstat "$P4") claims=$(claims "$J2") $(ls -A "$J2" | tr '\n' ' ')"
+out="$(osrc "$H" '_osrc_disk_cmd resume')"
+! stopped "$P4" && ok "unbanked: the next disk resume continues the job" || bad "unbanked: job left stopped ($(pstat "$P4")): $out"
+[ -z "$(claims "$J2")" ] && [ ! -f "$J2/disk-paused" ] && ok "unbanked: no claim or record left" || bad "unbanked: left: $(ls -A "$J2" | tr '\n' ' ')"
+kill -CONT "$P4" 2>/dev/null; rm -rf "$J2/disk-paused-secs" "$J2"/disk-paused.unbanked.*
+
 echo "=== a live resume's claim is not adopted, and blocks a new pause of that record ==="
 mkjob "$J2" "$P4"
 LIVE="$(osrc "$H" 'echo "'"$J2"'/.resuming.disk-paused.'"$P1"'.$(_osrc_disk_claim_ck '"$P1"')"')"

@@ -35,12 +35,14 @@ _osrc_disk_claim_live() {
 # _osrc_disk_claim_adopt <claim> -> 0 when a claim whose resumer is gone is the record again.
 # A record that exists already (a newer pause) is never overwritten; the claim then stays.
 _osrc_disk_claim_adopt() {
-  local c="$1" b rec
+  local c="$1" b rec u
   [ -f "$c" ] || return 1
   _osrc_disk_claim_live "$c" && return 1
   b="${c##*/}"; b="${b#.resuming.}"; b="${b%.*}"; b="${b%.*}"
   [ -n "$b" ] || return 1
   rec="${c%/*}/$b"
+  # An unbanked span linked to this claim is dropped: the restored record carries that time again.
+  for u in "${c%/*}"/disk-paused.unbanked.*; do [ -f "$u" ] && [ "$u" -ef "$c" ] && rm -f "$u" 2>/dev/null; done
   if ln "$c" "$rec" 2>/dev/null; then rm -f "$c" 2>/dev/null
   elif [ ! -e "$rec" ]; then mv -n "$c" "$rec" 2>/dev/null || return 1
   else return 1
