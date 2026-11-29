@@ -1,3 +1,0 @@
-sha=ccba63969297e1def592755c182f3144053cf57c
-rc=0
-Devin pick verify now reads the switch reply on a full history and an in-place repaint (row mark dropped at history limit, plus a diff against a pre-keys copy of the pane); fix at 4ee9b6c, report at a2af30c. test_pane_mark 6/6 (3/5 on base lib), test_spend_attack 69/69, test_launch_sites 23/23, file-size OK. bash 3.2 not run (not available here).

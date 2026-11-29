@@ -1,3 +1,0 @@
-sha=19edf391cc23557604e18dfb6e4c1e7a2d235507
-rc=0
-P1-P4 fixed with failing-before tests; test_plumbing_lanes_plans.sh 76/0, file-size OK. Code head 2e4bc84 (this RESULT commit follows it). bash 3.2 not run (static $(case) check instead).

@@ -1,3 +1,0 @@
-sha=9a950538cb9ddb435515cb41a7f07007d7ed2129
-rc=0
-flake + spendflake fixed (head of work 0b12f67): land --setup detection no longer pipes into grep -q under pipefail; Devin picker verify reads only lines drawn after the switch. factory_flow 10/10, spend_attack 10/10, deterministic tests fail on base. bash 3.2 not built (ftp.gnu.org blocked).

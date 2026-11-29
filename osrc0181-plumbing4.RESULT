@@ -1,3 +1,0 @@
-sha=9c24fed549ca0d801a9c4a23edb7c090b16cb7a9
-rc=0
-Round 3: pinned bg jobs on gm/cx/cc native lanes no longer die with "pinned provider changed"; the pin compares canonical names via the one alias table (lib/bg-pin.sh). Regression from round 1 (efb4070), not on main. test_plumbing_lanes_plans 88/88, test_p56_r2 66/66. Work head 9dceabb (+ this marker commit).
