@@ -1084,7 +1084,7 @@ parse_model() {
       --no-advise)          OSRC_NO_ADVISE=1; shift ;;   # opt out of auto-advise (parity with _consume_flags)
       --wait|--foreground)  OSRC_NO_AUTODETACH=1; shift ;;   # parity with _consume_flags: honored there, never prompt text
       --provider=*)         PROVIDER="$(_osrc_provider_alias "${1#--provider=}")"; [ -n "$PROVIDER" ] || die "--provider requires a name"; [ "${_OSRC_PROVIDER_INJECTED:-0}" = "1" ] || OSRC_PROVIDER_ARG=1; PROVIDER_EXPLICIT=1; shift ;;
-      --cloud-ack)          OSRC_CLOUD_ACK=1; shift ;;
+      --cloud-ack)          OSRC_CLOUD_ACK=1; shift ;; --worktree) die "--worktree goes before the verb: outsourcerer bg --worktree <verb> \"task\"" ;; 
       --trust-lane)         [ -n "${2:-}" ] || die "--trust-lane needs a lane name (e.g. devin)"; OSRC_TRUST_LANE_ONCE="${OSRC_TRUST_LANE_ONCE:-} $2"; shift 2 ;;
       --provider)           [ -n "${2:-}" ] || die "--provider requires a name (devin|cc|codex|droid|cursor|hermes|warp|cline|pi|gemini|gm|claudex|local|tokenrouter|grokbot|opencode)"; PROVIDER="$(_osrc_provider_alias "$2")"; [ "${_OSRC_PROVIDER_INJECTED:-0}" = "1" ] || OSRC_PROVIDER_ARG=1; PROVIDER_EXPLICIT=1; shift 2 ;;
       --)                   shift; REST+=("$@"); break ;;
@@ -4983,7 +4983,7 @@ _consume_flags() {
       --cap)        [ -n "${2:-}" ] || die "--cap needs meter<=pct (e.g. --cap weekly<=40)"; OSRC_CAPS="${OSRC_CAPS:+$OSRC_CAPS }$2"; export OSRC_CAPS; shift 2 ;;
       --cap=*)      OSRC_CAPS="${OSRC_CAPS:+$OSRC_CAPS }${1#--cap=}"; export OSRC_CAPS; shift ;;
       --no-advise) OSRC_NO_ADVISE=1; shift ;;   # opt out of auto-advise model selection on a bare run
-      --cloud-ack) OSRC_CLOUD_ACK=1; shift ;;   # consume as a LEADING flag: sets the cloud-gate ack and never leaks into REST/prompt
+      --cloud-ack) OSRC_CLOUD_ACK=1; shift ;; --worktree) die "--worktree goes before the verb: outsourcerer bg --worktree <verb> \"task\"" ;;   # consume as a LEADING flag: sets the cloud-gate ack and never leaks into REST/prompt
       # Per-invocation trust grant. Assigned WITHOUT export on purpose: it must not be inherited by a
       # bg/fanout child, which re-evaluates trust from config for whatever repo it actually runs in.
       --trust-lane) [ -n "${2:-}" ] || die "--trust-lane needs a lane name (e.g. devin)"; OSRC_TRUST_LANE_ONCE="${OSRC_TRUST_LANE_ONCE:-} $2"; shift 2 ;;

@@ -147,6 +147,11 @@ _p="$( parse_model --perm safe >/dev/null 2>&1; printf '%s' "${PERM_PROFILE:-}" 
 [ "$_p" = safe ] && ok "parse_model --perm safe" || no "parse_model --perm safe (got '$_p')"
 _p="$( parse_model --perm=default >/dev/null 2>&1; printf '%s' "${PERM_PROFILE:-}" )"
 [ "$_p" = default ] && ok "parse_model --perm=default" || no "parse_model --perm=default (got '$_p')"
+# A --worktree typed after the verb is refused with the right order, never sent to the model as task text.
+for _f in parse_model _consume_flags; do
+  _p="$( "$_f" --worktree "do it" 2>&1 >/dev/null )"; _rc=$?
+  case "$_rc $_p" in [1-9]*"goes before the verb"*) ok "$_f refuses a --worktree after the verb" ;; *) no "$_f --worktree after the verb (got '$_p')" ;; esac
+done
 _p="$( parse_model >/dev/null 2>&1; printf '%s' "${PERM_PROFILE:-}" )"
 [ "$_p" = default ] && ok "parse_model default is default" || no "parse_model default profile wrong (got '$_p')"
 _p="$( OSRC_PERM_PROFILE=safe parse_model >/dev/null 2>&1; printf '%s' "${PERM_PROFILE:-}" )"
