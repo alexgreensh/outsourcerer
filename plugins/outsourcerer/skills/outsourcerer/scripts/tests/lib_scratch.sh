@@ -1,9 +1,15 @@
 #!/bin/bash
-# Keep fixture paths identical to paths resolved by the product on macOS.
-TMPDIR="$(cd "${TMPDIR:-/tmp}" && pwd -P)" || {
-  printf '%s\n' 'FAIL: cannot resolve scratch base' >&2
-  exit 1
-}
+# Keep fixture paths identical to paths resolved by the product on macOS. Under
+# OSRC_TEST_TMPDIR_LINK=1 (conformance.sh's OSRC_TEST_BASH mode) the symlinked TMPDIR is kept as
+# given, so the product is exercised through a symlinked scratch path (the /var -> /private/var shape).
+if [ "${OSRC_TEST_TMPDIR_LINK:-0}" = 1 ] && [ -d "${TMPDIR:-}" ]; then
+  TMPDIR="${TMPDIR%/}"
+else
+  TMPDIR="$(cd "${TMPDIR:-/tmp}" && pwd -P)" || {
+    printf '%s\n' 'FAIL: cannot resolve scratch base' >&2
+    exit 1
+  }
+fi
 export TMPDIR
 
 # osrc_test_dead_pid -> prints a pid that is PROVABLY dead: a child this shell forked and reaped.
