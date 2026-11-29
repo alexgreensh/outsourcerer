@@ -94,7 +94,7 @@ calls="$(grep -c -- '^--model' "$DEVIN_ARGV")"
 if [ "$got" = accept-edits ] && [ "$calls" = 2 ] && grep -q "refused --permission-mode smart" "$TMP/dv.out"; then
   ok "a devin that refuses smart: says so and runs once more on accept-edits"
 else bad "refused smart: calls=$calls last=$got out=$(tail -3 "$TMP/dv.out")"; fi
-head -1 "$DEVIN_ARGV" | grep -q -- '--permission-mode smart' && ok "the refused first try really asked for smart" || bad "first try: $(head -1 "$DEVIN_ARGV")"
+head -1 "$DEVIN_ARGV" | grep -- '--permission-mode smart' >/dev/null && ok "the refused first try really asked for smart" || bad "first try: $(head -1 "$DEVIN_ARGV")"
 # A real failure (not a refused mode) is not retried, even when stderr mentions model, permission,
 # mode or the word smart, and even when it ends with the usage exit code.
 cat > "$TMP/bin/devin-fail" <<'EOF'
