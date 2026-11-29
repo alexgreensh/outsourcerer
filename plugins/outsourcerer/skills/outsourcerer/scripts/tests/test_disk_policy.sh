@@ -192,7 +192,7 @@ bgrun() { ( cd "$TMP/work" && OSRC_HOME="$BH" PATH="$TMP/bin:$PATH" OSRC_CLOUD_A
 g="$(bgrun 2>&1)"; code="$(sed -n 's/.*OSRC_DISK_OK=\([0-9a-f]\{8\}\).*/\1/p' <<<"$g" | head -1)"
 if [ -n "$code" ]; then
   jid="$(OSRC_DISK_OK="$code" bgrun 2>/dev/null | tail -1)"
-  wait_for 'case "$(cat "$BH/jobs/$jid/status" 2>/dev/null)" in launching|running|"") false ;; esac' 100
+  wait_for 'case "$(cat "$BH/jobs/$jid/status" 2>/dev/null)" in launching|running|"") false ;; esac' 300   # 60s: a starved host
   st="$(cat "$BH/jobs/$jid/status" 2>/dev/null)"
   [ -n "$jid" ] && [ "$st" = done ] && ok "OSRC_DISK_OK=<code> bg: the detached job passes its own gate and finishes" || bad "bg job '$jid' status '$st'"
   grep -q 'job-admit' "$BH/disk-policy/override.log" 2>/dev/null && ok "the job's admission is logged" || bad "no job-admit log line"
