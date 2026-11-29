@@ -21,6 +21,7 @@ heuristics.
 - Plan limits and cross-harness failover
 - Notes (Devin's two pools)
 - Alias quick table, full rows
+- Lane names as --provider
 
 ## The model chooses the lane (aliases + native premium lanes)
 
@@ -608,3 +609,24 @@ capacity; both are described in `jobs-and-safety.md`.
 | any model the USER configured | **droid** / **cursor** / **warp** / **hermes** / **cline** / **pi** / **grokbot** (`--provider droid\|cursor\|warp\|hermes\|cline\|pi\|grokbot`): the user's OWN agent CLIs, THEIR models (incl. BYOK); `-m` passes through verbatim. Warp drives `oz agent run` (models via `oz model list`) and can even host the Claude/Codex harness (`OSRC_WARP_HARNESS=claude\|codex`). **Cline** runs on the user's own Cline setup: a ClinePass subscription (discounted open-weight models) or their own keys in `~/.cline`; `-m` passes through verbatim (the roster + pricing are cline's, not ours). **These are easy to forget; the user has warp AND droid AND cline installed; when they say "use warp/droid/cline," this is the lane, don't reach for devin.** |
 
 **A pinned Claude/GPT/Gemini model runs on ITS OWN native lane, never Devin.** `-m opus`, `-m fable`, `-m claude-opus-5-5`, `-m claude-opus-5-5[1m]`, any `claude-*`/`gpt-5.*`/`gemini-*` id resolves to the claude/codex/gemini-native lane automatically (the alias picks the lane; no `--provider` needed, and you should NOT add `--provider cc` for a Claude model; that means the OpenRouter transport, not the Claude subscription). If the user says "spin up Fable and Opus 5.5," that is `-m fable` and `-m opus` (or the pinned ids) on the claude-native lane, on their Claude subscription, putting that on Devin burns the wrong limits and is the #1 mistake to avoid.
+
+## Lane names as --provider
+
+Jobs, plans and the hub print lanes by lane code (`dv`, `gm`, `cx`, `cc`, `or`) or by dispatch vehicle
+(`devin`, `gmnative`, `cxnative`, `ccnative`, `ccor`, `codexor`). Any of them can be pasted back as
+`--provider` to `session start`, `run`, `bg`, `fanout`, `task add` and the other verbs: one table
+(`scripts/lib/provider-alias.sh`) reads it as the lane's canonical provider. The table comes from the
+lane descriptors (`session_provider`, else `fallback_provider`, and the OpenRouter `provider=vehicle`
+pairs), plus `dv` -> `devin` and `agy`/`antigravity` -> `gemini`. A value that is already a provider
+is kept, so `gemini` stays the keyless Antigravity lane and `cc`/`codex` keep their meaning.
+
+| Name printed | Read as |
+|---|---|
+| `dv` | `devin` |
+| `gm`, `gmnative`, `antigravity-agy`, `agy` | `gemini` (`gm` is kept; it is already a provider) |
+| `cx`, `cxnative`, `codex-native`, `codexor` | `codex` |
+| `ccnative`, `claude-native`, `ccor`, `or`, `openrouter` | `cc` |
+
+On a run verb, `--provider codex` and `--provider cc` with no `-m` keep their existing default route
+(the OpenRouter transport, spend-gated). A model pin picks the lane as described in "The model chooses
+the lane". So `--provider cxnative run` with no `-m` is a `codex` run, not a native Codex one.

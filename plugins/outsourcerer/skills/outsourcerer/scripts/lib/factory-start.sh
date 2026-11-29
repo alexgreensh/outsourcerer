@@ -38,7 +38,19 @@ _osrc_fs_lookup() {
 }
 
 # _osrc_fs_linehash <fields...> -> one checksum of a parsed task line (recorded on the task as start_line).
-_osrc_fs_linehash() { printf '%s\036' "$@" | cksum | tr ' ' _; }
+# "v2:" marks a hash taken over every field; older records were taken with the options field
+# (shape, verb, model, provider, check, retries, hold) already emptied, so they are compared that way.
+_osrc_fs_linehash() { printf 'v2:'; printf '%s\036' "$@" | cksum | tr ' ' _; }
+
+# _osrc_fs_line_same <recorded> <key> <prompt> <after> <files> <extra> <hold> -> rc 0 when the line
+# is the one its task was added from.
+_osrc_fs_line_same() {
+  local old="$1"; shift
+  case "$old" in
+    v2:*) [ "$old" = "$(_osrc_fs_linehash "$@")" ] ;;
+    *) [ "$old" = "$(printf '%s\036' "$1" "$2" "$3" "$4" "" "$6" | cksum | tr ' ' _)" ] ;;
+  esac
+}
 
 # _osrc_fs_trim <text> -> without leading and trailing blanks.
 _osrc_fs_trim() { local v="$1"; v="${v#"${v%%[![:space:]]*}"}"; printf '%s' "${v%"${v##*[![:space:]]}"}"; }
@@ -117,7 +129,7 @@ EOF
 }
 
 cmd_plan_start() {
-  local plan="" file="" goal="" max="" run=0 dry=0 rows key prompt after files extra hold tid deps a map=" " us out reuse=0
+  local plan="" file="" goal="" max="" run=0 dry=0 rows key prompt after files extra hold tid deps a map=" " us out reuse=0 lh
   local -a args
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -152,11 +164,11 @@ cmd_plan_start() {
       tid="$(_task_list "$plan" | _osrc_fp_jq -r --arg k "$key" '[.[] | select(.title == $k)] | first | .id // empty')"
       [ -n "$tid" ] || continue
       old="$(_task_get "$plan" "$tid" | _osrc_fp_jq -r '.start_line // ""')"
-      [ -z "$old" ] || [ "$old" = "$(_osrc_fs_linehash "$key" "$prompt" "$after" "$files" "$extra" "$hold")" ] || changed="$changed '$key' ($tid)"
+      [ -z "$old" ] || _osrc_fs_line_same "$old" "$key" "$prompt" "$after" "$files" "$extra" "$hold" || changed="$changed '$key' ($tid)"
     done <<EOF
 $rows
 EOF
-    [ -z "$changed" ] || die "plan start: these lines changed since their tasks were added:$changed. The plan keeps the first version of each task; change it with the task commands, or start the edited list under a new plan name."
+    [ -z "$changed" ] || die "plan start: these lines changed since their tasks were added:$changed. The plan keeps the first version of each task. To add more tasks, put those lines back as they were and append the new lines, then rerun: outsourcerer plan start $plan $file (or add one task with: outsourcerer task add <key> --plan $plan --prompt \"...\"). Change an existing task with the task commands, or start the edited list under a new plan name."
     echo "plan '$plan' exists; tasks already in it are kept, the rest are added."
   else _plan_cli_new "$plan" ${goal:+--goal "$goal"} >/dev/null || return 1; fi
   us="$(printf '\037')"
@@ -165,7 +177,7 @@ EOF
       tid="$(_task_list "$plan" | _osrc_fp_jq -r --arg k "$key" '[.[] | select(.title == $k)] | first | .id // empty')"
       if [ -n "$tid" ]; then map="$map$key=$tid "; continue; fi
     fi
-    deps=""
+    lh="$(_osrc_fs_linehash "$key" "$prompt" "$after" "$files" "$extra" "$hold")"; deps=""
     for a in $(printf '%s' "$after" | tr ',' ' '); do deps="$deps,$(_osrc_fs_lookup "$map" "$a")"; done
     args=()
     while [ -n "$extra" ]; do args+=("${extra%%"$us"*}"); extra="${extra#*"$us"}"; done
@@ -175,7 +187,7 @@ EOF
       ${args[@]+"${args[@]}"} 2>&1)" || die "plan start: could not add '$key': $(printf '%s' "$out" | tail -1). Rerun the same list to finish the plan."
     tid="$(printf '%s\n' "$out" | grep -E '^t[0-9]+$' | head -1)"
     [ -n "$tid" ] || die "plan start: '$key' was added but no task id came back: $out"
-    _task_update "$plan" "$tid" '.start_line = $h' --arg h "$(_osrc_fs_linehash "$key" "$prompt" "$after" "$files" "$extra" "$hold")" >/dev/null 2>&1
+    _task_update "$plan" "$tid" '.start_line = $h' --arg h "$lh" >/dev/null 2>&1
     map="$map$key=$tid "
     # The task is already held (--hold); this adds its default, deadline and risk. On failure it stays
     # held for the captain, which is the safe side.

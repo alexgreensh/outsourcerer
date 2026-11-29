@@ -63,12 +63,7 @@ _task_id_ok() {
 
 _plan_dir() { printf '%s/%s' "$(_plans_root)" "$1"; }
 
-_plan_current() {
-  local c=""
-  [ -f "$(_plans_root)/current" ] && c="$(head -n 1 "$(_plans_root)/current" 2>/dev/null | tr -d '\r\n')"
-  _plan_name_ok "$c" || return 1
-  printf '%s' "$c"
-}
+for _ft_l in plan-current provider-alias; do [ ! -r "$(dirname "${BASH_SOURCE[0]}")/lib/$_ft_l.sh" ] || . "$(dirname "${BASH_SOURCE[0]}")/lib/$_ft_l.sh"; done; unset _ft_l   # _plan_current (per owner), _osrc_provider_alias
 
 # _plan_resolve [plan] -> the plan name to use: the argument, else the current plan. Dies with a
 # next step when neither names an existing plan.
@@ -763,7 +758,7 @@ _task_dispatch() {
   args+=("$prompt")
 
   errf="$(_task_dir "$plan" "$tid")/launch.log"
-  out="$( export OSRC_WORKTREE="$wt" OSRC_TASK_REF="$plan/$tid" OSRC_TASK_ATTEMPT="$tok"
+  out="$( export OSRC_WORKTREE="$wt" OSRC_TASK_REF="$plan/$tid" OSRC_TASK_ATTEMPT="$tok" OSRC_TASK_SHAPE="$shape"
           if [ "$wt" = 1 ]; then export OSRC_WORKTREE_BASE="$base_sha" OSRC_WORKTREE_REQUIRED=1; else unset OSRC_WORKTREE_BASE OSRC_WORKTREE_REQUIRED; fi
           _task_bg_launch "$wd" "${args[@]}" 2>"$errf" )" || rc=$?
   jid="$(printf '%s\n' "$out" | grep -E '^[0-9]{8}-[0-9]{6}-[0-9A-Za-z]+$' | tail -n 1)"
@@ -915,11 +910,8 @@ _plan_cli_new() {
     '{schema:1,name:$n,goal:$g,repo:$r,base_branch:$b,created:$now,updated:$now}')" || _plan_new_abort "$pd" "could not save $pd/plan.json"
   ( : > "$pd/events.jsonl" ) 2>/dev/null || _plan_new_abort "$pd" "could not create $pd/events.jsonl"
   _task_event_full "$name" "" plan-created "" "" "$goal" || true
-  if [ "$use" = 1 ]; then
-    printf '%s\n' "$name" | _factory_write_file "$(_plans_root)/current" \
-      || _plan_new_abort "$pd" "could not make '$name' the current plan ($(_plans_root)/current)"
-  fi
-  echo "plan '$name' created${repo:+ for $repo}${base:+ (base branch $base)}$( [ "$use" = 1 ] && echo '; it is now the current plan')."
+  local cnote=""; if [ "$use" = 1 ]; then cnote="$(_plan_set_current "$name" new)" || _plan_new_abort "$pd" "could not make '$name' the current plan ($(_plans_root)/current)"; fi
+  echo "plan '$name' created${repo:+ for $repo}${base:+ (base branch $base)}$( [ "$use" = 1 ] && [ -z "$cnote" ] && echo '; it is now the current plan')."; [ -z "$cnote" ] || echo "$cnote"
   [ -z "$repo" ] && echo "No repo is set, so this plan can hold scout tasks only. To build code, make it inside a git repo or pass --repo <path>."
   echo "Next: outsourcerer task add \"<what to do>\" [--shape ship|scout] [--deps t1,t2]"
 }
@@ -942,8 +934,8 @@ _plan_cli_ls() {
 
 _plan_cli_use() {
   local p; [ -n "${1:-}" ] || die "plan use needs a plan name. See them with: outsourcerer plan ls"; p="$(_plan_resolve "$1")" || exit 1
-  printf '%s\n' "$p" | _factory_write_file "$(_plans_root)/current" || die "could not save the current plan"
-  echo "current plan: $p"
+  local n; n="$(_plan_set_current "$p" use)" || die "could not save the current plan"
+  echo "current plan: $p"; [ -z "$n" ] || echo "$n"
 }
 
 _plan_cli_rm() {
@@ -970,7 +962,7 @@ _plan_cli_rm() {
     _plan_unlock "$name"; die "could not remove $pd"
   fi
   _FACTORY_LOCK_PLAN=""; _FACTORY_LOCK_DEPTH=0; _FACTORY_LOCK_OWNER=""
-  [ "$(_plan_current 2>/dev/null)" = "$name" ] && rm -f "$(_plans_root)/current"
+  _plan_current_forget "$name"
   rm -rf "$removed" || die "plan '$name' was removed, but its old files still need cleanup at $removed"
   echo "plan '$name' removed. Its git worktrees and branches, if any, are untouched (outsourcerer cleanup <job> removes a worktree)."
 }
@@ -1099,7 +1091,7 @@ _task_cli_add() {
         # Exclude list (#45): refuse at add time, not when the task later fails to launch.
         if [ -n "$model" ] && declare -F _exclude_refuse >/dev/null 2>&1; then _exclude_refuse "$model" "task add"; fi
         shift 2 ;;
-      --provider) _factory_optval "$1" $#; provider="$2"; shift 2 ;;
+      --provider) _factory_optval "$1" $#; provider="$(_osrc_provider_alias "$2")"; shift 2 ;;
       --deliver) _factory_optval "$1" $#; deliver="$2"; shift 2 ;;
       --retries) _factory_optval "$1" $#; retries="$2"; shift 2 ;;
       --hold) _factory_optval "$1" $#; hold="$2"; shift 2 ;;
@@ -1115,7 +1107,7 @@ _task_cli_add() {
   [ -z "$provider" ] && [ "${PROVIDER_EXPLICIT:-0}" = "1" ] && provider="${PROVIDER:-}"
   case "$verb" in ''|run|research|edit|yolo) ;; *) die "task add: --verb must be run, research, edit or yolo." ;; esac
   if [ -z "$shape" ]; then case "$verb" in edit|yolo) shape=ship ;; *) shape=scout ;; esac; fi
-  case "$shape" in ship|scout) ;; *) die "task add: --shape must be ship (changes code) or scout (investigates)." ;; esac
+  case "$shape" in ship|scout) ;; *) die "task add: --shape must be ship (changes code) or scout (investigates)." ;; esac; ! declare -F _osrc_task_check_rung_warn >/dev/null || _osrc_task_check_rung_warn "$provider" "$shape"
   case "$deliver" in local|branch|pr) ;; *) die "task add: --deliver must be local, branch or pr." ;; esac
   case "$retries" in ''|*[!0-9]*) die "task add: --retries must be a whole number." ;; esac
   # Normalize: "007" -> 7 (a leading zero is not valid JSON), and keep it sane.

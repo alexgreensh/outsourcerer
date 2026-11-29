@@ -21,7 +21,7 @@ generated brief, so the orchestrator never relays context by hand. Needs `jq`.
 | `plan new <name> [--goal "..."] [--repo <path> \| --no-repo] [--base <branch>] [--no-use]` | Create a plan. Repo defaults to the git repo you are in (absolute toplevel); base defaults to its current branch. Becomes the current plan unless `--no-use`. Without a repo, ship tasks can be recorded but are refused at dispatch. |
 | `plan ls` | All plans, `*` on the current one, task counts by state. |
 | `plan show [name] [--json]` | Four buckets: **Captain's Call** (held + failed, with the release/retry command), **Done** (done, landed, canceled), **Underway** (running, verifying, with job id), **Next** (ready, and blocked with the blocking task and its state named). Then a `Dependencies` list (`t3 <- t1, t2`). |
-| `plan use <name>` | Set the current plan (`$OSRC_HOME/plans/current`). |
+| `plan use <name>` | Set the current plan (`$OSRC_HOME/plans/current`; for an orchestrator session, its own pointer, see below). |
 | `plan rm <name> [--force]` | Delete a plan's records. Refuses while a task is running or verifying unless `--force`. Never touches git worktrees or branches. |
 | `plan run ...` | The scheduler, provided by `factory-flow.sh`. If that script is missing, it stops with "plan run needs factory-flow.sh next to outsourcerer.sh". |
 
@@ -30,7 +30,25 @@ Plan names: letters, digits, `.`, `-`, `_`, up to 64 characters, not `current`, 
 ## Tasks
 
 Every task command takes `--plan <name>`; without it the current plan is used.
-`--provider <lane>` on `task add` is stored on the task. A leading `--provider` (before `task`)
+
+The current plan is kept per owner. The owner is `OSRC_PLAN_OWNER`, else `CLAUDE_CODE_SESSION_ID`.
+A session with an owner reads its own pointer (`plans/.current.d/<owner>`) first, so `plan new` or
+`plan use` in another session never moves its plain `task ...` commands. `plan new` changes the
+machine-wide `plans/current` only when nobody else set it; otherwise it leaves it, prints which plan
+stayed current, and (with an owner) makes the new plan current for that session only. A terminal
+with no owner gets the same protection on `plan new`; its explicit `plan use` still switches.
+`plan rm` drops every pointer to the removed plan.
+
+A ship task's worker must be able to run its own tests. On the Devin lane, a ship task's headless
+`edit` launches with `--permission-mode smart` (the `--perm safe` rung in `lib/perm.sh`: read, test
+and build commands run; installs, mutating git, deletes and secrets still need a person, which a
+headless run refuses) instead of `accept-edits`, which rejects every command that needs
+confirmation. If the installed devin refuses that mode, the run says so and goes once more on
+accept-edits. `OSRC_TASK_CHECK_PERM=off` keeps accept-edits. `task add` warns, naming the fix, when
+a ship task's lane cannot run a command at all (tokenrouter, local without `OSRC_LOCAL_AGENTIC=1`,
+warp without `OSRC_WARP_PROFILE`, or Devin with `OSRC_TASK_CHECK_PERM=off`).
+`--provider <lane>` on `task add` is stored on the task, as its canonical provider name (see
+"Lane names as --provider" in `lanes-and-models.md`). A leading `--provider` (before `task`)
 works too and is stored when the task names no lane itself. `--cloud-ack` and `--provider` are
 accepted before or after the `plan`, `task`, `land` and `flow` subcommands.
 
@@ -116,7 +134,8 @@ Dependencies beyond the cap are listed with paths for reading their full reports
 ## Files
 
 ```
-$OSRC_HOME/plans/current
+$OSRC_HOME/plans/current                    line 1 plan name, line 2 owner=<id> when a session set it
+$OSRC_HOME/plans/.current.d/<owner>         one session's own current plan
 $OSRC_HOME/plans/<plan>/plan.json
 $OSRC_HOME/plans/<plan>/events.jsonl        {"ts","plan","task","event","from","to","note"}
 $OSRC_HOME/plans/<plan>/tasks/<tid>.json

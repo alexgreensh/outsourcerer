@@ -36,7 +36,11 @@ _osrc_pin_provider() {
 # and provider-conflict guards before the normal quota, spend and cloud gates.
 _osrc_pinned_resolve() {
   [ "$MODEL" = "$_OSRC_PIN_MODEL" ] || die "bg: pinned model changed; refusing to dispatch."
-  [ "$PROVIDER" = "$(_osrc_pin_provider "$_OSRC_PIN_DISP")" ] || die "bg: pinned provider changed; refusing to dispatch."
+  # The child's --provider went through the alias table (gmnative -> gemini, cxnative -> codex,
+  # ccnative -> cc), so compare canonical names from that one table on both sides. The dispatch
+  # vehicle and model stay pinned exactly; a different canonical provider is still refused.
+  local _pin_p; _pin_p="$(_osrc_pin_provider "$_OSRC_PIN_DISP")" || die "bg: pinned route names no known lane; refusing to dispatch."
+  [ "$(_osrc_provider_alias "$PROVIDER")" = "$(_osrc_provider_alias "$_pin_p")" ] || die "bg: pinned provider changed; refusing to dispatch."
   # The internal flag is still user-supplied argv, so it cannot bypass image
   # or unambiguous native-family guards. Engine providers own their catalogs.
   if ! _provider_owns_catalog "$PROVIDER" && [ "$PROVIDER" != claudex ]; then
