@@ -171,8 +171,9 @@ _OSRC_LIBEND_SPENDPATHS=1   # last line: the loader proves this lib loaded whole
 # switches back to the recorded model; rc0 only when the gated id is confirmed.
 # [mark] is _osrc_pane_mark taken before the switch keys were sent. With it, a footer an earlier
 # switch left on screen is never taken for this switch's pick: first the lines written at or after
-# the marked row are read, then (when they hold no catalog id) the visible lines that were not on
-# the pane before the keys, which covers a full history and a frame repainted on the same rows.
+# the marked row are read, then (when they hold no catalog id) _osrc_pane_new compares the footer
+# ids on the visible pane with the mark's copy, which covers a full history and a frame repainted
+# on the same rows.
 _osrc_dv_model_verify() {
   local pane="$1" want seen="" ids i prev mark="${3:-}"
   want="$(printf '%s' "${2:-}" | tr '[:upper:]' '[:lower:]')"
@@ -183,7 +184,7 @@ _osrc_dv_model_verify() {
     [ "$seen" = unknown ] && seen=""
     if [ -z "$seen" ]; then
       seen="$(_osrc_pane_since "$pane" "$mark" | _osrc_dv_pane_id "$ids")"
-      [ -n "$seen" ] || [ -z "$mark" ] || seen="$(_osrc_pane_new "$pane" "$mark" | _osrc_dv_pane_id "$ids")"
+      [ -n "$seen" ] || [ -z "$mark" ] || seen="$(_osrc_pane_new "$pane" "$mark" "$ids")"
     fi
     [ "$seen" = "$want" ] && return 0
   done
@@ -239,15 +240,24 @@ _osrc_pane_since() {
   [ "$h" -lt "$lim" ] || return 0
   tmux capture-pane -p -t "$1" -S "$(( row - h ))" -E - 2>/dev/null
 }
-# _osrc_pane_new <pane> <mark> -> the visible non-blank lines that were not on the pane when the mark
-# was taken (each line of the mark's copy cancels one equal line now), in screen order. A line the
-# switch did not change, wherever it moved, is left out.
+# _osrc_pane_new <pane> <mark> <ids> -> the model id a footer drawn since the mark names, or nothing.
+# Only footer lines count ("model: <id>", after any leading border or blank, id in the catalog); a
+# line that merely holds an id, such as the typed filter echoed in a prompt or search box, never
+# does. It prints the last footer id on the pane now only when the mark's copy showed a footer and
+# none of that copy's footers named this id: the pane must have moved from another model to it.
+# A footer that was already on screen, repainted or reprinted with a changed counter, spinner or
+# clock next to it, reads as nothing, and so does a re-assert of the model already shown.
 _osrc_pane_new() {
   local snap="" sep=$'\001osrc-pane-mark'
   case "$2" in *$'\n'*) snap="${2#*$'\n'}" ;; esac
-  { printf '%s\n%s\n' "$snap" "$sep"; tmux capture-pane -p -t "$1" 2>/dev/null; } |
-    awk -v sep="$sep" 'f == 0 { if ($0 == sep) f = 1; else if ($0 !~ /^[[:space:]]*$/) c[$0]++; next }
-      /^[[:space:]]*$/ { next }  c[$0] > 0 { c[$0]--; next }  { print }'
+  { printf '%s\n%s\n%s\n%s\n' "${3:-}" "$sep" "$snap" "$sep"; tmux capture-pane -p -t "$1" 2>/dev/null; } |
+    LC_ALL=C awk -v sep="$sep" '$0 == sep { part++; next }
+      part == 0 { if ($0 != "") cat[tolower($0)] = 1; next }
+      { l = tolower($0); if (!match(l, /^[^a-z0-9]*model:[ \t]*/)) next
+        t = substr(l, RSTART + RLENGTH); sub(/[^a-z0-9._:\/-].*$/, "", t)
+        if (t == "" || !(t in cat)) next
+        if (part == 1) { was[t] = 1; last0 = t } else last1 = t }
+      END { if (last1 != "" && last0 != "" && !(last1 in was)) print last1 }'
 }
 
 # _osrc_escalate_spend_ok <rung> -> "--spend-ok" for an escalate rung the user NAMED on the command

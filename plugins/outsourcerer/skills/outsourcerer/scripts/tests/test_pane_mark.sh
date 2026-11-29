@@ -99,6 +99,57 @@ for shape in scroll full2; do
     || bad "$shape stale: $(tr '\n' ' ' < "$TMP/err")"; fi
 done
 
+# must_undo <name> <label> -> the verifier must read the pane as unverified and restore old-model
+must_undo() {
+  if verify "$1" new-model "$mark"; then bad "$2: a footer the switch did not draw confirmed the pick"
+  elif grep -q 'UNVERIFIED and was undone (back to old-model)' "$TMP/err" && grep -qx 'restore old-model' "$TMP/restore.log"; then
+    ok "$2: reads as unverified and is undone"
+  else bad "$2: $(tr '\n' ' ' < "$TMP/err")"; fi
+}
+# until_shown <name> <text> -> wait (5 s at most) until the text is anywhere on the pane
+until_shown() {
+  local i=0
+  while [ $i -lt 50 ]; do tmux capture-pane -p -t "keep:$1" | grep -F -- "$2" >/dev/null && return 0; sleep 0.1; i=$((i+1)); done
+  return 1
+}
+
+# 6. In-place repaint of a footer already on screen, only its counter changed: not the switch's pick.
+pane ctxa
+feed ctxa 'Devin ready >\nmodel: new-model  ctx 12%%\n\n'
+until_shown ctxa 'ctx 12%' || bad "ctxa: pane never drew its frame"
+mark="$(_osrc_pane_mark keep:ctxa)"
+feed ctxa '\033[3A\r\033[2KDevin ready >\n\033[2Kmodel: new-model  ctx 13%%\n\n'
+until_shown ctxa 'ctx 13%' || bad "ctxa: repaint never landed"
+must_undo ctxa "in-place counter repaint"
+
+# 7. Full history, the same footer printed again with a changed counter: not the switch's pick.
+pane ctxb
+i=0; while [ $i -lt 60 ]; do feed ctxb "scroll line $i\n"; i=$((i+1)); done
+feed ctxb 'Devin ready >\nmodel: new-model  ctx 12%%\n'
+shown ctxb 'ctx 12%' || bad "ctxb: pane never drew its footer"
+mark="$(_osrc_pane_mark keep:ctxb)"
+feed ctxb 'model: new-model  ctx 13%%\n'
+shown ctxb 'ctx 13%' && sleep 0.3
+must_undo ctxb "full-history counter reprint"
+
+# 8. The typed filter (the gated id) echoed in the prompt, footer still on the old model.
+pane echoc
+feed echoc 'Devin ready >\nmodel: old-model\n\n'
+until_shown echoc 'model: old-model' || bad "echoc: pane never drew its frame"
+mark="$(_osrc_pane_mark keep:echoc)"
+feed echoc '\033[3A\r\033[2KDevin ready > new-model\n\033[2Kmodel: old-model\n\n'
+until_shown echoc 'ready > new-model' || bad "echoc: echo never landed"
+must_undo echoc "typed filter echo above the footer"
+
+# 9. The same echo on a prompt drawn below the footer (the echo is the last id on the pane).
+pane echod
+feed echod 'model: old-model\nDevin ready >\n\n'
+until_shown echod 'Devin ready >' || bad "echod: pane never drew its frame"
+mark="$(_osrc_pane_mark keep:echod)"
+feed echod '\033[3A\r\033[2Kmodel: old-model\n\033[2KDevin ready > new-model\n\n'
+until_shown echod 'ready > new-model' || bad "echod: echo never landed"
+must_undo echod "typed filter echo below the footer"
+
 # 5. No mark (alternate screen, old tmux): the whole visible pane is read, as before.
 pane nomark
 feed nomark 'Devin ready >\nmodel: new-model\n'

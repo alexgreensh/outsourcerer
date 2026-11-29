@@ -143,3 +143,42 @@ full history), and no mark.
   into `grep -q`. `awk` does the line diff, and the `$'...'` strings are bash 3.2 syntax.
 - Run line: `test_spend_attack.sh` (one run, `nice -n 10`): **69 passed, 0 failed**, rc 0. Its
   unreadable-pick and fuzzy-mismatch cases go through the new reads.
+
+## Round 4
+
+### Pane read fallback: judge footer ids, not changed lines (review r3)
+
+Mechanism: round 3's `_osrc_pane_new` diffed whole lines. A line still naming the old id counted
+as new when any other character on it changed, and its id was accepted on the first poll:
+- A: an in-place repaint of `model: new-model  ctx 12%` to `ctx 13%` (no pick landed),
+- B: the same footer printed again with `ctx 13%` on a full-history pane,
+- C: the typed filter (the gated id itself) echoed in the prompt while the footer still showed
+  `model: old-model`. A fourth shape, the echo on a prompt drawn below the footer, failed the same way.
+
+Change (lib/spend-paths.sh only; outsourcerer.sh unchanged). The fallback was fixed, not removed.
+`_osrc_pane_new <pane> <mark> <ids>` now returns an id, or nothing, by these rules:
+1. Only footer lines count: `model: <id>` after any leading border or blank, with the id in the
+   catalog. A prompt or search box echoing the typed id is never read as a footer.
+2. The candidate is the last footer id on the visible pane now.
+3. It is returned only when the mark's copy had a footer AND none of that copy's footers named the
+   candidate. The pane must have moved from another model to this one after the mark.
+So a footer already on screen, repainted or reprinted with any counter, spinner or clock beside it,
+reads as nothing, and the switch is reported UNVERIFIED and undone. A re-assert of the model already
+shown also reads as nothing and is undone to the recorded model (fail closed). A failed mark capture
+leaves no footer in the copy, so the fallback reads nothing.
+
+Known limit, fails closed: a Devin footer that is not shaped `model: <id>`, or that was not visible
+when the mark was taken, never confirms through the fallback. The switch is then undone.
+Not changed in this round: the row read (`_osrc_pane_since`) that runs before the fallback.
+
+Evidence (bash 3.2.57, private tmux server, `history-limit 10`, 80x24):
+- tests/test_pane_mark.sh has 4 new cases (A, B, C, and C with the echo below the footer). Each must
+  return rc 1, name the switch UNVERIFIED and restore old-model.
+- 4a8e049 lib + new tests: **6 passed, 4 failed**. A, B, C and the echo-below case all returned
+  rc 0 (verified).
+- After: **10 passed, 0 failed**, 3 runs in a row. A, B, C and the echo-below case return rc 1 and
+  restore old-model. The full-history and in-place positive cases still confirm. The other-model
+  repaint is still named and undone.
+- test_spend_attack.sh: **69 passed, 0 failed**. test_no_pipe_grep_q.sh: pass.
+  test_no_pipe_grep_q_fixtures.sh: **31 passed, 0 failed**. check_file_size.py --base origin/main: OK.
+  lib/spend-paths.sh is 281 lines.
