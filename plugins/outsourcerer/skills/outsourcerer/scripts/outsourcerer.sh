@@ -8944,6 +8944,7 @@ _status_to_outcome() {
   local st="$1" sc="${2:-0}" oc rsn=""
   case "$st" in
     done)               oc=completed_unverified ;;
+    'done?')            oc=completed_unverified ;;   # delegate exited 0 without OSRC::DONE: a checkless success, not a failure
     permission-blocked) oc=blocked;   rsn=permission_denied ;;
     blocked)            oc=blocked ;;
     timeout)            oc=abandoned; rsn=timeout ;;
