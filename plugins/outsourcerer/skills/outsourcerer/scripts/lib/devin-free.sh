@@ -1,5 +1,5 @@
 # =============================================================================
-# lib/devin-free.sh — Devin "is it Free?" proof and the dv launch-id gate
+# lib/devin-free.sh — Devin "is it Free?" proof, the dv launch-id gate, and the rolling free-model rate limit
 #
 # Free is decided ONLY by the live catalog's exact structured field cost_tier=="Free"
 # (never cost_summary text: Fusion rows end in "Sidekick: Free" while the main model
@@ -184,7 +184,7 @@ _devin_is_free_model() {
 # PROVEN free to request: a probe asks no consent, so it needs the spend gate's own proof
 # (_osrc_devin_free_for_spend: exact id, catalog Free, offline only swe-2-high / swe-2-flash-high).
 # The plan-included literals glm-5-2 / swe-1-7 pass without it OFFLINE only: when the catalog
-# answers, its verdict decides, so a re-pricing never makes a probe bill (rv F7). An id without
+# answers, its verdict decides, so a re-pricing never makes a probe bill. An id without
 # that proof is skipped.
 _devin_probe_pick() {
   local c skip="${OSRC_DEVIN_PROBE_SKIP:-}"
@@ -198,4 +198,180 @@ _devin_probe_pick() {
   done
   return 1
 }
+# Devin's ROLLING free-model rate limit — a THIRD refusal family, distinct from both the paid ACU
+# balance (_DEVIN_QUOTA_RE) and the shared daily/weekly plan bucket (_DEVIN_PLAN_QUOTA_RE). Real
+# wording observed from Devin:
+#   Error: Agent error: Reached free model rate limit. Upgrade to Max for higher limits, or switch
+#   to a different model. Your limit will reset in 20 minutes (at 21:01 UTC).: {
+#     "cognition.ai/errorKind": "unavailable",
+#     "cognition.ai/retryable": true
+#   }
+# It is a REAL limit — short, rolling, retryable — shared by every free swe model (one bucket), so
+# the sibling probe-then-decide of _devin_plan_quota_block is skipped on purpose: a probe would
+# just spend the same window to confirm what Devin already stated. Checked BEFORE
+# _devin_quota_refusal at the failure site: the bare "rate limit" token trips the ACU family,
+# which mislabels this as a paid-balance mis-gate.
+_DEVIN_FREE_RATE_LIMIT_RE='reached[[:space:]]+(the[[:space:]]+)?free[ -]?model[[:space:]]+rate[ -]?limit'
+# Post-hoc job-log evidence is stricter than the stderr-family regex above: the block's own marker
+# line exists only after delegate() saw the refusal in captured stderr, and the anchored Error line
+# is Devin's own refusal shape. A merely quoted mention of the wording matches neither.
+_DEVIN_FREE_RATE_LIMIT_MARKER_RE='^>>> \[devin free rate limit\] Devin refused'
+# _devin_free_rate_limit_prepare_line -> sets _DEVIN_FREE_RATE_LIMIT_LINE_CLEAN to one log line
+# with terminal decoration removed: CSI colour/control sequences, trailing CR, and leading whitespace.
+# Pure bash so post-hoc classify can check every failed job before paying for its metadata reads.
+_devin_free_rate_limit_prepare_line() {
+  local rest="${1%$'\r'}" out="" prefix csi esc
+  esc=$'\033'; csi="${esc}["
+  while [[ $rest == *"$csi"* ]]; do
+    prefix=${rest%%"$csi"*}
+    out+=$prefix
+    rest=${rest:${#prefix}}
+    rest=${rest#"$csi"}
+    while [[ $rest == [0-9\;]* ]]; do rest=${rest#?}; done
+    [[ $rest == [A-Za-z]* ]] && rest=${rest#?}
+  done
+  out+=$rest
+  while [[ $out == [[:space:]]* ]]; do out=${out#?}; done
+  _DEVIN_FREE_RATE_LIMIT_LINE_CLEAN="$out"
+}
+# _devin_free_rate_limit_confirmed_log <lines> -> rc0 when post-hoc log lines carry that definitive
+# evidence, never the bare family wording wherever it happens to appear in a failed job's output.
+# The refusal line is anchored only after the terminal-decoration strip above, so colour or indentation
+# does not hide Devin's own words. Pure bash: no forked grep/sed pipeline on the ordinary no-hit path.
+_devin_free_rate_limit_confirmed_log() {
+  local lines="$1" line
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in
+      '>>> [devin free rate limit] Devin refused'*) return 0 ;;
+    esac
+    _devin_free_rate_limit_prepare_line "$line"
+    case "$_DEVIN_FREE_RATE_LIMIT_LINE_CLEAN" in
+      'Error: Agent error: Reached free model rate limit'*) return 0 ;;
+    esac
+  done <<< "$lines"
+  return 1
+}
+# _devin_free_rate_limited <errfile> -> rc0 if the captured Devin stderr shows the rolling
+# free-model rate limit.
+_devin_free_rate_limited() {
+  local f="${1:-}"; [ -n "$f" ] && [ -s "$f" ] || return 1
+  grep -qiE "$_DEVIN_FREE_RATE_LIMIT_RE" "$f" 2>/dev/null
+}
+# _devin_free_rate_limit_line <errfile> -> Devin's first matching line, ANSI-stripped and trimmed
+# (same self-resolving-telemetry role as _devin_quota_refusal_line).
+_devin_free_rate_limit_line() {
+  local f="${1:-}"; [ -n "$f" ] && [ -s "$f" ] || return 0
+  local esc; esc="$(printf '\033')"
+  grep -iE "$_DEVIN_FREE_RATE_LIMIT_RE" "$f" 2>/dev/null | head -1 | tr -d '\r' \
+    | sed -E "s/${esc}\\[[0-9;]*[A-Za-z]//g; s/^[[:space:]]+//" | cut -c1-200
+}
+# _devin_free_rate_limit_reset_secs <errfile> -> seconds to Devin's STATED reset, or empty when the
+# refusal carried nothing parseable. Devin states the reset twice in one refusal; BOTH are read —
+# from the refusal LINE itself, so an unrelated "(at HH:MM UTC)" on another stderr line can never
+# be mistaken for the reset. The absolute "(at HH:MM[:SS] UTC)" is preferred because it is exact
+# (a rounded duration drifts), but only while it AGREES with the "reset in N ..." duration: a stale
+# or just-passed clock rolls to the NEXT occurrence (up to +1 day), so a clock overshooting the
+# stated duration by more than ~10 minutes is wrong and the duration wins. HH:MM:SS is extracted
+# but rejected by the shared clock parser — the duration covers it. A stated window past ~6h is
+# implausible for a rolling limit (the shared parser's 8-day cap is far too wide here) and falls
+# back to the caller's labeled estimate. Never guessed: unparseable -> empty -> estimate.
+_devin_free_rate_limit_reset_secs() {
+  local f="${1:-}" line="" cphr="" dphr="" csecs="" dsecs="" secs=""
+  [ -n "$f" ] && [ -s "$f" ] || return 0
+  line="$(tr -d '\r' < "$f" 2>/dev/null | grep -iE "$_DEVIN_FREE_RATE_LIMIT_RE" | head -1)"
+  [ -n "$line" ] || return 0
+  cphr="$(printf '%s' "$line" | grep -oiE '\(at[[:space:]]+[0-9]{1,2}:[0-9]{2}(:[0-9]{2})?[[:space:]]*utc[[:space:]]*\)' | head -1 \
+    | sed -E 's/^\(at[[:space:]]+/resets at /; s/\)[[:space:]]*$//')"
+  dphr="$(printf '%s' "$line" | grep -oiE 'reset[[:space:]]+in[[:space:]]+[^.,;)]{1,50}' | head -1 \
+    | sed -E 's/[[:space:]]+$//')"
+  [ -n "$cphr" ] && csecs="$(_devin_plan_quota_reset_secs "$cphr")"
+  [ -n "$dphr" ] && dsecs="$(_devin_plan_quota_reset_secs "$dphr")"
+  if [ -n "$csecs" ] && [ -n "$dsecs" ]; then
+    # Both stated: the clock is exact when it agrees with the duration; a clock that overshoots it
+    # by >10m is a stale or just-passed reading that rolled to tomorrow — the duration is the truth.
+    if [ "$csecs" -le "$dsecs" ] || [ $(( csecs - dsecs )) -le 600 ]; then secs="$csecs"; else secs="$dsecs"; fi
+  elif [ -n "$csecs" ]; then secs="$csecs"
+  elif [ -n "$dsecs" ]; then secs="$dsecs"
+  fi
+  case "$secs" in ''|*[!0-9]*) return 0 ;; esac
+  [ "$secs" -le 21600 ] || return 0   # a rolling limit never states >6h — treat as unparseable
+  printf '%s' "$secs"
+}
+# _devin_free_rate_limit_block <errfile> <model> <off-devin-advice>
+# The one honest response to the rolling free-model rate limit, shared by the free-tier and paid
+# failure branches. NO probe-then-decide (unlike _devin_plan_quota_block): Devin's own wording
+# already states the bucket is shared by the free models, so spending a sibling request only
+# burns the same window. Marks the dv lane down for Devin's stated reset (the authoritative mark:
+# explicit TTL + reason + evidence) so the dispatch gate and fallback shortlist stop feeding Devin
+# until then — unless an unexpired LONGER mark already covers the window, which it keeps (a
+# minutes-long rolling limit must never truncate a confirmed daily-quota park). Only when Devin
+# gave nothing parseable does the window fall back to a short ESTIMATE
+# (OSRC_DEVIN_RATE_LIMIT_DOWN_TTL, default 1200s) and SAYS so; `posture reset` clears early.
+_devin_free_rate_limit_block() {
+  local f="${1:-}" model="${2:-}" advice="${3:-}"
+  local _rl_line _rl_secs="" _rl_ttl="${OSRC_DEVIN_RATE_LIMIT_DOWN_TTL:-1200}" _rl_reset
+  case "$_rl_ttl" in ''|*[!0-9]*) _rl_ttl=1200 ;; esac
+  _rl_line="$(_devin_free_rate_limit_line "$f")"
+  _rl_secs="$(_devin_free_rate_limit_reset_secs "$f")"
+  if [ -n "$_rl_secs" ]; then
+    _rl_ttl=$(( _rl_secs + 60 ))
+    _rl_reset="Devin's stated reset is $(_epoch_local $(( $(date +%s) + _rl_secs )) ) local time."
+  else
+    _rl_reset="Devin gave no parseable reset time in this refusal; the live figure is at https://app.devin.ai/settings/usage."
+  fi
+  printf '>>> [devin free rate limit] Devin refused "%s" with its rolling FREE-MODEL rate limit — a real, short, RETRYABLE limit shared by ALL free swe models (one bucket), separate from the paid ACU balance and the daily plan quota. %s %s\n' "$model" "$_rl_reset" "$advice" >&2
+  [ -n "$_rl_line" ] && printf '>>> [devin free rate limit] Devin'\''s exact wording (for tightening this detector): %s\n' "$_rl_line" >&2
+  # Keep-longer, enforced BEFORE the authoritative re-mark: an unexpired LONGER mark (an 11h
+  # confirmed plan-quota park, or an earlier longer rate-limit window) already covers this window —
+  # replacing it as a unit would cut its TTL and erase the reason/evidence that justify it. The
+  # mark below is the authoritative form (explicit TTL + reason), which _lane_down_mark's own
+  # keep-longer cannot demote; the comparison must happen here. The ESTIMATE path is doubly bound
+  # by this: the 1200s fallback is our guess, not a provider-stated reset, so it must never shorten
+  # a confirmed window either. Extending still works (the else branch fires when our until is later).
+  local _rl_cur; _rl_cur="$(_posture_get dv down 2>/dev/null)"
+  case "$_rl_cur" in ''|*[!0-9]*) _rl_cur=0 ;; esac
+  if [ "$_rl_cur" -gt $(( $(date +%s) + _rl_ttl )) ]; then
+    printf '>>> [devin free rate limit] dv lane keeps its existing LONGER down mark (%s remaining: %s) — this shorter window rides inside it. Dispatch + fallback skip Devin until then.\n' "$(_lane_down_remaining dv)" "$(_lane_down_reason dv)" >&2
+  else
+    _lane_down_mark dv "$_rl_ttl" "free model rate limit" "${_rl_line:-}" || true
+    if [ -n "$_rl_secs" ]; then
+      printf '>>> [devin free rate limit] dv lane marked DOWN for %s, until Devin'\''s stated reset (clear early with: %s posture reset). Dispatch + fallback skip Devin until then. No sibling swe model was probed: every free model shares this bucket, so a probe could only spend the same window.\n' "$(_fmt_secs_human "$_rl_ttl")" "$0" >&2
+    else
+      printf '>>> [devin free rate limit] dv lane marked DOWN for ~%s (an ESTIMATE: no parseable reset in the refusal; override OSRC_DEVIN_RATE_LIMIT_DOWN_TTL, clear early with: %s posture reset). Dispatch + fallback skip Devin until then. No sibling swe model was probed: every free model shares this bucket.\n' "$(_fmt_secs_human "$_rl_ttl")" "$0" >&2
+    fi
+  fi
+  local _rl_fo="free-model rate limit (shared rolling swe bucket"
+  [ -n "$_rl_secs" ] && _rl_fo="$_rl_fo; resets in $(_fmt_secs_human "$_rl_secs")"
+  _failover_signal_write dv "$model" confirmed "$_rl_fo)" "$_rl_secs"
+  # NO _quota_note_refusal here (deliberate difference from _devin_plan_quota_block): a minutes-long
+  # rolling window says nothing about the DAILY cap, so reconciling one would park the model until
+  # the next daily reset — far longer than Devin asked. The lane-down mark above covers the stated
+  # window on its own.
+  return 0
+}
+
+# _devin_free_rate_limit_paid_block <errfile> <model>
+# Paid-accounting branch wrapper. The advice stays neutral about WHY the free bucket gated this
+# run: _dv_free=0 covers both a genuinely paid model AND a plan-included one the spend gate billed
+# as metered, so "a paid model" would misstate the second case.
+_devin_free_rate_limit_paid_block() {
+  _devin_free_rate_limit_block "$1" "$2" \
+    "this run was not on the free tier by outsourcerer's accounting, yet Devin still gated it with the rolling free-model bucket — retry \"$2\" after the reset, or check https://app.devin.ai/settings/usage."
+}
+
+# _devin_free_rate_limit_classify_job <lane> <model> <rawtail> -> rc0 after printing the
+# lane-block verdict when a failed Devin job carries definitive rolling-rate-limit
+# evidence, whether or not the model is proven Free. The post-hoc evidence bar is stricter than
+# the generic quota prose scan: only the block's own marker (a >>> line, so the filtered quota
+# scan never sees it) or Devin's anchored refusal line counts; quoted prose does not.
+_devin_free_rate_limit_classify_job() {
+  local lane="${1:-}" model="${2:-}" rawtail="${3:-}"
+  case "$lane" in devin|dv) ;; *) return 1 ;; esac
+  if _devin_free_rate_limit_confirmed_log "$rawtail"; then
+    printf 'RETRY-DIFFERENT-LANE\tfree-model-rate-limited'
+    return 0
+  fi
+  return 1
+}
+
 _OSRC_LIBEND_DEVINFREE=1   # last line: the loader proves this lib loaded whole (_osrc_spend_libs_ok)
