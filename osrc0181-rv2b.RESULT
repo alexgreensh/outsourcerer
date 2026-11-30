@@ -1,0 +1,7 @@
+sha=9a950538cb9ddb435515cb41a7f07007d7ed2129
+rc=0
+Review round 2 written to reviews/r2.md; review head e22581d50b3cc2eb1edb4ed83cbe27ed4b65f42c (this file is added one commit later).
+Verdicts: agy CHANGES 2, plumbing MERGE, bash32 CHANGES 2, flakes CHANGES 1.
+Checks run on the reviewed heads, all green: tests/test_agy_headless.sh on 123b1b7 (22/0), tests/test_plumbing_lanes_plans.sh on 68db348 (exit 0).
+One deliberate run exited 1 as intended: the 123b1b7 agy tests against the superseded ee8b268 code (17 passed, 5 failed), which shows the new tests catch the old bugs.
+No code edited. Nothing built or downloaded. bash 3.2 not available here (Linux bash 5).
