@@ -2629,7 +2629,7 @@ Finish your edits, then run the task's own unit tests and requested --check with
     else
       _fallback="It is Devin-only (no OpenRouter sibling), so switch lanes."
     fi
-    if [ -n "$_dverr" ] && _devin_plan_quota_exhausted "$_dverr"; then
+    if [ -n "$_dverr" ] && _devin_free_rate_limited "$_dverr"; then _devin_free_rate_limit_block "$_dverr" "$MODEL" "$_fallback"; elif [ -n "$_dverr" ] && _devin_plan_quota_exhausted "$_dverr"; then
       # Devin says the SHARED plan bucket is spent. The block VERIFIES that with a bounded probe of a
       # sibling free model before taking the lane down (probe-then-decide); the advice below is for
       # the confirmed case and points OFF Devin: the "same model on OpenRouter" hop for glm/deepseek,
@@ -2652,7 +2652,7 @@ Finish your edits, then run the task's own unit tests and requested --check with
     fi
   fi
   if [ "$rc" -ne 0 ] && [ "$_dv_free" = "0" ] && [ -n "$_dverr" ]; then
-    if _devin_plan_quota_exhausted "$_dverr"; then
+    if _devin_free_rate_limited "$_dverr"; then _devin_free_rate_limit_paid_block "$_dverr" "$MODEL"; elif _devin_plan_quota_exhausted "$_dverr"; then
       # Gate on WHICH signature matched. A daily/weekly-plan exhaustion CLAIMS the plan-included models
       # are spent too (same bucket), so a blind "free tier still available" could send the user straight
       # back into an empty quota — and a blind "do not retry them" wrongly skips a free model that still
@@ -8914,7 +8914,7 @@ record_outcome() {
   esac
   # reason MUST be a fixed enum (never task text) — an unknown reason is dropped, not stored verbatim.
   case "$reason" in
-    ''|test_failure|compile_failure|invalid_output|empty-output|permission_denied|consent_denied|secret_scan|provider_error|proxy_tls|timeout|watchdog|merge_conflict|user_cancelled|missing_tool|lane_down) ;;
+    ''|test_failure|compile_failure|invalid_output|empty-output|permission_denied|consent_denied|secret_scan|rate_limited|provider_error|proxy_tls|timeout|watchdog|merge_conflict|user_cancelled|missing_tool|lane_down) ;;
     *) reason="" ;;
   esac
   # repo_key MUST be a cksum (numeric) or the PII guarantee breaks; turns MUST be numeric or omitted.
@@ -8943,8 +8943,7 @@ record_outcome() {
 _status_to_outcome() {
   local st="$1" sc="${2:-0}" oc rsn=""
   case "$st" in
-    done)               oc=completed_unverified ;;
-    'done?')            oc=completed_unverified ;;   # delegate exited 0 without OSRC::DONE: a checkless success, not a failure
+    done|'done?')       oc=completed_unverified ;;   # done?: exit 0 without OSRC::DONE is a checkless success, not a failure
     permission-blocked) oc=blocked;   rsn=permission_denied ;;
     blocked)            oc=blocked ;;
     timeout)            oc=abandoned; rsn=timeout ;;
@@ -10972,7 +10971,7 @@ run_job() {
   # wrote its recognizable hint sentence into THIS job's out.log, so a job-scoped grep (no cross-job
   # misattribution) lets the ledger/advise tell an environment/proxy failure apart from a real
   # provider failure. Only refines provider_error -- never overrides timeout/watchdog/etc.
-  [ "$_rsn" = "provider_error" ] && grep -q 'devin TLS handshake failed against a local proxy' "$jd/out.log" 2>/dev/null && _rsn="proxy_tls"
+  [ "$_rsn" = "provider_error" ] && grep -q 'devin TLS handshake failed against a local proxy' "$jd/out.log" 2>/dev/null && _rsn="proxy_tls"; [ "$_rsn" = "provider_error" ] && grep -qE "$_DEVIN_FREE_RATE_LIMIT_MARKER_RE" "$jd/out.log" 2>/dev/null && _rsn="rate_limited"   # rate-limit marker only: quoted prose never relabels
   # Pass EVERY field explicitly — no reliance on exported env (which record_ledger no longer sets).
   record_outcome "$_oc" "$_rsn" "" "$id" "$lane" "$id2" "${OSRC_TASK_CLASS:-}" "$(_repo_key)"
   return "$sc"
@@ -11379,8 +11378,11 @@ _classify_job() {
   #    stderr path (_devin_quota_refusal) keeps the bare-token match; only this free-prose scan is gated.
   local _quota_hit=""
   if [ -s "$jd/out.log" ] && case "$st" in done|'done?') false ;; *) true ;; esac; then
-    local _qlines _qhit _ghit
-    _qlines="$(tail -n "${OSRC_CLASSIFY_TAIL:-200}" "$jd/out.log" 2>/dev/null | grep -avE '^>>> ')"
+    local _qlines _qhit _ghit _rawtail _lane _jmodel _lm
+    _rawtail="$(tail -n "${OSRC_CLASSIFY_TAIL:-200}" "$jd/out.log" 2>/dev/null)"; if _devin_free_rate_limit_confirmed_log "$_rawtail"; then
+      _lm="$(jq -r '[(.lane // ""),(.model // "")] | @tsv' "$jd/meta.json" 2>/dev/null)"; _lane="${_lm%%$'\t'*}"; _jmodel="${_lm#*$'\t'}"; _devin_free_rate_limit_classify_job "$_lane" "$_jmodel" "$_rawtail" && return 0
+    fi
+    _qlines="$(printf '%s\n' "$_rawtail" | grep -avE '^>>> ')"
     # Capture the quota-signature lines to a var first, then confirm -- never `grep -q` on the pipe
     # (a short-circuit read can SIGPIPE the upstream under `set -o pipefail`).
     _qhit="$(printf '%s\n' "$_qlines" | grep -iE "$_DEVIN_QUOTA_RE" 2>/dev/null)"
@@ -11393,13 +11395,10 @@ _classify_job() {
       fi
     fi
   fi
-  if [ -n "$_quota_hit" ]; then
+  if [ -n "$_quota_hit" ]; then _lm="$(jq -r '[(.lane // ""),(.model // "")] | @tsv' "$jd/meta.json" 2>/dev/null)"; _lane="${_lm%%$'\t'*}"; _jmodel="${_lm#*$'\t'}"
     # A paid ACU refusal is not a lane block for plan-included GLM/SWE. The old
     # provider-only check labelled these jobs quota-exhausted and routed away
     # from a free lane that a bounded probe could still prove healthy.
-    local _lane _jmodel
-    _lane="$(jq -r '.lane // ""' "$jd/meta.json" 2>/dev/null)"
-    _jmodel="$(jq -r '.model // ""' "$jd/meta.json" 2>/dev/null)"
     case "$_lane" in
       devin|dv)
         if _devin_is_free_model "$_jmodel"; then

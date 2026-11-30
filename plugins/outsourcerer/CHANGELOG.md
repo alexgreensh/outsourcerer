@@ -2,6 +2,14 @@
 
 All notable changes to the Outsourcerer plugin are documented here.
 
+## Unreleased
+
+### Added and fixed
+
+- **Devin's rolling free-model rate limit is handled as its own refusal.** "Reached free model rate limit … resets in N minutes" — a short shared window across all free swe models — now parks the Devin lane for Devin's stated reset and records the job `rate_limited`, instead of reading as a paid-balance refusal. No sibling probe is spent (one shared bucket), dispatch and fallback skip Devin until the reset, and `posture reset` clears early. When no reset parses, the park is a labeled estimate (`OSRC_DEVIN_RATE_LIMIT_DOWN_TTL`, default 20m).
+- **The park can't overrun what Devin asked.** A stale or just-passed reset clock no longer rolls the lane down for ~a day — the stated duration wins when the two disagree, anything past ~6h reads as unparseable, a minutes-long limit no longer marks a declared daily cap spent, and a shorter window never cuts a longer confirmed lane mark. Jobs that only quote the wording keep their real failure reason, and a paid run refused by the free bucket is told so plainly instead of being called a paid model.
+- **A `done?` job records `completed_unverified`.** A delegate that exits 0 without the `OSRC::DONE` marker was stored as `blocked/provider_error`; it now records what it is — finished but unproven.
+
 ## 0.18.1
 
 ### Added and fixed
