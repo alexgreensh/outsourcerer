@@ -903,6 +903,11 @@ _devin_probe_classify() {
   # Here-strings, not pipelines: the probe text can outgrow the pipe buffer, and under pipefail
   # `printf | grep -q` then returns grep's early-exit SIGPIPE (141), flipping a real match to a miss.
   if [ "$rc" -eq 0 ] 2>/dev/null && grep -qi 'pong' <<<"$text"; then printf 'up'; return; fi
+  # A plan-tier refusal ("Upgrade to Pro to access this model", #95) is its own verdict: not a
+  # spent balance, not an outage — the current plan may not use the probe model at all.
+  # ${_DEVIN_PLAN_TIER_RE:-} with a non-empty guard: test harnesses that sed-extract this function
+  # alone have no constant in scope, and an unset var is a set -u abort while an empty RE matches all.
+  if [ -n "${_DEVIN_PLAN_TIER_RE:-}" ] && grep -qiE "$_DEVIN_PLAN_TIER_RE" <<<"$text"; then printf 'plan-upgrade-required'; return; fi
   if _devin_free_own_quota "$model" "$text"; then printf 'free-model-quota-exhausted'; return; fi
   if grep -qiE 'weekly usage quota has been exhausted|paid[- ]?(acu|tier).*(exhausted|depleted)|acu.*(exhausted|depleted)' <<<"$text"; then
     printf 'paid-tier-exhausted'; return
@@ -1203,6 +1208,29 @@ _devin_quota_refusal_line() {
   local f="${1:-}"; [ -n "$f" ] && [ -s "$f" ] || return 0
   local esc; esc="$(printf '\033')"   # strip ANSI (F3) so the surfaced wording is clean to copy into the regex
   grep -iE "$_DEVIN_QUOTA_RE" "$f" 2>/dev/null | head -1 | tr -d '\r' \
+    | sed -E "s/${esc}\\[[0-9;]*[A-Za-z]//g; s/^[[:space:]]+//" | cut -c1-200
+}
+
+# The THIRD refusal family: neither balance is spent — the current PLAN simply may not use the
+# model. The devin CLI (3000.15.x, Free plan) answers with "Error: Upgrade to Pro to access this
+# model (https://devin.ai/pricing)" for glm-5.2 / swe-2-high / swe-2-flash-high / swe-2-flash-medium
+# (#95). Distinct from both quota families: a reset changes nothing, and it is not a paid-ACU
+# mis-gate — the model genuinely is plan-gated, so the honest message names the tier, not a retry.
+# Kept tight to Devin's observed wording on purpose: an invented "not on your plan" phrasing would
+# be an unverified claim about a message we have never seen. Only ever consulted after a Devin run
+# already FAILED (rc != 0), same contract as the two quota matchers.
+_DEVIN_PLAN_TIER_RE='upgrade[[:space:]]+(your[[:space:]]+plan[[:space:]]+)?to[[:space:]]+pro([[:space:]]+to[[:space:]]+access([[:space:]]+this[[:space:]]+model)?)?'
+# _devin_plan_tier_refusal <errfile> -> rc0 if the captured Devin stderr is a plan-tier refusal.
+_devin_plan_tier_refusal() {
+  local f="${1:-}"; [ -n "$f" ] && [ -s "$f" ] || return 1
+  grep -qiE "$_DEVIN_PLAN_TIER_RE" "$f" 2>/dev/null
+}
+# _devin_plan_tier_line <errfile> -> Devin's first matching line, ANSI-stripped and trimmed (same
+# self-resolving-telemetry role as the quota line extractors).
+_devin_plan_tier_line() {
+  local f="${1:-}"; [ -n "$f" ] && [ -s "$f" ] || return 0
+  local esc; esc="$(printf '\033')"
+  grep -iE "$_DEVIN_PLAN_TIER_RE" "$f" 2>/dev/null | head -1 | tr -d '\r' \
     | sed -E "s/${esc}\\[[0-9;]*[A-Za-z]//g; s/^[[:space:]]+//" | cut -c1-200
 }
 
@@ -2629,7 +2657,12 @@ Finish your edits, then run the task's own unit tests and requested --check with
     else
       _fallback="It is Devin-only (no OpenRouter sibling), so switch lanes."
     fi
-    if [ -n "$_dverr" ] && _devin_plan_quota_exhausted "$_dverr"; then
+    if [ -n "$_dverr" ] && _devin_plan_tier_refusal "$_dverr"; then
+      # Plan-tier refusal (#95): the current plan may not use this model at all. Name the tier,
+      # quote Devin's line, and say plainly that a retry fails the same way. No fallback is named:
+      # routing the user at another model is a spend/availability claim this branch cannot verify.
+      printf '>>> [plan-tier] Devin refused "%s": %s — the model is not available on your current Devin plan. This is a plan tier, not a quota or an outage, so retrying it will fail the same way. Choose a model your plan includes ('"'"'devin models list'"'"' marks per-plan access) or see https://devin.ai/pricing.\n' "$MODEL" "$(_devin_plan_tier_line "$_dverr")" >&2
+    elif [ -n "$_dverr" ] && _devin_plan_quota_exhausted "$_dverr"; then
       # Devin says the SHARED plan bucket is spent. The block VERIFIES that with a bounded probe of a
       # sibling free model before taking the lane down (probe-then-decide); the advice below is for
       # the confirmed case and points OFF Devin: the "same model on OpenRouter" hop for glm/deepseek,
@@ -2652,7 +2685,10 @@ Finish your edits, then run the task's own unit tests and requested --check with
     fi
   fi
   if [ "$rc" -ne 0 ] && [ "$_dv_free" = "0" ] && [ -n "$_dverr" ]; then
-    if _devin_plan_quota_exhausted "$_dverr"; then
+    if _devin_plan_tier_refusal "$_dverr"; then
+      # Same plan-tier refusal on a pinned/paid model (e.g. swe-2-high on the Free plan, #95).
+      printf '>>> [plan-tier] Devin refused "%s": %s — the model is not available on your current Devin plan. This is a plan tier, not a quota or an outage, so retrying it will fail the same way. Choose a model your plan includes ('"'"'devin models list'"'"' marks per-plan access) or see https://devin.ai/pricing.\n' "$MODEL" "$(_devin_plan_tier_line "$_dverr")" >&2
+    elif _devin_plan_quota_exhausted "$_dverr"; then
       # Gate on WHICH signature matched. A daily/weekly-plan exhaustion CLAIMS the plan-included models
       # are spent too (same bucket), so a blind "free tier still available" could send the user straight
       # back into an empty quota — and a blind "do not retry them" wrongly skips a free model that still
@@ -17857,6 +17893,8 @@ doctor() {
       down-timeout)
         _lane_down_mark dv   # close the doctor->dispatch loop: the dispatch gate skips a marked lane
         echo "  Devin GLM (free): GENUINELY DOWN — glm-5-2 probe timed out after ${OSRC_DEVIN_PROBE_SECS:-30}s after orphan reap preflight" ;;
+      plan-upgrade-required)
+        echo "  Devin GLM (free): PLAN-GATED — devin refused the probe model: $(grep -oiE "$_DEVIN_PLAN_TIER_RE" <<<"$_dpt" | head -1) (plan tier, not an outage or a spent quota — the current plan cannot use this model; pick one your plan includes, 'devin models list' marks per-plan access, or see https://devin.ai/pricing)" ;;
       *)
         echo "  Devin GLM (free): UNCONFIRMED (bounded probe rc=$_drc, did not time out) — not reporting the free lane unavailable without a timed-out probe" ;;
     esac
