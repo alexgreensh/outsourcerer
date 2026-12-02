@@ -199,3 +199,33 @@ _devin_probe_pick() {
   return 1
 }
 _OSRC_LIBEND_DEVINFREE=1   # last line: the loader proves this lib loaded whole (_osrc_spend_libs_ok)
+
+
+# The THIRD refusal family: neither balance is spent — the current PLAN simply may not use the
+# model. The devin CLI (3000.15.x, Free plan) answers with "Error: Upgrade to Pro to access this
+# model (https://devin.ai/pricing)" for glm-5.2 / swe-2-high / swe-2-flash-high / swe-2-flash-medium
+# (#95). Distinct from both quota families: a reset changes nothing, and it is not a paid-ACU
+# mis-gate — the model genuinely is plan-gated, so the honest message names the tier, not a retry.
+# Kept tight to Devin's observed wording: an invented "not on your plan" phrasing would be an
+# unverified claim about a message never seen. Consulted only after a Devin run already FAILED,
+# same contract as the two quota matchers. Lives lib-side (engine-size budget).
+_DEVIN_PLAN_TIER_RE='upgrade[[:space:]]+(your[[:space:]]+plan[[:space:]]+)?to[[:space:]]+pro([[:space:]]+to[[:space:]]+access([[:space:]]+this[[:space:]]+model)?)?'
+# _devin_plan_tier_refusal <errfile> -> rc0 if the captured Devin stderr is a plan-tier refusal.
+_devin_plan_tier_refusal() {
+  local f="${1:-}"; [ -n "$f" ] && [ -s "$f" ] || return 1
+  grep -qiE "$_DEVIN_PLAN_TIER_RE" "$f" 2>/dev/null
+}
+# _devin_plan_tier_line <errfile> -> Devin's first matching line, ANSI-stripped and trimmed (same
+# self-resolving-telemetry role as the quota line extractors).
+_devin_plan_tier_line() {
+  local f="${1:-}"; [ -n "$f" ] && [ -s "$f" ] || return 0
+  local esc; esc="$(printf '\033')"
+  grep -iE "$_DEVIN_PLAN_TIER_RE" "$f" 2>/dev/null | head -1 | tr -d '\r' \
+    | sed -E "s/${esc}\\[[0-9;]*[A-Za-z]//g; s/^[[:space:]]+//" | cut -c1-200
+}
+# _devin_plan_tier_note <model> <errfile> -> dispatch-time guidance for a plan-tier refusal: names
+# the tier, quotes Devin's line, says a retry fails the same way. No fallback model is named —
+# pointing at another model is a spend/availability claim this code cannot verify.
+_devin_plan_tier_note() {
+  printf '>>> [plan-tier] Devin refused "%s": %s — the model is not available on your current Devin plan. This is a plan tier, not a quota or an outage, so retrying it will fail the same way. Choose a model your plan includes ('"'"'devin models list'"'"' marks per-plan access) or see https://devin.ai/pricing.\n' "${1:-}" "$(_devin_plan_tier_line "${2:-}")" >&2
+}
