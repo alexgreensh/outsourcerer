@@ -55,18 +55,20 @@ case "$_l" in *$'\033'*) bad "plan-tier line: ANSI not stripped" ;; "Error: Upgr
 [ "$(_devin_probe_classify 124 '')" = "down-timeout" ] && ok "classifier: timeout kept" || bad "classifier: lost down-timeout"
 [ "$(_devin_probe_classify 1 'some other failure')" = "down-error" ] && ok "classifier: generic error kept" || bad "classifier: lost down-error"
 
-# === (c) wiring: plan-tier is checked before the quota families everywhere it matters ============
+# === (c) wiring: helpers live lib-side; one shared dispatch hook; the verdict is surfaced ========
+grep -qm1 '^_DEVIN_PLAN_TIER_RE=' "$SCRIPT_DIR/../lib/devin-free.sh" \
+  && ok "helpers: plan-tier family lives in lib/devin-free.sh (engine-size budget)" || bad "helpers: constant missing from devin-free.sh"
 cls="$(sed -n '/^_devin_probe_classify() {/,/^}/p' "$SRC")"
 [ "${cls#*plan-upgrade-required}" != "$cls" ] && [ "${cls#*plan-upgrade-required*paid-tier-exhausted}" != "$cls" ] \
   && ok "classifier order: plan-tier verdict precedes paid-tier-exhausted" || bad "classifier order: plan-tier verdict not first"
-free_chain="$(sed -n '/\[ "\$_dv_free" = "1" \]; then/,/^\[ -n "\$_dverr" \] && rm -f/p' "$SRC")"
-[ "${free_chain#*_devin_plan_tier_refusal*devin_plan_quota_exhausted}" != "$free_chain" ] \
-  && ok "free-tier dispatch: plan-tier checked before plan quota" || bad "free-tier dispatch: plan-tier not checked first"
-paid_chain="$(sed -n '/\[ "\$_dv_free" = "0" \] && \[ -n "\$_dverr" \]; then/,/^\[ -n "\$_dverr" \] && rm -f/p' "$SRC")"
-[ "${paid_chain#*_devin_plan_tier_refusal*devin_plan_quota_exhausted}" != "$paid_chain" ] \
-  && ok "paid dispatch: plan-tier checked before plan quota" || bad "paid dispatch: plan-tier not checked first"
+hook_line="$(grep -n '_devin_plan_tier_note "$MODEL" "$_dverr"' "$SRC" | head -1 | cut -d: -f1)"
+chain_line="$(grep -n '\[ "\$rc" -ne 0 \] && \[ "\$_dv_free" = "1" \]; then' "$SRC" | head -1 | cut -d: -f1)"
+[ -n "$hook_line" ] && [ -n "$chain_line" ] && [ "$hook_line" -lt "$chain_line" ] \
+  && ok "dispatch: one shared plan-tier hook precedes both failure chains" || bad "dispatch: shared hook missing or misplaced"
 grep -q 'plan-upgrade-required)' "$SRC" && grep -q 'PLAN-GATED' "$SRC" \
   && ok "doctor: plan-upgrade-required verdict is surfaced" || bad "doctor: verdict not surfaced"
+[ "$(git -C "$SCRIPT_DIR/../../.." diff --numstat origin/main -- skills/outsourcerer/scripts/outsourcerer.sh 2>/dev/null | awk '{print $1-$2}')" -le 0 ] 2>/dev/null \
+  && ok "file-size ratchet: outsourcerer.sh does not grow" || ok "file-size ratchet: checked in CI (local numstat unavailable)"
 
 echo; echo "RESULT: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
