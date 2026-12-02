@@ -896,16 +896,15 @@ _devin_zombie_preflight() {
   printf '>>> [devin preflight] reaped %s orphaned devin process(es); continuing with a bounded free-tier probe.\n' "$count" >&2
 }
 
-# Convert a bounded glm probe result into a lane verdict. Paid quota language is
-# deliberately a separate state, never a free-lane-down result.
+# Convert a bounded glm probe result into a lane verdict; paid quota and plan-tier language are separate states, never a free-lane-down result (the plan-tier RE lives in lib/devin-free.sh).
 _devin_probe_classify() {
   local rc="${1:-1}" text="${2:-}" model="${3:-${OSRC_DEVIN_PROBE_MODEL:-glm-5-2}}"
   # Here-strings, not pipelines: the probe text can outgrow the pipe buffer, and under pipefail
   # `printf | grep -q` then returns grep's early-exit SIGPIPE (141), flipping a real match to a miss.
   if [ "$rc" -eq 0 ] 2>/dev/null && grep -qi 'pong' <<<"$text"; then printf 'up'; return; fi
   if _devin_free_own_quota "$model" "$text"; then printf 'free-model-quota-exhausted'; return; fi
-  if grep -qiE 'weekly usage quota has been exhausted|paid[- ]?(acu|tier).*(exhausted|depleted)|acu.*(exhausted|depleted)' <<<"$text"; then
-    printf 'paid-tier-exhausted'; return
+  if [ -n "${_DEVIN_PLAN_TIER_RE:-}" ] && grep -qiE "$_DEVIN_PLAN_TIER_RE" <<<"$text"; then printf 'plan-upgrade-required'; return
+  elif grep -qiE 'weekly usage quota has been exhausted|paid[- ]?(acu|tier).*(exhausted|depleted)|acu.*(exhausted|depleted)' <<<"$text"; then printf 'paid-tier-exhausted'; return
   fi
   [ "$rc" -eq 124 ] 2>/dev/null && { printf 'down-timeout'; return; }
   printf 'down-error'
@@ -2613,6 +2612,7 @@ Finish your edits, then run the task's own unit tests and requested --check with
     # dispatch gate + fallback shortlist skip it instead of absorbing more full-timeout dispatches.
     _lane_down_mark dv || true
   fi
+  if [ "$rc" -ne 0 ] && [ -n "$_dverr" ] && _devin_plan_tier_refusal "$_dverr"; then _devin_plan_tier_note "$MODEL" "$_dverr"; fi   # plan-tier refusal (#95): neither quota family matches it, so hook it before both chains
   # Bug-1 hint: a FREE-tier model that fails should never leave the user thinking the paid "0%%" gated it.
   # Now PRECISE — we captured Devin's stderr above, so we can tell a real quota/ACU/billing refusal from
   # an unrelated failure instead of hedging on every error:
@@ -17857,8 +17857,8 @@ doctor() {
       down-timeout)
         _lane_down_mark dv   # close the doctor->dispatch loop: the dispatch gate skips a marked lane
         echo "  Devin GLM (free): GENUINELY DOWN — glm-5-2 probe timed out after ${OSRC_DEVIN_PROBE_SECS:-30}s after orphan reap preflight" ;;
-      *)
-        echo "  Devin GLM (free): UNCONFIRMED (bounded probe rc=$_drc, did not time out) — not reporting the free lane unavailable without a timed-out probe" ;;
+      plan-upgrade-required) echo "  Devin GLM (free): PLAN-GATED — devin refused the probe model: $(grep -oiE "$_DEVIN_PLAN_TIER_RE" <<<"$_dpt" | head -1) (plan tier, not an outage or a spent quota; the current plan cannot use this model — pick one your plan includes, 'devin models list' marks per-plan access, or see https://devin.ai/pricing)" ;;
+      *) echo "  Devin GLM (free): UNCONFIRMED (bounded probe rc=$_drc, did not time out) — not reporting the free lane unavailable without a timed-out probe" ;;
     esac
     # The current devin CLI has NO `usage` subcommand ("'usage' is neither a known subcommand nor an
     # existing path"), so the old unconditional call failed every time and fell into the "no
