@@ -10,7 +10,9 @@
 #   1. observe every owned lane (_sv_observe_all): finished, idle, stalled, question/approval,
 #      limit-hit rows land in lanes/events.jsonl. Files and screens only: zero model tokens.
 #   2. installed only: send ONE `continue` to a lane parked on a provider limit once that limit's
-#      reset time has passed, once per reset, and only while the lane still shows that limit.
+#      reset time has passed, once per reset, and only while the lane still shows that limit. Each
+#      lane waits a small fixed offset past the reset (OSRC_WATCH_RESUME_JITTER seconds at most,
+#      default 60, max 3600, 0 = none) so lanes parked on one plan do not all resume in the same second.
 #   3. wake each owner that has undelivered rows and no live supervise, through the first channel
 #      that can reach it: OSRC_WATCH_DELIVER_CMD (summary as $1, EVENT/NEXT lines on stdin), or,
 #      installed only, the session's own tmux pane (recorded by the stop guard, typed only into an
@@ -298,6 +300,19 @@ _ws_continue_ok() {
     || { printf 'screen is %s, not an empty ready composer' "${OSRC_SCR_STATE:-unknown}"; return 1; }
   return 0
 }
+# _ws_resume_jitter <lane> <reset-epoch> -> seconds (0..OSRC_WATCH_RESUME_JITTER) to wait past the reset.
+# Derived from the lane id and the epoch, so it is the same on every tick (no re-rolling, so a lane's
+# due time never drifts) and differs between lanes. cksum is POSIX; any failure means no delay.
+_ws_resume_jitter() {
+  local max h; max="$(_sv_num "${OSRC_WATCH_RESUME_JITTER:-}" 60)"
+  case "$max" in ??????*) max=3600 ;; esac   # 6+ digits: far past the cap (and clear of shell integer overflow)
+  max=$((10#$max))                           # "08" is a number here, not a bad octal
+  [ "$max" -gt 0 ] || { printf 0; return 0; }
+  [ "$max" -le 3600 ] || max=3600            # a typo must not park lanes for hours
+  h="$(printf '%s:%s' "$1" "$2" | cksum 2>/dev/null | cut -d' ' -f1)"
+  case "$h" in ''|*[!0-9]*) printf 0; return 0 ;; esac
+  printf '%s' $(( h % (max + 1) ))
+}
 _ws_limits() {
   [ "${OSRC_WATCH_LIMIT_AUTO:-1}" = 0 ] && return 0
   [ -f "$(_ws_root)/installed" ] || return 0
@@ -333,7 +348,8 @@ _ws_limits() {
     _sv_state_read "$t"
     # Not owned any more (checked at send time), or moved on: not ours to continue.
     { ls "$OSRC_HOME"/owners/*/"$t" >/dev/null 2>&1 && case "$SVS_LK" in limit:*) true ;; *) false ;; esac; } || { rm -f "$f" "$f.done" "$f.try" "$f.sending"; continue; }
-    [ "$now" -ge "$ep" ] || continue
+    [ "$now" -ge "$ep" ] || continue   # not reset yet: no need to compute an offset
+    [ "$now" -ge $(( ep + $(_ws_resume_jitter "$t" "$ep") )) ] || continue
     [ "$(cat "$f.done" 2>/dev/null)" = "$ep" ] && continue
     _ws_due "$f.try" || continue
     # Claimed before the send (O_EXCL): two loops can never both send this `continue`. A claim left by a
