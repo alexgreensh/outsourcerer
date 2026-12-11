@@ -199,6 +199,7 @@ _ALL_SUITES="$_ALL_SUITES test_retry_search"   # retries search, not repeat: Tri
 _ALL_SUITES="$_ALL_SUITES test_swarm"   # swarm hygiene: lane msg defaults to all, independent candidates, cross-family judges
 _ALL_SUITES="$_ALL_SUITES test_hub_phone"   # Mission Control on the phone: hub link pin, EVENT mc-sync, payload caps
 _ALL_SUITES="$_ALL_SUITES test_conformance_zero_suites test_devin_probe_ratelimit"   # a filter selecting no suite fails; doctor + sibling probe know the free-model rate limit
+_ALL_SUITES="$_ALL_SUITES test_devin_mcp_reap"   # D8: Devin jobs get a lean MCP home (only --with mcp= servers)
 _PYTHON_SUITES="test_approval_audit test_shim test_sealed_runner test_sealed_fixes test_review_packet test_supervise_signal test_lean_launch test_rotation_context test_supervise_auto test_agentic_local_cert test_review_lifecycle test_supervise_tick test_sandbox_final test_shell_scratch"
 _ALL_SUITES="$_ALL_SUITES $_PYTHON_SUITES"
 # Per-suite wall-clock bound. A suite that wedges must fail the gate loudly and quickly, not park
