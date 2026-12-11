@@ -316,6 +316,13 @@ _agy_launch_prepare() {
   if [ "$scope" = "session" ]; then
     _mkdir_private "$OSRC_HOME/sessions" 2>/dev/null || mkdir -p "$OSRC_HOME/sessions" || die "lean launch: cannot write $OSRC_HOME/sessions"
     staged="$(_session_agy_home_dir)"
+    # A live session of this name owns that HOME: the caller's has-session check refuses the start
+    # right after this, so leave it intact. Rebuilding it here pulled the HOME out from under a
+    # running agy, and its next keychain write raised macOS's "Keychain Not Found" dialog.
+    if [ -d "$staged" ] && have tmux && tmux has-session -t "=${SESSION_NAME:-}" 2>/dev/null; then
+      AGY_ENV_ARGS+=("HOME=$staged")
+      return 0
+    fi
     _agy_lean_home_cleanup "$staged"
     ( umask 077; mkdir -p "$staged" ) || die "lean launch: cannot create $staged"
   else
@@ -336,7 +343,10 @@ _agy_launch_prepare() {
     _agy_lean_home_cleanup "$staged"
     die "lean launch: agy MCP isolation setup failed"
   fi
-  AGY_STAGED_HOME="$staged"
+  # AGY_STAGED_HOME is what the engine's EXIT trap deletes, so only a headless run (which ends with
+  # this process) may set it. A session's agy outlives `session start`; its HOME is removed by
+  # session stop / failed-launch cleanup (_session_registry_end), never by the starter's exit.
+  [ "$scope" = "session" ] || AGY_STAGED_HOME="$staged"
   AGY_ENV_ARGS+=("HOME=$staged")
   return 0
 }
