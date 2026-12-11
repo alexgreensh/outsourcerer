@@ -44,6 +44,8 @@ Branch osrc100x/int-fix, with osrc100x/int (cc9e09b, hon-wire) merged in before 
   - test_perm_ask_tokens: isolated HOME.
   - test_attention, test_bench_routing, test_underused: capture instead of pipe into grep -q, same truth value.
   - test_first_run, test_notify: one assignment line split in two.
+  - test_devin_free_ratelimit: the anchor follows the classifier into lib/outcome_map.sh, requiring the exact marker-RE line; the negative check now covers both files.
+  - test_watchsvc: G's banner tick is pinned to the block clock, plus a fixture check that G was not continued early.
 
   Each change either makes a fixture hermetic (clock, caller session, HOME, jitter), follows code that moved, or obeys a repo lint. None loosens a check. No tolerance, timeout, golden or CI file changed.
 - **Real work:** see Commits. Each suite named above is the proof command (`bash tests/<suite>.sh` from scripts/).
