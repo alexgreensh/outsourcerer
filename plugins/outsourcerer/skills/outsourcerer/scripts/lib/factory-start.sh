@@ -143,9 +143,16 @@ cmd_plan_start() {
     esac
   done
   [ -n "$plan" ] && [ -n "$file" ] || die "$(_osrc_fs_usage | head -1)"
-  max="$(_osrc_fp_max_parallel "$max")" || return 1
+  local max_set=""
+  if [ -n "$max" ]; then max_set=--max-parallel; elif [ -n "${OSRC_FACTORY_PARALLEL:-}" ]; then max_set=OSRC_FACTORY_PARALLEL
+  elif [ -n "$(_osrc_fp_get factory parallel)" ]; then max_set="the repo profile's parallel"; fi
   if [ "$file" = - ]; then rows="$(_osrc_fs_parse /dev/stdin)" || return 1
   else [ -f "$file" ] || die "plan start: no such tasks file: $file"; rows="$(_osrc_fs_parse "$file")" || return 1; fi
+  local ntask capline; ntask="$(printf '%s\n' "$rows" | awk -F "$(printf '\036')" '$1 != "" { c++ } END { print c + 0 }')"
+  max="$(_osrc_fp_max_parallel "$max" "$ntask")" || return 1
+  if [ -z "$max_set" ]; then capline="$(_osrc_fo_auto_cap "$ntask")"; echo "Launch cap $max, from this machine: ${capline#*	}"
+  else echo "Launch cap $max, set by $max_set."; fi
+  _osrc_fo_report "$rows" "$max"
   echo "Order (up to $max at once; ready tasks start together):"
   _osrc_fs_order "$rows"
   [ "$dry" = 0 ] || { echo "(dry run: nothing was created)"; return 0; }

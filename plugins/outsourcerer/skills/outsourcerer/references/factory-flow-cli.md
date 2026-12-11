@@ -80,8 +80,11 @@ Drives a plan until it is finished or needs you. Each pass ("tick") does two thi
    - A captain's decision or a land step found running a worker (someone ran `task start` on it) is held: a
      worker's output never completes a decision or a land.
 2. **Start ready work** together, up to the launch cap, counting what is already running. The cap is
-   `--max-parallel`, else `OSRC_FACTORY_PARALLEL`, else the repo profile's `parallel`, else 3 (2 on machines with
-   4 cores or fewer, 1 on 2 or fewer); 1-16.
+   `--max-parallel`, else `OSRC_FACTORY_PARALLEL`, else the repo profile's `parallel`, else derived (lib/fanout.sh):
+   the smallest of 2 x idle cores (cores minus 1-minute load), free memory / `OSRC_FACTORY_LANE_MB` (768), the
+   plan's task count and `OSRC_FACTORY_PARALLEL_MAX` (16, at most 32), never below 2 while two tasks exist (the
+   gate below pauses a busy machine; the cap never serialises). Explicit values: 1-32. `plan start` prints the cap
+   with its readings, how many tasks start together now, and the critical path (the longest `after=` chain).
    - Resource gate, checked once per pass: a repo gate script (profile `gate` or `OSRC_FACTORY_GATE`: one path, no
      arguments, run as `<gate> can-run`; exit 0 goes, exit 1 pauses with its first output line as the reason, any
      other exit or no answer within `OSRC_FACTORY_GATE_TIMEOUT` (30s) also pauses the pass, naming the rc; a path that
