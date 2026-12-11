@@ -1,0 +1,63 @@
+# lib/naming.sh — names a person can hold. Aliases only: every old name keeps working, silently.
+#
+#   _osrc_name_resolve <verb> [args...]  -> sets _OSRC_NAMED to the canonical argv. main() runs it
+#                                           once, after the global flags, so an alias reaches the
+#                                           SAME dispatch arm (and the same preflight/guard tiers)
+#                                           as the name it stands for.
+#   _osrc_names_help                     -> the alias block printed at the end of --help.
+#
+# The table (alias -> canonical):
+#   checkin                -> brief            (the session-start check-in)
+#   advisors               -> second-opinion   (ask two cheap models; they disagree -> escalate)
+#   spend                  -> tab              (the Tab: what it cost, what it saved)
+#   supervise --install    -> watcher install  (one watcher word: supervise)
+#   supervise --uninstall  -> watcher uninstall
+#   connect codex|droid|cursor|hermes -> parity-<host>;  connect devin -> parity
+# Driving-mode names (autopilot | ask-first | hybrid) live in cmd_mode itself, since the menu and
+# other callers reach it directly; the stored value stays auto|manual|hybrid.
+#
+# Sourced by outsourcerer.sh; defines functions only, runs nothing at load time. Bash 3.2.
+
+_OSRC_CONNECT_HOSTS="codex droid cursor hermes devin"
+
+_osrc_connect_usage() {
+  printf 'usage: %s connect <host>   install Outsourcerer into another agent host\n' "${SCRIPT_PATH:-outsourcerer.sh}"
+  printf '  hosts: %s\n' "$_OSRC_CONNECT_HOSTS"
+  printf '  connect codex|droid|cursor|hermes = parity-<host>;  connect devin = parity (skills + MCP into Devin)\n'
+}
+
+_osrc_name_resolve() {
+  _OSRC_NAMED=("$@")
+  local verb="${1:-}"
+  case "$verb" in
+    checkin)  _OSRC_NAMED[0]=brief ;;
+    advisors) _OSRC_NAMED[0]=second-opinion ;;
+    spend)    _OSRC_NAMED[0]=tab ;;
+    supervise)
+      case "${2:-}" in
+        --install|--uninstall) [ "$#" -eq 2 ] || die "supervise ${2}: takes no other arguments (it installs the per-user watcher)"
+                               _OSRC_NAMED=(watcher "${2#--}") ;;
+      esac ;;
+    connect)
+      case "${2:-}" in
+        ""|-h|--help|help) _osrc_connect_usage; exit 0 ;;
+        codex|droid|cursor|hermes) [ "$#" -eq 2 ] || die "connect $2: takes no other arguments"; _OSRC_NAMED=("parity-$2") ;;
+        devin) [ "$#" -eq 2 ] || die "connect devin: takes no other arguments"; _OSRC_NAMED=(parity) ;;
+        *) _osrc_connect_usage >&2; die "connect: unknown host '$2' (use: $_OSRC_CONNECT_HOSTS)" ;;
+      esac ;;
+  esac
+  return 0
+}
+
+_osrc_names_help() {
+  cat <<'EOF'
+
+Names to hold (old names keep working):
+  Watch your work:   supervise              (supervise --install sets up the per-user watcher = watcher install)
+  Three views:       mc (Mission Control, the page) · fleet (terminal list) · tab, also `spend` (money)
+  Driving modes:     mode autopilot | ask-first | hybrid   (auto / manual / A-B-C still accepted)
+  Start a session:   checkin                (= brief)
+  Ask the advisors:  advisors "<question>"  (= second-opinion)
+  Other hosts:       connect codex|droid|cursor|hermes|devin   (= parity-<host>, parity)
+EOF
+}

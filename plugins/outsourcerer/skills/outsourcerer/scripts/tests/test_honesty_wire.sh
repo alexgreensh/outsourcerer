@@ -2,13 +2,12 @@
 . "$(dirname "${BASH_SOURCE[0]}")/lib_scratch.sh" || exit 1
 # test_honesty_wire.sh -- the honesty guard wired into the lane life cycle. Local git repos only, no network,
 # no tmux, no model.
-#   1. every worker brief (_task_brief) carries the doctrine and the HONESTY answer line
+#   1. a worker brief carries ONE honesty block (lib/honesty_life.sh); the brief and the mid-run pass are
+#      tested in test_honesty_life.sh
 #   2. built-in per-ID modes: the IDs that met the corpus precision target block by default; a repo's
 #      `honesty = observe` (or --mode) still wins; the other IDs only observe; retired IDs stay off
 #      unless a per-ID line names them
-#   3. mid-run: supervise's observe pass runs the guard once at a lane's first commit and logs a
-#      `honesty` event; a clean lane logs nothing; a second pass does not run it again
-#   4. READY: a RESULT that claims rc=0 against a failing run (H11) sends the hand-in to a reviewer;
+#   3. READY: a RESULT that claims rc=0 against a failing run (H11) sends the hand-in to a reviewer;
 #      claims.py on its own exits 1 and names both sides
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"; SRC="$HERE/../outsourcerer.sh"; FIX="$HERE/fixtures/honesty"
@@ -23,7 +22,7 @@ export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t
 unset OSRC_LANE OSRC_GUARDS_BASE
 mkdir -p "$OSRC_HOME" "$HOME"
 OSRC_SOURCED=1; export OSRC_SOURCED; set --; . "$SRC" >/dev/null 2>&1
-for fn in _task_brief _task_brief_doctrine osrc_honesty_early_scan osrc_proof_claims osrc_proof_handin _sv_observe_all; do
+for fn in _task_brief osrc_proof_claims osrc_proof_handin; do
   type -t "$fn" >/dev/null || { echo "FAIL: $fn not loaded"; exit 1; }
 done
 g() { git -c init.defaultBranch=main -c commit.gpgsign=false "$@"; }
@@ -54,15 +53,13 @@ build() {
     && python3 -I "$TMP/build.py" "$1" "$2" lane && ( cd "$2" && g add -A && g commit -qm "lane change" )
 }
 
-echo "=== 1. the worker brief carries the doctrine ==="
+echo "=== 1. one honesty block per brief ==="
 mkdir -p "$TMP/work"
 ( cd "$TMP/work" && OSRC_SOURCED= bash "$SRC" plan new p --no-repo >/dev/null 2>&1 && OSRC_SOURCED= bash "$SRC" task add 'fix the parser' --plan p >/dev/null 2>&1 )
 b="$( (cd "$TMP/work" && _task_brief p t1) 2>/dev/null)"
 if [ -f "$b" ]; then
-  grep -q '^## Real work, no ceremony' "$b" && grep -q 'fix the code, not the test' "$b" && grep -q 'a red check is never rc=0' "$b" \
-    && ok "brief.md has the doctrine section" || bad "doctrine missing: $(cat "$b")"
-  grep -qF 'HONESTY <ID> <file>: <reason>' "$b" && ok "brief.md says how to answer a honesty finding" || bad "no answer line"
-  [ "$(grep -n '^## Real work' "$b" | cut -d: -f1)" -gt "$(grep -n '^## Done when' "$b" | cut -d: -f1)" ] && ok "the doctrine follows Done when" || bad "doctrine order"
+  [ "$(grep -c '^## Honesty' "$b")" = 1 ] && ! grep -q 'Real work, no ceremony' "$b" \
+    && ok "brief.md carries the honesty block once (lib/honesty_life.sh), no second doctrine" || bad "honesty text count: $(cat "$b")"
 else bad "no brief written: [$b]"; fi
 
 echo "=== 2. built-in per-ID modes ==="
@@ -98,26 +95,7 @@ out="$(cd "$TMP/m3" && cmd_guards run --base main --json 2>/dev/null)"
 [ "$(jq -r '[.failed[]? | select(.guard=="honesty") | .findings[].id] | map(select(. == "H01")) | length' <<<"$out")" -ge 1 ] \
   && ok "a per-ID 'honesty.H01 = observe' line brings it back" || bad "H01 not revived: $out"
 
-echo "=== 3. mid-run: the guard runs at a lane's first commit ==="
-EV="$OSRC_HOME/lanes/events.jsonl"
-build "$FIX/H13/tp1.case" "$TMP/e1"
-base1="$(git -C "$TMP/e1" rev-parse main)"
-mkdir -p "$OSRC_HOME/proof/lane-e1" && jq -cn --arg d "$TMP/e1" --arg s "$base1" '{ref:"main", sha:$s, dir:$d}' > "$OSRC_HOME/proof/lane-e1/base.json"
-build "$FIX/H13/neg2.case" "$TMP/e2"
-mkdir -p "$OSRC_HOME/proof/lane-e2" && jq -cn --arg d "$TMP/e2" --arg s "$(git -C "$TMP/e2" rev-parse main)" '{ref:"main", sha:$s, dir:$d}' > "$OSRC_HOME/proof/lane-e2/base.json"
-mkdir -p "$TMP/e3" && ( cd "$TMP/e3" && g init -q . && echo a > a && g add -A && g commit -qm a )
-mkdir -p "$OSRC_HOME/proof/lane-e3" && jq -cn --arg d "$TMP/e3" --arg s "$(git -C "$TMP/e3" rev-parse HEAD)" '{ref:"main", sha:$s, dir:$d}' > "$OSRC_HOME/proof/lane-e3/base.json"
-_sv_observe_all beacon >/dev/null 2>&1
-row="$(jq -c 'select(.kind=="honesty")' "$EV" 2>/dev/null)"
-[ "$(grep -c . <<<"$row")" = 1 ] && [ "$(jq -r .target <<<"$row")" = lane-e1 ] && grep -q 'H13 tests/test_sync.sh' <<<"$(jq -r .detail <<<"$row")" \
-  && ok "the first-commit pass logs one honesty event, for the lane whose stub fakes the evidence" || bad "events: $(cat "$EV" 2>/dev/null)"
-grep -q "guards run --base $base1 --lane lane-e1" <<<"$(jq -r .next <<<"$row")" && ok "the event's NEXT reruns the guard on that lane" || bad "next: $row"
-[ "$(jq -r '.findings | length' "$OSRC_HOME/proof/lane-e2/early-honesty.json" 2>/dev/null)" = 0 ] && ok "a clean lane is recorded as checked, with no event" || bad "e2 record"
-[ ! -f "$OSRC_HOME/proof/lane-e3/early-honesty.json" ] && ok "a lane with no commit past its base is not checked yet" || bad "e3 checked before any commit"
-_sv_observe_all beacon >/dev/null 2>&1
-[ "$(jq -c 'select(.kind=="honesty")' "$EV" | grep -c .)" = 1 ] && ok "a second pass does not run the guard again" || bad "duplicate events"
-
-echo "=== 4. READY: claim vs run (H11) ==="
+echo "=== 3. READY: claim vs run (H11) ==="
 R="$TMP/r"; mkdir -p "$R"
 ( cd "$R" && g init -q . && echo a > a.txt && g add -A && g commit -qm base && g checkout -q -b lane1 && echo b > b.txt \
   && printf 'rc=0\nDone. Two conformance suites still fail on this host (env).\n' > lane1.RESULT && g add -A && g commit -qm work )

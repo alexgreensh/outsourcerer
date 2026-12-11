@@ -64,6 +64,9 @@ agy-idle-after-work|agy|idle||
 agy-approval|agy|approval|shell|touch made-by-agy.txt && ls
 agy-file-approval|agy|approval|write|/Users/dev/work/demo-projects/example-workspace/project/outsourcerer/outputs/build/wt-auto-L3/.osrc-test-L3/work-agy/notes.txt
 agy-trust-folder-menu|agy|approval|trust|
+agy-idle-after-turn|agy|composer||
+cx-unsent-wrapped|codex|composer||
+dv-limit-free-model|devin|limit||
 gm-trust-folder-menu|gemini|approval|trust|
 gm-approval-shell|gemini|approval|other|
 cc-limit-usage|cc|limit||
@@ -299,7 +302,9 @@ for spec in devin:dv-approval codex:cx-approval agy:agy-approval; do
     tmux() { case "$1" in capture-pane) cat "$FX/${spec#*:}.ansi" ;; *) return 0 ;; esac; }
     [ "$(_managed_composer_state s p)" = unreadable ] ) && ok || bad "composer state on an open ${spec} prompt is not 'unreadable'"
 done
-grep -q 'send refused: modal open' "$HERE/../outsourcerer.sh" && grep -q 'OSRC_SEND_MODAL:-0}" = 1 ] && echo answer' "$HERE/../outsourcerer.sh" && ok || bad "session send does not print EVENT failed ... modal open + NEXT answer"
+# The send body lives in lib/send.sh since 0.18.2: search the dispatcher and it together.
+SENDSRC="$(cat "$HERE/../outsourcerer.sh" "$HERE/../lib/send.sh")"
+grep -q 'send refused: modal open' <<<"$SENDSRC" && grep -q 'OSRC_SEND_MODAL:-0}" = 1 ] && echo answer' <<<"$SENDSRC" && ok || bad "session send does not print EVENT failed ... modal open + NEXT answer"
 
 # ---- Claude's mode status line is never a modal (TR orchestrator report): idle, no menu, send types
 menu_head() { # <provider> <capture-file>: first line of the menu report (bash 3.2: no case inside $( ))

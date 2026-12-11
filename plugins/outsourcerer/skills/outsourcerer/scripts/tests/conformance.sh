@@ -85,6 +85,7 @@ _ALL_SUITES="$_ALL_SUITES test_tokenrouter_lane"
 _ALL_SUITES="$_ALL_SUITES test_fleet_cc_peers"
 _ALL_SUITES="$_ALL_SUITES test_fleet_states"
 _ALL_SUITES="$_ALL_SUITES test_proof"
+_ALL_SUITES="$_ALL_SUITES test_proof_detect"   # proof finds the repo's check by default (lib/proof-detect.sh)
 _ALL_SUITES="$_ALL_SUITES test_fleet_names"
 _ALL_SUITES="$_ALL_SUITES test_devin_free_guard"
 _ALL_SUITES="$_ALL_SUITES test_fg_guard_forgery test_fanout_json test_version_gate test_version_parity test_explain"
@@ -139,13 +140,21 @@ _ALL_SUITES="$_ALL_SUITES test_heartbeat_arm_liveness test_heartbeat_autoarm tes
 _ALL_SUITES="$_ALL_SUITES test_tier_churn"
 _ALL_SUITES="$_ALL_SUITES test_sandbox_guard"
 _ALL_SUITES="$_ALL_SUITES test_lane_down_marker test_lane_down_gate test_delegate_attribution"
-_ALL_SUITES="$_ALL_SUITES test_devin_plan_quota test_nowrite_watchdog test_advise_task_shape"
+_ALL_SUITES="$_ALL_SUITES test_devin_plan_quota test_devin_plan_tier test_devin_refusal_overlap test_nowrite_watchdog test_advise_task_shape"
 _ALL_SUITES="$_ALL_SUITES test_devin_nowrite_floor test_noinit_cap"
 _ALL_SUITES="$_ALL_SUITES test_supervise_pid_baseline"
+_ALL_SUITES="$_ALL_SUITES test_supervise_stop"
+_ALL_SUITES="$_ALL_SUITES test_supervise_events"
+_ALL_SUITES="$_ALL_SUITES test_cash_cap"   # per-job cash cap: warn, wrap-up note, park, resume (lib/cashcap.sh)
+_ALL_SUITES="$_ALL_SUITES test_watch_lane"
 _ALL_SUITES="$_ALL_SUITES test_parity_insource_refresh"
 _ALL_SUITES="$_ALL_SUITES test_lib_symlink_loader"
+_ALL_SUITES="$_ALL_SUITES test_bench_routing"
 _ALL_SUITES="$_ALL_SUITES test_devin_plan_quota_probe"
+_ALL_SUITES="$_ALL_SUITES test_devin_free_ratelimit"
+_ALL_SUITES="$_ALL_SUITES test_outcome_map"
 _ALL_SUITES="$_ALL_SUITES test_lane_plan_limit"
+_ALL_SUITES="$_ALL_SUITES test_limit_park"   # a session at its plan limit parks its lane and moves the work (lib/limit-park.sh)
 _ALL_SUITES="$_ALL_SUITES test_failover_pick"
 _ALL_SUITES="$_ALL_SUITES test_job_rc_guard_leak"
 _ALL_SUITES="$_ALL_SUITES test_devin_edit_note"
@@ -158,18 +167,22 @@ _ALL_SUITES="$_ALL_SUITES test_factory_tasks"
 _ALL_SUITES="$_ALL_SUITES test_lock_owner_probe"
 _ALL_SUITES="$_ALL_SUITES test_factory_exclude"
 _ALL_SUITES="$_ALL_SUITES test_factory_flow"
+_ALL_SUITES="$_ALL_SUITES test_fanout test_underused test_cc_plan_slow"   # wide by default: derived cap, EVENT underused, FAN OUT nudge; D14 slow plan read
 _ALL_SUITES="$_ALL_SUITES test_factory_e2e"
 _ALL_SUITES="$_ALL_SUITES test_factory_pstack"
 _ALL_SUITES="$_ALL_SUITES test_job_meta_lane"
 _ALL_SUITES="$_ALL_SUITES test_reconcile_launch_grace"
 _ALL_SUITES="$_ALL_SUITES test_perm_profiles"
+_ALL_SUITES="$_ALL_SUITES test_perm_ask_tokens"
 _ALL_SUITES="$_ALL_SUITES test_handover"
-_ALL_SUITES="$_ALL_SUITES test_done_contract test_guards test_honesty test_honesty_wire test_git_exclude"
+_ALL_SUITES="$_ALL_SUITES test_done_contract test_guards test_honesty test_honesty_life test_honesty_wire test_git_exclude"
 _ALL_SUITES="$_ALL_SUITES test_session_effort_guard"
 _ALL_SUITES="$_ALL_SUITES test_cloudrun test_lane_status test_watcher_cwd"
 _ALL_SUITES="$_ALL_SUITES test_heavy"
 _ALL_SUITES="$_ALL_SUITES test_accounts"
 _ALL_SUITES="$_ALL_SUITES test_hub test_hub_truth test_hub_attn test_hub_home test_hub_plan_refresh test_hub_project_state test_hub_mc2 test_hub_mc3 test_hub_mc4 test_hub_csp test_plan_probe test_limits_staleness test_cleanup_manifest test_limit_gate test_spend_consent test_lane_billing test_lanemsg test_portable_mtime test_disk_policy test_disk_monitor_proc test_disk_gate_failsafe test_disk_r2 test_disk_r3 test_disk_settings_lint test_disk_gate_env test_disk_stop_race test_hub_speed test_plan_meters"
+_ALL_SUITES="$_ALL_SUITES test_no_pipe_grep_q test_no_pipe_grep_q_fixtures test_tests_set_home test_no_real_browser test_no_gnu_timeout test_no_subst_ppid test_declare_f_roundtrip test_agy_headless test_agy_session_home"
+_ALL_SUITES="$_ALL_SUITES test_attention"   # one attention state per lane (lib/attention.sh)
 _ALL_SUITES="$_ALL_SUITES test_no_pipe_grep_q test_no_pipe_grep_q_fixtures test_tests_set_home test_no_real_browser test_no_gnu_timeout test_no_subst_ppid test_declare_f_roundtrip test_agy_headless"
 _ALL_SUITES="$_ALL_SUITES test_no_dead_pid_scan"
 _ALL_SUITES="$_ALL_SUITES test_python_utf8"
@@ -178,7 +191,15 @@ _ALL_SUITES="$_ALL_SUITES test_sigint_ignored_start"
 _ALL_SUITES="$_ALL_SUITES test_lane_coord test_send_lock_wait test_rv_watch"   # file leases + inbox --wait; concurrent sends wait for the ledger lock
 _ALL_SUITES="$_ALL_SUITES test_rv_disk"   # 0.18.0 release review: cleanup <id> content safety, disk pause records
 _ALL_SUITES="$_ALL_SUITES test_rv_hub test_rv_factory"   # release review pass 2 (F32-F58): Mission Control truth, hub token, factory verdicts, landing, gates, plan start
+_ALL_SUITES="$_ALL_SUITES test_notify"   # lane needs-you/done reaches the person: dedupe, cap, quiet hours, channels
 _ALL_SUITES="$_ALL_SUITES test_plumbing_lanes_plans"   # ship-task Devin rung, --provider alias table, plan start reruns, current plan per owner
+_ALL_SUITES="$_ALL_SUITES test_naming_aliases"   # friendly aliases (checkin, spend, advisors, connect, supervise --install, autopilot/ask-first) reach the same handler
+_ALL_SUITES="$_ALL_SUITES test_first_run"   # install-cli launcher (resolution, never overwrite) + one-time first-run hello
+_ALL_SUITES="$_ALL_SUITES test_retry_search"   # retries search, not repeat: Tried already + start from the best attempt
+_ALL_SUITES="$_ALL_SUITES test_swarm"   # swarm hygiene: lane msg defaults to all, independent candidates, cross-family judges
+_ALL_SUITES="$_ALL_SUITES test_hub_phone"   # Mission Control on the phone: hub link pin, EVENT mc-sync, payload caps
+_ALL_SUITES="$_ALL_SUITES test_conformance_zero_suites test_devin_probe_ratelimit"   # a filter selecting no suite fails; doctor + sibling probe know the free-model rate limit
+_ALL_SUITES="$_ALL_SUITES test_devin_mcp_reap"   # D8: Devin jobs get a lean MCP home (only --with mcp= servers)
 _PYTHON_SUITES="test_approval_audit test_shim test_sealed_runner test_sealed_fixes test_review_packet test_supervise_signal test_lean_launch test_rotation_context test_supervise_auto test_agentic_local_cert test_review_lifecycle test_supervise_tick test_sandbox_final test_shell_scratch"
 _ALL_SUITES="$_ALL_SUITES $_PYTHON_SUITES"
 # Per-suite wall-clock bound. A suite that wedges must fail the gate loudly and quickly, not park
@@ -395,6 +416,11 @@ if [ -n "${OSRC_CONFORMANCE_SUITES:-}" ]; then
   done
   _RUN_SUITES="$_sel"
 fi
+# A filter that leaves nothing to run (OSRC_CONFORMANCE_SUITES of only whitespace, every named suite
+# outside the shard, a shard past the list) must not end green on the static checks alone.
+if [ -n "${_RUN_SUITES+x}" ] && [ -z "$(echo $_RUN_SUITES)" ]; then
+  echo "FAIL: zero unit suites selected (OSRC_CONFORMANCE_SUITES='${OSRC_CONFORMANCE_SUITES-}' OSRC_CONFORMANCE_SHARD='${OSRC_CONFORMANCE_SHARD-}')"; exit 1
+fi
 # OSRC_TEST_BASH=/path/to/bash: every suite runs under that interpreter. The gate launches each
 # suite with it, and a `bash` shim at the front of PATH sends every nested `bash ...` call and every
 # `#!/usr/bin/env bash` script to it too. Scripts that name /bin/bash directly are not switched.
@@ -452,6 +478,8 @@ export TMUX_TMPDIR="$_conf_tmux_dir"; unset TMUX TMUX_PANE
 # The gate itself loads the machine; the factory's load brake would then pause the very launches a
 # suite is testing. Suites that test the brake set or unset it themselves.
 export OSRC_FACTORY_LOAD_MAX="${OSRC_FACTORY_LOAD_MAX:-0}"
+# Suites log lane events; none of them may pop a real desktop notification (test_notify uses a stub).
+export OSRC_NOTIFY="${OSRC_NOTIFY:-0}"
 # How many suites run at once. 1 is the original one-at-a-time gate. Suites share nothing but the
 # machine: each already gets its own OSRC_HOME, and in parallel each also gets its own tmux server.
 _conf_cpus="$(getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 1)"

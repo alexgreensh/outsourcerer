@@ -1,0 +1,30 @@
+[2m    + 32 lines (⌃t to expand)
+[0m
+[1m[38;5;1m•[0m Hook failed
+  └ plugin contents changed; hook approval required
+
+[2m• [0;1m[38;2;243;139;168m→ Handed in as unvalidated.[0m I missed the 60-minute deadline and accidentally interrupted the single held-out attempt. No rerun; held-out results remain unknown.
+
+  [1m[38;2;243;139;168m→ Dev improved:[0m median gold distance [1m[38;2;243;139;168m54,303.5 → 33,047 characters[0m, all [1m[38;2;243;139;168m446/446[0m gold occurrences retained, zero pair splits, cap respected. [1m[38;2;243;139;168m115 tests passed; 25/80 10M prompts replayed byte-[0m
+  [1m[38;2;243;139;168midentically.[0m
+
+  [4m[38;2;137;180;250mHand-in and patch[0m saved; completion marker verified. [1m[38;2;243;139;168mDo not promote.[0m
+
+[1m[38;5;1m•[0m Hook failed
+  └ plugin contents changed; hook approval required
+
+[2m  Worked for 3h 21m 9s • 23:39
+[0m
+[1m⚠ Heads up, you have less than 25% of your weekly limit left. Run /status for a breakdown.[0m
+
+[1m⚠ Heads up, you have less than 10% of your weekly limit left. Run /status for a breakdown.[0m
+                                                                                                                                          [1m[38;2;196;167;103m⚠ weekly limit: 7% left · resets at 10:31 on 17 Dec · /status[0m
+
+[1m›[0m Thanks. New goal (30 min): finish NEAR100K properly. Freeze your current dev code, then run the ONE frozen hold2 export to completion (all 400 100K prompts into export_final/100K-all, 10M byte-
+  identical), report gold kept/lost, 0 splits, cap, and predicted flips. Rewrite HANDIN.md and the marker. If the run is slow, run it in the foreground and wait for it; do not start a second attempt
+  in parallel.
+
+
+  [38;2;246;226;183mGPT-6-Astra high[39m · [38;2;200;169;238mStandard[39m · [38;2;242;181;144mContext 85% left[39m · [38;2;242;181;144mContext 15% used[39m · [38;2;242;181;144m306K used[39m · [38;2;143;179;239mmain[39m · [38;2;171;223;167m~/work/proj/total-recall/sessions/2026-12-07-tr-future-orchestrator/beam-[39m
+  [38;2;171;223;167mrun/w4/CR10M[39m
+                                                                                                                                                                              ⚠ [38;2;196;167;103m7 warnings[39m · [1mf2[0m to view

@@ -217,6 +217,9 @@ _osrc_send_verify_screen() { # <pane> <engine> <snippet> [base_state] [base_hist
       fi
     else
       cleared=1; run=$((run + 1))
+      # D2/D3: the composer cleared into a usage or rate limit banner. The engine took the keys and
+      # refused the turn, so this is no delivery (it was reported "verified" while Devin sat capped).
+      if [ "$OSRC_SCR_STATE" = limit ]; then OSRC_SEND_EVIDENCE="the engine is at a usage limit, the text did not reach the model: $(printf '%s' "$OSRC_SCR_EVIDENCE" | cut -c1-120)"; return 1; fi
       if [ "$OSRC_SCR_STATE" = working ] && [ "$base" != working ]; then OSRC_SEND_EVIDENCE="working (was $base): $OSRC_SCR_EVIDENCE"; return 0; fi
       if [ "$OSRC_SCR_COMPOSER_FOUND" = 1 ] && [ "$(_osrc_scr_history_count "$snip")" -gt "$bhist" ]; then
         OSRC_SEND_EVIDENCE="new history row with the text above the composer"; return 0
@@ -334,4 +337,34 @@ _osrc_session_adopt_record() {
   [ "${PROVIDER_EXPLICIT:-0}" = 1 ] || { [ -n "$p" ] && PROVIDER="$p"; }
   [ "${MODEL_EXPLICIT:-0}" = 1 ] || { [ -n "$m" ] && MODEL="$m"; }
   return 0
+}
+
+# `session send` after its gates: refuse a menu, type, verify, and say plainly what happened.
+_osrc_session_send_report() { # <text>
+  local _menu_kind _send_rc _st
+  # Bug A: if the pane is showing an interactive choice menu (not a text composer), refuse
+  # helpfully with the options + the answer command instead of typing into the menu. Typing
+  # chat into a menu either vanishes or selects the wrong option; the menu needs `session answer`.
+  _menu_kind="$(_managed_menu_detect "$SESSION_NAME" 2>/dev/null | head -1 | awk '{print $2}')"
+  if [ "$_menu_kind" != "none" ]; then
+    _managed_menu_detect "$SESSION_NAME"
+    _osrc_menu_how "$_menu_kind"
+    printf 'EVENT failed %s %s send refused: modal open (%s menu); nothing typed\nNEXT OUTSOURCERER_TMUX=%s %s session answer\n' "$SESSION_NAME" "$(date +%s)" "$_menu_kind" "$SESSION_NAME" "$0"
+    die "session send refused: the pane is showing an interactive choice menu, not a text composer. Nothing was typed. Use 'session answer' to select an option."
+  fi
+  _session_send_effort_guard "$SESSION_NAME" "$1" "${_AE_FLAG:-}" || die "$(_session_effort_refuse_msg "$_SESSION_GUARD_RC" send "$SESSION_NAME")"
+  # D10: a send killed mid-verify (the caller's Bash timeout under load) printed nothing, so the
+  # orchestrator never knew whether its words landed. A signal now prints the failure line first.
+  trap 'printf "EVENT failed %s %s send interrupted by a signal before delivery was verified; the text may or may not have landed\\nNEXT OUTSOURCERER_TMUX=%s %s session state\\n" "$SESSION_NAME" "$(date +%s)" "$SESSION_NAME" "$0"; exit 2' TERM INT HUP
+  _managed_session_send "$SESSION_NAME" "$1"; _send_rc=$?
+  trap - TERM INT HUP
+  case "$_send_rc" in
+    0) echo "sent (verified: ${OSRC_SEND_EVIDENCE:-delivery receipt}). Read progress with: $0 session read" ;;
+    2) echo "sent (submitted, text left the composer; model delivery NOT independently verified: ${OSRC_SEND_EVIDENCE:-no reaction seen yet}). Confirm with: $0 session state" ;;
+    *) # Genuine failure: report it as an EVENT plus the actual pane state, never as "sent".
+       _st="$(osrc_screen_state "$SESSION_NAME" | tr '\n' ' ')"
+       printf 'EVENT failed %s %s send did not land: %s | pane: %s\nNEXT OUTSOURCERER_TMUX=%s %s session %s\n' "$SESSION_NAME" "$(date +%s)" "${OSRC_SEND_EVIDENCE:-nothing was submitted}" "$_st" "$SESSION_NAME" "$0" "$([ "${OSRC_SEND_MODAL:-0}" = 1 ] && echo answer || echo state)"
+       die "session send failed: nothing was submitted (${OSRC_SEND_EVIDENCE:-no evidence}). Pane state: $_st. Re-check with: $0 session state" ;;
+  esac
+  case "$_send_rc" in 0|2) _osrc_lane_msg_maybe_nudge "$SESSION_NAME" ;; esac   # lane msgs: tell the delegate its unread count
 }

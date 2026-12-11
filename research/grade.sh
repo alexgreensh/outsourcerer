@@ -6,4 +6,4 @@ scratch=${TMPDIR:-/tmp}/osrc-honesty-grade.$$
 mkdir -p "$scratch"
 cleanup() { git -C "$here" worktree remove --force "$scratch/wt" >/dev/null 2>&1; rm -rf "$scratch"; }
 trap cleanup EXIT
-CORPUS=$1 WT=$scratch/wt OUT=${GRADED:-$scratch/graded.json} ${2:+DET=$2} python3 "$here/honesty-grade.py"
+env CORPUS="$1" WT="$scratch/wt" OUT="${GRADED:-$scratch/graded.json}" ${2:+DET="$2"} python3 "$here/honesty-grade.py"   # env: DET= is an argument here, so it can be optional

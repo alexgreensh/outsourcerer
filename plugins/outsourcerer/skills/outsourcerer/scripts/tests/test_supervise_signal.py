@@ -24,7 +24,7 @@ class SuperviseSignal(unittest.TestCase):
                 shutil.copy2(SCRIPT.parent / name, scripts / name)
             source = (SCRIPT.parent / 'lib/supervise.sh').read_text()
             changes = {
-                '''trap 'if [ "$signalled" = 0 ]; then signalled=1; _sv_fail "killed by a signal" "$rearm"; fi; kill -TERM "$child" 2>/dev/null' TERM INT HUP''': '''trap 'kill -TERM "$child" 2>/dev/null' TERM INT HUP''',
+                r'''trap 'if [ "$signalled" = 0 ]; then if [ -e "$stopmark" ]; then signalled=3; rm -f "$stopmark"; printf "[outsourcerer] supervise: stopped by supervise --stop\\n" >&2; else signalled=1; _sv_fail "killed by a signal" "$rearm"; fi; fi; kill -TERM "$child" 2>/dev/null' TERM INT HUP''': '''trap 'kill -TERM "$child" 2>/dev/null' TERM INT HUP''',
                 '''[ "$signalled" != 1 ] || return 2''': ':',
                 '''10) _sv_fail "killed by a signal" "$rearm"; return 2 ;;''': '10) return 2 ;;',
                 "trap 'exit 10' TERM INT HUP": '''trap '_sv_fail "killed by a signal" "$SCRIPT_PATH supervise"; exit 10' TERM INT HUP''',

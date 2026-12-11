@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# outsourcerer.sh, delegate subagent-style work to Devin CLI models (default GLM-5.2).
-# Self-contained helper for the `outsourcerer` Claude Code skill.
+# outsourcerer.sh, hands work from your Claude Code or Codex session to your other AI tools, supervises it, checks it, keeps the receipt.
+# Start here: doctor, checkin, run, edit, fanout, plan, mc, tab. Friendlier aliases are listed at the end.
 #
 # Subcommands:
 #   doctor                         Preflight: platform, state-home writability, lanes, auth, consent.
 #   brief                          Session-start handshake: ready lanes, live limits, conserve rec, mode.
 #   accounts [add NAME [DIR]|check NAME|rm NAME]  Manage Claude accounts; --account NAME selects one.
-#   mode [status|auto|manual|hybrid|reset]   The copilot driving mode (persisted, remembered once).
+#   mode [status|autopilot|ask-first|hybrid|reset]   Driving mode (persisted; auto|manual still accepted).
 #   consent status|grant|revoke    Cloud-disclosure consent, remembered ONCE in ~/.outsourcerer
 #                                  (the secret-scan still runs on every delegation regardless).
 #   cloud start|where|ls           Hosted-session (cloud) delegation: claude|devin|codex cloud VMs.
@@ -58,7 +58,7 @@
 #                                  <old-sid> moves that session's owned targets into THIS session.
 #   handover [--out FILE]          Write the markdown brief (targets, kind, state, model, cwd,
 #                                  adopt + wait commands) the NEXT session runs to pick up the fleet.
-#   lane msg|inbox                 Lane-to-lane messages: msg <to|all|orchestrator> "<text>", inbox [--peek] [--wait [--timeout N]].
+#   lane msg|inbox                 Lane-to-lane messages: msg [<to|all|orchestrator>] "<text>" (no <to> = all), inbox [--peek] [--wait [--timeout N]].
 #   lease claim|release|list <path>  File leases between lanes. Both are DATA, never permission. references/lanes.md.
 #   team score|record|budget       One team score per plan/fleet: tests passed on handed-in
 #                                  shas minus a token-cost penalty. `fleet status` prints it.
@@ -486,8 +486,8 @@ OSRC_CONSERVE_THRESHOLD="${OSRC_CONSERVE_THRESHOLD:-50}"
 
 _mode_meaning() {
   case "$1" in
-    auto)   printf '%s' 'auto-pilot — I pick the best ready lane/model and conserve tight windows, asking only for safety/consent/ambiguity/new spend' ;;
-    manual) printf '%s' 'you-drive — I never delegate unless you tell me to, and I show the lane + limit impact before each run' ;;
+    auto)   printf '%s' 'autopilot — I pick the best ready lane/model and conserve tight windows, asking only for safety/consent/ambiguity/new spend' ;;
+    manual) printf '%s' 'ask-first — I never delegate unless you tell me to, and I show the lane + limit impact before each run' ;;
     hybrid) printf '%s' 'hybrid — we agree once which task-types I auto-delegate (tests, repo-mapping, mechanical grind); I ask about everything else' ;;
     *)      return 1 ;;
   esac
@@ -515,10 +515,10 @@ _lane_read_trusted() {
 
 _mode_menu() {
   printf 'driving mode: NOT SET — pick once (remembered after):\n'
-  printf '  A) auto   — %s\n' "$(_mode_meaning auto)"
-  printf '  B) manual — %s\n' "$(_mode_meaning manual)"
-  printf '  C) hybrid — %s\n' "$(_mode_meaning hybrid)"
-  printf 'set with: %s mode auto|manual|hybrid  (change anytime)\n' "$0"
+  printf '  A) autopilot — %s\n' "$(_mode_meaning auto)"
+  printf '  B) ask-first — %s\n' "$(_mode_meaning manual)"
+  printf '  C) hybrid    — %s\n' "$(_mode_meaning hybrid)"
+  printf 'set with: %s mode autopilot|ask-first|hybrid  (change anytime)\n' "$0"
 }
 
 _mode_persist() {
@@ -538,11 +538,11 @@ cmd_mode() {
     status)
       local mode; if mode="$(_mode_read)"; then printf 'driving mode: %s\n  %s\n' "$mode" "$(_mode_meaning "$mode")"
       else [ -f "$OSRC_MODE_FILE" ] && printf '>>> [notice] ignoring invalid driving mode in %s (expected auto|manual|hybrid)\n' "$OSRC_MODE_FILE" >&2; _mode_menu; fi ;;
-    auto|manual|hybrid|a|A|b|B|c|C)
-      case "$action" in a|A) action=auto ;; b|B) action=manual ;; c|C) action=hybrid ;; esac
+    auto|manual|hybrid|autopilot|ask-first|a|A|b|B|c|C)   # autopilot/ask-first are the taught names; the file keeps auto|manual
+      case "$action" in a|A|autopilot) action=auto ;; b|B|ask-first) action=manual ;; c|C) action=hybrid ;; esac
       _mode_persist "$action"; printf 'driving mode set: %s\n  %s\n' "$action" "$(_mode_meaning "$action")" ;;
     reset) rm -f "$OSRC_MODE_FILE" 2>/dev/null; printf 'driving mode: reset (the session-start menu shows again next time).\n' ;;
-    *) die "mode: unknown action '$action' (use: status|auto|manual|hybrid|reset)" ;;
+    *) die "mode: unknown action '$action' (use: status|autopilot|ask-first|hybrid|reset)" ;;
   esac
 }
 
@@ -896,29 +896,20 @@ _devin_zombie_preflight() {
   printf '>>> [devin preflight] reaped %s orphaned devin process(es); continuing with a bounded free-tier probe.\n' "$count" >&2
 }
 
-# Convert a bounded glm probe result into a lane verdict. Paid quota language is
-# deliberately a separate state, never a free-lane-down result.
+# Convert a bounded glm probe result into a lane verdict; paid quota and plan-tier language are separate states, never a free-lane-down result (the plan-tier RE lives in lib/devin-free.sh).
 _devin_probe_classify() {
   local rc="${1:-1}" text="${2:-}" model="${3:-${OSRC_DEVIN_PROBE_MODEL:-glm-5-2}}"
   # Here-strings, not pipelines: the probe text can outgrow the pipe buffer, and under pipefail
   # `printf | grep -q` then returns grep's early-exit SIGPIPE (141), flipping a real match to a miss.
   if [ "$rc" -eq 0 ] 2>/dev/null && grep -qi 'pong' <<<"$text"; then printf 'up'; return; fi
   if _devin_free_own_quota "$model" "$text"; then printf 'free-model-quota-exhausted'; return; fi
-  if grep -qiE 'weekly usage quota has been exhausted|paid[- ]?(acu|tier).*(exhausted|depleted)|acu.*(exhausted|depleted)' <<<"$text"; then
-    printf 'paid-tier-exhausted'; return
-  fi
-  [ "$rc" -eq 124 ] 2>/dev/null && { printf 'down-timeout'; return; }
-  printf 'down-error'
+  if [ -n "${_DEVIN_FREE_RATE_LIMIT_RE:-}" ] && grep -qiE "$_DEVIN_FREE_RATE_LIMIT_RE" <<<"$text"; then printf 'free-rate-limited'; return; fi   # rolling bucket, lib/devin-free.sh
+  if [ -n "${_DEVIN_PLAN_TIER_RE:-}" ] && grep -qiE "$_DEVIN_PLAN_TIER_RE" <<<"$text"; then printf 'plan-upgrade-required'; return
+  elif grep -qiE 'weekly usage quota has been exhausted|paid[- ]?(acu|tier).*(exhausted|depleted)|acu.*(exhausted|depleted)' <<<"$text"; then printf 'paid-tier-exhausted'; return; fi
+  [ "$rc" -eq 124 ] 2>/dev/null && { printf 'down-timeout'; return; }; printf 'down-error'
 }
 
-_devin_free_own_quota() { # <model> <text>
-  local model="${1:-}" text="${2:-}" normalized
-  _devin_is_free_model "$model" || return 1
-  normalized="$(printf '%s' "$model" | tr '._' '--')"
-  grep -qiE "(weekly|free)[ -]?(usage[ -]?)?quota.{0,80}(${model//./\\.}|$normalized)|(${model//./\\.}|$normalized).{0,80}(weekly|free)[ -]?(usage[ -]?)?quota" <<<"$text" \
-    && grep -qiE 'exhausted|depleted|exceeded|0%[[:space:]]*(remaining|left)' <<<"$text"
-}
-
+# _devin_free_own_quota (a free model naming its own quota) lives in lib/devin-free.sh.
 # _devin_probe_pick lives in lib/devin-free.sh (probes only a proven-Free model).
 
 # A real, minimal request against the known plan-included model. _timeout is
@@ -1371,8 +1362,9 @@ _devin_plan_quota_block() {
   # refusal really covers the whole lane. The probe reuses _timeout, so this path cannot hang.
   _pq_probe="$(_devin_plan_probe_model "$model")"
   printf '>>> [devin plan quota] probe: a refusal from one model does not prove every plan-included model is spent — verifying with a bounded (%ss) request to free model "%s" before deciding anything.\n' "$_pq_probe_secs" "$_pq_probe" >&2
-  _pq_verdict="$(_lane_free_probe dv "$_pq_probe")"
+  _pq_verdict="$(_lane_free_probe dv "$_pq_probe")"; [ "$_pq_verdict" = limit-refused ] && _devin_free_rate_limited "$(_lane_probe_file dv)" && _pq_verdict=rate-limited
   case "$_pq_verdict" in
+    rate-limited) _devin_plan_probe_rate_limited "$_pq_probe" "$advice" ;;   # lib/devin-free.sh
     limit-refused)
       _pq_pline="$(_devin_plan_quota_line "$(_lane_probe_file dv)")"
       [ -n "$_pq_pline" ] || _pq_pline="$(_devin_quota_refusal_line "$(_lane_probe_file dv)")"
@@ -2248,7 +2240,7 @@ _utf8_guard_prompt() {
 # is how `parity` already carries whole skill trees. This makes that transfer automatic for the
 # skills a run is actually granted: each --with skills=<name> (or all) is symlinked in before
 # dispatch, and the prompt says exactly what arrived. Sets global DEVIN_WITH_PRE (possibly empty).
-# Dies loud when a grant cannot be honored - mcp= has no meaning on this lane, a skill name that
+# Dies loud when a grant cannot be honored (mcp= is honored by lib/devin-mcp.sh): a skill name that
 # resolves to nothing FAILS the dispatch outright, and a skill whose directory cannot be linked
 # must not be reported as present.
 # _skill_tree_names_safe <dir> -> rc0 when NO entry name under <dir> contains a control character
@@ -2432,9 +2424,6 @@ _devin_skills_lock_release() {
 
 _devin_with_prepare() {
   DEVIN_WITH_PRE=""
-  if _with_mcp_requested; then
-    die "--with mcp=... cannot be honored on the Devin lane: MCP parity exists only on the Claude CLI lanes (ccnative, claudex, cc) today, and a Devin delegate would silently run WITHOUT the server(s). Refusing to dispatch. Route via --provider cc (or drop the mcp= grant)."
-  fi
   local names name dir dst="$HOME/.config/devin/skills" ok=""
   names="$(_with_skill_names)"   # empty when this dispatch grants no skills
   if [ -z "$names" ] && _with_specs | grep -q '^skills='; then
@@ -2590,7 +2579,7 @@ Finish your edits, then run the task's own unit tests and requested --check with
   # DETECTED precisely (bug 1). _run_tee_stderr (lib/stderr-capture.sh) waits for tee, so the file is
   # complete before it is classified; stdout and devin's $? are untouched. Both dispatch paths capture.
   local _dverr="$OSRC_HOME/.dverr.$$"; : > "$_dverr" 2>/dev/null || _dverr=""
-  if declare -F _osrc_dv_headless >/dev/null; then _osrc_dv_headless "$_dverr" "$perm" ${sbx[@]+"${sbx[@]}"} -- "$prompt"; else _run_tee_stderr "$_dverr" devin --model "$MODEL" --permission-mode "$perm" ${sbx[@]+"${sbx[@]}"} --respect-workspace-trust false -p "$prompt" </dev/null; fi || rc=$?   # lib/task-perm.sh
+  _osrc_dv_job "$_dverr" "$perm" ${sbx[@]+"${sbx[@]}"} -- "$prompt" || rc=$?   # lib/devin-mcp.sh: lean MCP HOME; lib/task-perm.sh runs devin
   if [ -n "$sandbox" ] && [ "$rc" -ne 0 ] && [ -n "$_dverr" ] && _devin_autonomous_policy_blocked "$_dverr"; then
     _policy_blocked=1
     _posture_set devin autonomous restricted
@@ -2613,6 +2602,7 @@ Finish your edits, then run the task's own unit tests and requested --check with
     # dispatch gate + fallback shortlist skip it instead of absorbing more full-timeout dispatches.
     _lane_down_mark dv || true
   fi
+  if [ "$rc" -ne 0 ] && [ -n "$_dverr" ] && _devin_plan_tier_refusal "$_dverr"; then _devin_plan_tier_note "$MODEL" "$_dverr"; fi   # plan-tier refusal (#95): neither quota family matches it, so hook it before both chains
   # Bug-1 hint: a FREE-tier model that fails should never leave the user thinking the paid "0%%" gated it.
   # Now PRECISE — we captured Devin's stderr above, so we can tell a real quota/ACU/billing refusal from
   # an unrelated failure instead of hedging on every error:
@@ -2629,7 +2619,7 @@ Finish your edits, then run the task's own unit tests and requested --check with
     else
       _fallback="It is Devin-only (no OpenRouter sibling), so switch lanes."
     fi
-    if [ -n "$_dverr" ] && _devin_plan_quota_exhausted "$_dverr"; then
+    if [ -n "$_dverr" ] && _devin_free_rate_limited "$_dverr"; then _devin_free_rate_limit_block "$_dverr" "$MODEL" "$_fallback"; elif [ -n "$_dverr" ] && _devin_plan_quota_exhausted "$_dverr"; then
       # Devin says the SHARED plan bucket is spent. The block VERIFIES that with a bounded probe of a
       # sibling free model before taking the lane down (probe-then-decide); the advice below is for
       # the confirmed case and points OFF Devin: the "same model on OpenRouter" hop for glm/deepseek,
@@ -2652,7 +2642,7 @@ Finish your edits, then run the task's own unit tests and requested --check with
     fi
   fi
   if [ "$rc" -ne 0 ] && [ "$_dv_free" = "0" ] && [ -n "$_dverr" ]; then
-    if _devin_plan_quota_exhausted "$_dverr"; then
+    if _devin_free_rate_limited "$_dverr"; then _devin_free_rate_limit_paid_block "$_dverr" "$MODEL"; elif _devin_plan_quota_exhausted "$_dverr"; then
       # Gate on WHICH signature matched. A daily/weekly-plan exhaustion CLAIMS the plan-included models
       # are spent too (same bucket), so a blind "free tier still available" could send the user straight
       # back into an empty quota — and a blind "do not retry them" wrongly skips a free model that still
@@ -4238,7 +4228,7 @@ _sign_markers() {
 wrap_prompt() {
   local tier="$1" task="$2" tmpl
   case "$tier" in
-    raw)             printf '%s\n\n%s\n' "$task" "$(osrc_protocol_block)"; return ;;
+    raw)             printf '%s\n\n%s\n%s' "$task" "$(osrc_protocol_block)" "$(! declare -F _osrc_cashcap_prompt >/dev/null || _osrc_cashcap_prompt)"; return ;;
     frontier|capable) tmpl="$(_wrap_frontier)" ;;   # capable = strong open-weight: trust it, thin wrapper
     budget)          tmpl="$(_wrap_budget)" ;;
     mid|*)           tmpl="$(_wrap_mid)" ;;
@@ -4247,7 +4237,7 @@ wrap_prompt() {
   # legitimately discuss these markers (a prompt about this very repo does). Signing after substitution
   # would stamp a live id onto the user's words and hand the delegate a ready-made forgery.
   tmpl="$(printf '%s' "$tmpl" | _sign_markers)"
-  printf '%s\n' "${tmpl//\{\{TASK\}\}/$task}"
+  printf '%s\n%s' "${tmpl//\{\{TASK\}\}/$task}" "$(! declare -F _osrc_cashcap_prompt >/dev/null || _osrc_cashcap_prompt)"   # + CASH CAP block in a capped job
 }
 
 # ---- capability injection (--with): skills contents + named MCP servers ----
@@ -5082,9 +5072,9 @@ record_ledger() {
   # the resolved lane here; cmd_tab's is_sub prefers .lane and falls back to the provider string.
   local _line; _line="$(jq -cn --arg ts "$ts" --argjson ep "$epoch" --arg p "$prov" --arg m "$model" --arg t "$tier" --arg v "$verb" \
      --arg c "$cost" --argjson it "$intok" --arg h "$hash" --arg lane "$lane" \
-     --arg rid "$run_id" --arg tc "$task_class" --arg rk "$repo_key" \
+     --arg rid "$run_id" --arg tc "$task_class" --arg rk "$repo_key" --arg cc "$(! declare -F _osrc_cashcap_ledger_json >/dev/null || _osrc_cashcap_ledger_json)" \
      '{ts:$ts,epoch:$ep,provider:$p,model:$m,tier:$t,verb:$v,in_tokens:$it,cost_usd:$c,task_hash:$h,run_id:$rid,task_class:$tc,repo_key:$rk}
-      + (if $lane=="" then {} else {lane:$lane} end)')" || return 0
+      + (if $lane=="" then {} else {lane:$lane} end) + (($cc | fromjson?) // {})')" || return 0
   [ -n "$_line" ] || return 0
   if [ "${OSRC_FORCE_MKDIR_ELECTION:-0}" != 1 ] && command -v flock >/dev/null 2>&1; then
     # Wait briefly for the lock; if it genuinely can't be acquired, do NOT silently drop the
@@ -7942,13 +7932,7 @@ _wake_notify_external() {
 # command and no attached sink. The beacon still records status durably, but a message-driven caller
 # (one turn per inbound message) will never see it unattended. Say so at launch, once, with the exact
 # fix — so an async orchestrator arms the push instead of discovering the gap after an hour of silence.
-# _wake_on_finish_hint <job-or-session-id> -> tell an agent caller how to be woken when this ends.
-# Agent harnesses (Claude Code, Codex) only take a turn on user input or when a background command
-# they started exits, so a pushed event cannot wake them. A background `wait` can (issue #48).
-_wake_on_finish_hint() {
-  { [ -t 0 ] || [ -t 1 ]; } && return 0                  # a human at a terminal is watching already
-  printf '>>>   WAKE   : to be told when it finishes, start NOW as a background command: %s wait %s   (Claude Code: Bash run_in_background=true; it returns when the run ends, with its output)\n' "$0" "$1" >&2
-}
+# _wake_on_finish_hint (WAKE line + the fan-out split nudge) lives in lib/underused.sh.
 
 _async_supervision_notice() {
   { [ -t 0 ] || [ -t 1 ] || [ -t 2 ]; } && return 0     # an attached terminal already sees the pulse
@@ -8651,34 +8635,6 @@ _fleet_human_age() {
   else printf '%sd%sh' "$((seconds / 86400))" "$(((seconds % 86400) / 3600))"; fi
 }
 
-_fleet_ls_group() { # <snapshot-json> <owner> <heading>
-  local snapshot="$1" owner="$2" heading="$3" row name kind model state age cwd needs now started self_tag count
-  count="$(printf '%s' "$snapshot" | jq -r --arg owner "$owner" '[.items[] | select(.owner==$owner)] | length')"
-  [ "$count" -gt 0 ] || return 0
-  printf '%s (%s)\n' "$heading" "$count"
-  printf '%-24s %-11s %-15s %-16s %-8s %-34s %s\n' NAME KIND MODEL/LANE STATE AGE CWD NEEDS-YOU
-  now="$(date +%s)"
-  while IFS=$'\t' read -r name kind model state age started cwd needs self_tag; do
-    [ -n "$name" ] || name="(unnamed)"
-    [ "$self_tag" = 0 ] || name="$name [$([ "$self_tag" = 1 ] && printf self || printf 'self?')]"
-    if [ -z "$age" ] || [ "$age" = 0 ]; then
-      case "$started" in ''|0|*[!0-9]*) age=0 ;; *)
-        if [ "$started" -gt 100000000000 ]; then started=$((started / 1000)); fi
-        age=$((now - started)); [ "$age" -ge 0 ] || age=0 ;;
-      esac
-    fi
-    age="$(_fleet_human_age "$age")"
-    [ "$needs" = 1 ] && needs='⚠needs-you' || needs=''
-    printf '%-24.24s %-11.11s %-15.15s %-16.16s %-8.8s %-34.34s %s\n' "$name" "$kind" "$model" "$state" "$age" "$cwd" "$needs"
-  done < <(printf '%s' "$snapshot" | jq -r --arg owner "$owner" '.items[] | select(.owner==$owner) |
-    [(.display_name // .task_summary // .job_id // .session_id // "(unnamed)"),(.kind // .harness // "-"),
-     (if ((.observed_model // "")|length)>0 then .observed_model elif ((.requested_model // "")|length)>0 then .requested_model else (.lane // "-") end),
-     (.state_label // .state // "unknown"),(.status_age // 0),(.started_at // 0),(.cwd // "-"),
-     (if (.state_label=="Waiting on you" or .state_label=="Maybe stuck") then 1 else 0 end),(.self // 0)]
-    | map(tostring | gsub("[[:cntrl:]]"; " ")) | @tsv')
-  printf '\n'
-}
-
 cmd_fleet_ls() {
   local include_self=0 json=0 names=0 snapshot
   while [ "$#" -gt 0 ]; do
@@ -8698,6 +8654,7 @@ cmd_fleet_ls() {
   if [ "$include_self" != 1 ]; then
     snapshot="$(printf '%s' "$snapshot" | jq -c '.items |= map(select((.self // 0) == 0))')" || return 1
   fi
+  snapshot="$(osrc_attn_fleet "$snapshot")"   # one attention state per item (lib/attention.sh)
   if [ "$json" = 1 ]; then printf '%s\n' "$snapshot"; return 0; fi
   _fleet_ls_group "$snapshot" cc-peer "Claude Code peers"
   _fleet_ls_group "$snapshot" managed "Managed"
@@ -8835,7 +8792,7 @@ cmd_fleet_show() {
   done
   [ -n "$selector" ] || die "fleet show needs <name|short-session-id|pid|jobId>"
   snapshot="$(OSRC_FLEET_CLI_RECONCILE=1 _fleet_snapshot_refresh)" || die "fleet show: could not collect or persist a snapshot"
-  matches="$(_fleet_selector_matches "$snapshot" "$selector")" || return 1
+  matches="$(_fleet_selector_matches "$(osrc_attn_fleet "$snapshot")" "$selector")" || return 1   # + attention (lib/attention.sh)
   count="$(printf '%s\n' "$matches" | sed '/^[[:space:]]*$/d' | wc -l | tr -d ' ')"
   if [ "$count" -eq 0 ]; then echo "fleet show: no session matches '$selector'" >&2; return 1; fi
   if [ "$count" -gt 1 ]; then
@@ -8851,7 +8808,7 @@ cmd_fleet_show() {
     "\nKind: \(.owner // "unknown") / \(.kind // .harness // "unknown")" +
     "\nSession: \(.cc_session_id // .session_id // "-")" +
     "\nPID/job: \(.pid // .cc_pid // .harness_pid // "-") / \(.job_id // "-")" +
-    "\nState: \(.state_label // .state // "unknown")\(if (.self // 0)==1 then " [self]" elif (.self // 0)=="?" then " [self?]" else "" end)" +
+    "\nState: \(.state_label // .state // "unknown")\(if (.self // 0)==1 then " [self]" elif (.self // 0)=="?" then " [self?]" else "" end)\(if .attention then " · attention: " + .attention else "" end)" +
     "\nEvidence: \(clean(.state_evidence; "none"))" +
     "\nRaw CC status: \(.cc_status // "-")" +
     "\nStatus age: \(.status_age // 0)s" +
@@ -8914,7 +8871,7 @@ record_outcome() {
   esac
   # reason MUST be a fixed enum (never task text) — an unknown reason is dropped, not stored verbatim.
   case "$reason" in
-    ''|test_failure|compile_failure|invalid_output|empty-output|permission_denied|consent_denied|secret_scan|provider_error|proxy_tls|timeout|watchdog|merge_conflict|user_cancelled|missing_tool|lane_down) ;;
+    ''|test_failure|compile_failure|invalid_output|empty-output|permission_denied|consent_denied|secret_scan|rate_limited|provider_error|proxy_tls|timeout|watchdog|merge_conflict|user_cancelled|missing_tool|lane_down|refused|external_kill) ;;
     *) reason="" ;;
   esac
   # repo_key MUST be a cksum (numeric) or the PII guarantee breaks; turns MUST be numeric or omitted.
@@ -8936,24 +8893,7 @@ record_outcome() {
   printf '%s\n' "$line" >> "$f" 2>/dev/null || true
 }
 
-# _status_to_outcome <job-status> <exit-code> -> "outcome<TAB>reason". THE anti-poisoning gate:
-# infra/consent/permission/provider failures map to blocked/abandoned, NEVER a learnable `failed`,
-# and a checkless success is completed_unverified (not `passed`). Only the free gate / future checks
-# write passed/failed/reverted. Extracted so this safety property is unit-testable.
-_status_to_outcome() {
-  local st="$1" sc="${2:-0}" oc rsn=""
-  case "$st" in
-    done)               oc=completed_unverified ;;
-    permission-blocked) oc=blocked;   rsn=permission_denied ;;
-    blocked)            oc=blocked ;;
-    timeout)            oc=abandoned; rsn=timeout ;;
-    wedged)             oc=abandoned; rsn=watchdog ;;
-    interrupted)        oc=abandoned; rsn=user_cancelled ;;
-    failed)             oc=blocked;   rsn=provider_error ;;
-    *)                  if [ "${sc:-0}" -eq 0 ] 2>/dev/null; then oc=completed_unverified; else oc=blocked; rsn=provider_error; fi ;;
-  esac
-  printf '%s\t%s' "$oc" "$rsn"
-}
+# _status_to_outcome, _outcome_refine_job, _session_outcome_record: lib/outcome_map.sh.
 
 # _history_mult <lane> <model> <category> -> "mult|n_eff|passed_eff|scope"
 # Bayesian shrinkage toward a fixed neutral prior (0.70), 60-day half-life decay, clamped +/-20%.
@@ -10460,7 +10400,7 @@ cmd_bg() {
   # PROVIDER/_OSRC_PIN_MODEL are the preflight's pinned route; the child refuses to dispatch any other.
   echo "[outsourcerer] job $id launched on lane $PROVIDER, model $_OSRC_PIN_MODEL ('$0 status $id' shows what it ran)." >&2
   echo "[outsourcerer] NOW WATCH IT: $0 watch $id     (it runs unobserved until you do; status/result: $0 status $id | $0 result $id)" >&2
-  _wake_on_finish_hint "$id"; _async_supervision_notice
+  _wake_on_finish_hint "$id" "$@"; _async_supervision_notice
 }
 
 # AUTO-DETACH: a non-interactive slow-lane foreground run blocks until the model finishes (3-5 min
@@ -10563,7 +10503,7 @@ _autodetach_run() {
     printf '>>> [auto-detach] non-interactive slow-lane run detached to bg to avoid a caller tool-timeout.\n' >&2
     printf '>>>   job id : %s\n' "$id" >&2
     printf '>>>   NOW WATCH IT: %s watch %s   (unobserved until you do; status: %s status %s | result: %s result %s)\n' "$0" "$id" "$0" "$id" "$0" "$id" >&2
-    _wake_on_finish_hint "$id"; _async_supervision_notice
+    _wake_on_finish_hint "$id" "$@"; _async_supervision_notice
     echo "$id"
     return 0
   fi
@@ -10642,7 +10582,7 @@ _autodetach_run() {
       [ -n "$id" ] || die "auto-detach: headless fallback failed -- no job id was minted (nothing was started)."
       printf '>>>   job id : %s\n' "$id" >&2
       printf '>>>   NOW WATCH IT: %s watch %s   (status: %s status %s | result: %s result %s)\n' "$0" "$id" "$0" "$id" "$0" "$id" >&2
-      _wake_on_finish_hint "$id"; _async_supervision_notice
+      _wake_on_finish_hint "$id" "$@"; _async_supervision_notice
       echo "$id"
       return 0
     fi
@@ -10653,7 +10593,7 @@ _autodetach_run() {
   printf '>>>   WATCH  : tmux attach -t %s\n' "$_ad_sess" >&2
   printf '>>>   STEER  : OUTSOURCERER_TMUX=%s %s session read   |   OUTSOURCERER_TMUX=%s %s session send "..."   |   OUTSOURCERER_TMUX=%s %s session stop\n' "$_ad_sess" "$0" "$_ad_sess" "$0" "$_ad_sess" "$0" >&2
   _owner_record "$_ad_sess"
-  _wake_on_finish_hint "$_ad_sess"
+  _wake_on_finish_hint "$_ad_sess" "$@"
   echo "$_ad_sess"
   return 0
 }
@@ -10955,25 +10895,12 @@ run_job() {
   # Always record the run (even unmeasured): an empty cost is meaningful (cmd_tab counts it as
   # est-only), and the old `[ -n "$real_cost" ]` guard would DROP an unmeasured cash run entirely,
   # hiding a real offload from the Tab. record_ledger tolerates an empty cost arg.
-  OSRC_LEDGER_FORCE=1 record_ledger "$prov" "$id2" "$tier" "$verb" "job:$id" "$real_cost" "$lane"
+  OSRC_LEDGER_FORCE=1 OSRC_JOB_DIR="$jd" record_ledger "$prov" "$id2" "$tier" "$verb" "job:$id" "$real_cost" "$lane"   # JOB_DIR: the row carries the cash cap/park
   # Record the delegation OUTCOME, correlated by run_id (= job id), for advise learning.
   # Infra/permission/provider failures map to blocked/abandoned so they NEVER teach model quality
   # (only passed/failed/reverted feed the fold). A checkless success is completed_unverified (excluded);
   # true check-backed passed/failed comes from the free gate / loop judges, not from a bare run.
-  local _st _m _oc _rsn
-  _st="$(_reconcile_status "$id" 2>/dev/null || cat "$jd/status" 2>/dev/null || echo '?')"
-  _m="$(_status_to_outcome "$_st" "$sc")"; _oc="${_m%%$'\t'*}"; _rsn="${_m#*$'\t'}"
-  # Preserve the supervised empty-result diagnosis in the durable outcome record. Without this,
-  # `failed` was recorded only as generic provider_error and the actual empty-output failure
-  # vanished as soon as the transient supervisor message scrolled away.
-  [ "$(cat "$jd/reason" 2>/dev/null || true)" = "empty-output" ] && _rsn="empty-output"
-  # Refine the generic provider_error bucket for the sandboxed-proxy TLS reject: delegate() already
-  # wrote its recognizable hint sentence into THIS job's out.log, so a job-scoped grep (no cross-job
-  # misattribution) lets the ledger/advise tell an environment/proxy failure apart from a real
-  # provider failure. Only refines provider_error -- never overrides timeout/watchdog/etc.
-  [ "$_rsn" = "provider_error" ] && grep -q 'devin TLS handshake failed against a local proxy' "$jd/out.log" 2>/dev/null && _rsn="proxy_tls"
-  # Pass EVERY field explicitly — no reliance on exported env (which record_ledger no longer sets).
-  record_outcome "$_oc" "$_rsn" "" "$id" "$lane" "$id2" "${OSRC_TASK_CLASS:-}" "$(_repo_key)"
+  _record_job_outcome "$id" "$jd" "$sc" "$lane" "$id2"   # lib/outcome_map.sh
   return "$sc"
 }
 
@@ -11378,8 +11305,11 @@ _classify_job() {
   #    stderr path (_devin_quota_refusal) keeps the bare-token match; only this free-prose scan is gated.
   local _quota_hit=""
   if [ -s "$jd/out.log" ] && case "$st" in done|'done?') false ;; *) true ;; esac; then
-    local _qlines _qhit _ghit
-    _qlines="$(tail -n "${OSRC_CLASSIFY_TAIL:-200}" "$jd/out.log" 2>/dev/null | grep -avE '^>>> ')"
+    local _qlines _qhit _ghit _rawtail _lane _jmodel _lm
+    _rawtail="$(tail -n "${OSRC_CLASSIFY_TAIL:-200}" "$jd/out.log" 2>/dev/null)"; if _devin_free_rate_limit_confirmed_log "$_rawtail"; then
+      _lm="$(jq -r '[(.lane // ""),(.model // "")] | @tsv' "$jd/meta.json" 2>/dev/null)"; _lane="${_lm%%$'\t'*}"; _jmodel="${_lm#*$'\t'}"; _devin_free_rate_limit_classify_job "$_lane" "$_jmodel" "$_rawtail" && return 0
+    fi
+    _qlines="$(printf '%s\n' "$_rawtail" | grep -avE '^>>> ')"
     # Capture the quota-signature lines to a var first, then confirm -- never `grep -q` on the pipe
     # (a short-circuit read can SIGPIPE the upstream under `set -o pipefail`).
     _qhit="$(printf '%s\n' "$_qlines" | grep -iE "$_DEVIN_QUOTA_RE" 2>/dev/null)"
@@ -11392,13 +11322,10 @@ _classify_job() {
       fi
     fi
   fi
-  if [ -n "$_quota_hit" ]; then
+  if [ -n "$_quota_hit" ]; then _lm="$(jq -r '[(.lane // ""),(.model // "")] | @tsv' "$jd/meta.json" 2>/dev/null)"; _lane="${_lm%%$'\t'*}"; _jmodel="${_lm#*$'\t'}"
     # A paid ACU refusal is not a lane block for plan-included GLM/SWE. The old
     # provider-only check labelled these jobs quota-exhausted and routed away
     # from a free lane that a bounded probe could still prove healthy.
-    local _lane _jmodel
-    _lane="$(jq -r '.lane // ""' "$jd/meta.json" 2>/dev/null)"
-    _jmodel="$(jq -r '.model // ""' "$jd/meta.json" 2>/dev/null)"
     case "$_lane" in
       devin|dv)
         if _devin_is_free_model "$_jmodel"; then
@@ -12936,7 +12863,7 @@ delegate_ccnative() {
   case "$tier" in
     auto)         mode="default";           posture="READ-ONLY (headless denies tool exec)" ;;
     accept-edits) mode="acceptEdits";        posture="MUTATING (auto-accepts file edits)" ;;
-    autonomous)   die "claude-native lane has NO OS sandbox; 'research' is unsafe here. Use --provider codex/devin for sandboxed exec, or 'yolo'." ;;
+    autonomous)   _route_refuse "claude-native lane has NO OS sandbox; 'research' is unsafe here. Use --provider codex/devin for sandboxed exec, or 'yolo'." ;;
     dangerous)    mode="bypassPermissions";  posture="DANGER (bypasses ALL permission checks, no sandbox)" ;;
     *) die "bad tier: $tier" ;;
   esac
@@ -13148,7 +13075,7 @@ delegate_claudex() {
   case "$tier" in
     auto)         mode="default";          posture="READ-ONLY (headless denies tool exec)" ;;
     accept-edits) mode="acceptEdits";       posture="MUTATING (auto-accepts file edits)" ;;
-    autonomous)   die "claudex lane has NO OS sandbox (claude harness); use --provider codex/devin for sandboxed exec, or 'yolo'." ;;
+    autonomous)   _route_refuse "claudex lane has NO OS sandbox (claude harness); use --provider codex/devin for sandboxed exec, or 'yolo'." ;;
     dangerous)    mode="bypassPermissions"; posture="DANGER (bypasses ALL permission checks, no sandbox)" ;;
     *) die "bad tier: $tier" ;;
   esac
@@ -13916,7 +13843,7 @@ delegate_cc() {
   case "$tier" in
     auto)         mode="default";        posture="READ-ONLY (headless denies tool exec)" ;;
     accept-edits) mode="acceptEdits";    posture="MUTATING (auto-accepts file edits)" ;;
-    autonomous)   die "cc lane has NO sandbox, so 'research' is unsafe here. Use --provider devin or codex for sandboxed tool-exec, or 'yolo' if you accept no sandbox." ;;
+    autonomous)   _route_refuse "cc lane has NO sandbox, so 'research' is unsafe here. Use --provider devin or codex for sandboxed tool-exec, or 'yolo' if you accept no sandbox." ;;
     dangerous)    mode="bypassPermissions"; posture="DANGER (bypasses ALL permission checks, no sandbox)" ;;
     *) die "bad tier: $tier" ;;
   esac
@@ -16278,6 +16205,7 @@ _session_registry_end() { # <reason>
   resolved="$(printf '%s' "$last" | jq -r '.resolved_model // .model // empty' 2>/dev/null)"
   generation="$(printf '%s' "$last" | jq -r '.model_generation // 1' 2>/dev/null)"
   case "$generation" in ''|*[!0-9]*) generation=1 ;; esac
+  _session_outcome_record "$SESSION_NAME" "$reason" 2>/dev/null || true   # lib/outcome_map.sh: one outcome row per session run
   _session_registry_append end "$provider" "$model" "$effort" ended "$reason" "$resolved" "$generation"
 }
 
@@ -16775,7 +16703,7 @@ _winpty_session() {
 
       declare -p LAUNCH > "$sdir/launch.bash"
       chmod 600 "$sdir/launch.bash" 2>/dev/null || true
-      _cloud_disclose "$PROVIDER" "$MODEL" "interactive session in $PWD"
+      _cloud_disclose "$PROVIDER" "$MODEL" "interactive session in $PWD" session
       nohup "$broker" "$sdir" > "$sdir/broker.log" 2>&1 &
       bpid=$!
       echo "$bpid" > "$sdir/broker.pid"
@@ -16975,7 +16903,7 @@ session() {
       _osrc_session_spend_gate
       # Use has-session to avoid killing a concurrent session.
       _validate_session_name
-      _cloud_disclose "$PROVIDER" "$MODEL" "interactive session in $PWD"
+      _cloud_disclose "$PROVIDER" "$MODEL" "interactive session in $PWD" session
       if tmux has-session -t "$SESSION_NAME" 2>/dev/null; then
         # NONZERO on collision. The session name is derived from $PWD, so N concurrent `session start`
         # calls in one repo all resolve to this same name. Returning 0 here reported "started" to every
@@ -17012,28 +16940,7 @@ session() {
       _session_parse_allow_effort "$@"; set -- "${_AE_ARGS[@]+"${_AE_ARGS[@]}"}"; [ -n "${1:-}" ] || die "session send needs text"
       tmux has-session -t "$SESSION_NAME" 2>/dev/null || die "no session '$SESSION_NAME' (run: $0 session start)"
       _osrc_session_cap_send "$SESSION_NAME" "$*"; _osrc_session_send_model_gate "$*"   # cap + /model spend gate
-      local _menu_kind _send_rc _st
-      # Bug A: if the pane is showing an interactive choice menu (not a text composer), refuse
-      # helpfully with the options + the answer command instead of typing into the menu. Typing
-      # chat into a menu either vanishes or selects the wrong option; the menu needs `session answer`.
-      _menu_kind="$(_managed_menu_detect "$SESSION_NAME" 2>/dev/null | head -1 | awk '{print $2}')"
-      if [ "$_menu_kind" != "none" ]; then
-        _managed_menu_detect "$SESSION_NAME"
-        _osrc_menu_how "$_menu_kind"
-        printf 'EVENT failed %s %s send refused: modal open (%s menu); nothing typed\nNEXT OUTSOURCERER_TMUX=%s %s session answer\n' "$SESSION_NAME" "$(date +%s)" "$_menu_kind" "$SESSION_NAME" "$0"
-        die "session send refused: the pane is showing an interactive choice menu, not a text composer. Nothing was typed. Use 'session answer' to select an option."
-      fi
-      _session_send_effort_guard "$SESSION_NAME" "$*" "$_AE_FLAG" || die "$(_session_effort_refuse_msg "$_SESSION_GUARD_RC" send "$SESSION_NAME")"
-      _managed_session_send "$SESSION_NAME" "$*"; _send_rc=$?
-      case "$_send_rc" in
-        0) echo "sent (verified: ${OSRC_SEND_EVIDENCE:-delivery receipt}). Read progress with: $0 session read" ;;
-        2) echo "sent (submitted, text left the composer; model delivery NOT independently verified: ${OSRC_SEND_EVIDENCE:-no reaction seen yet}). Confirm with: $0 session state" ;;
-        *) # Genuine failure: report it as an EVENT plus the actual pane state, never as "sent".
-           _st="$(osrc_screen_state "$SESSION_NAME" | tr '\n' ' ')"
-           printf 'EVENT failed %s %s send did not land: %s | pane: %s\nNEXT OUTSOURCERER_TMUX=%s %s session %s\n' "$SESSION_NAME" "$(date +%s)" "${OSRC_SEND_EVIDENCE:-nothing was submitted}" "$_st" "$SESSION_NAME" "$0" "$([ "${OSRC_SEND_MODAL:-0}" = 1 ] && echo answer || echo state)"
-           die "session send failed: nothing was submitted (${OSRC_SEND_EVIDENCE:-no evidence}). Pane state: $_st. Re-check with: $0 session state" ;;
-      esac
-      case "$_send_rc" in 0|2) _osrc_lane_msg_maybe_nudge "$SESSION_NAME" ;; esac   # lane msgs: tell the delegate its unread count
+      _osrc_session_send_report "$*"
       ;;
     state)
       tmux has-session -t "$SESSION_NAME" 2>/dev/null || die "no session '$SESSION_NAME' (run: $0 session start)"
@@ -17857,8 +17764,9 @@ doctor() {
       down-timeout)
         _lane_down_mark dv   # close the doctor->dispatch loop: the dispatch gate skips a marked lane
         echo "  Devin GLM (free): GENUINELY DOWN — glm-5-2 probe timed out after ${OSRC_DEVIN_PROBE_SECS:-30}s after orphan reap preflight" ;;
-      *)
-        echo "  Devin GLM (free): UNCONFIRMED (bounded probe rc=$_drc, did not time out) — not reporting the free lane unavailable without a timed-out probe" ;;
+      free-rate-limited) _devin_doctor_rate_limited "$_dpt" ;;
+      plan-upgrade-required) echo "  Devin GLM (free): PLAN-GATED — devin refused the probe model: $(grep -oiE "$_DEVIN_PLAN_TIER_RE" <<<"$_dpt" | head -1) (plan tier, not an outage or a spent quota; the current plan cannot use this model — pick one your plan includes, 'devin models list' marks per-plan access, or see https://devin.ai/pricing)" ;;
+      *) echo "  Devin GLM (free): UNCONFIRMED (bounded probe rc=$_drc, did not time out) — not reporting the free lane unavailable without a timed-out probe" ;;
     esac
     # The current devin CLI has NO `usage` subcommand ("'usage' is neither a known subcommand nor an
     # existing path"), so the old unconditional call failed every time and fell into the "no
@@ -18208,11 +18116,7 @@ Recipes are composed from the existing verbs, not a workflow engine: see referen
     last_attempt="$attempt"
     printf '%s\n' "$attempt" > "$ldir/attempt" 2>/dev/null || die "loop verify: cannot write attempt"
     echo "OSRC::PROGRESS $attempt/$max delegate+verify" >&2
-    local aprompt="$task"
-    [ -n "$feedback" ] && aprompt="$task
-
-The previous attempt did NOT pass the acceptance check. Fix ONLY what the check reports; do not restyle unrelated code. Acceptance check output:
-$feedback"
+    local aprompt; aprompt="$(_att_loop_prompt "$task" "$feedback" "$ldir")"   # + "Tried already" (lib/attempts.sh)
     # Delegate this attempt via the script itself (reuses all routing/consent/watchdog machinery). OSRC_NO_AUTODETACH=1 is MANDATORY here, not a preference: a detached delegate returns a job id
     # immediately, so the acceptance check would run against files the delegate has not touched yet.
     # Every attempt would then see the same pre-edit failure, the stall guard would fire, and the loop
@@ -18267,11 +18171,11 @@ $feedback"
     # not moving the delegate -> stop rather than burn the remaining budget on a spin. Keyed on a
     # seen-prior flag, NOT on prev_fail being non-empty — an empty check output (e.g. a bare
     # `false`) is still a repeatable failure that should trip the guard.
-    local csig; csig="$(printf '%s' "$cout" | _check_signature)"
+    local csig; csig="$(printf '%s' "$cout" | _check_signature)"; _att_loop_record "$ldir" "$attempt" "$crc" "$wt"
     if [ "$have_prev" = "1" ] && [ "$csig" = "$prev_fail" ]; then
       state="blocked"; echo "[loop verify] $lid: the check reported the same failures two attempts running (timestamps and run ids ignored, so this is genuinely no new progress) — stopping to avoid a spin. Inspect $ldir, then steer or escalate a tier." >&2; break
     fi
-    prev_fail="$csig"; have_prev=1; feedback="$cout"
+    prev_fail="$csig"; have_prev=1; feedback="$(_att_loop_restore "$ldir" "$attempt" "$wt" "$cout")"
     # Time guard: checked BETWEEN attempts so a run in progress is never abandoned half-done.
     if [ "$_maxsec" -gt 0 ] && [ $(( $(date +%s) - _t0 )) -ge "$_maxsec" ]; then
       state="max_time"
@@ -18641,7 +18545,7 @@ main() {
   # that drops --provider/--cloud-ack or misplaces consent after the task text). A main()
   # local: callees (cmd_bg, run_job, the spend gate) see it by dynamic scope; each process
   # (preflight child, detached job child) snapshots its own argv.
-  local -a _OSRC_USER_ARGV=("$@")
+  local -a _OSRC_USER_ARGV=("$@"); ! declare -F _osrc_cashcap_argv >/dev/null || ! _osrc_cashcap_argv "$@" || set -- ${_OSRC_CC_ARGV[@]+"${_OSRC_CC_ARGV[@]}"}   # --cash-cap N anywhere -> OSRC_CASH_CAP (lib/cashcap.sh)
   # Surface neglected jobs on EVERY invocation (forgetting to watch is the observed failure), except
   # inside a detached job (it IS the work) and in commands whose whole purpose is already to look.
   case "${1:-}" in
@@ -18663,7 +18567,7 @@ main() {
       *) break ;;
     esac
   done
-  local cmd="${1:-}"; shift || true
+  ! declare -F _osrc_name_resolve >/dev/null || { _osrc_name_resolve "$@"; set -- ${_OSRC_NAMED[@]+"${_OSRC_NAMED[@]}"}; }; local cmd="${1:-}"; shift || true   # aliases -> canonical verb first (lib/naming.sh)
   # Spend/cap add-on: the runnable NEXT a refusing spend/cap gate prints must be the refused
   # command verbatim + --spend-ok directly after the verb — _osrc_spend_next_build reads
   # the _OSRC_USER_ARGV snapshot so global flags (--cloud-ack, leading --provider/--cap)
@@ -18735,7 +18639,7 @@ main() {
     adopt)       cmd_adopt "$@" ;;                        # session handover: move another session's owned targets here (adopt --list | adopt <old-sid>)
     handover)    cmd_handover "$@" ;;                     # write the markdown brief a fresh session picks this fleet up with [--out FILE]
     lane) cmd_lane "$@" ;; review) cmd_review "$@" ;; guards) cmd_guards "$@" ;; proof) cmd_proof "$@" ;;   # remote lanes, reviewer queue, diff guards, proof files (lib/remote.sh, review.sh, guards.sh, proof.sh)
-    team)        osrc_team "$@" ;; lease) osrc_lease "$@" ;;   # team score (tests passed - token-cost penalty); file leases (lib/lease.sh)
+    team)        osrc_team "$@" ;; lease) osrc_lease "$@" ;; resume) osrc_cashcap_resume "$@" ;;   # team score (tests passed - token-cost penalty); file leases (lib/lease.sh)
     wait)        cmd_wait "$@" ;;                          # BLOCK until a job is terminal; honest exit code (0 done|done?, 3 blocked|permission-blocked, 1 other failure, 124 --for elapsed while live)
     result)      cmd_result "$@" ;;                        # print a job's final message (last.txt)
     logs)        cmd_logs "$@" ;;                          # tail a job's raw log (forensics only)
@@ -18749,13 +18653,14 @@ main() {
     sanitize)    cmd_sanitize "$@" ;;                      # scrub fallback-trigger vocab from prose/state/commit files (--write applies)
     estimate)    cmd_estimate "$@" ;;                      # quote table across the chain + Opus
     suggest|deals) cmd_suggest "$@" ;;                     # live low-cash and plan-included models
-    advise)      cmd_advise "$@" ;;                        # task-aware model recommendation with benchmark data
+    advise)      cmd_advise "$@" ;; bench) cmd_bench "$@" ;; # model recommendation; bench routing = one model vs advise (lib/bench.sh)
     second-opinion|second) second_opinion "$@" ;;         # 2 cheap models; disagree -> escalate
     image)       cmd_image "$@" ;;                         # Gemini text-to-image (nano-banana default); prints file path
     parity-codex)  parity_codex ;;                         # reverse bridge: Codex -> outsourcerer insource
     parity-droid)  parity_droid ;;                         # reverse bridge: Factory droid -> outsourcerer (global ~/.factory/AGENTS.md)
     parity-cursor) parity_cursor ;;                        # reverse bridge: Cursor -> outsourcerer (repo-root AGENTS.md)
     parity-hermes) parity_hermes ;;                        # reverse bridge: Hermes -> outsourcerer (skill symlink into ~/.hermes/skills)
+    install-cli) cmd_install_cli "$@" ;;                  # put a bare `outsourcerer` launcher on PATH: [status|remove] [--dir DIR] (lib/launcher.sh)
     continue|cont)
       [ "$PROVIDER" = "devin" ] || die "continue is Devin-only for now (provider=$PROVIDER). For OR interactive follow-ups use the sibling tmux harness: scripts/run-or-{model,codex}.sh"
       continue_turn "$@" ;;
@@ -18765,13 +18670,12 @@ main() {
       [ "$PROVIDER" = "devin" ] || die "parity syncs into Devin only. cc inherits your Claude skills/MCP natively; codex uses its own AGENTS.md + MCP."
       parity ;;
     ""|-h|--help|help)
-      # The whole leading comment block, so the help never ends mid-sentence as the header grows.
-      awk 'NR > 1 && !/^#/ { exit } NR > 1' "$0" | sed 's/^# \{0,1\}//'
+      awk 'NR > 1 && !/^#/ { exit } NR > 1' "$0" | sed 's/^# \{0,1\}//'; ! declare -F _osrc_names_help >/dev/null || _osrc_names_help   # whole header block, then the alias names (lib/naming.sh)
       ;;
     *) case "$cmd" in
          -*) die "'$cmd' looks like a flag, not a subcommand. Global flags (--provider X, --cloud-ack) are accepted before OR after the subcommand, but a subcommand is required. Example: $0 run --provider cc --cloud-ack \"task\"" ;;
        esac
-       die "unknown subcommand '$cmd' (try: doctor|brief|mode|consent|cloud|exclude|models|plan|task|land|flow|lane|review|guards|team|run|research|edit|yolo|explore|deals|bg|fanout|fleet|status|classify|explain|rundown|bearings|heartbeat|watch|wait|supervise|result|logs|cancel|cleanup|gc|tab|hub|estimate|suggest|advise|second-opinion|image|continue|session|adopt|handover|parity|parity-codex|parity-droid|parity-cursor|parity-hermes; providers: devin|cc|codex|droid|cursor|hermes|warp|cline|pi|gemini|gm|claudex|local|tokenrouter|grokbot|opencode)" ;;
+       die "unknown subcommand '$cmd' (try: doctor|checkin|brief|mode|consent|cloud|exclude|models|plan|task|land|flow|lane|review|guards|team|run|research|edit|yolo|explore|deals|bg|fanout|fleet|status|classify|explain|rundown|bearings|heartbeat|watch|wait|supervise|result|logs|cancel|cleanup|gc|tab|spend|mc|hub|estimate|suggest|advise|bench|second-opinion|advisors|image|continue|session|adopt|handover|connect|parity|parity-codex|parity-droid|parity-cursor|parity-hermes; providers: devin|cc|codex|droid|cursor|hermes|warp|cline|pi|gemini|gm|claudex|local|tokenrouter|grokbot|opencode)" ;;
 
   esac
   # ---- blind-turn guard: refuse to end the orchestrating turn while live delegated work needs a

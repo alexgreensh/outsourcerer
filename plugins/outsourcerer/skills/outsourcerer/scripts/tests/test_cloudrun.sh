@@ -83,7 +83,9 @@ cat > "$STUB/codex" <<'EOF'
 #!/usr/bin/env bash
 { echo "=== codex"; printf '<%s>\n' "$@"; } >> "$OSRC_STUB_LOG"
 case "${1:-}" in
-  login)  echo "Logged in using ChatGPT"; exit 0 ;;
+  # Like the real CLI: the status line goes to STDERR, and signed out exits non-zero.
+  login)  if [ "${FAKE_CODEX_SIGNED_OUT:-}" = 1 ]; then echo "Not logged in" >&2; exit 1; fi
+          echo "Logged in using ChatGPT" >&2; exit 0 ;;
   cloud)
     for a in "$@"; do [ "$a" = "--help" ] && { echo "codex cloud exec [OPTIONS] [QUERY]"; echo "  --env <ENV_ID>"; echo "  --branch <BRANCH>"; exit 0; }; done
     echo "Codex task started: https://chatgpt.com/codex/tasks/task_cloudrun1"; exit 0 ;;
@@ -107,6 +109,10 @@ chmod +x "$STUB"/*
 if command -v tmux >/dev/null 2>&1; then
   printf '#!/bin/sh\nexec "%s" -S "%s" "$@"\n' "$(command -v tmux)" "$TSOCK_MAIN" > "$STUB/tmux"
   chmod +x "$STUB/tmux"
+else
+  # No tmux on this host: the claude vehicle check would refuse every claude test below.
+  # The tmux gate itself is tested explicitly near the end, with this unset.
+  export OSRC_CLOUD_ASSUME_TTY=1
 fi
 
 # ---------- fake remote + working clone (all local, zero network) ----------
@@ -216,6 +222,33 @@ out="$(start_cloud t-deny --repo "$WORK" --base main --brief "$BRIEF" --where cl
 [ $rc -ne 0 ] && grep -q 'PRIVATE NAME' <<<"$out" \
   && ok "gate: denylisted name -> refusal" || bad "gate: denylist NOT enforced (rc=$rc)"
 rm -f "$OSRC_HOME/cloud-private-names.txt"
+
+# ============================== hosted gate: credential files (debt repro A3/G2) ==========
+# A hosted session clones the pushed remote, so a gitignored untracked .env in this checkout can
+# never reach it: cloud start must not refuse on it. Unignored or tracked files still block.
+printf 'K=v\n' > "$WORK/.env"
+printf '.env\n' >> "$WORK/.git/info/exclude"
+out="$(start_cloud t-envign --repo "$WORK" --base main --brief "$BRIEF" --where cloud --vehicle claude 2>&1)"; rc=$?
+[ $rc -eq 0 ] && ! grep -q 'real credential file' <<<"$out" \
+  && ok "hosted gate A3: gitignored untracked .env does not block cloud start" || bad "hosted gate A3: ignored .env refused (rc=$rc): $out"
+grep -q 'stay on this machine' <<<"$out" && ok "hosted gate A3: says the ignored file stays local" || bad "hosted gate A3: no stays-local note"
+out="$( cd "$WORK" && _secret_scan "refactor src" devin 2>&1 )"; rc=$?
+[ $rc -ne 0 ] && grep -q 'real credential file' <<<"$out" \
+  && ok "hosted gate: the same ignored .env still blocks a model-API cloud lane" || bad "hosted gate: devin lane let the ignored .env through (rc=$rc)"
+out="$( cd "$WORK" && _secret_scan "start" devin session 2>&1 )"; rc=$?
+[ $rc -ne 0 ] && grep -q 'send the same task through run or edit' <<<"$out" \
+  && ok "session start refusal names the run/edit auto-isolation route" || bad "session refusal lacks the run/edit route (rc=$rc): $out"
+sed -i.bak '/^\.env$/d' "$WORK/.git/info/exclude"; rm -f "$WORK/.git/info/exclude.bak"
+out="$(start_cloud t-envunign --repo "$WORK" --base main --brief "$BRIEF" --where cloud --vehicle claude 2>&1)"; rc=$?
+[ $rc -ne 0 ] && grep -q 'real credential file' <<<"$out" \
+  && ok "hosted gate: an unignored .env still blocks cloud start" || bad "hosted gate: unignored .env allowed (rc=$rc)"
+git -C "$WORK" checkout -qb t-tracked-env && git -C "$WORK" add -f .env && git -C "$WORK" commit -qm 'tracked env' \
+  && git -C "$WORK" push -q origin t-tracked-env
+out="$(start_cloud t-envtracked --repo "$WORK" --base t-tracked-env --brief "$BRIEF" --where cloud --vehicle claude 2>&1)"; rc=$?
+[ $rc -ne 0 ] && grep -q 'real credential file' <<<"$out" \
+  && ok "hosted gate G2: a tracked .env still blocks cloud start" || bad "hosted gate G2: tracked .env allowed (rc=$rc): $out"
+git -C "$WORK" checkout -q main && git -C "$WORK" branch -qD t-tracked-env && git -C "$WORK" push -q origin --delete t-tracked-env
+rm -f "$WORK/.env"
 
 # ============================== --where routing at start =============================
 out="$(start_cloud t-where --repo "$WORK" --base main --brief "$BRIEF_LOCAL" --vehicle claude 2>&1)"; rc=$?
@@ -737,6 +770,45 @@ printf '#!/bin/sh\necho "boom: no auth" >&2; exit 1\n' > "$CB/devin"; chmod +x "
 lo="$(PATH="$CB:$PATH" OSRC_CLOUD_LAUNCH_WAIT=3 _cloudrun_launch devin /dev/null "brief" "$TMP/c2.launch.log" "$TMP/c2.pid" "$TMP/croot" main)"
 [ -z "$(sed -n 2p <<<"$lo")" ] && ! kill -0 "$(sed -n 1p <<<"$lo")" 2>/dev/null && ok "a launcher that dies leaves no session link (start then refuses)" || bad "dead launcher: $lo"
 grep -q 'session did not start' "$SCRIPT_DIR/../lib/cloudrun.sh" && ok "cloud start refuses to say started when the launcher died with no link" || bad "no dead-launch refusal in cloud start"
+
+# ============================== #92 / #93 vehicle checks ===============================
+# #93: codex prints "Logged in" on stderr; the check must see it, and must not accept "Not logged in".
+if ( PATH="$STUB:$PATH" _cloudrun_vehicle_ok codex env-x ) 2>/dev/null; then
+  ok "codex vehicle: signed in (status on stderr) is usable"
+else bad "codex vehicle: stderr 'Logged in' not recognised"; fi
+out="$( FAKE_CODEX_SIGNED_OUT=1 PATH="$STUB:$PATH" _cloudrun_vehicle_ok codex env-x 2>&1 )"; rc=$?
+[ $rc -ne 0 ] && grep -q 'codex not signed in' <<<"$out" \
+  && ok "codex vehicle: 'Not logged in' (exit 1) is refused" || bad "codex vehicle: signed-out accepted (rc=$rc): $out"
+
+# #92: claude --cloud needs a terminal; without tmux the vehicle is unusable up front, so auto skips it.
+out="$( cd "$WORK" && bash -c '
+  . "'"$SRC"'" >/dev/null 2>&1
+  unset OSRC_CLOUD_ASSUME_TTY
+  have() { case "$1" in tmux) return 1 ;; *) command -v "$1" >/dev/null 2>&1 ;; esac; }
+  PATH="'"$STUB"':$PATH" _cloudrun_vehicle_ok claude
+' 2>&1 )"; rc=$?
+[ $rc -ne 0 ] && grep -q 'needs a terminal' <<<"$out" \
+  && ok "claude vehicle: no tmux -> unusable with a reason" || bad "claude vehicle: no-tmux not refused (rc=$rc): $out"
+veh="$( cd "$WORK" && bash -c '
+  . "'"$SRC"'" >/dev/null 2>&1
+  unset OSRC_CLOUD_ASSUME_TTY
+  have() { case "$1" in tmux) return 1 ;; *) command -v "$1" >/dev/null 2>&1 ;; esac; }
+  PATH="'"$STUB"':$PATH" _cloudrun_pick_vehicle auto env-order-1
+' 2>/dev/null )"
+[ "$veh" = "codex" ] && ok "claude vehicle: no tmux -> auto picks codex, not a 30s failed claude launch" || bad "auto picked '$veh' without tmux"
+out="$( cd "$WORK" && bash -c '
+  . "'"$SRC"'" >/dev/null 2>&1
+  unset OSRC_CLOUD_ASSUME_TTY
+  have() { case "$1" in tmux) return 0 ;; *) command -v "$1" >/dev/null 2>&1 ;; esac; }
+  PATH="'"$STUB"':$PATH" _cloudrun_vehicle_ok claude
+' 2>&1 )"; rc=$?
+[ $rc -eq 0 ] && ok "claude vehicle: tmux present -> usable" || bad "claude vehicle: tmux present refused: $out"
+out="$( cd "$WORK" && OSRC_CLOUD_ASSUME_TTY=1 bash -c '
+  . "'"$SRC"'" >/dev/null 2>&1
+  have() { case "$1" in tmux) return 1 ;; *) command -v "$1" >/dev/null 2>&1 ;; esac; }
+  PATH="'"$STUB"':$PATH" _cloudrun_vehicle_ok claude
+' 2>&1 )"; rc=$?
+[ $rc -eq 0 ] && ok "claude vehicle: OSRC_CLOUD_ASSUME_TTY=1 skips the terminal check" || bad "assume-tty override ignored: $out"
 
 echo
 echo "=== $pass passed, $fail failed ==="

@@ -175,7 +175,7 @@ EOF
 _osrc_hub_truth() {
   local im="${OSRC_MC_ORCH_IDLE_MIN:-15}" pm="${OSRC_MC_PICKUP_MIN:-10}"
   case "$im" in ''|*[!0-9]*) im=15 ;; esac; case "$pm" in ''|*[!0-9]*) pm=10 ;; esac
-  jq -c --argjson now "$2" --argjson im "$im" --argjson pm "$pm" "$_OSRC_HUB_DERIVE_JQ"'
+  jq -c --argjson now "$2" --argjson im "$im" --argjson pm "$pm" "$_OSRC_HUB_DERIVE_JQ${_OSRC_ATTN_JQ:-}"'
     def mins($t): (($now - $t) / 60 | floor);
     (.derived // null) as $d
     | (if $d == null then null else $d + ($d | dtext) end) as $d
@@ -214,7 +214,7 @@ _osrc_hub_truth() {
     | (if ($al | length) > 0 then .alerts = ((.alerts // []) + $al) else . end)
     # One attention per lane.
     | ([.alerts[]? | select(.lane != null and ((.kind // "") | IN("unreviewed", "unpicked") | not)) | .lane]) as $st
-    | (if has("lanes") then .lanes |= map(. + {attention: lattn($st)}) else . end)
+    | (if has("lanes") then .lanes |= map(. + {attention: lattn($st)} | . + {attentionState: attn_hub}) else . end)   # lib/attention.sh
     | del(.derived)
   ' <<<"$1" 2>/dev/null || printf '%s' "$1"
 }
@@ -322,3 +322,5 @@ _osrc_hub_single_flight() {
     [ $(( $(date +%s) - start )) -lt "$wait" ] || { "$@"; return; }
   done
 }
+# The five-word attention rollup (lib/attention.sh): suites that source hub.sh alone get it here too.
+[ -n "${_OSRC_ATTN_JQ:-}" ] || { _osrc_ht_d="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; [ -r "$_osrc_ht_d/attention.sh" ] && . "$_osrc_ht_d/attention.sh"; unset _osrc_ht_d; }

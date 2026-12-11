@@ -135,7 +135,7 @@ _osrc_scr_engine_guess() {
     case "$l" in
       *"Claude Code v"*|*"Claude Code'll be able to"*|*"⏵⏵ "*|*"manual mode on"*|*"shift+tab to cycle"*|*"Esc to cancel · Tab to amend"*|*"Enter to select · ↑/↓ to navigate"*|*"⤸ resumable"*|*"accept edits on"*|*"plan mode on"*) printf cc; return ;;
       *"Devin CLI"*|*"opt+m to switch"*|*"Ask Devin to"*|*"Guide Devin while"*|*"esc twice to interrupt"*|*"↵ confirm · esc cancel"*) printf devin; return ;;
-      *"OpenAI Codex"*|*"Ask Codex to"*|*"Press enter to confirm or esc to cancel"*|*"enter continue · esc back"*|*"for agents · ? for shortcuts"*) printf codex; return ;;
+      *"OpenAI Codex"*|*"Ask Codex to"*|*"Press enter to confirm or esc to cancel"*|*"enter continue · esc back"*|*"for agents · ? for shortcuts"*|*"% left · Context "*"% used"*) printf codex; return ;;
       *"Antigravity CLI"*|*"ctrl+g edit/expand command"*|*"↑/↓ Navigate · enter Confirm"*|*"Gemini 4 "*" · "*) printf agy; return ;;
       *"Gemini CLI"*|*"Type your message or @path"*|*"gemini-"*"context left"*) printf gemini; return ;;
     esac
@@ -295,8 +295,22 @@ _osrc_scr_after_composer() { # <user-line-glob> <assistant-glob>
   _osrc_scr_set idle "composer ready after: $(printf '%s' "${_SCR_L[$u]}" | cut -c1-80)"
 }
 
+# A codex composer whose typed text wraps: the last "› " row, then only indented rows down to the
+# footer (" · Context ", "? for shortcuts"). Sets _SCR_CX_AT (row or -1) and _SCR_CX_MORE (the rest).
+_osrc_scr_cx_wrapped() { # <lo>
+  local j t more=""; _SCR_CX_AT="$(_osrc_scr_last "› ?*" "$1")"; [ "$_SCR_CX_AT" -ge 0 ] || return 1
+  j=$((_SCR_CX_AT + 1))
+  while [ "$j" -lt "$_SCR_N" ]; do
+    case "${_SCR_L[$j]}" in "  "*) ;; *) _SCR_CX_AT=-1; return 1 ;; esac
+    t="$(_osrc_scr_trim "${_SCR_L[$j]}")"
+    case "$t" in *" · Context "*|*"? for shortcuts"*|*"← for agents"*) [ "$j" -gt $((_SCR_CX_AT + 1)) ] || _SCR_CX_AT=-1; _SCR_CX_MORE="$more"; return 0 ;; esac
+    more="$more $t"; j=$((j + 1))
+  done
+  _SCR_CX_AT=-1; return 1
+}
+
 _osrc_scr_codex() {
-  local n=$_SCR_N lo i j l c m
+  local n=$_SCR_N lo i j l c m; _SCR_CX_MORE=""
   lo=$((n - 30)); [ "$lo" -ge 0 ] || lo=0
   if _osrc_scr_any "*Press enter to confirm or esc to cancel*" $((n - 3 > 0 ? n - 3 : 0)); then
     OSRC_SCR_KIND=other
@@ -322,11 +336,12 @@ $l"; else case "$l" in "\$ "?*) c="${l#\$ }" ;; esac; fi
   if _osrc_scr_any "*enter continue · esc back*" $((n - 3 > 0 ? n - 3 : 0)); then
     OSRC_SCR_KIND=trust; _osrc_scr_set approval "codex folder trust prompt"; return 0
   fi
-  # Composer: the last "› " line with only footer rows below it.
+  # Composer: the last "› " line with only footer rows below it. Typed text wraps onto indented rows
+  # under it (live 2026-12-11: a 3-row unsent message read as "unrecognised", not as unsent text).
   i="$(_osrc_scr_last "› *" $((n - 5 > 0 ? n - 5 : 0)))"
   [ "$i" -ge 0 ] || i="$(_osrc_scr_last "›" $((n - 5 > 0 ? n - 5 : 0)))"
-  [ "$i" -ge 0 ] || { _osrc_scr_generic; return 0; }
-  c="$(_osrc_scr_trim "${_SCR_L[$i]#›}")"
+  [ "$i" -ge 0 ] || { _osrc_scr_cx_wrapped $((n - 12 > 0 ? n - 12 : 0)); i="$_SCR_CX_AT"; [ "$i" -ge 0 ] || { _osrc_scr_generic; return 0; }; }
+  c="$(_osrc_scr_trim "${_SCR_L[$i]#›}")$_SCR_CX_MORE"
   [ "${_SCR_D[$i]}" = 1 ] && c=""
   case "$c" in "Ask Codex to do anything"|"Find and fix a bug in @filename"|"Explain this codebase"|"Summarize recent commits"|"Write tests for @filename"|"Improve documentation in @filename"|"Run /review on my current changes"|"Implement {feature}"|"Use /skills to list available skills") c="" ;; esac
   OSRC_SCR_COMPOSER="$c"; OSRC_SCR_COMPOSER_FOUND=1; OSRC_SCR_HIST_END=$((i - 1))
@@ -376,7 +391,9 @@ _osrc_scr_devin() {
   fi
   _osrc_scr_composer_box "❭" 3 || { _osrc_scr_generic; return 0; }
   i=$((OSRC_SCR_HIST_END + 2))
-  case "${_SCR_L[$i]}" in *"Guide Devin while it works"*) [ -z "$OSRC_SCR_COMPOSER" ] && { _osrc_scr_set working "${_SCR_L[$i]}" "$i"; return 0; } ;; esac
+  # The hint is a placeholder, not a busy row (row -1): a limit banner above it still wins. D2: a send
+  # read "verified: working" off this hint while the pane said "Reached free model rate limit".
+  case "${_SCR_L[$i]}" in *"Guide Devin while it works"*) [ -z "$OSRC_SCR_COMPOSER" ] && { _osrc_scr_set working "${_SCR_L[$i]}" -1; return 0; } ;; esac
   i="$(_osrc_scr_last "*esc twice to interrupt*" $((OSRC_SCR_HIST_END - 4 > 0 ? OSRC_SCR_HIST_END - 4 : 0)) "$OSRC_SCR_HIST_END")"
   [ "$i" -ge 0 ] && [ -z "$OSRC_SCR_COMPOSER" ] && { _osrc_scr_set working "${_SCR_L[$i]}" "$i"; return 0; }
   _osrc_scr_after_composer "❭ *" " ⏺ *"
@@ -507,7 +524,7 @@ _osrc_scr_busy_row() { # <row>
 # `limit` comes only from the engine's banner, a WHOLE row: a column-0 row or Claude's `⎿` "limit
 # reached" row that is the last content row or sits above one plain trailer (agy's `Error ID:`,
 # Claude's `/upgrade ...`), whatever is above it. A prompt, glyph or tool row below it = history.
-_OSRC_SCR_LIMIT_RE="^((⎿|⚠|⛔|✖|■)[[:space:]]+)?(error:[[:space:]]+)?(claude( ai)? usage limit reached|you('|’)?ve hit your (usage )?limit|individual quota reached|rate limited|([0-9]+-hour|weekly|opus weekly|sonnet weekly|session|plan usage|usage|rate) limit (reached|exceeded))([.!]?[[:space:]]*(·|∙|\|)?[[:space:]]*(your (limit|quota)( will)? resets?|resets?|try again|retrying|please upgrade)([[:space:]].*)?)?[.!]?$"
+_OSRC_SCR_LIMIT_RE="^((⎿|⚠|⛔|✖|■)[[:space:]]+)?(error:[[:space:]]+)?(claude( ai)? usage limit reached|you('|’)?ve hit your (usage )?limit|individual quota reached|rate limited|reached (the |your )?(free[ -]model )?rate limit|([0-9]+-hour|weekly|opus weekly|sonnet weekly|session|plan usage|usage|rate) limit (reached|exceeded))([.!]?[[:space:]]*(·|∙|\|)?[[:space:]]*(your (limit|quota)( will)? resets?|resets?|try again|retrying|please upgrade)([[:space:]].*)?)?[.!]?$"
 _osrc_scr_limit() { # -> rc0 + OSRC_SCR_LIMIT_DETAIL/_AT when the bottom status region holds the engine's limit banner
   local end i l t tl bi="" phrase="" secs="" clk
   if [ "$OSRC_SCR_COMPOSER_FOUND" = 1 ]; then end="$OSRC_SCR_HIST_END"; else _osrc_scr_bottom 6 || :; end="$OSRC_SCR_BOTTOM"; fi

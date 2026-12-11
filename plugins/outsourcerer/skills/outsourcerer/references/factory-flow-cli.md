@@ -80,8 +80,11 @@ Drives a plan until it is finished or needs you. Each pass ("tick") does two thi
    - A captain's decision or a land step found running a worker (someone ran `task start` on it) is held: a
      worker's output never completes a decision or a land.
 2. **Start ready work** together, up to the launch cap, counting what is already running. The cap is
-   `--max-parallel`, else `OSRC_FACTORY_PARALLEL`, else the repo profile's `parallel`, else 3 (2 on machines with
-   4 cores or fewer, 1 on 2 or fewer); 1-16.
+   `--max-parallel`, else `OSRC_FACTORY_PARALLEL`, else the repo profile's `parallel`, else derived (lib/fanout.sh):
+   the smallest of 2 x idle cores (cores minus 1-minute load), free memory / `OSRC_FACTORY_LANE_MB` (768), the
+   plan's task count and `OSRC_FACTORY_PARALLEL_MAX` (16, at most 32), never below 2 while two tasks exist (the
+   gate below pauses a busy machine; the cap never serialises). Explicit values: 1-32. `plan start` prints the cap
+   with its readings, how many tasks start together now, and the critical path (the longest `after=` chain).
    - Resource gate, checked once per pass: a repo gate script (profile `gate` or `OSRC_FACTORY_GATE`: one path, no
      arguments, run as `<gate> can-run`; exit 0 goes, exit 1 pauses with its first output line as the reason, any
      other exit or no answer within `OSRC_FACTORY_GATE_TIMEOUT` (30s) also pauses the pass, naming the rc; a path that
@@ -199,6 +202,13 @@ excluded the task gets no model and the router picks (which also respects the li
   - Budget used up (or no single build to redo): the reviewer is held with the commands:
     accept anyway `task done tV --force --plan p`, one more redo `task release tV --answer "<what to fix>" --plan p`
     (your answer goes into the build's brief), or stop `task cancel tV --plan p`.
+- `independent: true`: candidates meant to stay apart (best-of-n `candidate`, council `advise-a`/`advise-b` ship with it).
+  Copies from one flow run cannot `lane msg` each other (a direct message is refused, a broadcast skips them) until a
+  stage that depends on them starts, and their brief says not to read each other's branches or worktrees. Every lane
+  runs as the same OS user, so the worktree rule is an instruction, not a lock. Orchestrator messages always go through.
+- `judge: true` (and every `verdict: true` reviewer): at dispatch the stage moves to the first allowed candidate in
+  its `model`/`fallback` list whose model family none of its inputs ran on (`judge_family_note` says why). When none
+  qualifies it keeps its pick and the scheduler prints that the judge shares a family with its inputs.
 - `land: "<stage>"`: no worker runs; when its deps are done the scheduler lands that stage's task through `land`.
   The target must be one non-repeated build (ship) stage, landed by only this stage. Each try is counted
   (`land_attempts`); a failed land holds the stage. Resolve the build's landing error first, then
@@ -218,7 +228,7 @@ all active plans; a plan whose finished marker is newer than its tasks is not ev
 
 ## Extra task fields (written by flows, kept by the task store)
 
-`hold_after_deps`, `gate`, `land_target`, `require_verdict`, `fallback`, plus the scheduler's own bookkeeping
+`hold_after_deps`, `gate`, `land_target`, `require_verdict`, `fallback`, `independent`, `judge`, `judge_family_note`, plus the scheduler's own bookkeeping
 (`verdict_failed`, `reviewed_head`, `prompt_orig`, `attempt_base`, `land_attempts`, `land_started_at`,
 `land_error`, `land_error_at`, `verifying_at`, `verifying_pid`, `verifying_start`); it reads the task store's
 `claimed_at`, `attempt_token` and `launch_failed` when present. Tasks are created through the task store's

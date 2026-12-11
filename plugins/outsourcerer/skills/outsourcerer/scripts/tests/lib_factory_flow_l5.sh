@@ -64,7 +64,10 @@ e="$( OSRC_FACTORY_PROFILE="$TMP/big.profile" _osrc_fp_get gate k 2>&1 >/dev/nul
 # Launch cap and gate settings.
 [ "$(OSRC_FACTORY_PARALLEL=5 _osrc_fp_max_parallel)" = 5 ] && ok "L5: the cap reads OSRC_FACTORY_PARALLEL" || bad "L5 cap env"
 ( _osrc_fp_max_parallel 0 ) 2>/dev/null && bad "L5: a cap of 0 was accepted" || ok "L5: the cap refuses 0"
-case "$(OSRC_FACTORY_PARALLEL= OSRC_FACTORY_PROFILE=/nonexistent _osrc_fp_max_parallel)" in 1|2|3) ok "L5: a default cap exists without settings";; *) bad "L5 default cap";; esac
+# The default is derived from the machine (tests/test_fanout.sh pins it with stubbed readings); here: a
+# whole number in range, never below 2, exists without settings.
+v="$(OSRC_FACTORY_PARALLEL= OSRC_FACTORY_PROFILE=/nonexistent _osrc_fp_max_parallel)"
+case "$v" in ''|*[!0-9]*) bad "L5 default cap: '$v'";; *) [ "$v" -ge 2 ] && [ "$v" -le 32 ] && ok "L5: a default cap exists without settings ($v)" || bad "L5 default cap: $v";; esac
 # Gate checks never read this machine: disk, load and swap come through the seams the gate reads
 # (_osrc_free_kb, _osrc_fp_load1, _osrc_fp_ncpu, and uname + osrc_mac_load for macOS swap). The
 # defaults below are a healthy machine; each check overrides one reading (review P2 2).
@@ -142,6 +145,12 @@ grep -q 'ui *after api (declared)' <<<"$out" && grep -q 'lint *starts now' <<<"$
   && grep -q 'note: lint and api both touch src/api/util.sh -> src/api' <<<"$out" \
   && grep -q 'docs *starts now' <<<"$out" && [ ! -d "$OSRC_HOME/plans/ps" ] \
   && ok "L5: plan start --dry-run shows the order, reports shared files, and creates nothing" || bad "L5 dry run: $out"
+grep -q 'Launch cap 3, set by --max-parallel' <<<"$out" && grep -q 'In parallel now: 3 of 4 task(s) start together (cap 3)' <<<"$out" \
+  && grep -q 'Critical path (2 step(s), the shortest the plan can take): api -> ui' <<<"$out" \
+  && ok "L5: plan start names the cap and its source, how many start now, and the critical path" || bad "L5 width lines: $out"
+out="$( cd "$REPO" && OSRC_FACTORY_PARALLEL= cmd_plan_start ps "$TMP/tasks.txt" --dry-run 2>&1 )"
+grep -q '^Launch cap [0-9]*, from this machine: .* cores at load .*(limit: ' <<<"$out" \
+  && ok "L5: with no setting, plan start derives the cap and says why" || bad "L5 derived cap line: $out"
 for t in t1 t2 t3 t4; do echo running > "$TMP/outcomes/$t"; done
 : > "$TMP/launches"
 out="$( cd "$REPO" && OSRC_FACTORY_CHECK="git diff --check" cmd_plan_start ps "$TMP/tasks.txt" --max-parallel 3 2>&1 )"; rc=$?

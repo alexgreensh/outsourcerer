@@ -56,6 +56,7 @@ _sv_observe_emit() { # <id> <now> <src> [owner]
   if _sv_target_lock "$1"; then
     _sv_observe "$1" "$2" "$3" "${4:-}"
     _sv_emit "$1" "$2" "$3" "${4:-}" || rc=$?
+    ! type _osrc_honesty_midrun >/dev/null 2>&1 || _osrc_honesty_midrun "$1" "$2" "$3" "${4:-}"   # lib/honesty_life.sh
     _sv_target_unlock "$1"
     return "$rc"
   fi
@@ -86,6 +87,7 @@ _sv_scope_covers() { # <newer armed file> <mine armed file>
 
 _sv_superseded() { # <dir> -> pid of a live supervise armed after this one whose scope covers it (rc 0), else rc 1
   local d="$1" mine f p n
+  [ -f "$d/armseq.$$" ] || return 1   # --once: unranked, never superseded and never supersedes
   mine="$(_sv_num "$(cat "$d/armseq.$$" 2>/dev/null)" 0)"
   for f in "$d"/armseq.*; do
     p="${f##*.}"
@@ -99,6 +101,17 @@ _sv_superseded() { # <dir> -> pid of a live supervise armed after this one whose
     rm -f "$f" 2>/dev/null   # its supervise is gone
   done
   return 1
+}
+
+# Waiters are per session. `supervise --session X` run from session Y (a lane, another orchestrator)
+# used to take X's arm sequence and silence X's own waiter, and `--stop --session X` from Y ended it:
+# X then heard nothing. Y now gets its own key (X@from-Y) with its own cursor, ledger and arm numbers.
+# A subagent or fork shares its parent's CLAUDE_CODE_SESSION_ID, so it cannot be told apart here.
+_sv_side_key() { # <sid> -> "<sid>@from-<caller>" when the caller is a different Claude Code session
+  local c; [ -n "$1" ] || return 1
+  c="$(printf '%s' "${CLAUDE_CODE_SESSION_ID:-}" | tr -cd 'A-Za-z0-9._-' | cut -c1-128)"
+  [ -n "$c" ] && [ "$c" != "$1" ] || return 1
+  printf '%s@from-%s' "$1" "$c"
 }
 
 _sv_superseded_exit() { # <newer-pid>

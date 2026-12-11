@@ -1,0 +1,114 @@
+#!/usr/bin/env bash
+. "$(dirname "${BASH_SOURCE[0]}")/lib_scratch.sh" || exit 1
+# test_underused.sh -- serial orchestration is the bug: a one-lane launch of several independent
+# deliverables gets the FAN OUT nudge with a runnable split file, and supervise raises
+# EVENT underused (rate-capped, deduped) while ready plan work or a splittable lane waits under the cap.
+# OFFLINE ONLY: real task store and plan files in a scratch OSRC_HOME; jobs are fake status files;
+# cores/load/memory come through the cap seams; nothing launches.
+set -uo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+SRC="$SCRIPT_DIR/../outsourcerer.sh"
+[ -f "$SRC" ] || { echo "FAIL: cannot find $SRC"; exit 1; }
+command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not installed"; exit 0; }
+TMP="$(mktemp -d "$TMPDIR/osrc-test-underused.XXXXXX")"; trap 'rm -rf "$TMP"' EXIT
+export OSRC_HOME="$TMP/state" HOME="$TMP/home" GIT_CEILING_DIRECTORIES="$TMP"; mkdir -p "$OSRC_HOME" "$HOME"
+export OSRC_HEARTBEAT_DISABLED=1 OSRC_FACTORY_GATE=off OSRC_FACTORY_PROFILE=/nonexistent
+unset OSRC_FACTORY_PARALLEL OSRC_FACTORY_PARALLEL_MAX CLAUDE_CODE_SESSION_ID OSRC_PLAN_OWNER
+OSRC_SOURCED=1 . "$SRC" >/dev/null 2>&1
+SCRIPT_PATH="$SRC"
+
+pass=0; fail=0
+ok()  { echo "PASS: $1"; pass=$((pass + 1)); }
+bad() { echo "FAIL: $1"; fail=$((fail + 1)); }
+_osrc_fp_ncpu() { printf 8; }; _osrc_fp_load1() { printf 0; }; _osrc_fo_mem_mb() { printf 65536; }
+
+# ------------------------------------------------------------------ 6. the launch nudge
+BRIEF='Ship the release prep.
+
+1. Fix the hub chart legend colours
+2. Add a --json flag to `lane ls`
+3. Write the 0.19 changelog entry
+4. Then run the full suite on the result of the three above
+   - nested detail stays with its parent
+5. Rename the disk gate env var | keep the old one as an alias'
+err="$( _wake_on_finish_hint job-a1 --model x "$BRIEF" 2>&1 >/dev/null )"
+f="$OSRC_HOME/splits/job-a1.tasks"
+grep -q '^>>>   FAN OUT: this one lane got 4 independent deliverables (of 5 listed); run them side by side instead: .* plan start split-job-a1 '"$f"'$' <<<"$err" \
+  && ok "a brief with 4 independent deliverables gets one FAN OUT line with the exact plan start command" || bad "nudge: $err"
+grep -q '^d4 | Then run the full suite on the result of the three above | after=d3$' "$f" && grep -q '^d5 | Rename the disk gate env var / keep the old one as an alias$' "$f" \
+  && ! grep -q nested "$f" && ok "the split file marks the dependent item after= and keeps the parser's '|' out of task text" || bad "split file: $(cat "$f")"
+rows="$(_osrc_fs_parse "$f" 2>&1)" && [ "$(printf '%s\n' "$rows" | grep -c .)" = 5 ] \
+  && grep -q 'In parallel now: 4 of 5' <<<"$(_osrc_fo_report "$rows" 8)" \
+  && ok "plan start's own parser accepts the split file: 4 of 5 start together" || bad "parse split: $rows"
+err="$( _wake_on_finish_hint job-a2 "1. only one thing
+2. then the next thing" 2>&1 >/dev/null )"
+! grep -q 'FAN OUT' <<<"$err" && [ ! -f "$OSRC_HOME/splits/job-a2.tasks" ] && ok "a short or sequential brief gets no nudge and no file" || bad "false nudge: $err"
+printf '%s\n' "$BRIEF" > "$TMP/brief.md"
+err="$( _wake_on_finish_hint job-a3 --prompt-file "$TMP/brief.md" 2>&1 >/dev/null )"
+grep -q 'FAN OUT: this one lane got 4' <<<"$err" && ok "a brief passed as a file path is read" || bad "brief file: $err"
+err="$( OSRC_FANOUT_NUDGE=0 _wake_on_finish_hint job-a4 "$BRIEF" 2>&1 >/dev/null )"
+! grep -q 'FAN OUT' <<<"$err" && ok "OSRC_FANOUT_NUDGE=0 turns the nudge off" || bad "nudge off: $err"
+err="$( _wake_on_finish_hint job-a5 2>&1 >/dev/null </dev/null )"
+grep -q 'WAKE   : to be told when it finishes' <<<"$err" && ! grep -q 'FAN OUT' <<<"$err" && ok "the WAKE line still prints, with or without launch args" || bad "wake: $err"
+[ "$(grep -c '_wake_on_finish_hint "$id" "$@"' "$SRC")" -ge 3 ] && grep -q '_wake_on_finish_hint "$_ad_sess" "$@"' "$SRC" \
+  && ok "every bg and auto-detach launch path hands its launch args to the nudge" || bad "launch paths do not pass args"
+
+# ------------------------------------------------------------------ 5. EVENT underused (plan work)
+SID=orch-1; EV="$OSRC_HOME/lanes/events.jsonl"
+mkdir -p "$OSRC_HOME/owners/$SID"
+_plan_cli_new pu >/dev/null 2>&1 || bad "plan new"
+for k in a b c; do _task_cli_add "$k" --prompt "do $k" --plan pu >/dev/null 2>&1; done
+_task_cli_add d --prompt "do d" --plan pu --deps t1 >/dev/null 2>&1
+OSRC_PLAN_OWNER="$SID" _plan_set_current pu use >/dev/null 2>&1
+rows() { jq -c 'select(.kind == "underused")' "$EV" 2>/dev/null; }
+_sv_underused "$SID" 1000
+r="$(rows)"
+[ "$(printf '%s\n' "$r" | grep -c .)" = 1 ] && jq -e '.target == "plan:pu" and .owner == "orch-1" and (.detail | test("^3 ready task\\(s\\) wait \\(t1 t2 t3\\) while 0 of 4 lanes run"))' <<<"$r" >/dev/null \
+  && jq -e --arg s "$SRC" '.next == ($s + " plan run pu --once")' <<<"$r" >/dev/null \
+  && ok "3 ready tasks (not the one waiting on after=), 0 running, cap 4: EVENT underused, NEXT is the exact plan run" || bad "plan event: $r"
+_sv_underused "$SID" 1010
+[ "$(rows | grep -c .)" = 1 ] && ok "rate cap: a second check within 120s adds nothing" || bad "rate cap: $(rows)"
+_sv_underused "$SID" 1200
+[ "$(rows | grep -c .)" = 1 ] && ok "dedupe: the same ready set is not repeated inside the remind window" || bad "dedupe: $(rows)"
+_sv_underused "$SID" 3100
+[ "$(rows | grep -c .)" = 2 ] && ok "after the remind window the same unresolved set is reported again" || bad "remind: $(rows)"
+_task_cli_add e --prompt "do e" --plan pu >/dev/null 2>&1
+_sv_underused "$SID" 3300
+[ "$(rows | grep -c .)" = 3 ] && rows | tail -1 | grep -q 't1 t2 t3 t5' && ok "a changed ready set is new: reported at the next check" || bad "new set: $(rows | tail -1)"
+for t in t1 t2 t3 t5; do _task_update pu "$t" '.state = "running"' >/dev/null 2>&1; done
+_task_cli_add f --prompt "do f" --plan pu >/dev/null 2>&1
+OSRC_FACTORY_PARALLEL=4 _sv_underused "$SID" 3500
+[ "$(rows | grep -c .)" = 3 ] && ok "lanes at the cap (4 of 4 running): ready work waiting is not underuse" || bad "at cap: $(rows | tail -1)"
+_sv_underused "$SID" 3520
+[ "$(rows | grep -c .)" = 3 ] && ok "the at-cap check still counted against the rate cap" || bad "rate after cap"
+_task_update pu t5 '.state = "done"' >/dev/null 2>&1
+gate() { OSRC_FACTORY_GATE="$TMP/gate.sh" _sv_underused "$SID" "$1"; }
+printf '#!/bin/sh\necho "busy"; exit 1\n' > "$TMP/gate.sh"; chmod +x "$TMP/gate.sh"
+gate 3700   # cap 6 from plan size, 4 running, t6 ready: only the gate stops it
+[ "$(rows | grep -c .)" = 3 ] && ok "a resource gate saying 'not now' is not underuse: no event" || bad "gate: $(rows | tail -1)"
+OSRC_SUPERVISE_UNDERUSED=0 _sv_underused "$SID" 9000
+[ "$(rows | grep -c .)" = 3 ] && ok "OSRC_SUPERVISE_UNDERUSED=0 turns the check off" || bad "off"
+_sv_underused "$SID" 9100
+[ "$(rows | grep -c .)" = 4 ] && rows | tail -1 | grep -q '1 ready task(s) wait (t6) while 3 of 6 lanes run' \
+  && ok "derived cap 6 for a 6-task plan with 3 running: the waiting task is underuse" || bad "cap 6: $(rows | tail -1)"
+_sv_underused other-orch 9000
+[ "$(rows | grep -c .)" = 4 ] && ok "another orchestrator with no current plan gets nothing from this plan" || bad "other owner: $(rows | tail -1)"
+
+# ------------------------------------------------------------------ 5. EVENT underused (one lane, many deliverables)
+SID2=orch-2; mkdir -p "$OSRC_HOME/owners/$SID2" "$OSRC_JOBS/job-a1"
+echo running > "$OSRC_JOBS/job-a1/status"; : > "$OSRC_HOME/owners/$SID2/job-a1"
+_sv_underused "$SID2" 5000
+r="$(rows | tail -1)"
+jq -e --arg s "$SRC" --arg f "$OSRC_HOME/splits/job-a1.tasks" '.target == "job-a1" and .owner == "orch-2"
+  and (.detail | test("one lane carries 5 deliverables while 1 of [0-9]+ lanes run")) and .next == ($s + " plan start split-job-a1 " + $f)' <<<"$r" >/dev/null \
+  && ok "a running lane with a split file: EVENT underused, NEXT is the exact plan start" || bad "lane event: $r"
+echo done > "$OSRC_JOBS/job-a1/status"; n0="$(rows | grep -c .)"
+_sv_underused "$SID2" 9000
+[ "$(rows | grep -c .)" = "$n0" ] && ok "a finished lane is not nagged" || bad "finished lane: $(rows | tail -1)"
+
+# ------------------------------------------------------------------ the supervise loop calls it
+grep -q '_sv_underused "$sid" "$now"' "$SCRIPT_DIR/../lib/supervise.sh" && ok "supervise's poll loop runs the underused check for its orchestrator" || bad "supervise hook missing"
+
+echo "underused: $pass passed, $fail failed"
+[ "$fail" = 0 ]

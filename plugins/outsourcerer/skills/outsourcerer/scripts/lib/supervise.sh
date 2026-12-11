@@ -3,13 +3,14 @@
 #
 #   outsourcerer.sh supervise [--session SID | --all] [--loop] [--watch DIR|FILE ...] [id ...]
 #   outsourcerer.sh supervise --unwatch DIR|FILE
+#   outsourcerer.sh supervise --stop [--session SID]   (end running waiters; never pgrep -f them)
 #
 # Blocks until something the current Claude Code session owns ($OSRC_HOME/owners/<sid>/, or the
 # explicit ids) needs the orchestrator, then prints, per CONTRACT.md, one pair per target:
 #   EVENT <kind> <target-id> <unix-ts> <one-line detail>
 #   NEXT <exact shell command to run>
 # and exits 0. Kinds, highest priority first: approval question failed poll-failed limit done idle
-# stalled unreviewed drift (plus watcher-lost/approved passed through from other modules).
+# stalled unreviewed drift underused (plus watcher-lost/approved passed through from other modules).
 #
 # Durable, replayable: every observation that is an event is appended to the append-only
 # $OSRC_HOME/lanes/events.jsonl (by supervise itself and by the heartbeat beacon on each tick).
@@ -169,7 +170,9 @@ _sv_target_screen() {
   # agy parked on its own quota timer / retry backoff is a limit, whatever shape the composer
   # gives the screen — it must never reach the "no turn yet" shortcut or the unknown tail.
   if [ "${OSRC_SCR_ENGINE:-$eng}" = agy ] && hit="$(_sv_agy_limit)"; then printf 'limit\n%s\n' "$hit"; return 0; fi
-  case "$st:$ev" in composer:*"no turn yet"*) printf 'composer\n%s\n' "$ev"; return 0 ;; esac
+  case "$st:$ev" in composer:*"no turn yet"*)
+    _sv_scrollback_turn "$id" "${OSRC_SCR_ENGINE:-$eng}" || { printf 'composer\n%s\n' "$ev"; return 0; }
+    st=idle; ev="turn ended (its prompt has scrolled off the screen)" ;; esac
   # A lane that asked something, or whose done contract holds, is never `failed`, whatever its
   # text mentions: those checks come first.
   [ "$st" = question ] && q="$ev"
@@ -202,7 +205,9 @@ _sv_target_screen() {
       if _sv_handin_moved_on "$id" "$(_sv_fp "$hit")" "$(_sv_pane_text "$id" "$cap" | cksum | awk '{print $1}')"; then
         ev="$ev (screen changed since $(basename "$hit") was reported; no new hand-in)"
       else printf 'done\nhand-in %s written\n' "$(basename "$hit")"; return 0; fi
-    fi ;;
+    fi
+    # A READY commit in its worktree from this round is a hand-in too (lib/handin_local.sh), pushed or not.
+    if type _sv_local_ready >/dev/null 2>&1 && hit="$(_sv_local_ready "$id")"; then printf 'done\n%s\n' "$hit"; return 0; fi ;;
   esac
   printf '%s\n%s\n' "$st" "$ev"
 }
@@ -299,7 +304,8 @@ _sv_observe() { # <id> <now> [src] [owner]
     SV_H="$h"
     case "$st" in
       done|'done?') SV_K=done; SV_D="job finished ($st)"; SV_DROP=1 ;;
-      blocked|permission-blocked) SV_K=approval; SV_D="headless job ended $st: it hit a permission wall"; SV_DROP=1 ;;
+      blocked|permission-blocked) SV_K=approval; SV_D="headless job ended $st: it hit a permission wall"; SV_DROP=1
+        case "$(head -c 15 "$OSRC_JOBS/$id/reason" 2>/dev/null)" in cash-cap-parked) SV_K=limit; SV_D="job parked at its cash cap: $(head -c 160 "$OSRC_JOBS/$id/reason" | tr '\n' ' ')" ;; esac ;;
       failed|wedged|timeout|interrupted|canceled) SV_K=failed; SV_D="job $st: $(head -c 120 "$OSRC_JOBS/$id/reason" 2>/dev/null | tr '\n' ' ')"; SV_DROP=1 ;;
       'stalled?'|no-progress-writes)
         SV_STALL_START="$(stat -c %Y "$OSRC_JOBS/$id/status" 2>/dev/null || stat -f %m "$OSRC_JOBS/$id/status")"
@@ -345,7 +351,9 @@ _sv_observe() { # <id> <now> [src] [owner]
         if type _sv_not_landed >/dev/null 2>&1 && rf="$(_sv_not_landed "$id" "$now" "$h")"; then
           SV_K=approval-not-landed; SV_D="$rf: $ev"; SV_H="nl$now"; SV_HA="approval:$h"; SV_NX="OUTSOURCERER_TMUX=$id $SCRIPT_PATH session answer"
         fi ;;
-      limit) SV_K=limit; SV_D="plan limit hit: $ev"; SVS_CK=- ;;
+      limit) SV_K=limit; SV_D="plan limit hit: $ev"; SVS_CK=-
+        # park the lane until its stated reset and move (or offer to move) the work: lib/limit-park.sh
+        ! type _osrc_limit_session >/dev/null 2>&1 || _osrc_limit_session "$id" "$(_osrc_screen_engine_of "$id" 2>/dev/null)" "$cap" "$owner" ;;
       failed)
         # API/login error banner: one automatic `continue` (through session send, which refuses
         # modals), then wake with the same command as NEXT if the same error is still there.
@@ -372,8 +380,11 @@ _sv_observe() { # <id> <now> [src] [owner]
         case "$ev" in
           "background shell still running"*)
             # Its turn ended while its own shell runs: after OSRC_STALL_MIN of unchanged screen it is
-            # stalled (lib/stall.sh).
-            _sv_stall_observe "$id" "$now" bgshell "${ev#background shell still running: }" "$src" "$owner" || SVS_LK=- ;;
+            # stalled (lib/stall.sh), unless that shell is burning CPU (a test run making progress).
+            rf=1; ! type _sv_bg_progress >/dev/null 2>&1 || { _sv_bg_progress "$id" "$now"; rf=$?; }
+            if [ "$rf" = 0 ]; then SVS_CHANGED="$now"; _sv_stall_working "$id" "$now"; SVS_LK=-
+            elif [ "$rf" = 2 ]; then SVS_LK=-   # first CPU reading: no verdict until the next poll
+            else _sv_stall_observe "$id" "$now" bgshell "${ev#background shell still running: }" "$src" "$owner" || SVS_LK=-; fi ;;
           *) _sv_stall_working "$id" "$now"
              if [ $(( now - SVS_CHANGED )) -ge "$stall" ]; then
                SV_K=stalled; SV_RM="$stall"   # a long foreground tool: reminded every OSRC_SUPERVISE_STALL, not 5 min
@@ -386,6 +397,7 @@ _sv_observe() { # <id> <now> [src] [owner]
           case "$st" in
             question) SV_K=question; SV_D="stopped and asked: $ev"; SV_OUT=1 ;;
             done) SV_K=done; SV_D="finished: $ev"; _sv_stall_reset "$id"
+                  type _session_outcome_record >/dev/null 2>&1 && _session_outcome_record "$id" done 2>/dev/null   # one row per run (lib/outcome_map.sh)
                   # Key on the hand-in (contract file or branch tip), not only the screen: a lane
                   # that re-hands in by rewriting its DONE file is a new event.
                   rf="$(_sv_done_fp "$id")"
@@ -418,7 +430,7 @@ _sv_observe() { # <id> <now> [src] [owner]
 _sv_next() { # <kind> <id> -> the command the orchestrator should run
   local s="$SCRIPT_PATH" id="$2"
   if [ -d "$OSRC_JOBS/$id" ]; then
-    case "$1" in done) printf '%s result %s' "$s" "$id" ;; stalled) printf '%s status %s' "$s" "$id" ;; *) printf '%s explain %s' "$s" "$id" ;; esac
+    case "$1" in done) printf '%s result %s' "$s" "$id" ;; limit) printf '%s result %s   # cash-cap wrap-up note; then: %s resume %s --cash-cap <more> --spend-ok' "$s" "$id" "$s" "$id" ;; stalled) printf '%s status %s' "$s" "$id" ;; *) printf '%s explain %s' "$s" "$id" ;; esac
     return 0
   fi
   if [ -e "$OSRC_HOME/autodetach/$id.log" ] || [ -e "$OSRC_HOME/autodetach/$id.rc" ]; then printf '%s wait %s' "$s" "$id"; return 0; fi
@@ -442,7 +454,9 @@ _sv_append() { # <kind> <target> <detail> <next> <src> [owner]
   _SV_SEQ=$(( ${_SV_SEQ:-0} + 1 ))   # row id: unique per append (ts, pid, sequence, random)
   jq -cn --argjson ts "$(_sv_now)" --arg k "$1" --arg t "$2" --arg d "$3" --arg n "$4" --arg src "$5" --arg o "${6:-}" \
     --arg id "${7:-$(_sv_now)-$$-$_SV_SEQ-$RANDOM}" \
-    '{id:$id,ts:$ts,kind:$k,target:$t,detail:$d,next:$n,src:$src} + (if $o == "" then {} else {owner:$o} end)' >> "$f"
+    '{id:$id,ts:$ts,kind:$k,target:$t,detail:$d,next:$n,src:$src} + (if $o == "" then {} else {owner:$o} end)' >> "$f" || return 1
+  declare -F osrc_notify_event >/dev/null && osrc_notify_event "$1" "$2"   # tell the person (lib/notify.sh)
+  return 0
 }
 
 # Log SV_K for <id> unless the same kind+hash was logged within OSRC_SUPERVISE_REMIND minutes.
@@ -466,7 +480,6 @@ _sv_emit() { # <id> <now> <src> [owner]
 # each tick, so the log fills even while no supervise is running.
 _sv_observe_all() { # [src]
   local now d id o; now="$(_sv_now)"
-  ! type osrc_honesty_early_scan >/dev/null 2>&1 || osrc_honesty_early_scan "${1:-beacon}"   # lib/honesty_early.sh
   [ -d "$OSRC_HOME/owners" ] || return 0
   for d in "$OSRC_HOME"/owners/*/; do
     [ -d "$d" ] || continue
@@ -558,6 +571,7 @@ _sv_tick() { # <owner state dir> <epoch>: refresh both project rows and limits a
   mv -f "$tmp" "$dir/hub.json" || return 1
   printf '%s\n' "$now" > "$dir/tick.time"
   _sv_card_event "${dir##*/}"
+  ! type _osrc_phone_sync_tick >/dev/null 2>&1 || _osrc_phone_sync_tick "$dir" "$now"   # phone sync wake (lib/hub-phone.sh)
 }
 
 _sv_card_event() { # <owner sid>: the stop-guard card check (lib/card_fresh.sh), as a wake for orchestrators that rarely stop
@@ -641,8 +655,27 @@ _sv_fail() { # <reason> <rearm>
   printf 'NEXT %s\n' "$2"
 }
 
+# supervise --stop: end the waiters recorded in <dir>. armed.<pid> and loop.<pid> name the outer
+# supervise process. Matching command-line text is never used: from inside an agent's shell it also
+# matches that shell and its parents. Each pid must still be an outsourcerer supervise process and
+# must not be this process or one of its parents. A stop.<pid> marker tells the waiter the signal
+# was a requested stop, so it exits cleanly instead of asking to be re-armed.
+_sv_stop_waiters() { # <dir>
+  local dir="$1" f pid n=0 anc=" " p="$$" seen=" "
+  while [ -n "$p" ] && [ "$p" -gt 1 ] 2>/dev/null; do anc="$anc$p "; p="$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ')"; done
+  for f in "$dir"/armed.* "$dir"/loop.*; do
+    [ -e "$f" ] || continue
+    pid="${f##*.}"; case "$pid" in ''|*[!0-9]*) continue ;; esac
+    case "$seen$anc" in *" $pid "*) continue ;; esac; seen="$seen$pid "
+    ps -o command= -p "$pid" 2>/dev/null | grep -q 'outsourcerer.* supervise' || continue
+    : > "$dir/stop.$pid"
+    if kill -TERM "$pid" 2>/dev/null; then n=$((n + 1)); else rm -f "$dir/stop.$pid"; fi
+  done
+  printf '[outsourcerer] supervise: stopped %s waiter(s) for %s\n' "$n" "${dir##*/}" >&2
+}
+
 cmd_supervise() {
-  local _sv_all=0 scope="" sid="" ids="" once=0 loop=0 rearm rc watches="" unwatch="" w wid auto="" kind
+  local _sv_stop=0 _sv_all=0 scope="" sid="" ids="" once=0 loop=0 rearm rc watches="" unwatch="" w wid auto="" kind _SV_SIDE_KEY=""
   # A signal before the worker starts must still print the failure line, never exit silently.
   trap '_sv_fail "killed by a signal before it armed" "$SCRIPT_PATH supervise"; exit 2' TERM INT HUP
   while [ "$#" -gt 0 ]; do
@@ -663,6 +696,7 @@ cmd_supervise() {
         watches="$watches
 $w" ;;
       --unwatch) unwatch="${2:-}"; shift 2 ;;   # tests: one pass (plus settle), exit 1 when nothing is new
+      --stop) _sv_stop=1; shift ;;   # end this session's running waiters safely (never the caller or its parents)
       -h|--help) sed -n '2,/^$/p' "$_SV_SELF" 2>/dev/null | sed 's/^# \{0,1\}//'; return 0 ;;
       -*) _sv_fail "unknown flag $1" "$SCRIPT_PATH supervise"; return 2 ;;
       *) case "$1" in */*|.|..) ;; *) ids="$ids $1" ;; esac; shift ;;
@@ -674,6 +708,12 @@ $w" ;;
   else
     [ -n "$sid" ] || sid="$(_owner_sid)"
     scope="${sid:+ --session $sid}"
+    _SV_SIDE_KEY="$(_sv_side_key "$sid")" && printf '[outsourcerer] supervise: %s is another session; watching it on the side, its own waiter is left alone\n' "$sid" >&2
+  fi
+  if [ "$_sv_stop" = 1 ]; then
+    if [ "$_sv_all" = 1 ]; then _sv_stop_waiters "$OSRC_HOME/supervise/@all"; return 0; fi
+    [ -n "$sid" ] || { _sv_fail "--stop needs a session (CLAUDE_CODE_SESSION_ID unset)" "$SCRIPT_PATH supervise --stop --session <your-session-id>"; return 2; }
+    _sv_stop_waiters "$OSRC_HOME/supervise/${_SV_SIDE_KEY:-$sid}"; return 0
   fi
   if [ -n "$unwatch" ]; then
     wid="$(_sv_watch_rm "$unwatch" "$sid")"; printf '[outsourcerer] supervise: stopped watching %s (%s)\n' "$unwatch" "$wid" >&2; return 0
@@ -704,7 +744,8 @@ $w" ;;
   local child="" signalled=0
   export OSRC_SUPERVISE_AUTO="$auto" OSRC_SUPERVISE_LOOP="$loop"
   w="$OSRC_HOME/supervise/$sid/loop.$$"; [ "$loop" = 0 ] || { mkdir -p "${w%/*}" && printf '%s\n' ${ids:-'*'} > "$w" && touch -t 200001010000 "$w"; } || { _sv_fail "cannot write the loop marker" "$rearm"; return 2; }
-  trap 'if [ "$signalled" = 0 ]; then signalled=1; _sv_fail "killed by a signal" "$rearm"; fi; kill -TERM "$child" 2>/dev/null' TERM INT HUP
+  local stopmark="$OSRC_HOME/supervise/${sid:-@all}/stop.$$"; rm -f "$stopmark"   # a reused pid never inherits an old stop
+  trap 'if [ "$signalled" = 0 ]; then if [ -e "$stopmark" ]; then signalled=3; rm -f "$stopmark"; printf "[outsourcerer] supervise: stopped by supervise --stop\\n" >&2; else signalled=1; _sv_fail "killed by a signal" "$rearm"; fi; fi; kill -TERM "$child" 2>/dev/null' TERM INT HUP
   while [ "$signalled" = 0 ]; do
     ( _sv_main "$sid" "$once" $ids ) & child=$!
     [ "$signalled" = 0 ] || kill -TERM "$child" 2>/dev/null   # a signal that landed just before the fork
@@ -717,6 +758,7 @@ $w" ;;
   trap - TERM INT HUP
   [ "$loop" = 0 ] || rm -f "$OSRC_HOME/supervise/$sid/loop.$$"
   [ "$signalled" != 1 ] || return 2
+  [ "$signalled" != 3 ] || return 0
   case "$rc" in
     0) return 0 ;;
     1) [ "$once" = 1 ] && return 1; _sv_fail "internal error (rc 1)" "$rearm"; return 2 ;;
@@ -730,7 +772,7 @@ _sv_main() { # <sid> <once> [ids...]
   local sid="$1" once="$2"; shift 2
   local explicit="$*" seen="" pend=0 key dir cursor size targets tj now poll settle first="" maxs t0 id out=0 new nl idle_list stopped_list=""
   local scope="${scope:-${sid:+ --session $sid}}" fowner gen cgen older="" real f armed ledger drc newer head rc
-  key="${sid:-ids-$(printf '%s' "$explicit" | cksum | awk '{print $1}')}"
+  key="${_SV_SIDE_KEY:-${sid:-ids-$(printf '%s' "$explicit" | cksum | awk '{print $1}')}}"
   [ "${_sv_all:-0}" = 0 ] || key="@all"
   dir="$OSRC_HOME/supervise/$key"; mkdir -p "$dir" "$(_sv_lanes)" || exit 1
   ledger="$dir/delivered"   # per orchestrator key: sid-less explicit-id runs get their own
@@ -738,7 +780,8 @@ _sv_main() { # <sid> <once> [ids...]
   trap '_sv_bounded_kill; _sv_main_exit' EXIT   # removes the armed/arm-seq files and releases every lock this run holds
   trap 'exit 10' TERM INT HUP
   printf '%s\n' "${explicit:-*}" | tr ' ' '\n' | grep . > "$armed"
-  _sv_arm_seq "$dir" || exit 1
+  [ "$key" = "${_SV_SIDE_KEY:-}" ] && [ ! -f "$dir/cursor" ] && cp "$OSRC_HOME/supervise/$sid/cursor" "$dir/cursor" 2>/dev/null
+  [ "$once" = 1 ] || _sv_arm_seq "$dir" || exit 1   # a one-shot look never outranks the standing waiter
   if [ -n "$sid" ] && [ -s "$OSRC_HOME/owners/$sid/.unguarded" ]; then
     sed 's/^/[outsourcerer] was: /' "$OSRC_HOME/owners/$sid/.unguarded" >&2; rm -f "$OSRC_HOME/owners/$sid/.unguarded"
   fi
@@ -785,6 +828,7 @@ _sv_main() { # <sid> <once> [ids...]
       fi
     done
     _sv_remote_poll supervise
+    [ -z "$sid" ] || [ "${_sv_all:-0}" = 1 ] || _sv_underused "$sid" "$now"   # EVENT underused (lib/underused.sh)
     seen="$(printf '%s\n' $seen $targets | sort -u | tr '\n' ' ')"   # a target dropped mid-settle still has its event in this batch
     tj="$(_sv_target_set $seen)"
     gen="$(_sv_num "$(cat "$(_sv_lanes)/events.gen" 2>/dev/null)" 0)"
@@ -796,6 +840,7 @@ _sv_main() { # <sid> <once> [ids...]
     [ "$cursor" -le "$size" ] || cursor=0
     new="$(printf '%s\n%s' "$older" "$(_sv_read_range "$f" "$cursor" "$size" "$tj" "$sid")" | grep .)"
     new="$(_sv_ledger_filter "$ledger" "$new")"   # rows another supervise for this orchestrator already printed
+    ! type _sv_rows_live >/dev/null 2>&1 || new="$(_sv_rows_live "$new")"   # stopped sessions, answered menus
     case ",${OSRC_SUPERVISE_AUTO:-}," in *,done,*) new="$(_sv_auto_filter "$new" "$dir")" ;; esac
     real="$(printf '%s\n' "$new" | awk -F '\t' '$3 != "approved" && $3 != "nudged"' | grep .)"
     if [ -n "$real" ]; then

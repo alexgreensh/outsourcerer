@@ -272,6 +272,13 @@ _cloudrun_vehicle_ok() {
     claude)
       have claude || { echo "claude CLI not on PATH" >&2; return 1; }
       local cli="${3-$(_cloudrun_claude_path)}"
+      # `claude --cloud` refuses to run without a terminal, and _cloudrun_launch only gives it one
+      # through tmux. Without tmux (Git Bash on Windows, or any host without it) the launch always
+      # dies after the wait, so say so up front and let `auto` pick another vehicle.
+      # OSRC_CLOUD_ASSUME_TTY=1 skips this check for hosts that provide a terminal another way.
+      if [ "${OSRC_CLOUD_ASSUME_TTY:-0}" != 1 ] && ! have tmux; then
+        echo "claude --cloud needs a terminal and this launcher only provides one through tmux (not found$( [ "${OSRC_PLATFORM:-}" = windows ] && echo '; Git Bash on Windows has none'))" >&2; return 1
+      fi
       out="$("$cli" --help 2>/dev/null)"; grep -q -- '--cloud' <<<"$out" \
         || { echo "claude has no --cloud flag" >&2; return 1; }
       if have jq; then
@@ -292,7 +299,9 @@ _cloudrun_vehicle_ok() {
       out="$(codex cloud exec --help 2>/dev/null)"; grep -q -- '--env' <<<"$out" \
         || { echo "codex cloud exec has no --env (EXPERIMENTAL surface changed)" >&2; return 1; }
       [ -n "$env" ] || { echo "codex cloud needs an environment id (--env or OSRC_CODEX_CLOUD_ENV; see 'codex cloud')" >&2; return 1; }
-      out="$(codex login status 2>/dev/null)"; grep -qi 'logged in' <<<"$out" \
+      # Codex prints the status line on STDERR and exits non-zero when signed out ("Not logged in"
+      # also contains "logged in"), so read both streams and require a clean exit too.
+      out="$(codex login status 2>&1)" && grep -qi 'logged in' <<<"$out" && ! grep -qi 'not logged in' <<<"$out" \
         || { echo "codex not signed in (codex login)" >&2; return 1; } ;;
     *) echo "unknown vehicle '$v' (claude|devin|codex)" >&2; return 1 ;;
   esac
@@ -658,7 +667,7 @@ _cloudrun_start() {
   _cloudrun_private_check "$pack" \
     || die "cloud: pack failed the private-name check — sanitize the brief (no machine-local paths or denylisted names) and retry"
   local WITH_SPEC=""
-  _secret_scan "$packtext" "cloudrun"     # dies on credential files in scope / secret values
+  _secret_scan "$packtext" "cloudrun" hosted   # dies on secret values / files a clone would carry
   # vehicle + spend gate + consent + launch
   local claude_bin
   claude_bin="$(_cloudrun_claude_path)" || claude_bin=""

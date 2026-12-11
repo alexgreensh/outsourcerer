@@ -116,12 +116,42 @@ header) shows a Refresh button. Artifact mode writes `refresh/<kind>--<id>`
 project (or the limits) and writes it back. Local mode calls `POST /api/refresh` and
 re-pulls; if the build still has nothing newer the page says so.
 
-To publish it as an artifact, the orchestrator:
+### On the phone (one artifact per user, `hub link`, `EVENT mc-sync`)
 
-1. Reads the current artifact version first (`db` doc versions).
-2. Writes `projects`, `limits`, and `answers` collections with `if_version` so a
-   concurrent write is never clobbered. A project doc with `shippedBy:"user"` keeps its
-   status fields (rule above).
+One permanent private claude.ai artifact per user is Mission Control on the phone; every
+orchestrator in every session writes to that one and never makes a second.
+
+- **The pin.** `$OSRC_HOME/hub/artifact-url` holds its URL (mode 600, symlinks refused). `hub link`
+  prints it; `hub link <url>` pins it under a per-user lock and refuses a different URL while one
+  is pinned (`--force` switches, `--clear` unpins; `hub link off` or `OSRC_MC_SYNC=0` turns phone
+  sync off and keeps the pin, `hub link on` resumes). Only `https://claude.ai/artifact/<id>` and `https://claude.ai/code/artifact/<id>` links
+  are accepted. `hub report` and `mc` print `Mission Control on your phone: <url>` when pinned.
+- **The wake.** After each supervise tick's export (`lib/supervise.sh` `_sv_tick`,
+  `lib/hub-phone.sh`), a session that owns lanes or has a card (an empty one keeps its plain
+  `EVENT done all`) and whose tick wins the per-user lock compares the export with the
+  last sync. Only when a doc really changed (clock fields such as `*At`, `*_at`, ages and `updated`
+  stamps are ignored) and the last sync is older than `OSRC_MC_SYNC_MIN` (5) minutes does it write
+  `$OSRC_HOME/hub/mc-sync/payload.json` and append `EVENT mc-sync phone` for that session, NEXT
+  naming the payload and the URL. With nothing pinned it instead asks, at most once per
+  `OSRC_MC_SYNC_CREATE_HOURS` (24), that one orchestrator create the artifact and `hub link` it.
+- **The payload caps.** `{generated_at, full, projects:[changed docs], removed:[ids], limits|null, skipped}`.
+  At most `OSRC_MC_SYNC_MAX_DOCS` (40) projects; a doc over `OSRC_MC_SYNC_DOC_MAX` (48000) bytes
+  loses `history`, then lanes past 20, then its board, and finally becomes a stub
+  `{id,name,status,pct,next,summary,truncated:true}`. `limits` is null when unchanged. Shipped
+  projects leave the export after 7 days, so they arrive in `removed`. The first sync after a pin
+  (or `--clear`) is `full`. The baseline moves when the event is written, so a payload the
+  orchestrator never published is only re-sent once those docs change again.
+
+To publish it as an artifact (on `EVENT mc-sync`, or the first time), the orchestrator:
+
+0. First time only: publish `lib/hub.html` (with its assets) as a private artifact, then
+   `hub link <url>`. If `hub link` says another URL is already pinned, use that one and drop yours.
+1. Reads the current artifact version first (`db` doc versions), for each doc it will touch.
+2. Writes each payload doc as `projects/<id>` (merge, never replacing another session's doc), and
+   `limits` only when the payload's `limits` is not null, every write with `if_version` of the
+   version just read, in one batch, so a concurrent write is never clobbered. A lost race re-reads
+   that doc and retries. Deletes `projects/<id>` for each `removed` id. A project doc with
+   `shippedBy:"user"` keeps its status fields (rule above).
 3. Reads `answers` and `refresh` on every heartbeat; after acting on a decision, marks
    it done; after re-reading a refresh target, deletes its `refresh/` doc.
 4. Publishes `assets/hub-home.js` and `assets/hub-decide.js` next to the page (with the
@@ -158,6 +188,11 @@ questions itself). The order, most urgent first:
 8. `failed`: the lane failed.
 9. `working`: the lane is working.
 10. `finished`: done, merged or canceled.
+
+Each lane also gets `attentionState`, the same five words `fleet ls` prints (lib/attention.sh):
+`needs-you` (1, 2, 4, 6), `stuck` (3, 5, 8), `working` (9), and for 7 and 10 `done-verified` when a
+passing proof ran real checks (method not none or review), the review said MERGE, or it merged, else
+`done-unchecked`. `attention` stays as the reason.
 
 The project page puts lanes in three bands: waiting on you (1-6), back from work (7, 8, 10), and working,
 folded to one line. A lane changes band only after its new state held for one more export. The tab title

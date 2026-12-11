@@ -208,8 +208,14 @@ rc=$?
   || bad "devin sync did not produce a resolving link (rc=$rc)"
 case "$DEVIN_WITH_PRE" in *"FULL directory contents"*confskill*) ok "the Devin prompt says exactly what arrived" ;;
   *) bad "Devin preamble missing/wrong: $DEVIN_WITH_PRE" ;; esac
+# mcp= is honored on the Devin lane now (lib/devin-mcp.sh builds a lean per-job MCP config), so the
+# skills prepare no longer refuses it; a server that resolves nowhere still FAILS before launch.
+_devin_skills_lock_release   # the grant above holds the lock in this shell; a new grant set would wait on it
 ( WITH_SPEC='mcp=slack' _devin_with_prepare ) >/dev/null 2>&1 \
-  && bad "mcp= was accepted on the Devin lane" || ok "mcp= on the Devin lane dies"
+  && ok "mcp= on the Devin lane passes the skills prepare (honored by the lean MCP home)" || bad "mcp= still refused by the Devin skills prepare"
+_devin_skills_lock_release
+( WITH_SPEC='mcp=slack' _dv_lean_home_build ) >/dev/null 2>&1 \
+  && bad "an unresolvable mcp= grant built a Devin job home" || ok "an unresolvable mcp= on the Devin lane dies before launch"
 _devin_skills_lock_release   # simulate the process boundary a real dispatch ends with
 err="$( ( WITH_SPEC='skills=ghostskill' _devin_with_prepare ) 2>&1 >/dev/null )"
 rc=$?

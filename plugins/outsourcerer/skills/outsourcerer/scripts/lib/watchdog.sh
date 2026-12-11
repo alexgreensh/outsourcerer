@@ -114,6 +114,8 @@ _supervise() {
   # _kill_process_group (via _kill_job), which re-validates it is a real group and NOT
   # this shell's own, and falls back to a tree walk when isolation did not take; a
   # mis-recorded value therefore degrades to the old behaviour instead of mis-killing.
+  # Per-job cash cap (lib/cashcap.sh): resolve it BEFORE the delegate starts so its prompt carries the wrap-up rule.
+  ! declare -F _osrc_cashcap_arm >/dev/null || _osrc_cashcap_arm "$jd" -- "$@"
   local _mon=0; case "$-" in *m*) _mon=1 ;; esac
   [ "$_mon" = 1 ] || set -m
   ( OSRC_JOB_DIR="$jd" exec "$@" </dev/null >> "$jd/out.log" 2>&1 ) &
@@ -232,6 +234,8 @@ _supervise() {
     # EVENT limit + wrap-up NEXT (deduped per job+spec inside _osrc_cap_poll); the job is never
     # killed for it — "no new work" is enforced by the session-send gate and the pre-launch gate.
     _osrc_cap_poll "$(basename "$jd")" "$_jlane" "$_jmodel"
+    # Cash cap: 80% warns once, 100% asks for a wrap-up note, then parks the job (rc 3, status blocked).
+    if declare -F _osrc_cashcap_poll >/dev/null; then _osrc_cashcap_poll "$jd" "$pid" || return $?; fi
     if [ "$size" -gt "$last_size" ]; then
       last_size=$size; last_change=$now
       grep -a -E 'OSRC::(PROGRESS|PLAN|BLOCKED|NEED_INPUT|DONE)' "$jd/out.log" 2>/dev/null | tail -1 > "$jd/progress"
@@ -523,6 +527,8 @@ _supervise() {
   case "$(cat "$jd/status" 2>/dev/null)" in
     canceled) return "$rc" ;;
   esac
+  # The delegate stopped on its own after a cash-cap wrap-up request: that is a park, not a finish.
+  if declare -F _osrc_cashcap_finish >/dev/null && _osrc_cashcap_finish "$jd"; then return 3; fi
   # A clean process exit is not a successful delegation when it emitted only launcher/disclosure
   # lines. Use the identical content test as the stall path: those lines begin with `>>> ` and do
   # not constitute a delegate result. This must run before marker/exit-code classification so an

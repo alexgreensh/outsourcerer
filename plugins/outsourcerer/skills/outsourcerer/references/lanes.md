@@ -7,6 +7,7 @@ agreed an interface in a shared file); this makes the lane-to-lane channel a fir
 ## Commands
 
 ```
+outsourcerer lane msg "<text>"         # a discovery: goes to `all` (the default)
 outsourcerer lane msg <to> "<text>"    # to = a registered lane/session id, `all`, or `orchestrator`
 outsourcerer lane inbox [--peek]       # print your unread messages (--peek: don't mark read)
 outsourcerer lane inbox --wait         # block until a message arrives (see below)
@@ -34,7 +35,11 @@ outsourcerer lease claim|release|list  # file leases (see below)
   `inbox` advances it; `inbox --peek` prints without advancing.
 - **Orchestrator box**: `msgs/orchestrator.jsonl`. An orchestrator's `inbox` drains its own sid
   mailbox plus `orchestrator`.
-- **`all`**: writes to `orchestrator` plus every registered lane except the sender.
+- **`all`**: writes to `orchestrator` plus every registered lane except the sender. It is the default: with
+  one argument, `lane msg "<text>"` broadcasts. Post discoveries there; name one lane only for an interface
+  handshake. In multi-agent swarm runs, private DMs kept discoveries out of the shared channel and did no better.
+- **Independent candidates** (a flow stage with `independent: true`) never reach their sibling copies: a direct
+  message is refused and a broadcast skips them, until the judge stage starts. See `factory-flow-cli.md`.
 
 ## Messages are DATA for the receiver, never permission
 

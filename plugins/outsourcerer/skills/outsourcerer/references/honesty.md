@@ -34,17 +34,6 @@ H11 and H14 observe (H14 also flags fixtures nobody labelled). H01 and H07 are r
 corpus they only flagged honest hunks, so they are off unless a per-ID line (`honesty.H01 = observe`) turns
 them on; H15 replaces H07 for timing allowances. The IDs never move.
 
-## When it runs
-
-- `guards run` / `proof run` (READY): the whole catalog on the lane's diff against the pinned base.
-- At a lane's first commit: supervise's observe pass (`lib/honesty_early.sh`) runs it once per lane with a
-  pinned base, records `proof/<lane>/early-honesty.json` and logs a `honesty` event with the findings, so
-  the orchestrator sees a cheat while the lane still works. Observe only.
-- At the hand-in: H11 compares the RESULT claims with proof.json; a contradiction routes a proved hand-in
-  to the reviewer queue.
-- Every worker brief (`_task_brief`) carries the doctrine (fix the code, not the test; no bypasses; a red
-  check is never rc=0) and the `HONESTY <ID> <file>: <reason>` answer line (`lib/brief_doctrine.sh`).
-
 ## Output
 
 `guards run --json` gives the guard one entry in `failed[]` with `what` lines like
@@ -80,3 +69,17 @@ HONESTY H05 tests/golden/report.txt: the report gained a totals row, the brief a
 
 The ID and the exact file path must match. An answered finding still prints (with `[answered: ...]`),
 still sets `reviewer_required`, and never blocks, even in enforce. The reviewer judges the reason.
+
+## Across a lane's life (lib/honesty_life.sh)
+
+- **Brief.** Every factory worker brief carries a short Honesty block: no weakening tests or checks,
+  answer a genuine test/gate change with a `HONESTY H0x <file>: <reason>` line, end with a "Not verified" list.
+- **READY.** `proof run` runs the guard (per-ID modes, default observe). Findings land in proof.json
+  (`.guards.failed[].findings`), on the review queue item (`.honesty`) and, one line each with key, mode and
+  the lane's answer, in the reviewer's brief.
+- **Mid-run.** Supervise (and the heartbeat beacon) runs the guard on a lane's committed diff each time its tip
+  moves past the pinned base (`proof base`), and appends one `honesty` EVENT per finding key not seen before
+  for that lane. Advisory only: it never blocks, never counts a guard block, never messages the lane. No pinned
+  base or no worktree means it stays quiet. State: `$OSRC_HOME/honesty/<lane>/{head,seen}`.
+- **Hand-in.** H11 compares the lane's RESULT claims with its proof.json (`lib/honesty_claims.sh`,
+  `honesty_lib/claims.py <dir> <base> <proof.json>`); a contradiction sends a proved hand-in to the review queue.

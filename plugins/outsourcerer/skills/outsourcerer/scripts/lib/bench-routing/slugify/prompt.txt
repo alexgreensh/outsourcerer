@@ -1,0 +1,1 @@
+In this repo, slug.py's slugify() should lowercase the text, turn every run of non-alphanumeric characters into a single hyphen, and strip hyphens from both ends. It currently leaves repeated hyphens and a trailing hyphen. Fix slug.py so `python3 -m unittest discover -s tests` passes. Do not edit the tests.

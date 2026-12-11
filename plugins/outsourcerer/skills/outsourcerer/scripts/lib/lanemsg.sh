@@ -4,7 +4,7 @@
 # Sourced by outsourcerer.sh through the lib/*.sh loader; defines functions only, runs nothing
 # at load time. Bash 3.2 safe.
 #
-#   outsourcerer lane msg <to> "<text>"   append {id,from,to,ts,text} to $OSRC_HOME/msgs/<to>.jsonl
+#   outsourcerer lane msg [<to>] "<text>" append {id,from,to,ts,text} to $OSRC_HOME/msgs/<to>.jsonl
 #   outsourcerer lane inbox [--peek]      print the caller's unread messages (mark read unless --peek)
 #   outsourcerer team score [--json]      tests passed on handed-in shas minus a token-cost penalty
 #   outsourcerer team record <id> --passed N [--total M] [--sha S]   record a lane's own suite result
@@ -242,7 +242,8 @@ _ol_lane_targets() {
   } 2>/dev/null | awk 'NF' | sort -u
 }
 
-osrc_lane_msg() { # <to> <text...>
+osrc_lane_msg() { # [<to>] <text...>  (one argument = text for `all`: discoveries go to everyone)
+  [ "$#" -eq 1 ] && set -- all "$1"
   local to="${1:-}"; [ "$#" -gt 0 ] && shift
   local text="$*"
   [ -n "$to" ] || die "lane msg needs a recipient: a lane/session id, 'all', or 'orchestrator'"
@@ -260,6 +261,10 @@ osrc_lane_msg() { # <to> <text...>
     all) recipients="$(printf 'orchestrator\n'; _ol_lane_targets | grep -vxF "$from")" ;;
     *)   recipients="$to" ;;
   esac
+  if type _swarm_msg_filter >/dev/null 2>&1; then   # independent candidates never reach their siblings
+    recipients="$(_swarm_msg_filter "$from" "$recipients")"
+    [ -n "$recipients" ] || [ "$to" = all ] || die "lane msg: $to is an independent candidate like you; messages between you are held until the judge starts"
+  fi
   local rcpt seq unread owner
   printf '%s\n' "$recipients" | while IFS= read -r rcpt; do
     [ -n "$rcpt" ] || continue
@@ -749,6 +754,7 @@ cmd_brief() {
   local lanes limits mode
   lanes="$(_ready_lanes 2>/dev/null)"
   limits="$(_session_limits 2>/dev/null)"
+  type _osrc_first_run_hello >/dev/null 2>&1 && _osrc_first_run_hello "$lanes"   # one-time hello + free first job (lib/firstrun.sh)
   printf '== outsourcerer session brief ==\n'
   # "installed", not "ready". This list is built from which CLIs are present and logged in, which is
   # not the same as which can currently serve a request: a lane stays installed and authenticated while

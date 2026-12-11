@@ -958,6 +958,7 @@ cmd_hub_mc() {
     [ -n "$url" ] || die "mc: Mission Control did not start within 15 s; see $log"
   fi
   echo "[outsourcerer] Mission Control: $url"
+  ! type _osrc_phone_say >/dev/null 2>&1 || _osrc_phone_say | sed 's/^/[outsourcerer] /'
   # mc always opens the page, a reused hub included; one opener for mc and the auto-open.
   [ "${OSRC_HUB_NO_OPEN:-0}" = 1 ] && return 0
   if type _osrc_mc_open_url >/dev/null 2>&1; then _osrc_mc_open_url "$url"; _osrc_mc_mark_opened
@@ -970,8 +971,9 @@ cmd_hub() {
     export) shift; cmd_hub_export "$@" ;;
     serve) shift; cmd_hub_serve "$@" ;;
     limits) shift; type cmd_hub_limits >/dev/null 2>&1 || die "hub limits: lib/hub-limits.sh is missing"; cmd_hub_limits "$@" ;;
+    link) shift; type cmd_hub_link >/dev/null 2>&1 || die "hub link: lib/hub-phone.sh is missing"; cmd_hub_link "$@" ;;
     report) shift; type cmd_hub_report >/dev/null 2>&1 || die "hub report: lib/hub-report.sh is missing"; cmd_hub_report "$@" ;;
-    *) die "hub: export [--project SLUG] | serve [--port N] [--no-open] [--new-token] | report --status/--pct/--eta/--next/--name/--ask/--done-ask" ;;
+    *) die "hub: export [--project SLUG] | serve [--port N] [--no-open] [--new-token] | report --status/--pct/--eta/--next/--name/--ask/--done-ask | link [<url>|off|on|--clear]" ;;
   esac
 }
 

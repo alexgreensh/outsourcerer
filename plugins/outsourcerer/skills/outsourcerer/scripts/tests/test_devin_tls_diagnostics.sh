@@ -217,7 +217,9 @@ fi
 
 # --- Scenario 6: the outcome-time classifier is wired job-scoped (source cross-check). ---
 grep -qF 'provider_error|proxy_tls|timeout' "$SRC" && ok "source: reason enum whitelists proxy_tls" || bad "source: proxy_tls missing from reason enum"
-if grep -q 'devin TLS handshake failed against a local proxy' "$SRC" && grep -q '_rsn="proxy_tls"' "$SRC"; then
+# The classifier lives in lib/outcome_map.sh (_outcome_refine_job); run_job must call it.
+_OMAP="$(dirname "$SRC")/lib/outcome_map.sh"
+if grep -q 'devin TLS handshake failed against a local proxy' "$_OMAP" && grep -q 'rsn=proxy_tls' "$_OMAP" && grep -q '_record_job_outcome "$id" "$jd"' "$SRC"; then
   ok "source: outcome classifier sets proxy_tls from the job's own out.log"
 else
   bad "source: proxy_tls outcome classifier not wired at outcome-recording time"
