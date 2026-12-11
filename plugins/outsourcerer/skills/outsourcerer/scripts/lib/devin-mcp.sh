@@ -114,6 +114,7 @@ _dv_lean_home_build() {
     mkdir -p "$(dirname "$staged/$rel")" 2>/dev/null
     [ "$rel" = ".config/devin/mcp_config.json" ] && continue
     _dv_strip_mcp "$HOME/$rel" "$staged/$rel"
+    [ -f "$staged/$rel" ] && printf '%s\t%s\n' "$rel" "$(cksum < "$staged/$rel")" >> "$staged.manifest"
   done <<_DV_SRC
 $hidden
 _DV_SRC
@@ -128,24 +129,91 @@ _DV_SRC
   DV_STAGED_HOME="$staged"
 }
 
-# _dv_overlay_harvest <staged-dir> <real-dir> <shadowed-relpaths> -> remove our shadow files and
-# symlinks, move anything else a job created back into the real HOME, rmdir. rc1 if something had
-# to be kept (it is never deleted).
+# Harvest rules (torture H12): the overlay's <home>.pid is written before populate, so its mtime is
+# the job's start. A job write goes back only onto a real path nobody changed since then; a symlink
+# in the real HOME is written through, never replaced; a stripped config the job changed (Devin's
+# token refresh) is merged back with the real file's MCP tables. Anything else is a conflict: the
+# job's version moves to $OSRC_HOME/dv-jobs/kept/<home>/<relpath> and is reported, never dropped.
+
+# _dv_changed_since_start <real-path> <overlay-root> -> rc0 when <real-path> (or a symlink's target)
+# was modified after the job started, or when the start is unknown (no pid file: assume changed).
+_dv_changed_since_start() {
+  [ -f "$2.pid" ] || return 0
+  [ -n "$(find -H "$1" -prune -newer "$2.pid" 2>/dev/null)" ]
+}
+
+# _dv_keep <staged-entry> <overlay-root> <why> -> park the job's version outside the overlay; rc1.
+_dv_keep() {
+  local e="$1" root="$2" rel dest
+  rel="${e#"$root"/}"; dest="$(_dv_jobs_dir)/kept/$(basename "$root")/$rel"
+  if mkdir -p "$(dirname "$dest")" 2>/dev/null && mv "$e" "$dest" 2>/dev/null; then
+    printf '[outsourcerer] WARN: Devin job left ~/%s alone (%s); the job'"'"'s version is at %s\n' "$rel" "$3" "$dest" >&2
+  else
+    printf '[outsourcerer] WARN: Devin overlay cleanup kept %s (%s; could not park it)\n' "$e" "$3" >&2
+  fi
+  return 1
+}
+
+# _dv_put <src-file> <dst> -> replace dst with src's content; a symlink dst is written through.
+_dv_put() {
+  if [ -L "$2" ]; then cat "$1" > "$2" && rm -f "$1"; else mv -f "$1" "$2"; fi
+}
+
+# _dv_harvest_file <staged-file> <real-path> <overlay-root>
+_dv_harvest_file() {
+  local e="$1" dst="$2" root="$3"
+  if [ ! -e "$dst" ] && [ ! -L "$dst" ]; then
+    mkdir -p "$(dirname "$dst")" 2>/dev/null && mv "$e" "$dst" 2>/dev/null && return 0
+    _dv_keep "$e" "$root" "could not move it back"; return 1
+  fi
+  [ -f "$dst" ] || { _dv_keep "$e" "$root" "the real path is not a regular file"; return 1; }
+  _dv_changed_since_start "$dst" "$root" && { _dv_keep "$e" "$root" "it changed in your HOME while the job ran"; return 1; }
+  _dv_put "$e" "$dst" 2>/dev/null || { _dv_keep "$e" "$root" "write-back failed"; return 1; }
+}
+
+# _dv_harvest_shadow <staged-shadow> <real-path> <overlay-root> -> our generated MCP list is dropped;
+# a stripped copy the job left as built is dropped; a changed one is merged back.
+_dv_harvest_shadow() {
+  local e="$1" dst="$2" root="$3" rel sum tmp
+  rel="${e#"$root"/}"
+  [ "$rel" = ".config/devin/mcp_config.json" ] && { rm -f "$e"; return 0; }
+  sum="$(cksum < "$e" 2>/dev/null)"
+  if [ -n "$sum" ] && [ -f "$root.manifest" ] && grep -qxF "$rel	$sum" "$root.manifest"; then rm -f "$e"; return 0; fi
+  [ -e "$dst" ] || [ -L "$dst" ] || { _dv_harvest_file "$e" "$dst" "$root"; return; }
+  [ -f "$dst" ] || { _dv_keep "$e" "$root" "the real path is not a regular file"; return 1; }
+  _dv_changed_since_start "$dst" "$root" && { _dv_keep "$e" "$root" "it changed in your HOME while the job ran"; return 1; }
+  tmp="$e.osrc-merge"
+  if have jq && ( umask 077; jq -s '.[0] as $j | .[1] as $r
+      | if ($j | type) != "object" or ($r | type) != "object" then error("not objects") else . end
+      | reduce ("mcpServers", "mcp") as $k ($j | del(.mcpServers, .mcp); if ($r | has($k)) then .[$k] = $r[$k] else . end)
+      | if ($r.projects | type) == "object" then
+          reduce ($r.projects | to_entries[] | select((.value | type) == "object" and (.value | has("mcpServers")))) as $p (.;
+            if (.projects[$p.key] | type) == "object" then .projects[$p.key].mcpServers = $p.value.mcpServers else . end)
+        else . end' "$e" "$dst" > "$tmp" 2>/dev/null ); then
+    rm -f "$e"; _dv_put "$tmp" "$dst" 2>/dev/null && return 0
+    mv "$tmp" "$e" 2>/dev/null
+  fi
+  rm -f "$tmp"; _dv_keep "$e" "$root" "could not merge it with your copy"
+}
+
+# _dv_overlay_harvest <staged-dir> <real-dir> <shadowed-relpaths> [overlay-root] -> remove our
+# symlinks, hand job writes back by the rules above, rmdir. rc1 if anything was parked or kept.
 _dv_overlay_harvest() {
-  local sdir="$1" rdir="$2" shadow="$3" e b kept=0 sub
+  local sdir="$1" rdir="$2" shadow="$3" root="${4:-$1}" e b kept=0 sub
   [ -d "$sdir" ] && [ ! -L "$sdir" ] || return 0
   for e in "$sdir"/.[!.]* "$sdir"/..?* "$sdir"/*; do
     [ -e "$e" ] || [ -L "$e" ] || continue
     b="$(basename "$e")"
     if [ -L "$e" ]; then rm -f "$e"; continue; fi
-    if _dv_in_list "$b" "$shadow" && [ -f "$e" ]; then rm -f "$e"; continue; fi
+    if _dv_in_list "$b" "$shadow" && [ -f "$e" ]; then _dv_harvest_shadow "$e" "$rdir/$b" "$root" || kept=1; continue; fi
     sub="$(printf '%s\n' "$shadow" | sed -n "s#^$(printf '%s' "$b" | sed 's/[.[\*^$#]/\\&/g')/##p")"
     if [ -n "$sub" ] && [ -d "$e" ]; then
-      _dv_overlay_harvest "$e" "$rdir/$b" "$sub" || kept=1
+      _dv_overlay_harvest "$e" "$rdir/$b" "$sub" "$root" || kept=1
       continue
     fi
+    if [ -f "$e" ]; then _dv_harvest_file "$e" "$rdir/$b" "$root" || kept=1; continue; fi
     if type _agy_move_back >/dev/null 2>&1 && [ -n "$rdir" ] && _agy_move_back "$e" "$rdir/$b"; then :; else
-      kept=1; printf '[outsourcerer] WARN: Devin overlay cleanup kept %s (could not move it back to %s)\n' "$e" "$rdir/$b" >&2
+      _dv_keep "$e" "$root" "could not move it back" || kept=1
     fi
   done
   rmdir "$sdir" 2>/dev/null || kept=1
@@ -157,7 +225,10 @@ _dv_lean_home_cleanup() {
   local d="${1:-}"
   [ -n "$d" ] && [ -n "${OSRC_HOME:-}" ] && [ "$d" != "$HOME" ] || return 0
   case "$d" in "$(_dv_jobs_dir)"/home.*) ;; *) return 0 ;; esac
-  _dv_overlay_harvest "$d" "$HOME" "$(_dv_mcp_sources)"
+  local rc=0
+  _dv_overlay_harvest "$d" "$HOME" "$(_dv_mcp_sources)" || rc=1
+  rm -f "$d.manifest"
+  return "$rc"
 }
 
 # _dv_job_register <staged-home> -> <staged-home>.pid holds the pid of the shell that outlives devin,
