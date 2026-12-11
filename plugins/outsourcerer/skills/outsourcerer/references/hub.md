@@ -159,6 +159,11 @@ questions itself). The order, most urgent first:
 9. `working`: the lane is working.
 10. `finished`: done, merged or canceled.
 
+Each lane also gets `attentionState`, the same five words `fleet ls` prints (lib/attention.sh):
+`needs-you` (1, 2, 4, 6), `stuck` (3, 5, 8), `working` (9), and for 7 and 10 `done-verified` when a
+passing proof ran real checks (method not none or review), the review said MERGE, or it merged, else
+`done-unchecked`. `attention` stays as the reason.
+
 The project page puts lanes in three bands: waiting on you (1-6), back from work (7, 8, 10), and working,
 folded to one line. A lane changes band only after its new state held for one more export. The tab title
 reads `(N) Mission Control` with N things waiting on you (those lanes plus open questions), and the

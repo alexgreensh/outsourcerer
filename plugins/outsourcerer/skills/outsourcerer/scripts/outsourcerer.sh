@@ -8651,34 +8651,6 @@ _fleet_human_age() {
   else printf '%sd%sh' "$((seconds / 86400))" "$(((seconds % 86400) / 3600))"; fi
 }
 
-_fleet_ls_group() { # <snapshot-json> <owner> <heading>
-  local snapshot="$1" owner="$2" heading="$3" row name kind model state age cwd needs now started self_tag count
-  count="$(printf '%s' "$snapshot" | jq -r --arg owner "$owner" '[.items[] | select(.owner==$owner)] | length')"
-  [ "$count" -gt 0 ] || return 0
-  printf '%s (%s)\n' "$heading" "$count"
-  printf '%-24s %-11s %-15s %-16s %-8s %-34s %s\n' NAME KIND MODEL/LANE STATE AGE CWD NEEDS-YOU
-  now="$(date +%s)"
-  while IFS=$'\t' read -r name kind model state age started cwd needs self_tag; do
-    [ -n "$name" ] || name="(unnamed)"
-    [ "$self_tag" = 0 ] || name="$name [$([ "$self_tag" = 1 ] && printf self || printf 'self?')]"
-    if [ -z "$age" ] || [ "$age" = 0 ]; then
-      case "$started" in ''|0|*[!0-9]*) age=0 ;; *)
-        if [ "$started" -gt 100000000000 ]; then started=$((started / 1000)); fi
-        age=$((now - started)); [ "$age" -ge 0 ] || age=0 ;;
-      esac
-    fi
-    age="$(_fleet_human_age "$age")"
-    [ "$needs" = 1 ] && needs='⚠needs-you' || needs=''
-    printf '%-24.24s %-11.11s %-15.15s %-16.16s %-8.8s %-34.34s %s\n' "$name" "$kind" "$model" "$state" "$age" "$cwd" "$needs"
-  done < <(printf '%s' "$snapshot" | jq -r --arg owner "$owner" '.items[] | select(.owner==$owner) |
-    [(.display_name // .task_summary // .job_id // .session_id // "(unnamed)"),(.kind // .harness // "-"),
-     (if ((.observed_model // "")|length)>0 then .observed_model elif ((.requested_model // "")|length)>0 then .requested_model else (.lane // "-") end),
-     (.state_label // .state // "unknown"),(.status_age // 0),(.started_at // 0),(.cwd // "-"),
-     (if (.state_label=="Waiting on you" or .state_label=="Maybe stuck") then 1 else 0 end),(.self // 0)]
-    | map(tostring | gsub("[[:cntrl:]]"; " ")) | @tsv')
-  printf '\n'
-}
-
 cmd_fleet_ls() {
   local include_self=0 json=0 names=0 snapshot
   while [ "$#" -gt 0 ]; do
@@ -8698,6 +8670,7 @@ cmd_fleet_ls() {
   if [ "$include_self" != 1 ]; then
     snapshot="$(printf '%s' "$snapshot" | jq -c '.items |= map(select((.self // 0) == 0))')" || return 1
   fi
+  snapshot="$(osrc_attn_fleet "$snapshot")"   # one attention state per item (lib/attention.sh)
   if [ "$json" = 1 ]; then printf '%s\n' "$snapshot"; return 0; fi
   _fleet_ls_group "$snapshot" cc-peer "Claude Code peers"
   _fleet_ls_group "$snapshot" managed "Managed"
@@ -8835,7 +8808,7 @@ cmd_fleet_show() {
   done
   [ -n "$selector" ] || die "fleet show needs <name|short-session-id|pid|jobId>"
   snapshot="$(OSRC_FLEET_CLI_RECONCILE=1 _fleet_snapshot_refresh)" || die "fleet show: could not collect or persist a snapshot"
-  matches="$(_fleet_selector_matches "$snapshot" "$selector")" || return 1
+  matches="$(_fleet_selector_matches "$(osrc_attn_fleet "$snapshot")" "$selector")" || return 1   # + attention (lib/attention.sh)
   count="$(printf '%s\n' "$matches" | sed '/^[[:space:]]*$/d' | wc -l | tr -d ' ')"
   if [ "$count" -eq 0 ]; then echo "fleet show: no session matches '$selector'" >&2; return 1; fi
   if [ "$count" -gt 1 ]; then
@@ -8851,7 +8824,7 @@ cmd_fleet_show() {
     "\nKind: \(.owner // "unknown") / \(.kind // .harness // "unknown")" +
     "\nSession: \(.cc_session_id // .session_id // "-")" +
     "\nPID/job: \(.pid // .cc_pid // .harness_pid // "-") / \(.job_id // "-")" +
-    "\nState: \(.state_label // .state // "unknown")\(if (.self // 0)==1 then " [self]" elif (.self // 0)=="?" then " [self?]" else "" end)" +
+    "\nState: \(.state_label // .state // "unknown")\(if (.self // 0)==1 then " [self]" elif (.self // 0)=="?" then " [self?]" else "" end)\(if .attention then " · attention: " + .attention else "" end)" +
     "\nEvidence: \(clean(.state_evidence; "none"))" +
     "\nRaw CC status: \(.cc_status // "-")" +
     "\nStatus age: \(.status_age // 0)s" +
