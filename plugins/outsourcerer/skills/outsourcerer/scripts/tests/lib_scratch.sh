@@ -14,6 +14,8 @@ export TMPDIR
 
 # Host load must not decide a test: the factory load brake is off unless a suite sets it.
 export OSRC_FACTORY_LOAD_MAX="${OSRC_FACTORY_LOAD_MAX:-0}"
+# Suites log lane events; none of them may pop a real desktop notification (test_notify uses a stub).
+export OSRC_NOTIFY="${OSRC_NOTIFY:-0}"
 
 # osrc_test_dead_pid -> prints a pid that is PROVABLY dead: a child this shell forked and reaped.
 # Its number cannot come back until the kernel's pid counter wraps all the way round (99,999 forks

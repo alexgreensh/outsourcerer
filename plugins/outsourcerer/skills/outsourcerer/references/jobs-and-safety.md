@@ -572,6 +572,15 @@ event carries its owner session, so a supervise re-armed after compaction, a res
 background shell returns at once with what happened in between, including runs the stop guard already
 pruned (the guard logs a finished run's event before it removes the marker). Poll cadence: `OSRC_SUPERVISE_POLL` (10 s).
 
+**You get told too** (lib/notify.sh). When a lane's event is `approval`, `question`, `limit` or `failed`
+(needs you) or `done` (finished), one notification goes to you: the lane id plus a fixed headline,
+never lane output. One per lane and state; any other event for that lane re-arms it. At most
+`OSRC_NOTIFY_MAX`=5 per `OSRC_NOTIFY_WINDOW`=600 s, and nothing during `OSRC_NOTIFY_QUIET` (for example
+`22-7`, local hours); a capped or quiet one is held and sent by that event's next reminder. Channel:
+`OSRC_NOTIFY_CMD` (gets title `$1`, body `$2`, and `OSRC_NOTIFY_LANE`/`_STATE`/`_KIND`; point it at a phone
+push service and the text leaves this machine), else macOS Notification Center, else Linux
+`notify-send`, else off. `OSRC_NOTIFY=0` turns it off. Sends are logged in `$OSRC_HOME/notify/log`.
+
 `wait <id>` keeps its contract for one run: it returns when that run ends and prints its output, exit 0
 on success, 1 on failure, 3 when it is waiting on you (now also when its screen stays unrecognised). On
 an interactive session it returns at the end of every turn, so an orchestrator would have to re-arm one
