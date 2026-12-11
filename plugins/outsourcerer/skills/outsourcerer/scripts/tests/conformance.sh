@@ -148,6 +148,7 @@ _ALL_SUITES="$_ALL_SUITES test_lib_symlink_loader"
 _ALL_SUITES="$_ALL_SUITES test_devin_plan_quota_probe"
 _ALL_SUITES="$_ALL_SUITES test_devin_free_ratelimit"
 _ALL_SUITES="$_ALL_SUITES test_lane_plan_limit"
+_ALL_SUITES="$_ALL_SUITES test_limit_park"   # a session at its plan limit parks its lane and moves the work (lib/limit-park.sh)
 _ALL_SUITES="$_ALL_SUITES test_failover_pick"
 _ALL_SUITES="$_ALL_SUITES test_job_rc_guard_leak"
 _ALL_SUITES="$_ALL_SUITES test_devin_edit_note"
