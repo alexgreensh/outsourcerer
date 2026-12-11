@@ -368,7 +368,7 @@ _ff_fail_or_retry() {
   t="$(_task_get "$plan" "$tid")" || return 1
   n="$(_ff_num "$(_ff_attempts "$t")" 0)"
   retries="$(_ff_num "$(printf '%s' "$t" | _ff_jq -r '.retries // 0')" 0)"
-  cls="$(_ff_fail_class "$reason")"
+  cls="$(_ff_fail_class "$reason")"; _att_task_record "$plan" "$tid" "$reason"   # archive it for "Tried already"
   prev="$(printf '%s' "$t" | _ff_jq -r '.last_fail_class // ""')"
   cur="$(printf '%s' "$t" | _ff_jq -r '.model // ""')"
   # Too big twice is held even on the last attempt: a re-plan beats a bare "failed". Model twice is
