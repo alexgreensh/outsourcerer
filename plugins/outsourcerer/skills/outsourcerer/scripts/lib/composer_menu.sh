@@ -19,14 +19,21 @@
 
 _osrc_sendq_dir() { printf '%s/sendq/%s' "$OSRC_HOME" "$1"; }
 
-osrc_sendq_put() { # <sid> <message>
-  local sid="$1" d f
+osrc_sendq_put() { # <sid> <message>  -> OSRC_SENDQ_LAST = the exact file it queued
+  local sid="$1" d f t
+  OSRC_SENDQ_LAST=""
   case "$sid" in ""|.*|*/*) return 1 ;; esac
   d="$(_osrc_sendq_dir "$sid")"; mkdir -p "$d" 2>/dev/null || return 1
-  # <epoch>-<6-digit seq>: plain glob order is queue order (two in one second keep their order)
-  f="$d/$(date +%s)-$(printf '%06d' "$(( $(osrc_sendq_count "$sid") + 1 ))").msg"
-  while [ -e "$f" ]; do f="${f%.msg}x.msg"; done
-  ( umask 077; printf '%s' "$2" > "$f.tmp" ) 2>/dev/null && mv -f "$f.tmp" "$f"
+  # Private temp, then a no-clobber link to <epoch>-<6-digit seq>-<pid><rand>.msg: plain glob order
+  # is queue order, and two puts in one second can never share a name or a temp file.
+  t="$(umask 077; mktemp "$d/.put.XXXXXX")" || return 1
+  printf '%s' "$2" > "$t" || { rm -f "$t"; return 1; }
+  while :; do
+    f="$d/$(date +%s)-$(printf '%06d' "$(( $(osrc_sendq_count "$sid") + 1 ))")-$$${RANDOM}.msg"
+    ln "$t" "$f" 2>/dev/null && break
+    [ -d "$d" ] || { rm -f "$t"; return 1; }
+  done
+  rm -f "$t"; OSRC_SENDQ_LAST="$f"
 }
 
 osrc_sendq_count() { # <sid>
@@ -36,17 +43,29 @@ osrc_sendq_count() { # <sid>
 }
 
 # Oldest first; stops at the first message that does not land (it stays queued, order kept).
+# Each message is claimed (renamed to .sending.<pid>) before it is typed, so supervise and
+# `session send` flushing at once never type it twice; a dead flusher's claim is handed back.
 osrc_sendq_flush() { # <sid>
-  local sid="$1" d f msg rc
+  local sid="$1" d f c msg rc owner
   d="$(_osrc_sendq_dir "$sid")"; [ -d "$d" ] || return 0
   type _managed_session_send >/dev/null 2>&1 || return 1
+  for c in "$d"/*.msg.sending.*; do
+    [ -f "$c" ] || continue
+    owner="${c##*.sending.}"
+    case "$owner" in ''|*[!0-9]*) continue ;; esac
+    kill -0 "$owner" 2>/dev/null || mv -f "$c" "${c%.sending.*}" 2>/dev/null
+  done
   for f in "$d"/*.msg; do
     [ -f "$f" ] || continue
-    msg="$(cat "$f")"
-    _managed_session_send "$sid" "$msg"; rc=$?
+    c="$f.sending.$$"
+    mv "$f" "$c" 2>/dev/null || continue   # another flusher claimed it
+    msg="$(cat "$c")"
+    OSRC_SEND_REQUEUE=0 _managed_session_send "$sid" "$msg"; rc=$?
     case "$rc" in
-      0|2) rm -f "$f"; printf '[outsourcerer] %s: delivered a message queued while a menu was open\n' "$sid" >&2 ;;
-      *) printf '[outsourcerer] %s: %s queued message(s) still waiting (%s)\n' "$sid" "$(osrc_sendq_count "$sid")" "${OSRC_SEND_EVIDENCE:-not delivered}" >&2; return 1 ;;
+      0) rm -f "$c"; printf '[outsourcerer] %s: delivered a message queued while a menu was open\n' "$sid" >&2 ;;
+      2) rm -f "$c"; printf '[outsourcerer] %s: submitted a message queued while a menu was open (delivery not verified: %s)\n' "$sid" "${OSRC_SEND_EVIDENCE:-no reaction seen yet}" >&2 ;;
+      *) mv -f "$c" "$f" 2>/dev/null
+         printf '[outsourcerer] %s: %s queued message(s) still waiting (%s)\n' "$sid" "$(osrc_sendq_count "$sid")" "${OSRC_SEND_EVIDENCE:-not delivered}" >&2; return 1 ;;
     esac
   done
   rmdir "$d" 2>/dev/null
@@ -67,7 +86,7 @@ _osrc_composer_unblock_locked() { # <pane> [engine] [queue 1|0]
   [ "$OSRC_SCR_STATE" = menu-unsent ] || return 0
   text="$OSRC_SCR_COMPOSER"
   if [ "$q" = 1 ] && [ -n "$text" ] && ! _osrc_composer_keys_only "$text"; then
-    osrc_sendq_put "${pane%%:*}" "$text" && { OSRC_UNBLOCK_QUEUED=1; f="$(ls -t "$(_osrc_sendq_dir "${pane%%:*}")"/*.msg 2>/dev/null | head -1)"; }
+    osrc_sendq_put "${pane%%:*}" "$text" && { OSRC_UNBLOCK_QUEUED=1; f="$OSRC_SENDQ_LAST"; }
   fi
   # C-u kills one composer line; wrapped text needs one per row (live: a 2-row draft kept its first row).
   while [ "$tries" -lt "${OSRC_COMPOSER_CLEAR_TRIES:-8}" ]; do

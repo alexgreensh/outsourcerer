@@ -287,7 +287,8 @@ _managed_session_send() { # <session-id> <message>
     # AND pick the highlighted row (approve). Never press it: clear the text, queue the message.
     if [ "$OSRC_SCR_STATE" = menu-unsent ]; then
       OSRC_SEND_MODAL=1
-      if _osrc_composer_unblock_locked "$pane" "$eng" 0 && osrc_sendq_put "$session_id" "$message"; then
+      # A flush (OSRC_SEND_REQUEUE=0) keeps its own claimed copy; queueing again would type it twice.
+      if _osrc_composer_unblock_locked "$pane" "$eng" 0 && { [ "${OSRC_SEND_REQUEUE:-1}" = 0 ] || osrc_sendq_put "$session_id" "$message"; }; then
         OSRC_SEND_QUEUED=1; spillf=""
         OSRC_SEND_EVIDENCE="an approval menu opened while typing (the text sat unsent in the composer under it); Enter NOT pressed; composer cleared, message queued for after the menu closes"
       else
