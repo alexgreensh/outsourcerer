@@ -64,15 +64,15 @@ Single interactive job or live steering: `session start` (below). Details: `refe
 
 Start every session by running `brief`. It returns the ready lanes, the user's live limits (e.g. `claude5h=95`), the exclude list, and a conservation call in one shot. Greet the user with that live picture. If their driving mode is unset, present the three modes and let them pick; the choice is remembered in `~/.outsourcerer/mode`, so ask once.
 
-- **A) Auto-pilot**: you pick the lane, model, and effort (via `advise`), offload proactively, conserve automatically. Give a one-line receipt (task · model + why · permission mode · cash/plan impact) and proceed. Stop only for the three escalations above. "Ambiguous goal" means you genuinely cannot tell *what outcome is wanted*; method, ordering, versioning, and cleanup are yours. The user who picked this mode already told you to stop asking.
-- **B) You-drive**: delegate only when asked. When asked, state the proposed task, lane/model, permission, and limit impact, then wait.
+- **A) Autopilot**: you pick the lane, model, and effort (via `advise`), offload proactively, conserve automatically. Give a one-line receipt (task · model + why · permission mode · cash/plan impact) and proceed. Stop only for the three escalations above. "Ambiguous goal" means you genuinely cannot tell *what outcome is wanted*; method, ordering, versioning, and cleanup are yours. The user who picked this mode already told you to stop asking.
+- **B) Ask-first**: delegate only when asked. When asked, state the proposed task, lane/model, permission, and limit impact, then wait.
 - **C) Hybrid**: agree once which task types auto-delegate (tests, repo-mapping, mechanical grind) and which always ask (edits, architecture, external actions, paid APIs). When a task's type is uncertain, ask rather than stretch a category.
 
-Set it with `mode auto|manual|hybrid` (A/B/C accepted). The user re-steers anytime in plain language ("take the wheel", "ask me first"). No mode weakens safety, consent, or permission mode. Non-interactive callers (bg, fanout, CI) skip the handshake: `brief` and `mode` only print there, so a piped or detached call can't hang.
+Set it with `mode autopilot|ask-first|hybrid` (auto/manual and A/B/C still accepted). The user re-steers anytime in plain language ("take the wheel", "ask me first"). No mode weakens safety, consent, or permission mode. Non-interactive callers (bg, fanout, CI) skip the handshake: `brief` and `mode` only print there, so a piped or detached call can't hang.
 
 ## Conserve on your own (watch the fuel gauge)
 
-`brief` reads the real Claude 5h/7d window and the ChatGPT/Codex plan. Past the conserve line (default **50%**, `OSRC_CONSERVE_THRESHOLD`), move mechanical, parallel, or long grind off Claude and say why. Priority when tight: local ($0, private) → Devin GLM/SWE (free) → keyless Gemini → Codex Sol/Terra (only with ChatGPT plan headroom) → OpenRouter (only if funded). Adapt to what the user has. Auto and Hybrid do this automatically; You-drive recommends and waits. Conservation changes routing only, never quality, safety, or consent.
+`brief` reads the real Claude 5h/7d window and the ChatGPT/Codex plan. Past the conserve line (default **50%**, `OSRC_CONSERVE_THRESHOLD`), move mechanical, parallel, or long grind off Claude and say why. Priority when tight: local ($0, private) → Devin GLM/SWE (free) → keyless Gemini → Codex Sol/Terra (only with ChatGPT plan headroom) → OpenRouter (only if funded). Adapt to what the user has. Autopilot and Hybrid do this automatically; Ask-first recommends and waits. Conservation changes routing only, never quality, safety, or consent.
 
 ## Pick the model with data
 
