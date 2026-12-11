@@ -558,6 +558,7 @@ _sv_tick() { # <owner state dir> <epoch>: refresh both project rows and limits a
   mv -f "$tmp" "$dir/hub.json" || return 1
   printf '%s\n' "$now" > "$dir/tick.time"
   _sv_card_event "${dir##*/}"
+  ! type _osrc_phone_sync_tick >/dev/null 2>&1 || _osrc_phone_sync_tick "$dir" "$now"   # phone sync wake (lib/hub-phone.sh)
 }
 
 _sv_card_event() { # <owner sid>: the stop-guard card check (lib/card_fresh.sh), as a wake for orchestrators that rarely stop
