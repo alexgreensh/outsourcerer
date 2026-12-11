@@ -547,11 +547,15 @@ else
 fi
 
 # ---- static: the dispatch wires menu refusal + the new rc messages + control/answer subcommands -
-grep -q 'session send refused: the pane is showing an interactive choice menu' "$SRC" && ok "send refuses helpfully on a menu pane" || bad "no helpful menu refusal in send"
-grep -q 'Use '"'"'session answer'"'"' to select an option' "$SRC" && ok "send refusal names session answer" || bad "send refusal does not name session answer"
-grep -q 'EVENT failed %s %s send did not land' "$SRC" && ok "send failure is an EVENT failed line, never 'sent' (L3)" || bad "send failure message wrong"
-grep -q 'Pane state:' "$SRC" && ok "send failure carries the real pane state" || bad "send failure omits pane state"
-grep -q 'sent (submitted, text left the composer; model delivery NOT independently verified' "$SRC" && ok "rc 2 message states the submission evidence" || bad "rc 2 message wrong"
+# The send report moved to lib/send.sh (outsourcerer.sh only shrinks): read both, and prove the
+# dispatch still calls it so the move cannot leave the anchors orphaned in an unused function.
+SEND_SRC="$HERE/../lib/send.sh"
+grep -q '^ *_osrc_session_send_report "\$\*"' "$SRC" && ok "session send dispatch calls the send report" || bad "session send dispatch no longer calls _osrc_session_send_report"
+grep -q 'session send refused: the pane is showing an interactive choice menu' "$SRC" "$SEND_SRC" && ok "send refuses helpfully on a menu pane" || bad "no helpful menu refusal in send"
+grep -q 'Use '"'"'session answer'"'"' to select an option' "$SRC" "$SEND_SRC" && ok "send refusal names session answer" || bad "send refusal does not name session answer"
+grep -q 'EVENT failed %s %s send did not land' "$SRC" "$SEND_SRC" && ok "send failure is an EVENT failed line, never 'sent' (L3)" || bad "send failure message wrong"
+grep -q 'Pane state:' "$SRC" "$SEND_SRC" && ok "send failure carries the real pane state" || bad "send failure omits pane state"
+grep -q 'sent (submitted, text left the composer; model delivery NOT independently verified' "$SRC" "$SEND_SRC" && ok "rc 2 message states the submission evidence" || bad "rc 2 message wrong"
 grep -q 'session control <interrupt|exit|relaunch>' "$SRC" && ok "control subcommand advertised in usage" || bad "control not in usage"
 grep -q 'answer \[y|n|<index>|<label>\]' "$SRC" && ok "answer subcommand advertised in usage" || bad "answer not in usage"
 # The control plane must be strictly separate from send: lifecycle text must never be delivered as chat.
