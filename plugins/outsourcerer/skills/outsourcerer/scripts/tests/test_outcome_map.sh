@@ -86,28 +86,37 @@ else echo "SKIP: job rows (jq absent)"; fi
 # === (d) interactive sessions =====================================================================
 if have jq; then
   OSRC_SESSION_REGISTRY="$OSRC_HOME/sessions/registry.jsonl"; mkdir -p "${OSRC_SESSION_REGISTRY%/*}"
-  start_sess() { printf '{"event":"start","session_id":"%s","provider":"cc","model":"m1","resolved_model":"m1","ts":"%s"}\n' "$1" "$2" >> "$OSRC_SESSION_REGISTRY"; }
+  # Start stamps come from the real clock, like the `end` events the code writes: a hardcoded
+  # stamp sorts before every real `end` once the wall clock passes it, so a relaunch looked ended.
+  # A relaunch of the same session waits for the next second so the run gets its own run_id.
+  _last_start=""
+  start_sess() {
+    local now; now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    while [ "$now" = "$_last_start" ]; do sleep 0.2; now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"; done
+    _last_start="$now"
+    printf '{"event":"start","session_id":"%s","provider":"cc","model":"m1","resolved_model":"m1","ts":"%s"}\n' "$1" "$now" >> "$OSRC_SESSION_REGISTRY"
+  }
   srows() { cat "$OSRC_HOME"/outcomes-*.jsonl 2>/dev/null | jq -r 'select(.task_class=="session") | "\(.outcome)|\(.reason // "")|\(.lane)"'; }
-  start_sess s-plain 2026-12-11T10:00:00Z
+  start_sess s-plain
   SESSION_NAME=s-plain _session_registry_end stop >/dev/null 2>&1
   expect "session stop, no done contract" "$(srows | tail -1)" "unknown||cc"
   SESSION_NAME=s-plain _session_registry_end stop >/dev/null 2>&1
   _session_outcome_record s-plain stop
   expect "second stop of the same run adds no row" "$(srows | wc -l | tr -d ' ')" "1"
-  start_sess s-plain 2026-12-11T11:00:00Z
+  start_sess s-plain
   _session_outcome_record s-plain done
   expect "relaunch, supervise saw it done" "$(srows | tail -1)" "completed_unverified||cc"
   SESSION_NAME=s-plain _session_registry_end stop >/dev/null 2>&1
   expect "stop after a recorded done adds no row" "$(srows | wc -l | tr -d ' ')" "2"
-  mkdir -p "$TMP/wd"; start_sess s-con 2026-12-11T12:00:00Z
+  mkdir -p "$TMP/wd"; start_sess s-con
   osrc_done_set s-con "file:$TMP/wd/HANDIN" "$TMP/wd" >/dev/null 2>&1
   [ "$(osrc_done_state s-con)" = not-done ] || bad "fixture: done contract not set up ($(osrc_done_state s-con))"
   SESSION_NAME=s-con _session_registry_end stop >/dev/null 2>&1
   expect "stop with the done contract unmet" "$(srows | tail -1)" "abandoned|user_cancelled|cc"
-  start_sess s-con 2026-12-11T13:00:00Z; : > "$TMP/wd/HANDIN"
+  start_sess s-con; : > "$TMP/wd/HANDIN"
   SESSION_NAME=s-con _session_registry_end control-exit >/dev/null 2>&1
   expect "exit with the done contract met" "$(srows | tail -1)" "completed_unverified||cc"
-  start_sess s-bad 2026-12-11T14:00:00Z
+  start_sess s-bad
   SESSION_NAME=s-bad _session_registry_end liveness-failed >/dev/null 2>&1
   expect "launch that never came up" "$(srows | tail -1)" "blocked||cc"
   _session_outcome_record s-never stop

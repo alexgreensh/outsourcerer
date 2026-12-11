@@ -12,6 +12,9 @@ TMP="$(mktemp -d)"
 export OSRC_HOME="$TMP/osrc" HOME="$TMP"
 mkdir -p "$OSRC_HOME"
 SID="11111111-2222-3333-4444-555555555555"
+# This suite plays session SID stopping its own waiters. Pin the caller identity: inherited from
+# whatever Claude Code session runs the suite, every call became "another session" watching on the side.
+export CLAUDE_CODE_SESSION_ID="$SID"
 W=""
 cleanup() { [ -n "$W" ] && kill -KILL "$W" 2>/dev/null; rm -rf "$TMP"; }
 trap cleanup EXIT
@@ -46,6 +49,35 @@ out="$(bash "$SRC" supervise --stop --session "$SID" 2>&1)"; rc=$?
 
 out="$(CLAUDE_CODE_SESSION_ID= bash "$SRC" supervise --stop 2>&1)"; rc=$?
 [ "$rc" = 2 ] && ok "--stop without a session refuses" || bad "no-session case: rc=$rc $out"
+
+# The user's own command from a plain terminal (no Claude Code session) ends SID's waiter.
+arm() { # <dir-key> <env...>: start a waiter, wait for its armed file, print its pid
+  local key="$1"; shift
+  env "$@" OSRC_SUPERVISE_POLL=1 OSRC_SUPERVISE_SETTLE=600 bash "$SRC" supervise --session "$SID" >"$TMP/w.out" 2>&1 &
+  W=$!
+  for _ in $(seq 1 50); do ls "$OSRC_HOME/supervise/$key"/armed.* >/dev/null 2>&1 && break; sleep 0.2; done
+}
+reap() { # <label>: the waiter must be gone, exit 0 and say it was stopped
+  for _ in $(seq 1 50); do kill -0 "$W" 2>/dev/null || break; sleep 0.2; done
+  if kill -0 "$W" 2>/dev/null; then bad "$1: waiter still running"; return; fi
+  wait "$W"; wrc=$?; W=""
+  [ "$wrc" = 0 ] && grep -q 'stopped by supervise --stop' "$TMP/w.out" && ! grep -qi 'killed by a signal' "$TMP/w.out" \
+    && ok "$1: waiter stopped cleanly" || bad "$1: waiter exited $wrc: $(cat "$TMP/w.out")"
+}
+export OSRC_HOME="$TMP/osrc-terminal"; mkdir -p "$OSRC_HOME"   # fresh state: no settle clock carried over
+arm "$SID"
+out="$(CLAUDE_CODE_SESSION_ID= bash "$SRC" supervise --stop --session "$SID" 2>&1)"
+grep -q 'stopped 1 waiter' <<<"$out" && ok "terminal --stop --session ends that session's waiter" || bad "terminal --stop: $out"
+reap "terminal --stop"
+
+# Another session watching SID on the side stops its own side waiter: same clean exit, and SID's
+# own waiter (if any) is not its to end (test_watch_lane covers that half).
+OTHER="99999999-8888-7777-6666-555555555555"
+export OSRC_HOME="$TMP/osrc-side"; mkdir -p "$OSRC_HOME"
+arm "$SID@from-$OTHER" CLAUDE_CODE_SESSION_ID="$OTHER"
+out="$(CLAUDE_CODE_SESSION_ID="$OTHER" bash "$SRC" supervise --stop --session "$SID" 2>&1)"
+grep -q "stopped 1 waiter(s) for $SID@from-$OTHER" <<<"$out" && ok "side waiter's own session stops it" || bad "side --stop: $out"
+reap "side --stop"
 
 echo "passed=$pass failed=$fail"
 [ "$fail" = 0 ]
