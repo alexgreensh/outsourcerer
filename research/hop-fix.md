@@ -42,7 +42,21 @@ claim whose owner file is not yet written reads as `hop`, so a racing watcher fa
 
 ## Suites run
 
-RESULTS_PLACEHOLDER
+Run at load average ~50 on the post-fix tree:
+- `tests/test_limit_hop_owner.sh`: **12 passed, 0 failed** (pre-fix: 5 passed, 7 failed, quoted above).
+- `tests/test_limit_park.sh`: **41 passed, 0 failed** (owns lib/limit-park.sh).
+- `tests/test_watchsvc.sh` (owns lib/watchsvc.sh): **rc 1, 2 FAILs, both outside the changed code**:
+  `ping-pong: alive a=y b=y c=y; superseded a=0 b=0 c=0` (three full `supervise --loop` starts with
+  fixed 2.5 s / 4 s sleeps; at load 50 none had even started) and
+  `failed install left: installed=fallback` (systemd install-failure path). My watchsvc change is only
+  inside `_ws_limits`; its incident-4 block (one continue per reset) passed in full. Left red, not
+  touched. A baseline run of the same suite on the pre-fix libs was started at 21:58; BASELINE
+
+## Fixed / still open
+
+- Fixed: H4, H5 (above).
+- Still open from torture.md and not this lane's: H1, H2, H3, H6, M13 (hop says "launched" before
+  anything is known; the claim still blocks a retry after a failed launch).
 
 ## Not verified
 
