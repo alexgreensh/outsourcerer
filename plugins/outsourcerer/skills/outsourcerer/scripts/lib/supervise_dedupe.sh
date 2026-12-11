@@ -6,8 +6,10 @@
 # each keeps its own in-memory cursor (2026-11-17 live log: osrc-auto-S2 at 1794879921, S2b at
 # 1794888272). A missed wake is worse than a duplicate, so every guard here fails toward delivery.
 #   1. Per-target lock around observe+emit: one process reads and logs a target at a time. A process
-#      that finds it held skips the target for that poll (it stays pending). A lock older than
-#      OSRC_SUPERVISE_LOCK_STALE seconds (default 120) is from a killed run and is broken.
+#      that finds it held skips the target for that poll (it stays pending). A lock whose owner died,
+#      or older than OSRC_SUPERVISE_LOCK_STALE seconds (default 120), is broken. Work under it is
+#      bounded well under that limit (the watch scan, lib/supervise_watch.sh); the honesty guard runs
+#      after it is released.
 #   2. Delivered ledger per orchestrator key ($OSRC_HOME/supervise/<sid or ids-hash>/delivered),
 #      keyed on each row's own id: a row printed by one supervise is never printed by another.
 #      Delivery is a claim under the ledger's lock. If that lock cannot be had, _sv_deliver says so
@@ -26,22 +28,61 @@ _sv_held_del() { _SV_HELD="$(printf '%s' "${_SV_HELD:-}" | grep -vxF -- "$1")
 _sv_main_exit() {
   local l
   [ -z "${_SV_MAIN_DIR:-}" ] || rm -f -- "$_SV_MAIN_DIR/armed.$$" "$_SV_MAIN_DIR/armseq.$$" 2>/dev/null
-  while IFS= read -r l; do [ -n "$l" ] && rmdir -- "$l" 2>/dev/null; done <<< "${_SV_HELD:-}"
+  while IFS= read -r l; do [ -n "$l" ] && _sv_lock_rel "$l"; done <<< "${_SV_HELD:-}"
   return 0
 }
 
 _sv_lock_dir() { printf '%s/state/%s.lock' "$(_sv_lanes)" "$1"; }
 
-_sv_lock_try() { # <lock-dir> <stale-seconds> -> 0 when this process now holds it
-  local l="$1" m
-  mkdir "$l" 2>/dev/null && { _sv_held_add "$l"; return 0; }
-  m="$(stat -c %Y "$l" 2>/dev/null || stat -f %m "$l" 2>/dev/null)"
-  case "$m" in ''|*[!0-9]*) return 1 ;; esac
-  [ $(( $(_sv_now) - m )) -ge "$2" ] || return 1
-  rmdir "$l" 2>/dev/null; mkdir "$l" 2>/dev/null && { _sv_held_add "$l"; return 0; }
-  return 1
+# Locks are directories (mkdir is atomic) holding an `owner` file: "<pid> <nonce>" of the holder.
+#   Stale: the owner pid is dead, or the lock is older than <stale-seconds> (legacy or ownerless).
+#   Break: one breaker at a time (<lock>.brk, mkdir), which re-checks staleness under it, so a breaker
+#     that judged an old lock stale never deletes the fresh lock another breaker just took (H6: six
+#     processes breaking one stale lock had 2-6 holders in 26/30 trials).
+#   Release: only by the owner, so a holder that ran past the stale limit never frees its successor.
+# bash 3.2 has no BASHPID; a ( subshell ) is a different holder from its parent, so ask the kernel.
+_sv_lock_me() { # sets _SV_ME to "<real pid> <nonce>" for this (sub)shell
+  if [ "${BASH_SUBSHELL:-0}" = 0 ]; then _SV_ME_AT="0:$$"
+  elif [ "${_SV_ME_AT:-x}" = "${_SV_ME_AT#*:}" ] || [ "${_SV_ME_AT%%:*}" != "$BASH_SUBSHELL" ]; then
+    _SV_ME_AT="$BASH_SUBSHELL:$(exec /bin/sh -c 'echo $PPID')"
+  fi
+  case "${_SV_ME:-}" in "${_SV_ME_AT#*:} "*) ;; *) _SV_ME="${_SV_ME_AT#*:} $RANDOM$RANDOM" ;; esac
 }
-_sv_lock_rel() { rmdir "$1" 2>/dev/null; _sv_held_del "$1"; return 0; }
+_sv_lock_take() { # <lock-dir>: mkdir it and stamp this process as owner
+  mkdir "$1" 2>/dev/null || return 1
+  printf '%s\n' "$_SV_ME" > "$1/owner" 2>/dev/null; _sv_held_add "$1"; return 0
+}
+_sv_lock_stale() { # <lock-dir> <stale-seconds>
+  local o="" m
+  [ -r "$1/owner" ] && read -r o _ < "$1/owner" 2>/dev/null
+  case "$o" in ''|*[!0-9]*) ;; *) kill -0 "$o" 2>/dev/null || return 0 ;; esac
+  m="$(stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null)"
+  case "$m" in ''|*[!0-9]*) return 1 ;; esac
+  [ $(( $(_sv_now) - m )) -ge "$2" ]
+}
+_sv_lock_try() { # <lock-dir> <stale-seconds> -> 0 when this process now holds it
+  local l="$1" rc=1
+  _sv_lock_me
+  _sv_lock_take "$l" && return 0
+  [ -d "$l" ] || return 1
+  _sv_lock_stale "$l" "$2" || return 1
+  if ! mkdir "$l.brk" 2>/dev/null; then
+    _sv_lock_stale "$l.brk" 10 && rmdir "$l.brk" 2>/dev/null   # a breaker killed mid-break (milliseconds of work)
+    return 1
+  fi
+  if _sv_lock_stale "$l" "$2"; then rm -rf -- "$l" 2>/dev/null; _sv_lock_take "$l" && rc=0; fi
+  rmdir "$l.brk" 2>/dev/null
+  return "$rc"
+}
+_sv_lock_rel() { # <lock-dir>: release only a lock this process owns
+  local o=""
+  _sv_lock_me; _sv_held_del "$1"
+  [ -d "$1" ] || return 0
+  [ -r "$1/owner" ] && IFS= read -r o < "$1/owner" 2>/dev/null
+  [ "$o" = "$_SV_ME" ] || return 0
+  rm -f -- "$1/owner"; rmdir "$1" 2>/dev/null
+  return 0
+}
 
 _sv_target_lock() { # <id>
   mkdir -p "$(_sv_lanes)/state" 2>/dev/null
@@ -56,8 +97,9 @@ _sv_observe_emit() { # <id> <now> <src> [owner]
   if _sv_target_lock "$1"; then
     _sv_observe "$1" "$2" "$3" "${4:-}"
     _sv_emit "$1" "$2" "$3" "${4:-}" || rc=$?
-    ! type _osrc_honesty_midrun >/dev/null 2>&1 || _osrc_honesty_midrun "$1" "$2" "$3" "${4:-}"   # lib/honesty_life.sh
     _sv_target_unlock "$1"
+    # lib/honesty_life.sh: up to OSRC_GUARDS_SECS of work, so it runs after the target lock (H6) under its own.
+    ! type _osrc_honesty_midrun >/dev/null 2>&1 || _osrc_honesty_midrun "$1" "$2" "$3" "${4:-}"
     return "$rc"
   fi
   SV_K=""; SV_D=""; SV_OUT=1; SV_PEND=1; SV_DROP=0; SV_STOPPED=0; SV_WT=""

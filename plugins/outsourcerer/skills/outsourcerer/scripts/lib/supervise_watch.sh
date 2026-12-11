@@ -104,9 +104,14 @@ _sv_watch_add() { # <path>
   mkdir -p "$OSRC_HOME/watch" "$(_sv_lanes)/state" 2>/dev/null || return 1
   if [ ! -f "$OSRC_HOME/watch/$id.path" ]; then
     printf '%s\n' "$p" > "$OSRC_HOME/watch/$id.path"
-    _sv_watch_files "$p" | while IFS= read -r f; do
-      d="$(_sv_wstate "$id" "$f")"; _sv_fp "$f" > "$d"
-    done
+    # One batch, no fork per file: under load a per-file $(_sv_wstate) came back empty for ~1 in 4 of
+    # 400 files, the baseline was lost and each such file fired as a new hand-in (test_supervise_lock.sh).
+    local -a fl=(); local i=0 sd; sd="$(_sv_lanes)/state"
+    while IFS= read -r f; do [ -n "$f" ] && fl[${#fl[@]}]="$f"; done < <(_sv_watch_files "$p")
+    if [ "${#fl[@]}" -gt 0 ]; then
+      _sv_fp_batch "${fl[@]}"
+      for f in "${fl[@]}"; do printf '%s\n' "${_SV_FPS[$i]}" > "$sd/$id.${f##*/}"; i=$((i + 1)); done
+    fi
   fi
   printf '%s' "$id"
 }
@@ -120,34 +125,67 @@ _sv_watch_rm() { # <path> [sid]
   printf '%s' "$id"
 }
 
+# Fingerprints of many files with two forks in all (stat + cksum over the whole list), not ~6 per
+# file: an unchanged pass over a watched folder runs under supervise's per-target lock, and at ~42 ms
+# a file about 600 hand-ins went past its 120 s stale limit (torture H16). Sets _SV_FPS[i] to exactly
+# what _sv_fp prints for $i; any file the batch cannot line up (vanished mid-scan) falls back to _sv_fp.
+_sv_fp_batch() { # <file>...
+  local n=$# i=0 f m c s rest
+  local -a ms=() ck=()
+  _SV_FPS=()
+  [ "$n" -gt 0 ] || return 0
+  while IFS= read -r m; do ms[${#ms[@]}]="$m"; done < <(stat -c %Y "$@" 2>/dev/null || stat -f %m "$@" 2>/dev/null)
+  while IFS= read -r c; do ck[${#ck[@]}]="$c"; done < <(cksum "$@" 2>/dev/null)
+  for f in "$@"; do
+    if [ "${#ms[@]}" = "$n" ] && [ "${#ck[@]}" = "$n" ]; then
+      read -r c s rest <<<"${ck[$i]}"
+      if [ "$rest" = "$f" ] && [ -f "$f" ]; then
+        m="${ms[$i]}"; _SV_FPS[$i]="${f##*/}:${m:-0}:${s:-0}:${c:-0}"; i=$((i + 1)); continue
+      fi
+    fi
+    _SV_FPS[$i]="$(_sv_fp "$f")"; i=$((i + 1))
+  done
+}
+
 # Observe one watch: log an event per hand-in file whose fingerprint changed. Sets SV_OUT=1 (a
 # watch is owed a waiter) and SV_WT (the file targets, for supervise's replay filter).
+# Runs under the target lock, so changed files are handled for at most a quarter of its stale limit
+# (OSRC_SUPERVISE_LOCK_STALE) per pass; the rest keep their old fingerprint and fire on the next pass.
 _sv_observe_watch() { # <id> <src> <owner>
-  local id="$1" p f fp st kind k d nx rep
+  local id="$1" p f b fp st old kind k d nx rep sd i=0 t0=$SECONDS budget
+  local -a fl=()
   SV_OUT=1; SV_WT=""
   p="$(_sv_watch_path "$id")"
   [ -n "$p" ] || { SV_DROP=1; return 0; }   # unwatched: the owner record goes
-  while IFS= read -r f; do
-    [ -n "$f" ] || continue
-    SV_WT="$SV_WT $(basename "$f")"
-    fp="$(_sv_fp "$f")"; st="$(_sv_wstate "$id" "$f")"
-    [ "$fp" = "$(cat "$st" 2>/dev/null)" ] && continue
-    kind="$(_sv_handin_kind "$(basename "$f")")"
+  budget=$(( $(_sv_num "${OSRC_SUPERVISE_LOCK_STALE:-}" 120) / 4 )); [ "$budget" -ge 1 ] || budget=1
+  sd="$(_sv_lanes)/state"
+  while IFS= read -r f; do [ -n "$f" ] && fl[${#fl[@]}]="$f"; done < <(_sv_watch_files "$p" "$id")
+  [ "${#fl[@]}" -gt 0 ] || return 0
+  _sv_fp_batch "${fl[@]}"
+  for f in "${fl[@]}"; do
+    fp="${_SV_FPS[$i]}"; i=$((i + 1))
+    b="${f##*/}"   # _sv_watch_files only lists names matching ^[A-Za-z0-9][A-Za-z0-9._-]*$ (= _sv_wstate's)
+    SV_WT="$SV_WT $b"
+    st="$sd/$id.$b"; old=""
+    [ -f "$st" ] && { IFS= read -r old < "$st" || true; }
+    [ "$fp" = "$old" ] && continue
+    [ $(( SECONDS - t0 )) -lt "$budget" ] || continue   # over budget: next pass
+    _sv_handin_kind_v "$b"; kind="$SV_KIND"
     case "$kind" in
-      question) k=question; d="hand-in question $(basename "$f")"; nx="cat $(printf '%q' "$f")" ;;
-      verdict) k=done; d="review verdict $(basename "$f")"; nx="cat $(printf '%q' "$f")" ;;
-      *) k=done; d="hand-in $(basename "$f")"; rep="$(dirname "$f")/$(basename "$f" | sed -E 's/\.?DONE$//')-REPORT.md"
+      question) k=question; d="hand-in question $b"; nx="cat $(printf '%q' "$f")" ;;
+      verdict) k=done; d="review verdict $b"; nx="cat $(printf '%q' "$f")" ;;
+      *) k=done; d="hand-in $b"; rep="${f%/*}/$(printf '%s' "$b" | sed -E 's/\.?DONE$//')-REPORT.md"
          if [ -f "$rep" ]; then nx="cat $(printf '%q' "$rep")"; else nx="cat $(printf '%q' "$f")"; fi
          # lib/proof.sh: a hand-in without proof for the lane's head goes back to the lane instead.
-         if type osrc_proof_handin >/dev/null 2>&1 && ! osrc_proof_handin "$(basename "$f" | sed -E 's/[.-]?DONE$//')" "$fp"; then
-           _sv_append "$_PR_EV_KIND" "$(basename "$f")" "$_PR_EV_DETAIL" "$_PR_EV_NEXT" "$2" "$3" && printf '%s\n' "$fp" > "$st"
+         if type osrc_proof_handin >/dev/null 2>&1 && ! osrc_proof_handin "$(printf '%s' "$b" | sed -E 's/[.-]?DONE$//')" "$fp"; then
+           _sv_append "$_PR_EV_KIND" "$b" "$_PR_EV_DETAIL" "$_PR_EV_NEXT" "$2" "$3" && printf '%s\n' "$fp" > "$st"
            continue
          fi ;;
     esac
     [ -s "$st" ] && d="$d rewritten (re-hand-in)" || d="$d written"
     d="$d; fp ${fp#*:}"
-    _sv_append "$k" "$(basename "$f")" "$d" "$nx" "$2" "$3" && printf '%s\n' "$fp" > "$st"
-  done < <(_sv_watch_files "$p" "$id")
+    _sv_append "$k" "$b" "$d" "$nx" "$2" "$3" && printf '%s\n' "$fp" > "$st"
+  done
   return 0
 }
 
