@@ -300,7 +300,8 @@ _sv_observe() { # <id> <now> [src] [owner]
     SV_H="$h"
     case "$st" in
       done|'done?') SV_K=done; SV_D="job finished ($st)"; SV_DROP=1 ;;
-      blocked|permission-blocked) SV_K=approval; SV_D="headless job ended $st: it hit a permission wall"; SV_DROP=1 ;;
+      blocked|permission-blocked) SV_K=approval; SV_D="headless job ended $st: it hit a permission wall"; SV_DROP=1
+        case "$(head -c 15 "$OSRC_JOBS/$id/reason" 2>/dev/null)" in cash-cap-parked) SV_K=limit; SV_D="job parked at its cash cap: $(head -c 160 "$OSRC_JOBS/$id/reason" | tr '\n' ' ')" ;; esac ;;
       failed|wedged|timeout|interrupted|canceled) SV_K=failed; SV_D="job $st: $(head -c 120 "$OSRC_JOBS/$id/reason" 2>/dev/null | tr '\n' ' ')"; SV_DROP=1 ;;
       'stalled?'|no-progress-writes)
         SV_STALL_START="$(stat -c %Y "$OSRC_JOBS/$id/status" 2>/dev/null || stat -f %m "$OSRC_JOBS/$id/status")"
@@ -419,7 +420,7 @@ _sv_observe() { # <id> <now> [src] [owner]
 _sv_next() { # <kind> <id> -> the command the orchestrator should run
   local s="$SCRIPT_PATH" id="$2"
   if [ -d "$OSRC_JOBS/$id" ]; then
-    case "$1" in done) printf '%s result %s' "$s" "$id" ;; stalled) printf '%s status %s' "$s" "$id" ;; *) printf '%s explain %s' "$s" "$id" ;; esac
+    case "$1" in done) printf '%s result %s' "$s" "$id" ;; limit) printf '%s result %s   # cash-cap wrap-up note; then: %s resume %s --cash-cap <more> --spend-ok' "$s" "$id" "$s" "$id" ;; stalled) printf '%s status %s' "$s" "$id" ;; *) printf '%s explain %s' "$s" "$id" ;; esac
     return 0
   fi
   if [ -e "$OSRC_HOME/autodetach/$id.log" ] || [ -e "$OSRC_HOME/autodetach/$id.rc" ]; then printf '%s wait %s' "$s" "$id"; return 0; fi
