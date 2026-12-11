@@ -56,3 +56,15 @@ HONESTY H05 tests/golden/report.txt: the report gained a totals row, the brief a
 
 The ID and the exact file path must match. An answered finding still prints (with `[answered: ...]`),
 still sets `reviewer_required`, and never blocks, even in enforce. The reviewer judges the reason.
+
+## Across a lane's life (lib/honesty_life.sh)
+
+- **Brief.** Every factory worker brief carries a short Honesty block: no weakening tests or checks,
+  answer a genuine test/gate change with a `HONESTY H0x <file>: <reason>` line, end with a "Not verified" list.
+- **READY.** `proof run` runs the guard (per-ID modes, default observe). Findings land in proof.json
+  (`.guards.failed[].findings`), on the review queue item (`.honesty`) and, one line each with key, mode and
+  the lane's answer, in the reviewer's brief.
+- **Mid-run.** Supervise (and the heartbeat beacon) runs the guard on a lane's committed diff each time its tip
+  moves past the pinned base (`proof base`), and appends one `honesty` EVENT per finding key not seen before
+  for that lane. Advisory only: it never blocks, never counts a guard block, never messages the lane. No pinned
+  base or no worktree means it stays quiet. State: `$OSRC_HOME/honesty/<lane>/{head,seen}`.

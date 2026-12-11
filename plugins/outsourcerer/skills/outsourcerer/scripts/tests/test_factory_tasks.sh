@@ -26,6 +26,7 @@ export OSRC_HOME="$TMP/state"; mkdir -p "$OSRC_HOME"
 # from this settings file (never an export), so set it in the test's own home.
 mkdir -p "$OSRC_HOME/disk-policy" && printf 'OSRC_DISK_MIN_GB=0\nOSRC_DISK_PAUSE_GB=0\n' > "$OSRC_HOME/disk-policy/settings"
 export OSRC_FLEET_SUPERVISION=0 OSRC_HEARTBEAT_DISABLED=1 OSRC_BLIND_TURN_GUARD=0
+unset CLAUDE_CODE_SESSION_ID   # the current plan is per session: a caller's session id must not leak in
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
 pass=0; fail=0
 ok()  { echo "PASS: $1"; pass=$((pass + 1)); }

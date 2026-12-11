@@ -2,6 +2,10 @@
 
 All notable changes to the Outsourcerer plugin are documented here.
 
+## Unreleased
+
+- **Honesty checks follow every lane.** Worker briefs now say not to weaken tests and to list what was not verified, READY proofs and review items carry any reward-hacking findings, and supervise wakes you mid-run the first time a lane's commits show a new one.
+
 ## 0.18.1
 
 ### Added and fixed

@@ -772,7 +772,10 @@ osrc_proof_review_note() { # <lane> [head]
   jq -r '(if .guards.allowed != null then "guards were allowed through: " + .guards.allowed else empty end),
     (if (.guards.guards_changed_paths // []) | length > 0 then "the diff edits the checks: " + (.guards.guards_changed_paths | join(", ")) else empty end),
     ((.guards.reviewer_reasons // [])[]),
-    (.guards.failed[]? | "guard " + .guard + ": " + ((.what // [])[:3] | join(" | ")))' "$f"
+    (.guards.failed[]? | if .guard == "honesty" and ((.findings // []) | length) > 0
+       then .findings[] | "honesty " + .id + " " + .file + ":" + (.line|tostring) + " " + .what + " (" + .key + ", " + .mode + ")"
+         + (if .answered then "; lane answered: " + .answered else "; unanswered" end)
+       else "guard " + .guard + ": " + ((.what // [])[:3] | join(" | ")) end)' "$f"
 }
 
 # Mission Control: per-lane proof fields and the project's unverified count (lib/hub.sh calls these).
