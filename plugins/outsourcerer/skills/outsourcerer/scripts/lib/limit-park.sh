@@ -106,7 +106,7 @@ _osrc_limit_hop() {
   back="$(_lane_down_remaining "$(_osrc_limit_tok "$lane")" 2>/dev/null)"
   if [ -z "$pick" ]; then
     LP_DETAIL="no other ready lane has headroom${skipped:+ ($skipped would take it but need spend consent: --spend-ok, plus OSRC_FAILOVER_CASH_OK=1 for cash lanes)}; $lane is parked ${back:+for $back}"
-    LP_NEXT="$SCRIPT_PATH fleet ls  # wait for the reset or add a lane"
+    LP_NEXT="$SCRIPT_PATH fleet ls  # wait for the reset, or move the work to another lane once one has headroom (or add a lane)"
     return 0
   fi
   to="${pick%%|*}"; why="${pick##*|}"; tm="${pick#*|}"; tm="${tm%|*}"
@@ -145,8 +145,10 @@ _osrc_limit_session() {
   local id="$1" eng="$2" cap="${3:-}" owner="${4:-}" d="" when="" f min
   [ -n "$cap" ] || return 0
   _osrc_screen_analyze_text "$eng" <<<"$cap"
-  if [ "${OSRC_SCR_STATE:-}" = limit ]; then d="$OSRC_SCR_LIMIT_DETAIL"
-  elif [ "${OSRC_SCR_ENGINE:-$eng}" = agy ] && d="$(_sv_agy_limit)"; then :
+  # agy first: its own reading is the plain-English "<Model> quota reached, resets HH:MM (epoch N)"
+  # supervise reports (0.17.5), and the exact epoch is what the park's reset is read from.
+  if [ "${OSRC_SCR_ENGINE:-$eng}" = agy ] && d="$(_sv_agy_limit)"; then :
+  elif [ "${OSRC_SCR_STATE:-}" = limit ]; then d="$OSRC_SCR_LIMIT_DETAIL"
   else return 0; fi
   [ -n "$eng" ] || eng="${OSRC_SCR_ENGINE:-}"
   _osrc_limit_park "$id" "$eng" "$d" || return 0

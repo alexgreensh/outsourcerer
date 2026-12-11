@@ -182,7 +182,11 @@ log limit E "plan limit hit: x (epoch $((now - 5)))"; S "SCRIPT_PATH='$TMP/bin/f
 [ ! -e "$OSRC_HOME/watchsvc/limits/E.done" ] && ! grep -q '"kind":"limit-resumed","target":"E"' "$OSRC_HOME/lanes/events.jsonl" && ok "a failed continue is not logged as sent; it is retried" || no "failed continue marked done"
 S "SCRIPT_PATH='$TMP/bin/fail-osrc'; $CONT_OK _ws_limits"; [ "$(grep -c . "$TMP/fails4")" = 1 ] && ok "a failed continue backs off (no full script spawn every tick)" || no "retried at once: $(grep -c . "$TMP/fails4")"
 lim "OSRC_NOW=$(( $(date +%s) + 61 ))"; [ "$(grep -c '^E ' "$TMP/sent4")" = 1 ] && ok "the retry sends it once" || no "E retry"
-own sess1 G; limit_state G limit:777; log limit G "plan limit hit: z (epoch $((now + 100)))"; lim; rm -f "$OSRC_HOME/owners/sess1/G"
+# The banner tick is pinned to the block's own clock: on a loaded machine this block runs past
+# now+100 and an unpinned tick continued G while it was still owned, before the disown under test.
+own sess1 G; limit_state G limit:777; log limit G "plan limit hit: z (epoch $((now + 100)))"; lim "OSRC_NOW=$now"
+! grep -q '^G ' "$TMP/sent4" || no "fixture: G continued before its reset"
+rm -f "$OSRC_HOME/owners/sess1/G"
 lim "OSRC_NOW=$((now + 200))"; ! grep -q '^G ' "$TMP/sent4" && ok "ownership is checked again when the continue is due" || no "continued a lane disowned after its banner"
 own sess1 F; limit_state F limit:666; log limit F "plan limit hit: y (epoch $((now - 5)))"
 f4="$OSRC_HOME/lanes/events.jsonl"; mv "$f4" "$f4.1"; : > "$f4"; echo 1 > "$OSRC_HOME/lanes/events.gen"
