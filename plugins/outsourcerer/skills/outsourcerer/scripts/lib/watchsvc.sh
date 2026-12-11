@@ -316,7 +316,7 @@ _ws_resume_jitter() {
 _ws_limits() {
   [ "${OSRC_WATCH_LIMIT_AUTO:-1}" = 0 ] && return 0
   [ -f "$(_ws_root)/installed" ] || return 0
-  local d f cur cg c2 gen size now t detail ts ep secs ph rc why older=""
+  local d f cur cg c2 gen size now wall t detail ts ep secs ph rc why older=""
   d="$(_ws_root)/limits"; mkdir -p "$d" 2>/dev/null || return 1
   f="$(_sv_lanes)/events.jsonl"; now="$(_sv_now)"
   size="$(_sv_num "$({ wc -c < "$f"; } 2>/dev/null | tr -d ' ')" 0)"
@@ -353,8 +353,9 @@ _ws_limits() {
     [ "$(cat "$f.done" 2>/dev/null)" = "$ep" ] && continue
     _ws_due "$f.try" || continue
     # Claimed before the send (O_EXCL): two loops can never both send this `continue`. A claim left by a
-    # loop that died mid-send is let go after the tick timeout.
-    [ -f "$f.sending" ] && [ $(( now - $(_sv_num "$(stat -c %Y "$f.sending" 2>/dev/null || stat -f %m "$f.sending" 2>/dev/null)" "$now") )) -gt "$(_sv_num "${OSRC_WATCH_TICK_TIMEOUT:-}" 300)" ] && rm -f "$f.sending"
+    # loop that died mid-send is let go after the tick timeout. Its age is file mtime against the WALL clock:
+    # against a pinned OSRC_NOW a live claim looked years old and a second loop broke it (double send).
+    [ -f "$f.sending" ] && wall="$(date +%s)" && [ $(( wall - $(_sv_num "$(stat -c %Y "$f.sending" 2>/dev/null || stat -f %m "$f.sending" 2>/dev/null)" "$wall") )) -gt "$(_sv_num "${OSRC_WATCH_TICK_TIMEOUT:-}" 300)" ] && rm -f "$f.sending"
     ( set -C; printf '%s\n' "$$" > "$f.sending" ) 2>/dev/null || continue
     [ "$(cat "$f.done" 2>/dev/null)" = "$ep" ] && { rm -f "$f.sending"; continue; }   # another loop sent it meanwhile
     # One owner per stop (torture H5): a stop the limit hop already moved to a fresh agent in the same
