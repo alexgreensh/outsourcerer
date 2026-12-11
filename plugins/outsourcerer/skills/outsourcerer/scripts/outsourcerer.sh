@@ -17420,7 +17420,7 @@ doctor() {
   # doctor repeatedly) appeared to hang. Everything else — installed-CLI detection, version-drift,
   # state-home writability, lane inventory — is local and always runs.
   local _doff="${OSRC_DOCTOR_OFFLINE:-0}"
-  echo "  platform: $OSRC_PLATFORM$( [ "$OSRC_PLATFORM" = "windows" ] && echo ' (Git Bash — NO WSL needed. Works: run/edit/yolo/bg/fanout/status/doctor/advise. Not available: tmux session mode.)')"
+  echo "  platform: $OSRC_PLATFORM$( [ "$OSRC_PLATFORM" = "windows" ] && echo ' (Git Bash — NO WSL needed. Works: run/edit/yolo/bg/fanout/status/doctor/advise. No tmux: session and the claude cloud vehicle run through the winpty broker.)')"
   # VERSION-DRIFT check: the manifest, THIS running script, and any OTHER installed copy
   # (a stale standalone skill dir) can silently disagree — a user then runs old code missing every
   # recent fix. Flag any mismatch loudly. Best-effort; silent when nothing to compare.
@@ -17803,7 +17803,7 @@ doctor() {
   fi
   echo "  default model: $DEFAULT_MODEL"
   have jq   && echo "  jq:   $(jq --version 2>/dev/null) (needed for: jobs/status/advise/parity)" || echo "  jq:   not installed -> $( [ "$OSRC_PLATFORM" = "windows" ] && echo 'winget install jqlang.jq' || { [ "$OSRC_PLATFORM" = "mac" ] && echo 'brew install jq' || echo 'apt/dnf install jq'; }) (jobs/status/advise need it)"
-  have tmux && echo "  tmux: $(tmux -V) (needed for: interactive session mode)"     || echo "  tmux: not installed ($( [ "$OSRC_PLATFORM" = "windows" ] && echo "no tmux on Git Bash — 'session' uses the winpty broker instead" || echo "brew/apt install tmux — only needed for 'session'"))"
+  _cloudrun_doctor_tty   # lib/cloudrun.sh: tmux, plus the claude cloud vehicle's terminal (tmux / winpty / none, #92)
   local lm=""
   if [ "$_doff" = "1" ]; then
     echo "  live models: skipped (OSRC_DOCTOR_OFFLINE)"
