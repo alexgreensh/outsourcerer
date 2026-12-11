@@ -51,10 +51,10 @@ the machine-wide plan.
 
 ## Not verified
 
-- **`test_supervise`**: my neighbour run failed nearly every case with rc 142, the suite's own 20s `perl alarm`,
-  at load ~335. An A/B run with `OSRC_SUPERVISE_UNDERUSED=0` was still going at hand-in (result below if it landed).
-  My hook runs at most once per 120s per orchestrator and now costs ~0.5s, so I don't expect it to cause 20s alarms,
-  but it is not proven. The orchestrator should run `test_supervise` on a quiet machine before integrating.
+- **`test_supervise`**: at load ~335 nearly every case failed on the suite's own 20s alarm (rc 142). An A/B at load
+  ~65, back to back, gave the same result both ways: with `OSRC_SUPERVISE_UNDERUSED=0` 99 passed, 2 failed, and
+  with the check on 99 passed, 2 failed. The two failures are `replay: []` and `no cursor`. So the underused hook
+  adds no failures. I did not check those two cases against main.
 - **`test_factory_flow` "two drivers"**: fixed sleeps (0.5s and 4s) at load ~335. Every `plan run` start now also
   pays for the derived cap (load + vm_stat + awk, ~0.3-0.7s at that load, about the same as the profile read it
   already did). Not proven to be load-only.
