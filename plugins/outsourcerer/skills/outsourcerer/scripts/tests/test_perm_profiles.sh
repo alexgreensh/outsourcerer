@@ -86,18 +86,18 @@ ck "cc safe pre-allows npm test" "$TMP/cc.txt" "Bash(npm test)"
 ck "cc safe pre-allows npm run test:* scripts" "$TMP/cc.txt" "Bash(npm run test:*)"
 ck "cc safe pre-allows pytest" "$TMP/cc.txt" "Bash(pytest)"
 ck "cc safe emits --settings ask-list" "$TMP/cc.txt" "--settings"
-ck "cc ask-list covers find -exec" "$TMP/cc.txt" 'Bash(*-exec*)'
-ck "cc ask-list covers find -delete" "$TMP/cc.txt" 'Bash(*-delete*)'
-ck "cc ask-list covers --output writers" "$TMP/cc.txt" 'Bash(*--out*)'
-ck "cc ask-list covers rg --pager exec" "$TMP/cc.txt" 'Bash(rg *--pager*)'
-ck "cc ask-list covers sort --compress-program exec" "$TMP/cc.txt" 'Bash(sort *--compress-program*)'
-ck "cc ask-list covers tail -f stall" "$TMP/cc.txt" 'Bash(tail *-f*)'
+ck "cc ask-list covers find -exec" "$TMP/cc.txt" 'Bash(find * -exec*)'
+ck "cc ask-list covers find -delete" "$TMP/cc.txt" 'Bash(find * -delete*)'
+ck "cc ask-list covers --output writers" "$TMP/cc.txt" 'Bash(sort * --out*)'
+ck "cc ask-list covers rg --pager exec" "$TMP/cc.txt" 'Bash(rg * --pager*)'
+ck "cc ask-list covers sort --compress-program exec" "$TMP/cc.txt" 'Bash(sort * --compress-program*)'
+ck "cc ask-list covers tail -f stall" "$TMP/cc.txt" 'Bash(tail * -f*)'
 ck "cc ask-list covers ps env leak" "$TMP/cc.txt" 'Bash(ps e*)'
-ck "cc ask-list covers watch-mode stall" "$TMP/cc.txt" 'Bash(*--watch*)'
-ck "cc ask-list covers prettier --write" "$TMP/cc.txt" 'Bash(prettier *--write*)'
-ck "cc ask-list covers eslint --fix" "$TMP/cc.txt" 'Bash(eslint *--fix*)'
-ck "cc ask-list covers pytest --pdb stall" "$TMP/cc.txt" 'Bash(*--pdb*)'
-ck "cc ask-list covers git fsck --lost-found" "$TMP/cc.txt" 'Bash(git fsck *--lost-found*)'
+ck "cc ask-list covers watch-mode stall" "$TMP/cc.txt" 'Bash(jest * --watch*)'
+ck "cc ask-list covers prettier --write" "$TMP/cc.txt" 'Bash(prettier * --write*)'
+ck "cc ask-list covers eslint --fix" "$TMP/cc.txt" 'Bash(eslint * --fix*)'
+ck "cc ask-list covers pytest --pdb stall" "$TMP/cc.txt" 'Bash(pytest * --pdb*)'
+ck "cc ask-list covers git fsck --lost-found" "$TMP/cc.txt" 'Bash(git fsck * --lost-found*)'
 # Round-2 removals: these must NOT appear as allow rules.
 nck "cc safe does NOT pre-allow rm" "$TMP/cc.txt" "Bash(rm"
 nck "cc safe does NOT pre-allow git push" "$TMP/cc.txt" "Bash(git push"
@@ -232,7 +232,7 @@ args, rules = (pathlib.Path(p).read_text().splitlines() for p in sys.argv[1:])
 lean = ["--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}']
 assert args == ["--model", "claude-fable-5-2", *lean, *rules]
 assert args[5] == "--allowedTools" and args[-2] == "--settings"
-assert "Bash(*-delete*)" in json.loads(args[-1])["permissions"]["ask"]
+assert "Bash(find * -delete*)" in json.loads(args[-1])["permissions"]["ask"]
 PYTEST
 ); then ok "safe Fable pane executes the complete policy argv"; else no "safe Fable pane argv"; fi
 
