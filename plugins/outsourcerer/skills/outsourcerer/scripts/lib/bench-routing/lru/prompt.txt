@@ -1,0 +1,1 @@
+cache.py's LRU class is a fixed-capacity least-recently-used cache. Reading a key with get() should count as a use, and put() on a full cache should evict the least recently used key. Today get() does not refresh recency, so the wrong key is evicted. Fix cache.py so `python3 -m unittest discover -s tests` passes. Do not edit the tests.

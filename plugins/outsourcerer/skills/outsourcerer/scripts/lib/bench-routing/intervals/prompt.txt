@@ -1,0 +1,1 @@
+intervals.py's merge() should merge overlapping or touching [start, end] intervals given in any order and return them sorted. It fails on unsorted input and on intervals that only touch (end == next start). Fix intervals.py so `python3 -m unittest discover -s tests` passes. Do not edit the tests.
