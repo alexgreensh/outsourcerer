@@ -40,7 +40,15 @@ First parallel run caught a real bug of mine: `_SV_ME` unbound under `set -u` (m
 broke every supervise suite with "internal error"; fixed, then the run above.
 Under that load test_supervise_lock's later-passes check got 6/8 in 5 passes: the guarantee is at least one
 changed file per pass, so the check now runs 8 passes for 8 files (same assertion: all 8, once each).
-test_watchsvc: see the watchsvc note below.
+test_watchsvc (owns watchsvc.sh, which calls _sv_lock_try for its ledger): run side by side on this branch
+and on a clean HEAD (6d46bc8) worktree, same machine, same time. Both fail the same 3 checks, identically:
+`no stamp`, `tick orphaned by stop`, `ping-pong: alive a=y b=y c=y; superseded a=0 b=0 c=0`. Pre-existing on
+HEAD on this (loaded) machine, not caused by this lane; left red, not touched. One earlier branch run also
+flaked `lock stolen when ps -o is missing` (watchsvc's own run.lock, which this lane does not touch); it passed
+in the other two branch runs.
+
+## Still open
+- test_watchsvc's 3 HEAD-red checks above (not this lane's code; not investigated further, per cutoff).
 
 ## Not verified
 - Full conformance run (targeted suites only, per brief).
