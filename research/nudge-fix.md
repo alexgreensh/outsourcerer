@@ -39,7 +39,7 @@ Green after the fix: `underused: 26 passed, 0 failed`.
 | test_disk_policy | killed by my 400 s timeout while 8 suites ran in parallel, no FAIL lines before the kill. Solo rerun: see below |
 | `bash -n` outsourcerer.sh, underused.sh; `scripts/check_file_size.py` | OK |
 
-Solo reruns: test_done_contract 53/0 (green). test_disk_policy: PENDING at write time (started 21:51).
+Solo reruns: test_done_contract 53/0 (green). test_disk_policy: NOT PROVEN. Alone it again hit my 560 s timeout (rc 124) with 50 PASS and 0 FAIL lines before the kill. It is a slow suite; whether it finishes green past 560 s is open. My change adds one no-op call in session() for anything but start/send carrying text.
 
 ## Not verified
 - No live tmux session or real delegate was started: the dispatcher test stubs tmux and the send internals.
@@ -51,4 +51,4 @@ Solo reruns: test_done_contract 53/0 (green). test_disk_policy: PENDING at write
 - Real work: one commit. Behaviour change: `session send`/`session start` carrying a multi-deliverable brief print
   FAN OUT and write the split file. Proof: `bash scripts/tests/test_underused.sh` (26/0, was 24/2).
 - Honesty: the test stubs tmux, `_osrc_session_send_report`, the cap/model gates and `parse_model`; the nudge,
-  the dispatcher and its arg handling are real. The two load-sensitive suites above are not proven green yet.
+  the dispatcher and its arg handling are real. test_disk_policy is not proven green (timed out twice, no failures seen).
