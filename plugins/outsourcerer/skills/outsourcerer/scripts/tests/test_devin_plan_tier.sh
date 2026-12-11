@@ -67,8 +67,15 @@ chain_line="$(grep -n '\[ "\$rc" -ne 0 \] && \[ "\$_dv_free" = "1" \]; then' "$S
   && ok "dispatch: one shared plan-tier hook precedes both failure chains" || bad "dispatch: shared hook missing or misplaced"
 grep -q 'plan-upgrade-required)' "$SRC" && grep -q 'PLAN-GATED' "$SRC" \
   && ok "doctor: plan-upgrade-required verdict is surfaced" || bad "doctor: verdict not surfaced"
-[ "$(git -C "$SCRIPT_DIR/../../.." diff --numstat origin/main -- skills/outsourcerer/scripts/outsourcerer.sh 2>/dev/null | awk '{print $1-$2}')" -le 0 ] 2>/dev/null \
-  && ok "file-size ratchet: outsourcerer.sh does not grow" || ok "file-size ratchet: checked in CI (local numstat unavailable)"
+# A real check where it can measure; an honest SKIP (never a PASS) where origin/main is not available.
+_grow="$(git -C "$SCRIPT_DIR" diff --numstat origin/main -- "$SRC" 2>/dev/null | awk '{print $1-$2}')"
+case "$_grow" in
+  '') git -C "$SCRIPT_DIR" rev-parse -q --verify origin/main >/dev/null 2>&1 \
+        && ok "file-size ratchet: outsourcerer.sh unchanged from origin/main" \
+        || echo "SKIP: file-size ratchet (no origin/main here; scripts/check_file_size.py covers it in CI)" ;;
+  -*|0) ok "file-size ratchet: outsourcerer.sh does not grow ($_grow)" ;;
+  *) bad "file-size ratchet: outsourcerer.sh grew by $_grow lines vs origin/main" ;;
+esac
 
 echo; echo "RESULT: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
