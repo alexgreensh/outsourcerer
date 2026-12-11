@@ -50,10 +50,10 @@ _osrc_honesty_bounded() {
 }
 
 _osrc_honesty_midrun() { # <id> <now> <src> [owner]
-  local id="$1" src="${3:-supervise}" owner="${4:-}" base dir head st mb T mode out line key detail
+  local id="$1" src="${3:-supervise}" owner="${4:-}" base dir head st mb T mode out line key detail rc done_ok=1
   case "$id" in ''|.|..|*/*|watch.*) return 0 ;; esac
   [ -f "$OSRC_HOME/proof/$id/base.json" ] || return 0   # no pinned base: can't tell (and no fork on the hot path)
-  [ -f "$_OSRC_HON_GUARD" ] && type _sv_append >/dev/null 2>&1 || return 0
+  [ -f "$_OSRC_HON_GUARD" ] && type _sv_append _osrc_guards_rawdiff _osrc_guards_mode_default >/dev/null 2>&1 || return 0
   base="$(jq -r '.sha // ""' "$OSRC_HOME/proof/$id/base.json" 2>/dev/null)"
   case "$base" in ''|*[!0-9a-f]*) return 0 ;; esac
   dir="$(_osrc_honesty_lane_dir "$id")" || return 0
@@ -65,15 +65,21 @@ _osrc_honesty_midrun() { # <id> <now> <src> [owner]
   if [ "$mb" = "$head" ]; then printf '%s\n' "$head" > "$st/head"; return 0; fi
   local _tb="${TMPDIR:-/tmp}"; T="$(mktemp -d "${_tb%/}/osrc-hon.XXXXXX")" || return 0
   mkdir -p "$T/cfg" "$T/scratch"
-  git -C "$dir" -c core.quotePath=false diff --no-color --no-ext-diff --no-textconv --text --no-renames "$mb" "$head" -- >"$T/diff" 2>/dev/null
+  # The same diff format and per-ID modes READY uses (lib/guards.sh), so the lane's own git config cannot
+  # blind this pass and an ID that blocks at READY says enforce here too.
+  ( cd "$dir" && _osrc_guards_rawdiff "$mb" "$head" -- ) >"$T/diff" 2>/dev/null || { rm -rf "$T"; return 0; }
   git -C "$dir" -c core.quotePath=false diff --name-only --no-renames "$mb" "$head" -- >"$T/files" 2>/dev/null
   git -C "$dir" show "$base:.outsourcerer/guards.conf" >"$T/cfg/guards.conf" 2>/dev/null || rm -f "$T/cfg/guards.conf"
-  mode=observe
-  type _osrc_guards_mode_for >/dev/null 2>&1 && mode="$(_osrc_guards_mode_for honesty "$T/cfg" "" "$_OSRC_HON_GUARD")"
+  mode="$(_osrc_guards_mode_for honesty "$T/cfg" "" "$_OSRC_GUARDS_LIBDIR/honesty.py")"
   if [ "$mode" != off ]; then
+    rc=0
     out="$(cd "$dir" && OSRC_GUARD_DIFF="$T/diff" OSRC_GUARD_FILES="$T/files" OSRC_GUARD_BASE="$mb" OSRC_GUARD_BASE_REF="$base" \
       OSRC_GUARD_CFGDIR="$T/cfg" OSRC_GUARD_TMP="$T/scratch" OSRC_GUARD_MODE="$mode" OSRC_GUARD_MODE_FORCED=0 \
-      _osrc_honesty_bounded python3 -I "$_OSRC_HON_GUARD" </dev/null 2>/dev/null)"
+      OSRC_GUARD_MODE_DEFAULT="$(_osrc_guards_mode_default honesty "$T/cfg" "")" OSRC_GUARD_LANE="$id" OSRC_HOME="$OSRC_HOME" \
+      _osrc_honesty_bounded python3 -I "$_OSRC_HON_GUARD" </dev/null 2>/dev/null)" || rc=$?
+    # Finished = clean (0) or findings with the closing MODE: line (1). A crash, timeout or unreadable
+    # diff leaves head unrecorded so the next pass checks this commit again.
+    case "$rc" in 0) ;; 1) grep -q '^MODE: ' <<<"$out" || done_ok=0 ;; *) done_ok=0 ;; esac
     while IFS= read -r line; do
       case "$line" in "FINDING: "*) ;; *) continue ;; esac
       key="$(jq -r '.key // ""' <<<"${line#FINDING: }" 2>/dev/null)"
@@ -87,6 +93,6 @@ _osrc_honesty_midrun() { # <id> <now> <src> [owner]
     done <<<"$out"
   fi
   rm -rf "$T"
-  printf '%s\n' "$head" > "$st/head"
+  [ "$done_ok" = 1 ] && printf '%s\n' "$head" > "$st/head"
   return 0
 }

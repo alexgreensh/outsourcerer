@@ -100,8 +100,9 @@ def main():
     try:
         with open(os.environ["OSRC_GUARD_DIFF"], encoding="utf-8", errors="replace") as f:
             files = parse_diff(f.read())
-    except (KeyError, OSError):
-        return 0
+    except (KeyError, OSError) as e:   # no diff read = nothing checked: never report that as clean
+        sys.stderr.write("honesty: cannot read the diff (OSRC_GUARD_DIFF): %s\n" % e)
+        return 2
     repo = Repo(os.environ.get("OSRC_GUARD_BASE", ""))
     found = []
     for fid, fn in DETECTORS:
