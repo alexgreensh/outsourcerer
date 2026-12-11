@@ -4,6 +4,7 @@
 # Each row runs a command through every generated ask rule with bash's [[ == glob ]], which
 # treats `*` as "any characters, spaces included" like Claude Code's Bash(...) wildcard, and
 # matches the WHOLE command string (the stricter reading: a pipe does not split it).
+# A backslash in a rule is literal (Claude rules only know `*`), so it is escaped before matching.
 # ASK rows are the dangerous forms that must still prompt; RUN rows are harmless commands
 # that must not (the first three stopped real lanes on 2026-12-11).
 # Run: bash test_perm_ask_tokens.sh
@@ -23,7 +24,7 @@ for p in "${PATS[@]}"; do
   case "$p" in 'Bash(*'*|*'*-'*|*'*+'*) echo "FAIL: substring-shaped ask rule $p"; _shape=1 ;; esac
 done
 [ "$_shape" = 0 ] && { echo "PASS: no leading-* or *-flag ask rule"; pass=$((pass+1)); } || fail=$((fail+1))
-asks() { local p g; for p in "${PATS[@]}"; do g="${p#Bash(}"; g="${g%)}"; [[ "$1" == $g ]] && { HIT="$p"; return 0; }; done; return 1; }
+asks() { local p g; for p in "${PATS[@]}"; do g="${p#Bash(}"; g="${g%)}"; g="${g//\\/\\\\}"; [[ "$1" == $g ]] && { HIT="$p"; return 0; }; done; return 1; }
 row() { # row ASK|RUN <command>
   HIT=''
   if asks "$2"; then got=ASK; else got=RUN; fi
@@ -130,6 +131,31 @@ RUN	ruff check .
 RUN	rspec spec/models
 RUN	pyright src
 RUN	jq -r .name package.json
+ASK	find . '-delete'
+ASK	find . "-delete"
+ASK	find . \-delete
+ASK	find .	-delete
+ASK	find . -name x '-exec' rm {} ;
+ASK	git diff '--output=/u/.zshrc'
+ASK	git diff "--output=/u/.zshrc"
+ASK	tail '-f' app.log
+ASK	fd x "-x" rm
+ASK	sort -o /u/.zshrc f
+ASK	sort f -o /u/.zshrc
+ASK	tree -o /u/.zshrc
+ASK	uniq in.txt /u/.zshrc
+ASK	uniq -c in.txt /u/.zshrc
+ASK	pytest --basetemp=/u/proj
+ASK	python3 -m pytest --basetemp /u/proj tests
+RUN	tail -2 /x-int-fix/a
+RUN	grep spend-ok notes.md
+RUN	git diff | grep -- '-delete'
+RUN	find . -name '*-delete*'
+RUN	sort -u f
+RUN	tree -L 2 src
+RUN	uniq -c
+RUN	uniq in.txt
+RUN	pytest -x tests/
 TABLE
 echo "test_perm_ask_tokens: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
