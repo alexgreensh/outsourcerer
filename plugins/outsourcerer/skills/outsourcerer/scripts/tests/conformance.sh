@@ -189,6 +189,7 @@ _ALL_SUITES="$_ALL_SUITES test_plumbing_lanes_plans"   # ship-task Devin rung, -
 _ALL_SUITES="$_ALL_SUITES test_naming_aliases"   # friendly aliases (checkin, spend, advisors, connect, supervise --install, autopilot/ask-first) reach the same handler
 _ALL_SUITES="$_ALL_SUITES test_first_run"   # install-cli launcher (resolution, never overwrite) + one-time first-run hello
 _ALL_SUITES="$_ALL_SUITES test_retry_search"   # retries search, not repeat: Tried already + start from the best attempt
+_ALL_SUITES="$_ALL_SUITES test_swarm"   # swarm hygiene: lane msg defaults to all, independent candidates, cross-family judges
 _PYTHON_SUITES="test_approval_audit test_shim test_sealed_runner test_sealed_fixes test_review_packet test_supervise_signal test_lean_launch test_rotation_context test_supervise_auto test_agentic_local_cert test_review_lifecycle test_supervise_tick test_sandbox_final test_shell_scratch"
 _ALL_SUITES="$_ALL_SUITES $_PYTHON_SUITES"
 # Per-suite wall-clock bound. A suite that wedges must fail the gate loudly and quickly, not park

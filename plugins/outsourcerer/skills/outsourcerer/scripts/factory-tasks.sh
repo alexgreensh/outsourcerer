@@ -498,7 +498,7 @@ _task_brief() {
     [ -n "$check" ] && printf -- '- This check must pass (exit code 0) from the top of the repository: `%s`\n' "$check"
     printf -- '- Testing rule: your own unit tests only, one at a time, niced; heavy suites run in the cloud — do not run conformance, builds, installs or benchmarks on this machine.\n- End with a short summary: what you did, what you found or changed, anything left open. It is handed to the tasks that depend on this one.\n\n'
 
-    deps="$(printf '%s' "$t" | _ft_jq -r '(.deps // [])[]')"
+    declare -F _swarm_brief_note >/dev/null && _swarm_brief_note "$plan" "$t"; deps="$(printf '%s' "$t" | _ft_jq -r '(.deps // [])[]')"
     if [ -n "$deps" ]; then
       printf '## Inputs from finished work\n\n'
       printf 'These tasks finished before yours and feed into it. Build on them; do not redo them.\n\n'

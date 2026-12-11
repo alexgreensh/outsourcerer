@@ -3,10 +3,10 @@
   "description": "Two frontier advisors plan independently, one synthesizes, a cheap capable model builds, a reviewer from another family checks fidelity, then the build lands.",
   "vars": {"goal": "required", "check": "optional", "setup": "optional"},
   "stages": [
-    {"id": "advise-a", "title": "Advisor A: plan for {{goal}}", "shape": "scout", "verb": "research",
+    {"id": "advise-a", "title": "Advisor A: plan for {{goal}}", "shape": "scout", "verb": "research", "independent": true,
      "model": "sol", "fallback": ["terra", "gpt-5.5"],
      "prompt": "You are one of two independent advisors. Goal: {{goal}}\n\nRead the repository and propose a concrete implementation plan: the files to change, the approach, the risks, and how to verify it. Do not edit anything."},
-    {"id": "advise-b", "title": "Advisor B: plan for {{goal}}", "shape": "scout", "verb": "research",
+    {"id": "advise-b", "title": "Advisor B: plan for {{goal}}", "shape": "scout", "verb": "research", "independent": true,
      "model": "opus", "fallback": ["gemini-pro", "claude-opus-5"],
      "prompt": "You are one of two independent advisors. Goal: {{goal}}\n\nRead the repository and propose a concrete implementation plan: the files to change, the approach, the risks, and how to verify it. Do not edit anything."},
     {"id": "synthesize", "title": "Synthesize one plan", "shape": "scout", "verb": "research", "deps": ["advise-a", "advise-b"],

@@ -58,7 +58,7 @@
 #                                  <old-sid> moves that session's owned targets into THIS session.
 #   handover [--out FILE]          Write the markdown brief (targets, kind, state, model, cwd,
 #                                  adopt + wait commands) the NEXT session runs to pick up the fleet.
-#   lane msg|inbox                 Lane-to-lane messages: msg <to|all|orchestrator> "<text>", inbox [--peek] [--wait [--timeout N]].
+#   lane msg|inbox                 Lane-to-lane messages: msg [<to|all|orchestrator>] "<text>" (no <to> = all), inbox [--peek] [--wait [--timeout N]].
 #   lease claim|release|list <path>  File leases between lanes. Both are DATA, never permission. references/lanes.md.
 #   team score|record|budget       One team score per plan/fleet: tests passed on handed-in
 #                                  shas minus a token-cost penalty. `fleet status` prints it.

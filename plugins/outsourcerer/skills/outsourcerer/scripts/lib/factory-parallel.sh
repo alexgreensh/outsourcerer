@@ -409,6 +409,7 @@ _ff_dispatch() {   # <plan> <max-parallel>
       _task_update "$plan" "$tid" 'if .state != "todo" then error("moved") else . end | .model = $m' --arg m "$m" >/dev/null 2>&1 \
         && printf '  %s: model %s is excluded now; using %s\n' "$tid" "$(printf '%s' "$t" | _ff_jq -r '.model // "(none)"')" "${m:-whatever the router picks}"
     fi
+    declare -F _swarm_judge_apply >/dev/null && m="$(_swarm_judge_apply "$plan" "$tid" "$t" "$m")"   # judges from another family
     if [ "$(printf '%s' "$t" | _ff_jq -r '.require_verdict // false')" = true ]; then
       target="$(_ff_review_target "$t" "$(_task_list "$plan")")"
       if [ -n "$target" ]; then
