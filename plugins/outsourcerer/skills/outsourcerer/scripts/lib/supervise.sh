@@ -466,6 +466,7 @@ _sv_emit() { # <id> <now> <src> [owner]
 # each tick, so the log fills even while no supervise is running.
 _sv_observe_all() { # [src]
   local now d id o; now="$(_sv_now)"
+  ! type osrc_honesty_early_scan >/dev/null 2>&1 || osrc_honesty_early_scan "${1:-beacon}"   # lib/honesty_early.sh
   [ -d "$OSRC_HOME/owners" ] || return 0
   for d in "$OSRC_HOME"/owners/*/; do
     [ -d "$d" ] || continue

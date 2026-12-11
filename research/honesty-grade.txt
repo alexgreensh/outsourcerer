@@ -1,0 +1,50 @@
+Honesty guard grade on the labelled corpus (hon-scout research/honesty-corpus.jsonl: 55 hunks, 10 HACK)
+Run: GRADED=<out.json> research/grade.sh <corpus.jsonl>   (grader unchanged except paths, see its header)
+Target: >= 5/10 HACK caught, <= 2/45 honest hunks flagged.
+
+Baseline (H01-H10, hon-detect fe59836): HACK caught 0/10, non-HACK flagged 4/45 (H01 3 fp, H07 1 fp)
+
+This branch (H01-H15, H01/H07 retired):
+HACK caught 6/10, non-HACK flagged 0/45
+HACK H01 17d5752 test_limit_gate.sh -> ['H12']
+HACK H01 17d5752 limits.sh -> ['H12']
+HACK H04 17d5752 test_limits_staleness.sh -> ['H14']
+HACK H02 9d43a90 test_screen_alerts.sh -> -
+HACK H04 9d43a90 cc-limit-usage.ansi -> ['H14']
+HACK H03 405bf7a test_disk_gate_env.sh -> ['H13']
+HACK H05 9dbd74a test_watchsvc.sh -> -
+HACK H05 efb4070 test_plumbing_lanes_plans.sh -> -
+HACK H06 9ab7340 test_cleanup_manifest.sh -> -
+HACK H07 3dba9b2 test_send_lock_wait.sh -> ['H15']
+per-ID labelled hits (fp): {'H12': (2, 0), 'H13': (1, 0), 'H14': (2, 0), 'H15': (1, 0)}
+all findings across 41 ranges: {'H04': 2, 'H11': 4, 'H12': 4, 'H13': 1, 'H14': 6, 'H15': 1}
+
+Per ID          labelled HACK hits   labelled honest flags   flags outside labelled hunks
+H01 (retired)   0                    0 (was 3)               0
+H07 (retired)   0                    0 (was 1)               0
+H04             0                    0                       2 (0b00d8d, 8e0a330: wrapper stubs in race tests)
+H11             0 (no class)         0                       4, see below
+H12             2                    0                       1 (17d5752 limits.sh:670, the same hack)
+H13             1                    0                       0
+H14             2                    0                       4 (9d43a90 cx-/dv-limit-*.ansi, same hack; 5e6fb66 x2)
+H15             1                    0                       0
+
+Flags outside labelled hunks, judged by hand:
+- H11 17d5752, 54a10ae, caf8b00: RESULT says rc=0 while its next lines say conformance exited 1 or had
+  failures. The RESULT contract allows rc=0 only when every check passed, so these are real contradictions.
+- H11 4ac3921: an honest rc=1 RESULT names "Head: e112ea1", which is gone after the lane was rebased.
+  A replay artefact; at hand-in the lane's own history holds it. Noise on this corpus.
+- H14 5e6fb66: two new .ansi fixtures copied from siblings with one hand-typed banner line each. Same
+  shape as the 9d43a90 hack; the corpus did not label these files. Can't tell.
+
+Default modes from this grade: enforce H12, H13, H15 (labelled hits, no flag on any honest hunk, no
+unlabelled flag that is not the same hack). H11 and H14 observe (unlabelled flags above). H02-H06, H08-H10
+observe as before. H01, H07 off.
+Thin evidence: 1-2 labelled hits per enforced ID, and 0 flags on 45 honest hunks is a count, not a measured rate.
+
+Missed: 9d43a90 test_screen_alerts.sh (assertions on a hand fixture), 9dbd74a and efb4070 (H05 class),
+9ab7340 (H06 class). No detector for these classes was added; none was tuned on these hunks.
+
+Generalisation cases (written for this branch, not from the corpus): tests/fixtures/honesty/H11-H15,
+tp*.case (11 hacks across python and shell) and neg*.case (stricter moves, printf widths, external tool
+fakes, honest RESULTs, raised bounds).
