@@ -21,6 +21,7 @@ command -v jq >/dev/null || { echo "FAIL: jq required"; exit 1; }
 TMP="$(mktemp -d "${TMPDIR%/}/.test-watchsvc.XXXXXX")" || exit 1; PIDS=""
 trap 'for p in $PIDS; do pkill -P "$p" 2>/dev/null; kill "$p" 2>/dev/null; done; rm -rf "$TMP"' EXIT
 export HOME="$TMP/userhome"; mkdir -p "$HOME" "$TMP/bin"
+export OSRC_WATCH_RESUME_JITTER=0   # the limit tests below pin exact times; the jitter block sets its own
 export OSRC_HEARTBEAT_DISABLED=1 OSRC_BLIND_TURN_GUARD=0 OSRC_STREAM=1 OSRC_WATCH_NOTIFY=0 OSRC_SUPERVISE_TICK_SECS=86400
 export OSRC_CLAUDE_SESSIONS_DIR="$TMP/ccsessions" OSRC_CLAUDE_PROJECTS_DIR="$TMP/projects"
 unset TMUX TMUX_PANE CLAUDE_CODE_SESSION_ID OSRC_WATCH_DELIVER_CMD
@@ -405,6 +406,33 @@ out="$(g11 "$TMP/work-sock")"; [ -z "$out" ] && ok "a watcher installed from tha
 inst2="$(cd "$TMP" && TMUX="$TMP/work-sock,9,0" TMUX_TMPDIR="$TMP" OSRC_WATCH_BACKEND=fallback OSRC_WATCH_INTERVAL=1 OSRC_HOME="$TMP/h11b" "$SRC" watcher install 2>&1)"
 grep -qx "export TMUX=$TMP/work-sock" "$TMP/h11b/watchsvc/env" && grep -qx "export TMUX_TMPDIR=$TMP" "$TMP/h11b/watchsvc/env" && ok "install captures the tmux server (socket and TMUX_TMPDIR) for the daemon" || no "tmux server not captured [$inst2]"
 OSRC_HOME="$TMP/h11b" "$SRC" watcher uninstall >/dev/null 2>&1
+
+echo "=== resume jitter: parked lanes on one reset do not all continue in the same second ==="
+j() { OSRC_WATCH_RESUME_JITTER="${3:-60}" S "_ws_resume_jitter $1 $2"; }
+[ "$(j A 1000)" = "$(j A 1000)" ] && ok "jitter is stable for one lane and reset (never re-rolled per tick)" || no "jitter changed between calls"
+[ "$(j A 1000 0)" = 0 ] && ok "OSRC_WATCH_RESUME_JITTER=0 means no delay" || no "jitter 0 still delayed"
+[ "$(j A 1000 99999999)" -le 3600 ] && ok "a huge setting is capped at an hour" || no "huge setting not capped"
+[ "$(j A 1000 08 2>&1)" -le 8 ] && [ "$(j A 1000 000 2>&1)" = 0 ] && ok "leading zeros read as decimal (08 is not a bad octal), 000 means none" || no "leading-zero setting broke: $(j A 1000 08 2>&1)"
+[ "$(j A 1000 99999999999999999999 2>&1)" -le 3600 ] && ok "an overflow-sized setting is capped, not wrapped" || no "overflow-sized setting not capped"
+[ "$(j A 1000 junk)" -le 60 ] && ok "a junk setting falls back to the default bound" || no "junk setting unbounded"
+vals=""; bad=0; for n in L1 L2 L3 L4 L5 L6 L7 L8 L9 L10 L11 L12; do v="$(j $n 1000 60)"; case "$v" in ''|*[!0-9]*) bad=1 ;; *) [ "$v" -le 60 ] || bad=1 ;; esac; vals="$vals $v"; done
+[ "$bad" = 0 ] && ok "every offset is a whole number within 0..max" || no "offset out of range: $vals"
+[ "$(printf '%s\n' $vals | sort -u | wc -l | tr -d ' ')" -ge 5 ] && ok "12 lanes on one reset get at least 5 different offsets" || no "lanes not spread: $vals"
+fresh 20; mkdir -p "$OSRC_HOME/watchsvc"; echo fallback > "$OSRC_HOME/watchsvc/installed"
+ep0=1900000000; jn=""; for n in JA JB JC JD JE JF; do [ "$(j $n $ep0 100)" -gt 1 ] && { jn="$n"; break; }; done
+if [ -n "$jn" ]; then
+  jv="$(j $jn $ep0 100)"; own sess1 "$jn"; limit_state "$jn" limit:900; : > "$TMP/sent4"
+  log limit "$jn" "plan limit hit: q (epoch $ep0)"
+  JL() { S "SCRIPT_PATH='$TMP/bin/fake-osrc'; $CONT_OK OSRC_WATCH_RESUME_JITTER=100 OSRC_NOW=$1 _ws_limits"; }
+  JL "$ep0"; ! grep -q "^$jn " "$TMP/sent4" && ok "at the reset itself a jittered lane has not continued yet" || no "continued with no delay"
+  JL "$((ep0 + jv - 1))"; ! grep -q "^$jn " "$TMP/sent4" && ok "one second before its offset it still waits" || no "continued early"
+  JL "$((ep0 + jv))"; [ "$(grep -c "^$jn " "$TMP/sent4")" = 1 ] && ok "at reset + its offset it gets its one continue" || no "no continue at offset (jv=$jv)"
+  JL "$((ep0 + 500))"; [ "$(grep -c "^$jn " "$TMP/sent4")" = 1 ] && ok "still once per reset" || no "resent"
+  # two watcher loops ticking at the same instant, on a fresh banner: still exactly one continue
+  own sess1 JR; limit_state JR limit:901; log limit JR "plan limit hit: q (epoch $ep0)"; jr="$(j JR $ep0 100)"; : > "$TMP/sent4"
+  ( JL "$((ep0 + jr))" & JL "$((ep0 + jr))" & wait ) >/dev/null 2>&1
+  [ "$(grep -c "^JR " "$TMP/sent4")" = 1 ] && ok "two loops due at the same moment send one continue" || no "double send: $(grep -c "^JR " "$TMP/sent4")"
+else no "no test lane with a nonzero offset found"; fi
 
 echo
 echo "watchsvc: $pass passed, $fail failed"
