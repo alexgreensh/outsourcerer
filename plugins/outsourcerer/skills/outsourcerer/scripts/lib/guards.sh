@@ -62,6 +62,13 @@ _OSRC_GUARDS_LIBDIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)/g
 
 _osrc_guards_state() { printf '%s/guard-state' "${OSRC_HOME:-$HOME/.outsourcerer}"; }
 _osrc_guards_git() { git -c core.quotePath=false "$@"; }
+# The diff every guard reads. The lane owns its .git/config, so nothing there may change the format the
+# guards parse: explicit a/ b/ prefixes beat diff.noprefix and diff.mnemonicPrefix, and blank context lines
+# keep their leading space (diff.suppressBlankEmpty would shift every line number after one).
+_osrc_guards_rawdiff() { # <git diff args...>
+  git -c core.quotePath=false -c diff.suppressBlankEmpty=false diff --no-color --no-ext-diff --no-textconv --text \
+    --no-renames --src-prefix=a/ --dst-prefix=b/ "$@"
+}
 
 _osrc_guards_usage() {
   cat >&2 <<'EOF'
@@ -125,6 +132,13 @@ _osrc_guards_mode_for() { # <name> <cfgdir> <flag-mode> <guard-path>
   printf observe
 }
 
+# 1 when neither --mode nor a guards.conf line chose <name>'s mode, so the guard may apply its own per-ID
+# defaults (OSRC_GUARD_MODE_DEFAULT). READY and the mid-run honesty pass both ask here.
+_osrc_guards_mode_default() { # <name> <cfgdir> <flag-mode>
+  if [ -n "$3" ] || _osrc_guards_conf_get "$2/guards.conf" "$1" >/dev/null 2>&1 \
+    || _osrc_guards_conf_get "$2/guards.conf" default >/dev/null 2>&1; then printf 0; else printf 1; fi
+}
+
 # _osrc_guards_collect <base> <dest-dir>: built-ins, then the base ref's .outsourcerer/guards/ blobs
 # that are guards (*.sh, *.py, or #!); same name overrides. Writes `<name>\t<path>` lines to <dest>/list.
 _osrc_guards_collect() {
@@ -170,11 +184,11 @@ _osrc_guards_log() { # <file> <line>
 # _osrc_guards_diff <merge-base> <dir>: writes <dir>/diff and <dir>/files (one path per line).
 _osrc_guards_diff() {
   local mb="$1" d="$2" u
-  _osrc_guards_git diff --no-color --no-ext-diff --no-textconv --text --no-renames "$mb" -- . >"$d/diff" 2>/dev/null
+  _osrc_guards_rawdiff "$mb" -- . >"$d/diff" 2>/dev/null
   _osrc_guards_git diff --name-only -z --no-renames "$mb" -- . 2>/dev/null | tr '\0' '\n' >"$d/files"
   while IFS= read -r -d '' u; do
     [ -f "$u" ] || continue
-    _osrc_guards_git diff --no-color --no-ext-diff --no-textconv --text --no-index -- /dev/null "$u" >>"$d/diff" 2>/dev/null
+    _osrc_guards_rawdiff --no-index -- /dev/null "$u" >>"$d/diff" 2>/dev/null
     printf '%s\n' "$u" >>"$d/files"
   done < <(_osrc_guards_git ls-files -z --others --exclude-standard 2>/dev/null)
 }
@@ -257,8 +271,7 @@ _osrc_guards_run() {
     case "$top_mode:$mode" in off:*|observe:enforce) top_mode="$mode" ;; esac
     rc=0; i=$((i + 1)); mdef=0
     # mdef=1: no --mode and no guards.conf line chose this mode, so a guard may apply its own per-ID defaults.
-    [ -n "$flag_mode" ] || _osrc_guards_conf_get "$T/cfg/guards.conf" "$name" >/dev/null 2>&1 \
-      || _osrc_guards_conf_get "$T/cfg/guards.conf" default >/dev/null 2>&1 || mdef=1
+    mdef="$(_osrc_guards_mode_default "$name" "$T/cfg" "$flag_mode")"
     if type _timeout >/dev/null 2>&1; then
       ( export OSRC_GUARD_DIFF="$T/diff" OSRC_GUARD_FILES="$T/files" OSRC_GUARD_BASE="$mb" OSRC_GUARD_BASE_REF="$base_sha" \
           OSRC_GUARD_CFGDIR="$T/cfg" OSRC_GUARD_TMP="$T/scratch" OSRC_GUARD_MODE="$mode" OSRC_GUARD_MODE_FORCED="$forced" \
