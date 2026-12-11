@@ -16821,7 +16821,7 @@ _winpty_session() {
 # ---- interactive tmux session (opt-in) ----
 session() {
   _validate_session_name
-  _osrc_disk_session_gate "$@" || die "disk gate not loaded; refusing launch"   # every platform
+  _osrc_disk_session_gate "$@" || die "disk gate not loaded; refusing launch"; _osrc_fo_session_nudge "$@"   # every platform; FAN OUT: lib/underused.sh
   if [ "$OSRC_PLATFORM" = "windows" ]; then
     _winpty_session "$@"
     return

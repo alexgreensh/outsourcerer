@@ -42,7 +42,7 @@ A green checkmark from a delegate is a claim, not evidence. Verify before you re
 
 ## Default flow: a task list becomes a running plan
 
-Whenever Outsourcerer is invoked with work, split it into independent lanes and launch them together: one lane at a time is the bug. A brief with several independent deliverables goes through `plan start`, not one `session start` or `run`; a launch that misses this prints `FAN OUT` with the split command, and `supervise` raises `EVENT underused` while ready work waits under the cap. Start the list as a plan in one command:
+Whenever Outsourcerer is invoked with work, split it into independent lanes and launch them together: one lane at a time is the bug. A brief with several independent deliverables goes through `plan start`, not one `session start` or `run`; a launch that misses this (`bg`, an auto-detached `run`, or a `session start`/`session send` carrying the brief) prints `FAN OUT` with the split command, and `supervise` raises `EVENT underused` while ready work waits under the cap. Start the list as a plan in one command:
 
 ```
 outsourcerer.sh plan start <name> tasks.txt        # or: ... plan start <name> - <<'EOF'

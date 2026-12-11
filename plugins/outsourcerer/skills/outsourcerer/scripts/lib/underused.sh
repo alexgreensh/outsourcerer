@@ -1,5 +1,5 @@
 # underused.sh: serial orchestration is the bug. Two checks catch it where it starts:
-#   1. At launch (_wake_on_finish_hint, every bg / auto-detach path): a single lane whose brief lists
+#   1. At launch (every bg / auto-detach path, and session start/send): a single lane whose brief lists
 #      several independent deliverables gets one line saying how to split it, with the exact
 #      `plan start` command, and a ready tasks file at $OSRC_HOME/splits/<id>.tasks.
 #   2. Live (supervise, per orchestrator): `EVENT underused` when ready, independent work waits while
@@ -58,6 +58,14 @@ _osrc_fo_launch_nudge() {
   r="$(_osrc_fo_split_file "$id" "$(_osrc_fo_brief_text "$@")")" || return 0
   printf '>>>   FAN OUT: this one lane got %s independent deliverables (of %s listed); run them side by side instead: %s plan start split-%s %s\n' \
     "${r%% *}" "${r##* }" "$0" "$(printf '%s' "$id" | cut -c1-58)" "$(_osrc_fo_split_path "$id")" >&2
+}
+
+# _osrc_fo_session_nudge <start|send> [args...]: `session start` takes no task, so the brief usually
+# arrives on `session send`; keyed by session name so supervise's EVENT underused sees the split too.
+_osrc_fo_session_nudge() {
+  local sub="${1:-}"; shift 2>/dev/null || return 0
+  case "$sub" in start|send) [ $# -gt 0 ] && _osrc_fo_launch_nudge "${SESSION_NAME:-}" "$@" ;; esac
+  return 0
 }
 
 # _wake_on_finish_hint <job-or-session-id> [launch args...] -> tell an agent caller how to be woken when
