@@ -376,22 +376,49 @@ EOF
 # ask rules were therefore redundant and are dropped: they cost the commonest
 # delegate command (`2>&1 | tail`, `2>/dev/null`) a prompt for no added safety.
 # What remains asks on flags the parser does not model as separate operations.
-_osrc_perm_ask_patterns() {
+# Every rule is `<cmd prefix>|<flag>`: the flag must start its own word (a space before
+# it), so `tail -3 lib/devin-free.sh` (no ` -f`), `echo syntax-ok` (no ` -ok`) and
+# `ps -eo pid | grep -E` (`-E` is grep's) no longer prompt. An empty prefix means any
+# command. A non-empty prefix emits two rules, flag first (`tail -f*`) and flag later
+# (`tail * -f*`), because the glob needs the literal space either way. A `^` flag is
+# first-word only (`ps eaux`: BSD env cluster; `ps -o etime` must not ask); a `~` flag
+# is later-word only. ps -E is pinned to positions a piped `grep -E` cannot reach, in
+# case Claude matches the whole line rather than each pipe segment. Known gap:
+# a flag fused into a cluster (`tail -qf`, `fd -Hx`) is not caught; it never was for
+# most of these, and the substring form cost real lanes a human stop for nothing.
+_osrc_perm_ask_rules() {
   printf '%s\n' \
-    'Bash(*-delete*)' 'Bash(*-exec*)' 'Bash(*-ok*)' 'Bash(*-fprint*)' 'Bash(*-fls*)' 'Bash(*--out*)' \
-    'Bash(*--ext-diff*)' 'Bash(*--textconv*)' \
-    'Bash(fd *-x*)' 'Bash(fd *-X*)' 'Bash(fd *--exec*)' \
-    'Bash(rg *--pre*)' 'Bash(rg *--hostname-bin*)' 'Bash(rg *--pager*)' 'Bash(ag *--pager*)' \
-    'Bash(sort *--compress-program*)' \
-    'Bash(git grep *-O*)' 'Bash(git grep *--open-files-in-pager*)' 'Bash(git fsck *--lost-found*)' \
-    'Bash(tail *-f*)' 'Bash(tail *-F*)' 'Bash(tail *--follow*)' \
-    'Bash(ps e*)' 'Bash(ps * e*)' 'Bash(ps *-E*)' \
-    'Bash(lsof *+r*)' \
-    'Bash(*--watch*)' 'Bash(*--pdb*)' \
-    'Bash(playwright *--ui*)' 'Bash(playwright *--debug*)' 'Bash(vitest *--ui*)' \
-    'Bash(go build *-o*)' 'Bash(go test *-o*)' 'Bash(dotnet *-o *)' 'Bash(cargo *--target-dir*)' \
-    'Bash(eslint *--fix*)' 'Bash(eslint *-o *)' \
-    'Bash(prettier *--write*)' 'Bash(ruff *--fix*)'
+    '|-delete*' '|-exec*' '|--exec*' '|-ok *' '|-okdir *' '|-fprint*' '|-fls *' '|--out*' \
+    '|--ext-diff*' '|--textconv*' \
+    'fd|-x*' 'fd|-X*' \
+    'rg|--pre*' 'rg|--hostname-bin*' 'rg|--pager*' 'ag|--pager*' \
+    'sort|--compress-program*' \
+    'git grep|-O*' 'git grep|--open-files-in-pager*' 'git fsck|--lost-found*' \
+    'tail|-f*' 'tail|-F*' 'tail|--follow*' \
+    'ps|^e*' 'ps|e' 'ps|e *' 'ps|^-E*' 'ps|^-*E' 'ps|^-*E -*' 'ps|~-E' 'ps|~-E -*' \
+    'lsof|+r*' \
+    '|--watch*' '|--pdb*' \
+    'playwright|--ui*' 'playwright|--debug*' 'vitest|--ui*' \
+    'go build|-o*' 'go test|-o*' 'dotnet|-o *' 'cargo|--target-dir*' \
+    'eslint|--fix*' 'eslint|-o *' \
+    'prettier|--write*' 'ruff|--fix*'
+}
+
+_osrc_perm_ask_patterns() {
+  local r pre flag
+  while IFS= read -r r; do
+    [ -n "$r" ] || continue
+    pre="${r%%|*}"; flag="${r#*|}"
+    if [ "${flag#^}" != "$flag" ]; then
+      printf 'Bash(%s %s)\n' "$pre" "${flag#^}"
+    elif [ "${flag#\~}" != "$flag" ]; then
+      printf 'Bash(%s * %s)\n' "$pre" "${flag#\~}"
+    elif [ -z "$pre" ]; then
+      printf 'Bash(* %s)\n' "$flag"
+    else
+      printf 'Bash(%s %s)\nBash(%s * %s)\n' "$pre" "$flag" "$pre" "$flag"
+    fi
+  done < <(_osrc_perm_ask_rules)
 }
 
 # Script-name families that also appear in colon form (`npm run test:unit`, `yarn build:prod`).
