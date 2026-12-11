@@ -68,5 +68,7 @@ Final rerun of `test_card_who` + `test_hub_truth` on the committed code: see the
 
 ## Addendum: final reruns on the committed code (a8af940)
 - `/bin/bash test_card_who.sh`: **10 passed, 0 failed**, rc 0.
-- `/bin/bash test_hub_truth.sh`: still running at hand-in (~40 min per run on the overloaded Mac). Not verified on the
-  final code; the pre-fix run's 4 failures are discussed above.
+- `/bin/bash test_hub_truth.sh`: **27 passed, 2 FAIL**, rc 1. Both are speed thresholds on `cmd_hub_export` /
+  single-flight, which this change does not touch: `export: 112 jq launches (limit 150), 82.0s (limit 60s)` and
+  `reused pid: {"run":1} lock= took 6s`. The earlier run's "after beat" and "follower starved" failures passed this
+  time, consistent with load. Still not A/B'd against main, so "load, not mine" is reasoning plus this rerun, not proof.
