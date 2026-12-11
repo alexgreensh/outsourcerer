@@ -357,6 +357,12 @@ _ws_limits() {
     [ -f "$f.sending" ] && [ $(( now - $(_sv_num "$(stat -c %Y "$f.sending" 2>/dev/null || stat -f %m "$f.sending" 2>/dev/null)" "$now") )) -gt "$(_sv_num "${OSRC_WATCH_TICK_TIMEOUT:-}" 300)" ] && rm -f "$f.sending"
     ( set -C; printf '%s\n' "$$" > "$f.sending" ) 2>/dev/null || continue
     [ "$(cat "$f.done" 2>/dev/null)" = "$ep" ] && { rm -f "$f.sending"; continue; }   # another loop sent it meanwhile
+    # One owner per stop (torture H5): a stop the limit hop already moved to a fresh agent in the same
+    # worktree is never continued too. The claim is taken before the keys go in, so a later hop stands down.
+    if ! why="$(_osrc_limit_claim "$t" watcher 2>/dev/null)"; then
+      printf '%s\n' "$ep" > "$f.done"; rm -f "$f.try" "$f.sending"
+      _ws_log "continue to $t skipped: its work already moved to a fresh session (${why:-hop}); one worktree gets one agent"; continue
+    fi
     # Re-read billing and the screen right before the keys go in: a post-limit overage or
     # pay-as-you-go prompt must never receive them, and a metered lane is the user's call (rv F18).
     why="$(_ws_continue_ok "$t")"; rc=$?
