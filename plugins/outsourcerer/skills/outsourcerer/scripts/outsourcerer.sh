@@ -7942,13 +7942,7 @@ _wake_notify_external() {
 # command and no attached sink. The beacon still records status durably, but a message-driven caller
 # (one turn per inbound message) will never see it unattended. Say so at launch, once, with the exact
 # fix — so an async orchestrator arms the push instead of discovering the gap after an hour of silence.
-# _wake_on_finish_hint <job-or-session-id> -> tell an agent caller how to be woken when this ends.
-# Agent harnesses (Claude Code, Codex) only take a turn on user input or when a background command
-# they started exits, so a pushed event cannot wake them. A background `wait` can (issue #48).
-_wake_on_finish_hint() {
-  { [ -t 0 ] || [ -t 1 ]; } && return 0                  # a human at a terminal is watching already
-  printf '>>>   WAKE   : to be told when it finishes, start NOW as a background command: %s wait %s   (Claude Code: Bash run_in_background=true; it returns when the run ends, with its output)\n' "$0" "$1" >&2
-}
+# _wake_on_finish_hint (WAKE line + the fan-out split nudge) lives in lib/underused.sh.
 
 _async_supervision_notice() {
   { [ -t 0 ] || [ -t 1 ] || [ -t 2 ]; } && return 0     # an attached terminal already sees the pulse
@@ -10460,7 +10454,7 @@ cmd_bg() {
   # PROVIDER/_OSRC_PIN_MODEL are the preflight's pinned route; the child refuses to dispatch any other.
   echo "[outsourcerer] job $id launched on lane $PROVIDER, model $_OSRC_PIN_MODEL ('$0 status $id' shows what it ran)." >&2
   echo "[outsourcerer] NOW WATCH IT: $0 watch $id     (it runs unobserved until you do; status/result: $0 status $id | $0 result $id)" >&2
-  _wake_on_finish_hint "$id"; _async_supervision_notice
+  _wake_on_finish_hint "$id" "$@"; _async_supervision_notice
 }
 
 # AUTO-DETACH: a non-interactive slow-lane foreground run blocks until the model finishes (3-5 min
@@ -10563,7 +10557,7 @@ _autodetach_run() {
     printf '>>> [auto-detach] non-interactive slow-lane run detached to bg to avoid a caller tool-timeout.\n' >&2
     printf '>>>   job id : %s\n' "$id" >&2
     printf '>>>   NOW WATCH IT: %s watch %s   (unobserved until you do; status: %s status %s | result: %s result %s)\n' "$0" "$id" "$0" "$id" "$0" "$id" >&2
-    _wake_on_finish_hint "$id"; _async_supervision_notice
+    _wake_on_finish_hint "$id" "$@"; _async_supervision_notice
     echo "$id"
     return 0
   fi
@@ -10642,7 +10636,7 @@ _autodetach_run() {
       [ -n "$id" ] || die "auto-detach: headless fallback failed -- no job id was minted (nothing was started)."
       printf '>>>   job id : %s\n' "$id" >&2
       printf '>>>   NOW WATCH IT: %s watch %s   (status: %s status %s | result: %s result %s)\n' "$0" "$id" "$0" "$id" "$0" "$id" >&2
-      _wake_on_finish_hint "$id"; _async_supervision_notice
+      _wake_on_finish_hint "$id" "$@"; _async_supervision_notice
       echo "$id"
       return 0
     fi
@@ -10653,7 +10647,7 @@ _autodetach_run() {
   printf '>>>   WATCH  : tmux attach -t %s\n' "$_ad_sess" >&2
   printf '>>>   STEER  : OUTSOURCERER_TMUX=%s %s session read   |   OUTSOURCERER_TMUX=%s %s session send "..."   |   OUTSOURCERER_TMUX=%s %s session stop\n' "$_ad_sess" "$0" "$_ad_sess" "$0" "$_ad_sess" "$0" >&2
   _owner_record "$_ad_sess"
-  _wake_on_finish_hint "$_ad_sess"
+  _wake_on_finish_hint "$_ad_sess" "$@"
   echo "$_ad_sess"
   return 0
 }

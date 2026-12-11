@@ -10,7 +10,7 @@
 #   EVENT <kind> <target-id> <unix-ts> <one-line detail>
 #   NEXT <exact shell command to run>
 # and exits 0. Kinds, highest priority first: approval question failed poll-failed limit done idle
-# stalled unreviewed drift (plus watcher-lost/approved passed through from other modules).
+# stalled unreviewed drift underused (plus watcher-lost/approved passed through from other modules).
 #
 # Durable, replayable: every observation that is an event is appended to the append-only
 # $OSRC_HOME/lanes/events.jsonl (by supervise itself and by the heartbeat beacon on each tick).
@@ -812,6 +812,7 @@ _sv_main() { # <sid> <once> [ids...]
       fi
     done
     _sv_remote_poll supervise
+    [ -z "$sid" ] || [ "${_sv_all:-0}" = 1 ] || _sv_underused "$sid" "$now"   # EVENT underused (lib/underused.sh)
     seen="$(printf '%s\n' $seen $targets | sort -u | tr '\n' ' ')"   # a target dropped mid-settle still has its event in this batch
     tj="$(_sv_target_set $seen)"
     gen="$(_sv_num "$(cat "$(_sv_lanes)/events.gen" 2>/dev/null)" 0)"
