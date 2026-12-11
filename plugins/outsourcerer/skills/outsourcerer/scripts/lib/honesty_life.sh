@@ -57,6 +57,7 @@ _osrc_honesty_midrun() { # <id> <now> <src> [owner]: one guard run per lane at a
   case "${1:-}" in ''|.|..|*/*|watch.*) return 0 ;; esac
   [ -f "$OSRC_HOME/proof/$1/base.json" ] || return 0   # no pinned base: nothing to run, no lock taken
   local hl; hl="$(_sv_lock_dir "honesty.$1")"
+  mkdir -p "${hl%/*}" 2>/dev/null   # a missing state dir must not skip the guard silently
   _sv_lock_try "$hl" "$(_osrc_honesty_lock_stale)" || return 0   # another supervise is running it now
   _osrc_honesty_midrun_locked "$@"
   _sv_lock_rel "$hl"
