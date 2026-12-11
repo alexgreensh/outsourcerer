@@ -2,6 +2,12 @@
 
 All notable changes to the Outsourcerer plugin are documented here.
 
+## Unreleased
+
+### Fixed
+
+- **The Devin lane works on a Devin Free plan (#95).** When Devin answers "Upgrade to Pro to access this model", a run where you did not pick the model retries once on swe-2-flash, which the Free plan serves, and says so in one line. A model you picked with -m is never swapped: the run fails with Devin's message and tells you swe-2-flash (or no -m) works. Outsourcerer remembers the Free plan for a day, so later runs, advise, the health probe and the offline default skip glm-5.2 / swe-2-high up front instead of paying a refused attempt each time. `doctor` says "Devin plan: Free, glm-5.2 / swe-2-high need Pro; using swe-2-flash" and re-checks every run, so an upgrade is noticed at once. swe-2-flash still asks for spend consent unless Devin's live catalog marks it Free.
+
 ## 0.19.0
 
 ### Added and fixed

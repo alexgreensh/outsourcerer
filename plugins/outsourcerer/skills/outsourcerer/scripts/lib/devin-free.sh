@@ -170,6 +170,7 @@ _devin_resolve_dynamic() {
 # Devin, possibly to a paid variant, and a glob matched paid -lightning/-fast/-max siblings.
 _devin_is_free_model() {
   local t norm; t="$(printf '%s' "${1:-}" | tr '[:upper:]' '[:lower:]')"
+  _devin_plan_pro_only "$t" observed && return 1   # a recorded Devin Free plan cannot run it at all (#95, lib/devin-plan.sh)
   case "$t" in
     glm-5.2|glm-5-2|z-ai/glm-5.2|swe-1.7|swe-1-7|deepseek-v4-pro|deepseek/deepseek-v4-pro|swe-2-high|swe-2-flash-high) return 0 ;;
   esac
@@ -192,6 +193,7 @@ _devin_probe_pick() {
     [ -n "$c" ] || continue
     [ -n "$skip" ] && [ "$(printf '%s' "$c" | tr '[:upper:]._' '[:lower:]--')" = "$skip" ] && continue
     _model_excluded "$c" && continue
+    [ "${OSRC_DEVIN_PLAN_REPROBE:-0}" = 1 ] || ! _devin_plan_pro_only "$c" || continue   # Free plan: skip Pro-only ids; doctor re-probes them
     case "$c" in glm-5-2|swe-1-7) _devin_free_ids_get || { printf '%s' "$c"; return 0; } ;; esac
     _osrc_devin_free_for_spend "$c" || continue
     printf '%s' "$c"; return 0
@@ -455,10 +457,18 @@ _devin_plan_tier_line() {
   grep -iE "$_DEVIN_PLAN_TIER_RE" "$f" 2>/dev/null | head -1 | tr -d '\r' \
     | sed -E "s/${esc}\\[[0-9;]*[A-Za-z]//g; s/^[[:space:]]+//" | cut -c1-200
 }
-# _devin_plan_tier_note <model> <errfile> -> dispatch-time guidance for a plan-tier refusal: names
-# the tier, quotes Devin's line, says a retry fails the same way. No fallback model is named —
-# pointing at another model is a spend/availability claim this code cannot verify.
+# _devin_plan_tier_note <model> <errfile> -> dispatch-time guidance for a plan-tier refusal: records
+# the Free plan (lib/devin-plan.sh), then either announces the one Free-plan retry (unpinned job) or
+# names the tier, quotes Devin's line and gives the model the Free plan serves (pinned -m: no swap).
+# swe-2-flash as "what works on Free" is Devin's own observed behaviour (#95), not a spend claim:
+# any launch of it still goes through the spend gate.
 _devin_plan_tier_note() {
-  printf '>>> [plan-tier] Devin refused "%s": %s — the model is not available on your current Devin plan. This is a plan tier, not a quota or an outage, so retrying it will fail the same way. Choose a model your plan includes ('"'"'devin models list'"'"' marks per-plan access) or see https://devin.ai/pricing.\n' "${1:-}" "$(_devin_plan_tier_line "${2:-}")" >&2
+  _devin_plan_record_free "${1:-}"
+  local fb
+  if [ -z "${_OSRC_DV_PLAN_RETRIED:-}" ] && ! _devin_plan_pinned && fb="$(_devin_plan_fallback_model)"; then
+    printf '>>> [plan-tier] Devin refused "%s" (%s): your Devin plan is Free and does not serve it; retrying once on "%s", which the Free plan serves.\n' "${1:-}" "$(_devin_plan_tier_line "${2:-}")" "$fb" >&2
+    return 0
+  fi
+  printf '>>> [plan-tier] Devin refused "%s": %s — the model is not available on your current Devin plan. This is a plan tier, not a quota or an outage, so retrying it will fail the same way. %s\n' "${1:-}" "$(_devin_plan_tier_line "${2:-}")" "$(_devin_plan_alt_hint)" >&2
 }
 _OSRC_LIBEND_DEVINFREE=1   # last line: the loader proves this lib loaded whole (_osrc_spend_libs_ok)

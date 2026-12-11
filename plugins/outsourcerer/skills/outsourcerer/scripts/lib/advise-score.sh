@@ -285,7 +285,7 @@ cmd_advise() {
   local results="" results_p="" has_bench=0 bench_count=0 total_count=0 base_map=""
   local conserve_notes="" _limit_notes="" _gate_seen="" _gate_rows=""
   local _pool _lane_rows="" _slug_rows="" _hist_rows="" _deny_rows="" _excl_rows="" _lim_rows="" _w_rows="" _scored _hr_rows="" _parked_rows=""
-  _pool="$(_advise_candidate_rows "$field")"
+  _pool="$(_advise_candidate_rows "$field" | _devin_plan_pool_filter)"   # #95: a recorded Devin Free plan drops Pro-only dv rows
   [ -z "${_ADV_PROF:-}" ] || _prof_mark pool
 
   # Lane descriptors once: image/plan/conserve fields + the tokens _lane_by_token resolves on.
