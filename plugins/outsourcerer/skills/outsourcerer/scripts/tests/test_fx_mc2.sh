@@ -117,6 +117,9 @@ n="$(sort -u "$OSRC_HOME/ticks" 2>/dev/null | grep -c .)"
 [ "$n" = 1 ] && ok "six starters race a dead owner's lock: exactly one loop ticks" || no "$n loops ticked"
 for p in $PIDS; do kill "$p" 2>/dev/null; done
 fresh 5b; mkdir -p "$OSRC_HOME/watchsvc/limits"; echo fallback > "$OSRC_HOME/watchsvc/installed"; own S K
+# The reset below is 5s old: pin the resume jitter (0-60s, keyed on the wall clock) off, as test_watchsvc does,
+# so the claim checks run every time instead of being skipped as "not due yet".
+export OSRC_WATCH_RESUME_JITTER=0
 printf '#!/bin/sh\necho "$OUTSOURCERER_TMUX $*" >> %s/sent5\n' "$TMP" > "$TMP/bin/fake-osrc"; chmod +x "$TMP/bin/fake-osrc"
 S "_sv_state_read K; SVS_LK='limit:1'; _sv_state_write K"; echo $(( $(date +%s) - 5 )) > "$OSRC_HOME/watchsvc/limits/K"
 echo 1 > "$OSRC_HOME/watchsvc/limits/K.sending"   # another loop is sending this continue right now

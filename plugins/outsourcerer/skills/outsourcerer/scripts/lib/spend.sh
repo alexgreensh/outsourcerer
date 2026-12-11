@@ -934,6 +934,8 @@ _osrc_envrun() {
 _osrc_nojob() { _osrc_envrun -u OSRC_JOB_DIR -u OSRC_JOB_TOKEN "$@"; }
 
 # _osrc_claude_plan_login lives in lib/cc-plan-read.sh (the probe, its retry and its last-good reading).
+# The lib glob loads it first; a caller that sources spend.sh alone still gets it (missing file: unknown).
+if ! declare -F _osrc_claude_plan_login >/dev/null 2>&1 && [ -r "${BASH_SOURCE[0]%/*}/cc-plan-read.sh" ]; then . "${BASH_SOURCE[0]%/*}/cc-plan-read.sh"; fi
 
 # osrc_limits_summary — the limits feed's ORIGINAL name (pre-rename callers, CONTRACT).
 # The implementation moved to lib/limits.sh with the rest of the meter readers; this
