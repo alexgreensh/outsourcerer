@@ -16746,7 +16746,7 @@ _winpty_session() {
 
       declare -p LAUNCH > "$sdir/launch.bash"
       chmod 600 "$sdir/launch.bash" 2>/dev/null || true
-      _cloud_disclose "$PROVIDER" "$MODEL" "interactive session in $PWD"
+      _cloud_disclose "$PROVIDER" "$MODEL" "interactive session in $PWD" session
       nohup "$broker" "$sdir" > "$sdir/broker.log" 2>&1 &
       bpid=$!
       echo "$bpid" > "$sdir/broker.pid"
@@ -16946,7 +16946,7 @@ session() {
       _osrc_session_spend_gate
       # Use has-session to avoid killing a concurrent session.
       _validate_session_name
-      _cloud_disclose "$PROVIDER" "$MODEL" "interactive session in $PWD"
+      _cloud_disclose "$PROVIDER" "$MODEL" "interactive session in $PWD" session
       if tmux has-session -t "$SESSION_NAME" 2>/dev/null; then
         # NONZERO on collision. The session name is derived from $PWD, so N concurrent `session start`
         # calls in one repo all resolve to this same name. Returning 0 here reported "started" to every

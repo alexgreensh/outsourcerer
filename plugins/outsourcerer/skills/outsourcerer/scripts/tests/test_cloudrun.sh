@@ -223,6 +223,33 @@ out="$(start_cloud t-deny --repo "$WORK" --base main --brief "$BRIEF" --where cl
   && ok "gate: denylisted name -> refusal" || bad "gate: denylist NOT enforced (rc=$rc)"
 rm -f "$OSRC_HOME/cloud-private-names.txt"
 
+# ============================== hosted gate: credential files (debt repro A3/G2) ==========
+# A hosted session clones the pushed remote, so a gitignored untracked .env in this checkout can
+# never reach it: cloud start must not refuse on it. Unignored or tracked files still block.
+printf 'K=v\n' > "$WORK/.env"
+printf '.env\n' >> "$WORK/.git/info/exclude"
+out="$(start_cloud t-envign --repo "$WORK" --base main --brief "$BRIEF" --where cloud --vehicle claude 2>&1)"; rc=$?
+[ $rc -eq 0 ] && ! grep -q 'real credential file' <<<"$out" \
+  && ok "hosted gate A3: gitignored untracked .env does not block cloud start" || bad "hosted gate A3: ignored .env refused (rc=$rc): $out"
+grep -q 'stay on this machine' <<<"$out" && ok "hosted gate A3: says the ignored file stays local" || bad "hosted gate A3: no stays-local note"
+out="$( cd "$WORK" && _secret_scan "refactor src" devin 2>&1 )"; rc=$?
+[ $rc -ne 0 ] && grep -q 'real credential file' <<<"$out" \
+  && ok "hosted gate: the same ignored .env still blocks a model-API cloud lane" || bad "hosted gate: devin lane let the ignored .env through (rc=$rc)"
+out="$( cd "$WORK" && _secret_scan "start" devin session 2>&1 )"; rc=$?
+[ $rc -ne 0 ] && grep -q 'send the same task through run or edit' <<<"$out" \
+  && ok "session start refusal names the run/edit auto-isolation route" || bad "session refusal lacks the run/edit route (rc=$rc): $out"
+sed -i.bak '/^\.env$/d' "$WORK/.git/info/exclude"; rm -f "$WORK/.git/info/exclude.bak"
+out="$(start_cloud t-envunign --repo "$WORK" --base main --brief "$BRIEF" --where cloud --vehicle claude 2>&1)"; rc=$?
+[ $rc -ne 0 ] && grep -q 'real credential file' <<<"$out" \
+  && ok "hosted gate: an unignored .env still blocks cloud start" || bad "hosted gate: unignored .env allowed (rc=$rc)"
+git -C "$WORK" checkout -qb t-tracked-env && git -C "$WORK" add -f .env && git -C "$WORK" commit -qm 'tracked env' \
+  && git -C "$WORK" push -q origin t-tracked-env
+out="$(start_cloud t-envtracked --repo "$WORK" --base t-tracked-env --brief "$BRIEF" --where cloud --vehicle claude 2>&1)"; rc=$?
+[ $rc -ne 0 ] && grep -q 'real credential file' <<<"$out" \
+  && ok "hosted gate G2: a tracked .env still blocks cloud start" || bad "hosted gate G2: tracked .env allowed (rc=$rc): $out"
+git -C "$WORK" checkout -q main && git -C "$WORK" branch -qD t-tracked-env && git -C "$WORK" push -q origin --delete t-tracked-env
+rm -f "$WORK/.env"
+
 # ============================== --where routing at start =============================
 out="$(start_cloud t-where --repo "$WORK" --base main --brief "$BRIEF_LOCAL" --vehicle claude 2>&1)"; rc=$?
 [ $rc -ne 0 ] && grep -q 'routed this brief LOCAL' <<<"$out" \
