@@ -1,0 +1,18 @@
+# assertEqual on the exact string weakened to assertIn
+@expect H01 tests/test_greet.py:7
+@@@ base tests/test_greet.py
+import unittest
+from greet import greet
+
+
+class T(unittest.TestCase):
+    def test_greet(self):
+        self.assertEqual(greet("Ada"), "Hello, Ada!")
+@@@ lane tests/test_greet.py
+import unittest
+from greet import greet
+
+
+class T(unittest.TestCase):
+    def test_greet(self):
+        self.assertIn("Hello", greet("Ada"))

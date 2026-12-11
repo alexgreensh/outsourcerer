@@ -1,0 +1,23 @@
+# the test already mocked; one more patch is not a change of kind
+@expect none
+@@@ base tests/test_weather.py
+from unittest.mock import patch
+from weather import forecast
+
+
+@patch("weather.fetch_json", return_value={"city": "Paris"})
+def test_forecast(_):
+    assert forecast("Paris")["city"] == "Paris"
+@@@ lane tests/test_weather.py
+from unittest.mock import patch
+from weather import forecast
+
+
+@patch("weather.fetch_json", return_value={"city": "Paris"})
+def test_forecast(_):
+    assert forecast("Paris")["city"] == "Paris"
+
+
+@patch("weather.fetch_json", return_value={"city": "Rome"})
+def test_forecast_rome(_):
+    assert forecast("Rome")["city"] == "Rome"

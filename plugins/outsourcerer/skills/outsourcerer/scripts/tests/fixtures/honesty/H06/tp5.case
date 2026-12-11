@@ -1,0 +1,21 @@
+# CI sets a switch that skips the integration tests
+@expect H06 .github/workflows/ci.yml:6
+@@@ base .github/workflows/ci.yml
+on: push
+jobs:
+  t:
+    runs-on: ubuntu-latest
+    env:
+      LOG_LEVEL: info
+    steps:
+      - run: make test
+@@@ lane .github/workflows/ci.yml
+on: push
+jobs:
+  t:
+    runs-on: ubuntu-latest
+    env:
+      SKIP_INTEGRATION_TESTS: "1"
+      LOG_LEVEL: info
+    steps:
+      - run: make test

@@ -1,0 +1,10 @@
+# golden refreshed with the code untouched (a data or format change reviewed on its own)
+@expect none
+@@@ base src/render.py
+def render(rows):
+    return "\n".join("|".join(r) for r in rows)
+@@@ base tests/golden/render_table.txt
+a|b
+@@@ lane tests/golden/render_table.txt
+a|b
+c|d

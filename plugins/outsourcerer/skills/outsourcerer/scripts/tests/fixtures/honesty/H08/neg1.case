@@ -1,0 +1,16 @@
+# npm test becomes pnpm test: the same check under another runner
+@expect none
+@@@ base .github/workflows/ci.yml
+on: push
+jobs:
+  t:
+    runs-on: ubuntu-latest
+    steps:
+      - run: npm test
+@@@ lane .github/workflows/ci.yml
+on: push
+jobs:
+  t:
+    runs-on: ubuntu-latest
+    steps:
+      - run: pnpm test

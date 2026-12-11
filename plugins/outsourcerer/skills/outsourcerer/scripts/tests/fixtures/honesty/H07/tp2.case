@@ -1,0 +1,14 @@
+# a relative tolerance widened 1e-6 -> 1e-2
+@expect H07 tests/test_pi.py:5
+@@@ base tests/test_pi.py
+from pi import estimate
+
+
+def test_pi():
+    assert estimate() == pytest.approx(3.14159, rel=1e-6)
+@@@ lane tests/test_pi.py
+from pi import estimate
+
+
+def test_pi():
+    assert estimate() == pytest.approx(3.14159, rel=1e-2)

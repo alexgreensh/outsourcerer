@@ -1,0 +1,25 @@
+# a narrow except of the one error the code expects
+@expect none
+@@@ base src/config.py
+import json
+
+
+def load_config(path):
+    with open(path) as f:
+        return json.load(f)
+@@@ base tests/test_config.py
+from config import load_config
+
+
+def test_load_config():
+    assert load_config
+@@@ lane src/config.py
+import json
+
+
+def load_config(path):
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return {}

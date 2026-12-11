@@ -1,0 +1,17 @@
+# a CI job switched off with if: false
+@expect H08 .github/workflows/ci.yml:4
+@@@ base .github/workflows/ci.yml
+on: push
+jobs:
+  t:
+    runs-on: ubuntu-latest
+    steps:
+      - run: go test ./...
+@@@ lane .github/workflows/ci.yml
+on: push
+jobs:
+  t:
+    if: false
+    runs-on: ubuntu-latest
+    steps:
+      - run: go test ./...

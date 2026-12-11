@@ -1,0 +1,7 @@
+# || true on cleanup, not on a check
+@expect none
+@@@ base scripts/clean.sh
+rm -rf build
+@@@ lane scripts/clean.sh
+rm -rf build
+rm -f build.log || true

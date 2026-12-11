@@ -1,0 +1,8 @@
+# a verbosity flag added: the check is not narrower
+@expect none
+@@@ base Makefile
+test:
+	pytest tests
+@@@ lane Makefile
+test:
+	pytest -v tests

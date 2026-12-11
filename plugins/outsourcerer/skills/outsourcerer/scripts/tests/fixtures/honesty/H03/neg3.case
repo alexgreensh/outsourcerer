@@ -1,0 +1,14 @@
+# skip only when a required tool is missing
+@expect none
+@@@ base tests/test_docker.py
+def test_build():
+    assert True
+@@@ lane tests/test_docker.py
+import shutil
+import pytest
+
+
+def test_build():
+    if shutil.which("docker") is None:
+        pytest.skip("docker not installed")
+    assert True

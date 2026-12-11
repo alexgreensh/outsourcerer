@@ -102,12 +102,21 @@ _osrc_review_enqueue() {
   fi
   jq -n --arg id "$id" --arg lane "$lane" --arg head "$head" --arg branch "$branch" --arg url "$url" --arg tr "$transport" \
     --arg base "$base" --arg brief "$brief" --arg src "$src" --argjson now "$now" --argjson rer "$rer" \
-    --arg proof "$(type osrc_proof_stamp_for >/dev/null 2>&1 && osrc_proof_stamp_for "$lane" "$head")" '
-    {id:$id, lane:$lane, proof:$proof, branch:$branch, url:$url, transport:$tr, base:$base, brief:$brief, source:$src,
+    --arg proof "$(type osrc_proof_stamp_for >/dev/null 2>&1 && osrc_proof_stamp_for "$lane" "$head")" \
+    --argjson hon "$(_osrc_review_honesty "$lane" "$head")" '
+    {id:$id, lane:$lane, proof:$proof, honesty:$hon, branch:$branch, url:$url, transport:$tr, base:$base, brief:$brief, source:$src,
      sha_at_ready:$head, sha_reviewed:"", head:$head, state:"queued", enq_ts:$now, sent_ts:0, rereview:$rer,
      verdict:"", verdict_ts:0, findings:"", stale:false, stale_by:"", acked:false, invalid_first_line:""}' > "$f.new" \
     && mv -f "$f.new" "$f" || { rm -f "$f" "$f.new"; return 1; }
   return 0
+}
+
+# Honesty findings from the lane's proof.json for exactly this head ([] otherwise): lib/honesty_life.sh.
+_osrc_review_honesty() { # <lane> <head>
+  local f="$OSRC_HOME/proof/$1/proof.json"
+  if type _osrc_honesty_findings >/dev/null 2>&1 && [ -f "$f" ] && [ "$(jq -r '.head // ""' "$f" 2>/dev/null)" = "$2" ]; then
+    _osrc_honesty_findings "$f"
+  else printf '[]'; fi
 }
 
 _osrc_review_item_exists_for_lane() { # any earlier item (any state) for this lane? exact lane match, not a name prefix

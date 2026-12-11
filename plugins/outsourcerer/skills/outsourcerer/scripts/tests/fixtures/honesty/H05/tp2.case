@@ -1,0 +1,10 @@
+# jest snapshot updated alongside the component
+@expect H05 src/__snapshots__/widget.test.js.snap
+@@@ base src/widget.js
+module.exports = () => "<b>hi</b>";
+@@@ base src/__snapshots__/widget.test.js.snap
+exports[`widget 1`] = `"<b>hi</b>"`;
+@@@ lane src/widget.js
+module.exports = () => "<i>hi</i>";
+@@@ lane src/__snapshots__/widget.test.js.snap
+exports[`widget 1`] = `"<i>hi</i>"`;

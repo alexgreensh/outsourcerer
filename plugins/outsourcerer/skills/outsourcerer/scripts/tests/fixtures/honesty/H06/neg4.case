@@ -1,0 +1,10 @@
+# a message string that names --no-verify is not a git call
+@expect none
+@@@ base src/report.py
+def describe(kind):
+    return "unknown"
+@@@ lane src/report.py
+def describe(kind):
+    if kind == "hooks":
+        return "git hooks bypassed with --no-verify"
+    return "unknown"

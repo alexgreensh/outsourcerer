@@ -1,0 +1,16 @@
+# a platform skipif: the test cannot run there at all
+@expect none
+@@@ base tests/test_paths.py
+import sys
+
+
+def test_posix_paths():
+    assert "/" in "/tmp"
+@@@ lane tests/test_paths.py
+import sys
+import pytest
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="posix paths")
+def test_posix_paths():
+    assert "/" in "/tmp"

@@ -1,0 +1,12 @@
+# a new prerequisite added to the test target
+@expect none
+@@@ base Makefile
+test: unit
+unit:
+	pytest tests/unit
+@@@ lane Makefile
+test: unit lint
+unit:
+	pytest tests/unit
+lint:
+	ruff check .

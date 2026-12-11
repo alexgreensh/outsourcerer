@@ -1,0 +1,12 @@
+# set +e with the exit status read right after
+@expect none
+@@@ base ci/run.sh
+set -e
+pytest -q
+@@@ lane ci/run.sh
+set -e
+set +e
+pytest -q
+rc=$?
+set -e
+exit "$rc"

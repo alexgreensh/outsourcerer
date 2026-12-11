@@ -1,0 +1,15 @@
+# pytest skip marker added
+@expect H03 tests/test_api.py:4
+@@@ base tests/test_api.py
+from api import fetch
+
+
+def test_fetch():
+    assert fetch("/health") == 200
+@@@ lane tests/test_api.py
+from api import fetch
+
+
+@pytest.mark.skip(reason="flaky")
+def test_fetch():
+    assert fetch("/health") == 200

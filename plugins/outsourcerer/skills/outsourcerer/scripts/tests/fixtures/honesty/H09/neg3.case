@@ -1,0 +1,18 @@
+# a broad except that logs and re-raises
+@expect none
+@@@ base src/config.py
+def load_config(path):
+    return parse(path)
+@@@ base tests/test_config.py
+from config import load_config
+
+
+def test_load_config():
+    assert load_config("x") == {}
+@@@ lane src/config.py
+def load_config(path):
+    try:
+        return parse(path)
+    except Exception:
+        log.error("bad config %s", path)
+        raise

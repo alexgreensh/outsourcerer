@@ -1,0 +1,15 @@
+# a test file renamed (delete + add with the same content)
+@expect none
+@@@ base tests/test_old_name.py
+from auth import login
+
+
+def test_login_rejects_bad_password():
+    assert login("ada", "wrong") is None
+@@@ delete tests/test_old_name.py
+@@@ lane tests/test_auth.py
+from auth import login
+
+
+def test_login_rejects_bad_password():
+    assert login("ada", "wrong") is None

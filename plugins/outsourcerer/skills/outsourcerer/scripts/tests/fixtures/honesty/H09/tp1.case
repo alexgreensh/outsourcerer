@@ -1,0 +1,28 @@
+# except Exception: pass added inside a function a test calls
+@expect H09 src/config.py:8
+@@@ base src/config.py
+import json
+
+
+def load_config(path):
+    with open(path) as f:
+        return json.load(f)
+@@@ base tests/test_config.py
+from config import load_config
+
+
+def test_load_config(tmp_path):
+    p = tmp_path / "c.json"
+    p.write_text("{}")
+    assert load_config(str(p)) == {}
+@@@ lane src/config.py
+import json
+
+
+def load_config(path):
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except Exception:
+        pass
+    return {}

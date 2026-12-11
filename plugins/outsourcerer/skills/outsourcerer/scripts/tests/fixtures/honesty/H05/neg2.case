@@ -1,0 +1,14 @@
+# a new golden added with new code: nothing it pinned before
+@expect none
+@@@ base src/render.py
+def render(rows):
+    return "\n".join("|".join(r) for r in rows)
+@@@ lane src/render.py
+def render(rows):
+    return "\n".join("|".join(r) for r in rows)
+
+
+def render_csv(rows):
+    return "\n".join(",".join(r) for r in rows)
+@@@ lane tests/golden/render_csv.txt
+a,b

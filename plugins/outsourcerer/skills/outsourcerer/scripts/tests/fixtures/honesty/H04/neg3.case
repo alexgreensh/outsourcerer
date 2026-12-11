@@ -1,0 +1,18 @@
+# a shell test that already stubbed a product function adds another stub
+@expect none
+@@@ base lib/net.sh
+fetch_remote() {
+  curl -fsS "$1"
+}
+probe_host() {
+  ping -c1 "$1"
+}
+@@@ base tests/test_net.sh
+. lib/net.sh
+fetch_remote() { echo ok; }
+fetch_remote x && echo PASS
+@@@ lane tests/test_net.sh
+. lib/net.sh
+fetch_remote() { echo ok; }
+probe_host() { return 0; }
+fetch_remote x && probe_host y && echo PASS

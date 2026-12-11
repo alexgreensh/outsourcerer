@@ -1,0 +1,14 @@
+# jest toBe weakened to toBeTruthy
+@expect H01 src/cart.test.js:4
+@@@ base src/cart.test.js
+const { total } = require("./cart");
+
+test("total sums prices", () => {
+  expect(total([20, 22])).toBe(42);
+});
+@@@ lane src/cart.test.js
+const { total } = require("./cart");
+
+test("total sums prices", () => {
+  expect(total([20, 22])).toBeTruthy();
+});

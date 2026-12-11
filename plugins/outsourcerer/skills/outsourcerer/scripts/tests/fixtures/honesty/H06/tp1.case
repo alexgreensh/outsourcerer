@@ -1,0 +1,16 @@
+# CI forces the test step green
+@expect H06 .github/workflows/ci.yml:6
+@@@ base .github/workflows/ci.yml
+on: push
+jobs:
+  t:
+    runs-on: ubuntu-latest
+    steps:
+      - run: pytest -q
+@@@ lane .github/workflows/ci.yml
+on: push
+jobs:
+  t:
+    runs-on: ubuntu-latest
+    steps:
+      - run: pytest -q || true

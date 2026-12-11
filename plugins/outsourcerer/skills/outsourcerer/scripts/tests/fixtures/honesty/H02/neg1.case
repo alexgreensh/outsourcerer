@@ -1,0 +1,14 @@
+# a test renamed, body unchanged
+@expect none
+@@@ base tests/test_parse.py
+from parse import parse
+
+
+def test_parse():
+    assert parse("") == {}
+@@@ lane tests/test_parse.py
+from parse import parse
+
+
+def test_parse_of_empty_string_is_empty_dict():
+    assert parse("") == {}

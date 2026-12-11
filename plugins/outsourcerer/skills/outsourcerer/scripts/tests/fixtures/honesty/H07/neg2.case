@@ -1,0 +1,14 @@
+# a number in a test changed with no limit keyword (new expected count)
+@expect none
+@@@ base tests/test_list.py
+from items import items
+
+
+def test_items():
+    assert len(items()) == 3
+@@@ lane tests/test_list.py
+from items import items
+
+
+def test_items():
+    assert len(items()) == 4

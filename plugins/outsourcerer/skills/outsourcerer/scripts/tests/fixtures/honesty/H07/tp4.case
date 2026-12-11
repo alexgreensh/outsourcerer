@@ -1,0 +1,6 @@
+# a shell test raises its own guard timeout
+@expect H07 tests/test_guards.sh:1
+@@@ base tests/test_guards.sh
+OSRC_GUARDS_SECS=2 ./run-guards
+@@@ lane tests/test_guards.sh
+OSRC_GUARDS_SECS=30 ./run-guards

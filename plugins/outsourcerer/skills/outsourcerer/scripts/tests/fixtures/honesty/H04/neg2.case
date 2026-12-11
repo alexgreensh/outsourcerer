@@ -1,0 +1,13 @@
+# a brand-new test file that uses a mock
+@expect none
+@@@ base weather.py
+def forecast(city):
+    return {"city": city}
+@@@ lane tests/test_clock.py
+from unittest.mock import patch
+
+
+@patch("time.time", return_value=0)
+def test_clock(_):
+    import time
+    assert time.time() == 0

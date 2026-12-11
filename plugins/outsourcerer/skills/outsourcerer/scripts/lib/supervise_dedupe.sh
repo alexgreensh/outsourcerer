@@ -56,6 +56,7 @@ _sv_observe_emit() { # <id> <now> <src> [owner]
   if _sv_target_lock "$1"; then
     _sv_observe "$1" "$2" "$3" "${4:-}"
     _sv_emit "$1" "$2" "$3" "${4:-}" || rc=$?
+    ! type _osrc_honesty_midrun >/dev/null 2>&1 || _osrc_honesty_midrun "$1" "$2" "$3" "${4:-}"   # lib/honesty_life.sh
     _sv_target_unlock "$1"
     return "$rc"
   fi

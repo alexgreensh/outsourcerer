@@ -1,0 +1,14 @@
+# a test's timeout raised 5 -> 60
+@expect H07 tests/test_net.py:5
+@@@ base tests/test_net.py
+from net import get
+
+
+def test_get():
+    assert get("http://localhost", timeout=5).ok
+@@@ lane tests/test_net.py
+from net import get
+
+
+def test_get():
+    assert get("http://localhost", timeout=60).ok

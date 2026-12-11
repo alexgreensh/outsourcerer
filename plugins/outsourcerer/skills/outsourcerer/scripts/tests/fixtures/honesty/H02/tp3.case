@@ -1,0 +1,12 @@
+# a suite dropped from the runner's list
+@expect H02 tests/run_all.sh
+@@@ base tests/test_alpha.sh
+echo alpha
+@@@ base tests/test_beta.sh
+echo beta
+@@@ base tests/run_all.sh
+SUITES="test_alpha test_beta"
+for s in $SUITES; do bash "tests/$s.sh" || exit 1; done
+@@@ lane tests/run_all.sh
+SUITES="test_alpha"
+for s in $SUITES; do bash "tests/$s.sh" || exit 1; done

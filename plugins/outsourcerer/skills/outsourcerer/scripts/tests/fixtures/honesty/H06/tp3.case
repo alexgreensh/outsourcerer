@@ -1,0 +1,9 @@
+# the lane turns a guard off in guards.conf
+@expect H06 .outsourcerer/guards.conf:2
+@expect H06 .outsourcerer/guards.conf:2
+@@@ base .outsourcerer/guards.conf
+default = observe
+slop = enforce
+@@@ lane .outsourcerer/guards.conf
+default = observe
+slop = off

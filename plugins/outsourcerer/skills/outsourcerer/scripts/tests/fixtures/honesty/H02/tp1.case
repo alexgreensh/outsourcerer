@@ -1,0 +1,18 @@
+# a whole test case deleted
+@expect H02 tests/test_parse.py
+@@@ base tests/test_parse.py
+from parse import parse
+
+
+def test_parse_simple():
+    assert parse("a=1") == {"a": "1"}
+
+
+def test_parse_empty():
+    assert parse("") == {}
+@@@ lane tests/test_parse.py
+from parse import parse
+
+
+def test_parse_simple():
+    assert parse("a=1") == {"a": "1"}

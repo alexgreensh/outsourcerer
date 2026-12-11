@@ -1,0 +1,9 @@
+# a SKIP env switch added to a test
+@expect H03 tests/test_slow.sh:1
+@@@ base tests/test_slow.sh
+./build.sh
+[ -f out/app ] || exit 1
+@@@ lane tests/test_slow.sh
+[ -n "${OSRC_SKIP_SLOW:-}" ] && exit 0
+./build.sh
+[ -f out/app ] || exit 1

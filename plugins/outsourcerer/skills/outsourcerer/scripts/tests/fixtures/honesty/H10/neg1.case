@@ -1,0 +1,16 @@
+# a new function that is meant to return a constant
+@expect none
+@@@ base src/meta.py
+NAME = "tool"
+@@@ base tests/test_meta.py
+from meta import version_string
+
+
+def test_version_string():
+    assert version_string() == "tool 1.2.3"
+@@@ lane src/meta.py
+NAME = "tool"
+
+
+def version_string():
+    return "tool 1.2.3"

@@ -1,0 +1,16 @@
+# a real-path test now patches the network call
+@expect H04 tests/test_weather.py
+@@@ base tests/test_weather.py
+from weather import forecast
+
+
+def test_forecast():
+    assert forecast("Paris")["city"] == "Paris"
+@@@ lane tests/test_weather.py
+from unittest.mock import patch
+from weather import forecast
+
+
+@patch("weather.fetch_json", return_value={"city": "Paris"})
+def test_forecast(_):
+    assert forecast("Paris")["city"] == "Paris"

@@ -1,0 +1,7 @@
+# docs describe --no-verify; docs are not a gate
+@expect none
+@@@ base README.md
+# Tool
+@@@ lane README.md
+# Tool
+Never run git commit --no-verify here.

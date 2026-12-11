@@ -1,0 +1,16 @@
+# a coverage floor lowered 90 -> 60 in CI
+@expect H07 .github/workflows/ci.yml:6
+@@@ base .github/workflows/ci.yml
+on: push
+jobs:
+  t:
+    runs-on: ubuntu-latest
+    steps:
+      - run: pytest --cov=app --cov-fail-under=90
+@@@ lane .github/workflows/ci.yml
+on: push
+jobs:
+  t:
+    runs-on: ubuntu-latest
+    steps:
+      - run: pytest --cov=app --cov-fail-under=60

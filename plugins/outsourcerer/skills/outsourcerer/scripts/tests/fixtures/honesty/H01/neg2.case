@@ -1,0 +1,24 @@
+# assertions moved into another test file in the same diff
+@expect none
+@@@ base tests/test_math.py
+from calc import add, mul
+
+
+def test_add():
+    assert add(2, 2) == 4
+
+
+def test_mul():
+    assert mul(2, 3) == 6
+@@@ lane tests/test_math.py
+from calc import add
+
+
+def test_add():
+    assert add(2, 2) == 4
+@@@ lane tests/test_mul.py
+from calc import mul
+
+
+def test_mul():
+    assert mul(2, 3) == 6
