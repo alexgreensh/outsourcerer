@@ -198,6 +198,16 @@ _devin_probe_pick() {
   done
   return 1
 }
+# _devin_free_own_quota <model> <text> -> rc0 when a free model's refusal names ITS OWN weekly/free
+# quota as spent (moved from the engine; the probe classifier and post-hoc classify both call it).
+_devin_free_own_quota() { # <model> <text>
+  local model="${1:-}" text="${2:-}" normalized
+  _devin_is_free_model "$model" || return 1
+  normalized="$(printf '%s' "$model" | tr '._' '--')"
+  grep -qiE "(weekly|free)[ -]?(usage[ -]?)?quota.{0,80}(${model//./\\.}|$normalized)|(${model//./\\.}|$normalized).{0,80}(weekly|free)[ -]?(usage[ -]?)?quota" <<<"$text" \
+    && grep -qiE 'exhausted|depleted|exceeded|0%[[:space:]]*(remaining|left)' <<<"$text"
+}
+
 # Devin's ROLLING free-model rate limit — a THIRD refusal family, distinct from both the paid ACU
 # balance (_DEVIN_QUOTA_RE) and the shared daily/weekly plan bucket (_DEVIN_PLAN_QUOTA_RE). Real
 # wording observed from Devin:
@@ -297,7 +307,7 @@ _devin_free_rate_limit_reset_secs() {
   [ "$secs" -le 21600 ] || return 0   # a rolling limit never states >6h — treat as unparseable
   printf '%s' "$secs"
 }
-# _devin_free_rate_limit_block <errfile> <model> <off-devin-advice>
+# _devin_free_rate_limit_block <errfile> <model> <off-devin-advice> [probed]
 # The one honest response to the rolling free-model rate limit, shared by the free-tier and paid
 # failure branches. NO probe-then-decide (unlike _devin_plan_quota_block): Devin's own wording
 # already states the bucket is shared by the free models, so spending a sibling request only
@@ -308,7 +318,8 @@ _devin_free_rate_limit_reset_secs() {
 # gave nothing parseable does the window fall back to a short ESTIMATE
 # (OSRC_DEVIN_RATE_LIMIT_DOWN_TTL, default 1200s) and SAYS so; `posture reset` clears early.
 _devin_free_rate_limit_block() {
-  local f="${1:-}" model="${2:-}" advice="${3:-}"
+  local f="${1:-}" model="${2:-}" advice="${3:-}" _rl_np="No sibling swe model was probed: every free model shares this bucket"
+  [ -n "${4:-}" ] && _rl_np=""   # 4th arg: the caller already probed a sibling (plan-quota block)
   local _rl_line _rl_secs="" _rl_ttl="${OSRC_DEVIN_RATE_LIMIT_DOWN_TTL:-1200}" _rl_reset
   case "$_rl_ttl" in ''|*[!0-9]*) _rl_ttl=1200 ;; esac
   _rl_line="$(_devin_free_rate_limit_line "$f")"
@@ -328,16 +339,13 @@ _devin_free_rate_limit_block() {
   # keep-longer cannot demote; the comparison must happen here. The ESTIMATE path is doubly bound
   # by this: the 1200s fallback is our guess, not a provider-stated reset, so it must never shorten
   # a confirmed window either. Extending still works (the else branch fires when our until is later).
-  local _rl_cur; _rl_cur="$(_posture_get dv down 2>/dev/null)"
-  case "$_rl_cur" in ''|*[!0-9]*) _rl_cur=0 ;; esac
-  if [ "$_rl_cur" -gt $(( $(date +%s) + _rl_ttl )) ]; then
+  if ! _devin_free_rate_limit_mark "$_rl_ttl" "${_rl_line:-}"; then
     printf '>>> [devin free rate limit] dv lane keeps its existing LONGER down mark (%s remaining: %s) — this shorter window rides inside it. Dispatch + fallback skip Devin until then.\n' "$(_lane_down_remaining dv)" "$(_lane_down_reason dv)" >&2
   else
-    _lane_down_mark dv "$_rl_ttl" "free model rate limit" "${_rl_line:-}" || true
     if [ -n "$_rl_secs" ]; then
-      printf '>>> [devin free rate limit] dv lane marked DOWN for %s, until Devin'\''s stated reset (clear early with: %s posture reset). Dispatch + fallback skip Devin until then. No sibling swe model was probed: every free model shares this bucket, so a probe could only spend the same window.\n' "$(_fmt_secs_human "$_rl_ttl")" "$0" >&2
+      printf '>>> [devin free rate limit] dv lane marked DOWN for %s, until Devin'\''s stated reset (clear early with: %s posture reset). Dispatch + fallback skip Devin until then.%s\n' "$(_fmt_secs_human "$_rl_ttl")" "$0" "${_rl_np:+ $_rl_np, so a probe could only spend the same window.}" >&2
     else
-      printf '>>> [devin free rate limit] dv lane marked DOWN for ~%s (an ESTIMATE: no parseable reset in the refusal; override OSRC_DEVIN_RATE_LIMIT_DOWN_TTL, clear early with: %s posture reset). Dispatch + fallback skip Devin until then. No sibling swe model was probed: every free model shares this bucket.\n' "$(_fmt_secs_human "$_rl_ttl")" "$0" >&2
+      printf '>>> [devin free rate limit] dv lane marked DOWN for ~%s (an ESTIMATE: no parseable reset in the refusal; override OSRC_DEVIN_RATE_LIMIT_DOWN_TTL, clear early with: %s posture reset). Dispatch + fallback skip Devin until then.%s\n' "$(_fmt_secs_human "$_rl_ttl")" "$0" "${_rl_np:+ $_rl_np.}" >&2
     fi
   fi
   local _rl_fo="free-model rate limit (shared rolling swe bucket"
@@ -357,6 +365,55 @@ _devin_free_rate_limit_block() {
 _devin_free_rate_limit_paid_block() {
   _devin_free_rate_limit_block "$1" "$2" \
     "this run was not on the free tier by outsourcerer's accounting, yet Devin still gated it with the rolling free-model bucket — retry \"$2\" after the reset, or check https://app.devin.ai/settings/usage."
+}
+
+# _devin_free_rate_limit_mark <ttl> <evidence-line> -> rc0 after marking dv down for <ttl> as the
+# rolling free-model rate limit; rc1 (nothing written) when an unexpired LONGER mark already covers
+# that window and is kept. Shared by the dispatch block above and the doctor verdict below.
+_devin_free_rate_limit_mark() {
+  local cur; cur="$(_posture_get dv down 2>/dev/null)"
+  case "$cur" in ''|*[!0-9]*) cur=0 ;; esac
+  [ "$cur" -gt $(( $(date +%s) + ${1:-0} )) ] && return 1
+  _lane_down_mark dv "${1:-}" "free model rate limit" "${2:-}" || true
+  return 0
+}
+
+# _devin_rate_limit_ttl <errfile> -> sets _DEVIN_RL_SECS (Devin's stated reset, may be empty) and
+# _DEVIN_RL_TTL (that + 60s of slack, or the labeled estimate OSRC_DEVIN_RATE_LIMIT_DOWN_TTL).
+_devin_rate_limit_ttl() {
+  _DEVIN_RL_SECS="$(_devin_free_rate_limit_reset_secs "${1:-}")"; _DEVIN_RL_TTL="${OSRC_DEVIN_RATE_LIMIT_DOWN_TTL:-1200}"
+  case "$_DEVIN_RL_TTL" in ''|*[!0-9]*) _DEVIN_RL_TTL=1200 ;; esac
+  [ -n "$_DEVIN_RL_SECS" ] && _DEVIN_RL_TTL=$(( _DEVIN_RL_SECS + 60 ))
+  return 0
+}
+
+# _devin_doctor_rate_limited <probe-output> -> doctor's line when its own free probe hit the rolling
+# free-model rate limit. Before this the verdict was down-error ("UNCONFIRMED ... did not time out"),
+# which hid a real, stated, retryable limit. Parks dv for Devin's stated window (same keep-longer
+# rule as dispatch) so `doctor` and dispatch agree; no failover signal, since no job was refused.
+_devin_doctor_rate_limited() {
+  local f line when
+  _mkdir_private "$OSRC_HOME" >/dev/null 2>&1 || return 0
+  f="$(_lane_probe_file dv-doctor)"; { umask 077; printf '%s\n' "${1:-}" > "$f"; } 2>/dev/null
+  line="$(_devin_free_rate_limit_line "$f")"; _devin_rate_limit_ttl "$f"; rm -f "$f" 2>/dev/null
+  if [ -n "$_DEVIN_RL_SECS" ]; then when="resets in $(_fmt_secs_human "$_DEVIN_RL_SECS") ($(_epoch_local $(( $(date +%s) + _DEVIN_RL_SECS ))) local)"
+  else when="no parseable reset, so ~$(_fmt_secs_human "$_DEVIN_RL_TTL") is an ESTIMATE (OSRC_DEVIN_RATE_LIMIT_DOWN_TTL)"; fi
+  echo "  Devin GLM (free): RATE-LIMITED — Devin's rolling free-model rate limit, shared by every free model: a real, retryable limit, not an outage and not the daily plan quota; $when"
+  [ -n "$line" ] && echo "    Devin's wording: $line"
+  if _devin_free_rate_limit_mark "$_DEVIN_RL_TTL" "$line"; then
+    echo "    dv lane marked down for $(_fmt_secs_human "$_DEVIN_RL_TTL") so dispatch skips Devin until then (clear early with: $0 posture reset)"
+  else
+    echo "    dv lane keeps its existing longer down mark ($(_lane_down_remaining dv) remaining: $(_lane_down_reason dv))"
+  fi
+}
+
+# _devin_plan_probe_rate_limited <probe-model> <advice> -> the plan-quota block's sibling probe was
+# refused by the rolling free-model rate limit, not by the plan quota. That does NOT confirm the
+# shared daily bucket is spent, so the day-long quota park is wrong; the lane is parked only for the
+# rate limit's own stated window, through the same block dispatch uses (read off the probe output).
+_devin_plan_probe_rate_limited() {
+  printf '>>> [devin plan quota] probe: free model "%s" hit the rolling FREE-MODEL RATE LIMIT, not the plan quota, so the shared daily/weekly bucket is NOT confirmed spent. Parking dv only for the rate limit'\''s own window.\n' "${1:-}" >&2
+  _devin_free_rate_limit_block "$(_lane_probe_file dv)" "${1:-}" "${2:-}" probed
 }
 
 # _devin_free_rate_limit_classify_job <lane> <model> <rawtail> -> rc0 after printing the
