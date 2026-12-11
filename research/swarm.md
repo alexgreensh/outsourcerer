@@ -43,8 +43,8 @@ clause, one CHANGELOG line under Unreleased.
 | Mutation: family check in `_swarm_judge_pick` removed | 6 FAIL |
 | `nice -n 10 bash tests/test_lanemsg.sh` | 80 passed, 0 failed |
 | `nice -n 10 bash tests/test_lane_coord.sh` | 46 passed, 2 failed (see below) |
-| `nice -n 10 bash tests/test_factory_flow.sh` | RESULT_FF |
-| `nice -n 10 bash tests/test_factory_tasks.sh` | RESULT_FT |
+| `nice -n 10 bash tests/test_factory_flow.sh` | 217 passed, 1 failed: "two drivers: A ticks=0 B ticks=0 B rc=4" (stale-lock race test, line 577; see Not verified) |
+| `nice -n 10 bash tests/test_factory_tasks.sh` | unfinished at hand-in: 33 passed, 3 failed so far (current-plan tests; see Not verified) |
 | `python3 scripts/check_file_size.py --base HEAD~1` | OK, 15 files |
 
 `test_lane_coord` failures: "waiter woke … took=11s" and "lane msg did not renew".
@@ -57,6 +57,15 @@ clause, one CHANGELOG line under Unreleased.
   before line 159.
 
 ## Not verified
+
+- `test_factory_flow`: 217 passed, 1 failed. The failure is "a slow stale-lock stealer never deletes a fresh
+  lock": A made 0 ticks on an overloaded Mac (about 15 other suites from parallel lanes were running). It is a
+  lock-timing race. My hunk in that file only adds stage fields, and the swarm hook does not run on the tick-lock
+  path. I did not rerun it at baseline, so whether the failure predates my change is unproven.
+- `test_factory_tasks`: stopped unfinished at hand-in, 33 passed, 3 failed so far: "plan new makes the plan
+  current", "--no-use keeps the current plan", "plan use switches the current plan". My only change in
+  factory-tasks.sh is the brief note line, and I don't touch current-plan code. I did not check a baseline run,
+  so this is unproven too.
 
 - The full conformance run. Per the brief, I left it to the orchestrator.
 - A real best-of-n or council run with live delegates. The dispatch hook in `factory-parallel.sh` (the
