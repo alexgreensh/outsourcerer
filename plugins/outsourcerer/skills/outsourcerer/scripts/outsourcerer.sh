@@ -903,21 +903,13 @@ _devin_probe_classify() {
   # `printf | grep -q` then returns grep's early-exit SIGPIPE (141), flipping a real match to a miss.
   if [ "$rc" -eq 0 ] 2>/dev/null && grep -qi 'pong' <<<"$text"; then printf 'up'; return; fi
   if _devin_free_own_quota "$model" "$text"; then printf 'free-model-quota-exhausted'; return; fi
+  if [ -n "${_DEVIN_FREE_RATE_LIMIT_RE:-}" ] && grep -qiE "$_DEVIN_FREE_RATE_LIMIT_RE" <<<"$text"; then printf 'free-rate-limited'; return; fi   # rolling bucket, lib/devin-free.sh
   if [ -n "${_DEVIN_PLAN_TIER_RE:-}" ] && grep -qiE "$_DEVIN_PLAN_TIER_RE" <<<"$text"; then printf 'plan-upgrade-required'; return
-  elif grep -qiE 'weekly usage quota has been exhausted|paid[- ]?(acu|tier).*(exhausted|depleted)|acu.*(exhausted|depleted)' <<<"$text"; then printf 'paid-tier-exhausted'; return
-  fi
-  [ "$rc" -eq 124 ] 2>/dev/null && { printf 'down-timeout'; return; }
-  printf 'down-error'
+  elif grep -qiE 'weekly usage quota has been exhausted|paid[- ]?(acu|tier).*(exhausted|depleted)|acu.*(exhausted|depleted)' <<<"$text"; then printf 'paid-tier-exhausted'; return; fi
+  [ "$rc" -eq 124 ] 2>/dev/null && { printf 'down-timeout'; return; }; printf 'down-error'
 }
 
-_devin_free_own_quota() { # <model> <text>
-  local model="${1:-}" text="${2:-}" normalized
-  _devin_is_free_model "$model" || return 1
-  normalized="$(printf '%s' "$model" | tr '._' '--')"
-  grep -qiE "(weekly|free)[ -]?(usage[ -]?)?quota.{0,80}(${model//./\\.}|$normalized)|(${model//./\\.}|$normalized).{0,80}(weekly|free)[ -]?(usage[ -]?)?quota" <<<"$text" \
-    && grep -qiE 'exhausted|depleted|exceeded|0%[[:space:]]*(remaining|left)' <<<"$text"
-}
-
+# _devin_free_own_quota (a free model naming its own quota) lives in lib/devin-free.sh.
 # _devin_probe_pick lives in lib/devin-free.sh (probes only a proven-Free model).
 
 # A real, minimal request against the known plan-included model. _timeout is
@@ -1370,8 +1362,9 @@ _devin_plan_quota_block() {
   # refusal really covers the whole lane. The probe reuses _timeout, so this path cannot hang.
   _pq_probe="$(_devin_plan_probe_model "$model")"
   printf '>>> [devin plan quota] probe: a refusal from one model does not prove every plan-included model is spent — verifying with a bounded (%ss) request to free model "%s" before deciding anything.\n' "$_pq_probe_secs" "$_pq_probe" >&2
-  _pq_verdict="$(_lane_free_probe dv "$_pq_probe")"
+  _pq_verdict="$(_lane_free_probe dv "$_pq_probe")"; [ "$_pq_verdict" = limit-refused ] && _devin_free_rate_limited "$(_lane_probe_file dv)" && _pq_verdict=rate-limited
   case "$_pq_verdict" in
+    rate-limited) _devin_plan_probe_rate_limited "$_pq_probe" "$advice" ;;   # lib/devin-free.sh
     limit-refused)
       _pq_pline="$(_devin_plan_quota_line "$(_lane_probe_file dv)")"
       [ -n "$_pq_pline" ] || _pq_pline="$(_devin_quota_refusal_line "$(_lane_probe_file dv)")"
@@ -17774,6 +17767,7 @@ doctor() {
       down-timeout)
         _lane_down_mark dv   # close the doctor->dispatch loop: the dispatch gate skips a marked lane
         echo "  Devin GLM (free): GENUINELY DOWN — glm-5-2 probe timed out after ${OSRC_DEVIN_PROBE_SECS:-30}s after orphan reap preflight" ;;
+      free-rate-limited) _devin_doctor_rate_limited "$_dpt" ;;
       plan-upgrade-required) echo "  Devin GLM (free): PLAN-GATED — devin refused the probe model: $(grep -oiE "$_DEVIN_PLAN_TIER_RE" <<<"$_dpt" | head -1) (plan tier, not an outage or a spent quota; the current plan cannot use this model — pick one your plan includes, 'devin models list' marks per-plan access, or see https://devin.ai/pricing)" ;;
       *) echo "  Devin GLM (free): UNCONFIRMED (bounded probe rc=$_drc, did not time out) — not reporting the free lane unavailable without a timed-out probe" ;;
     esac

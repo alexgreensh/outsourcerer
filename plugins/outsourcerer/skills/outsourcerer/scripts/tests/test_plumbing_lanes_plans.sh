@@ -146,15 +146,22 @@ for b in droid devin; do cat > "$E2E/bin/$b" <<'EOF'
 case "$*" in *outer*|*nested*) ;; *) exit 0 ;; esac
 m=""; p=""; for a in "$@"; do [ "$p" = --permission-mode ] && m="$a"; p="$a"; done
 printf '%s mode=%s env=%s%s%s\n' "$(basename "$0")" "$m" "${OSRC_TASK_SHAPE:-}" "${OSRC_JOB_TASK_SHAPE:-}" "${_OSRC_TASK_SHAPE:-}" >> "$E2E_LOG"
-case "$*" in *outer*) bash "$NESTED_SRC" --provider devin --spend-ok --cloud-ack edit -m swe 'nested' </dev/null >> "$E2E_LOG.nested" 2>&1 ;; esac
+case "$*" in *outer*) bash "$NESTED_SRC" --provider devin --spend-ok --cloud-ack edit -m swe 'nested' </dev/null >> "$E2E_LOG.nested" 2>&1; : > "$E2E_LOG.fin" ;; esac
 echo done
 EOF
 chmod +x "$E2E/bin/$b"; done
-e2e() {   # <provider> -> the worker log once both calls (or 30s) are done
-  : > "$TMP/e2e.log"
+# NEW-1: the wait ends on the worker's own handshake (e2e.log.fin, written after its nested call
+# returned), not on a line count, so a slow run's late nested line can no longer land in the next
+# case's freshly truncated log. Its ceiling is a hang guard, measured: the old 30 s plus four engine
+# starts (bg launch, job runner, worker, nested call) at this host's speed right now. A bare
+# `outsourcerer.sh --version` took 8 s at load 80+; on an idle host the ceiling stays ~31 s.
+_t0=$(date +%s); bash "$SRC" --version >/dev/null 2>&1; E2E_START=$(( $(date +%s) - _t0 ))
+e2e() {   # <provider> -> the worker log once the worker's nested call has returned (or the ceiling)
+  : > "$TMP/e2e.log"; rm -f "$TMP/e2e.log.fin"
   (cd "$E2E" && PATH="$E2E/bin:$PATH" E2E_LOG="$TMP/e2e.log" NESTED_SRC="$SRC" OUTSOURCERER_MAX_DEPTH=3 OSRC_TASK_SHAPE=ship \
      bash "$SRC" --provider "$1" --spend-ok --cloud-ack bg edit -m "$2" 'outer' >/dev/null 2>&1)
-  local i=0; while [ "$i" -lt 30 ] && [ "$(wc -l < "$TMP/e2e.log")" -lt 2 ]; do sleep 1; i=$((i + 1)); done
+  local i=0 cap=$((30 + 4 * E2E_START)); while [ "$i" -lt "$cap" ] && [ ! -f "$TMP/e2e.log.fin" ]; do sleep 1; i=$((i + 1)); done
+  [ -f "$TMP/e2e.log.fin" ] || echo "(no worker handshake after ${cap}s: 30 s + 4 x ${E2E_START}s engine start)"
   cat "$TMP/e2e.log"
 }
 log="$(e2e droid droid-default)"

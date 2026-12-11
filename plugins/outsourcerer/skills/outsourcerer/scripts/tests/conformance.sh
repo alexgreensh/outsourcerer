@@ -196,6 +196,7 @@ _ALL_SUITES="$_ALL_SUITES test_first_run"   # install-cli launcher (resolution, 
 _ALL_SUITES="$_ALL_SUITES test_retry_search"   # retries search, not repeat: Tried already + start from the best attempt
 _ALL_SUITES="$_ALL_SUITES test_swarm"   # swarm hygiene: lane msg defaults to all, independent candidates, cross-family judges
 _ALL_SUITES="$_ALL_SUITES test_hub_phone"   # Mission Control on the phone: hub link pin, EVENT mc-sync, payload caps
+_ALL_SUITES="$_ALL_SUITES test_conformance_zero_suites test_devin_probe_ratelimit"   # a filter selecting no suite fails; doctor + sibling probe know the free-model rate limit
 _PYTHON_SUITES="test_approval_audit test_shim test_sealed_runner test_sealed_fixes test_review_packet test_supervise_signal test_lean_launch test_rotation_context test_supervise_auto test_agentic_local_cert test_review_lifecycle test_supervise_tick test_sandbox_final test_shell_scratch"
 _ALL_SUITES="$_ALL_SUITES $_PYTHON_SUITES"
 # Per-suite wall-clock bound. A suite that wedges must fail the gate loudly and quickly, not park
@@ -411,6 +412,11 @@ if [ -n "${OSRC_CONFORMANCE_SUITES:-}" ]; then
     case " ${_RUN_SUITES-$_ALL_SUITES} " in *" $t "*) _sel="$_sel $t" ;; esac   # keeps shard / INT-skip filtering
   done
   _RUN_SUITES="$_sel"
+fi
+# A filter that leaves nothing to run (OSRC_CONFORMANCE_SUITES of only whitespace, every named suite
+# outside the shard, a shard past the list) must not end green on the static checks alone.
+if [ -n "${_RUN_SUITES+x}" ] && [ -z "$(echo $_RUN_SUITES)" ]; then
+  echo "FAIL: zero unit suites selected (OSRC_CONFORMANCE_SUITES='${OSRC_CONFORMANCE_SUITES-}' OSRC_CONFORMANCE_SHARD='${OSRC_CONFORMANCE_SHARD-}')"; exit 1
 fi
 # OSRC_TEST_BASH=/path/to/bash: every suite runs under that interpreter. The gate launches each
 # suite with it, and a `bash` shim at the front of PATH sends every nested `bash ...` call and every
