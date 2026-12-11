@@ -18179,11 +18179,7 @@ Recipes are composed from the existing verbs, not a workflow engine: see referen
     last_attempt="$attempt"
     printf '%s\n' "$attempt" > "$ldir/attempt" 2>/dev/null || die "loop verify: cannot write attempt"
     echo "OSRC::PROGRESS $attempt/$max delegate+verify" >&2
-    local aprompt="$task"
-    [ -n "$feedback" ] && aprompt="$task
-
-The previous attempt did NOT pass the acceptance check. Fix ONLY what the check reports; do not restyle unrelated code. Acceptance check output:
-$feedback"
+    local aprompt; aprompt="$(_att_loop_prompt "$task" "$feedback" "$ldir")"   # + "Tried already" (lib/attempts.sh)
     # Delegate this attempt via the script itself (reuses all routing/consent/watchdog machinery). OSRC_NO_AUTODETACH=1 is MANDATORY here, not a preference: a detached delegate returns a job id
     # immediately, so the acceptance check would run against files the delegate has not touched yet.
     # Every attempt would then see the same pre-edit failure, the stall guard would fire, and the loop
@@ -18238,11 +18234,11 @@ $feedback"
     # not moving the delegate -> stop rather than burn the remaining budget on a spin. Keyed on a
     # seen-prior flag, NOT on prev_fail being non-empty — an empty check output (e.g. a bare
     # `false`) is still a repeatable failure that should trip the guard.
-    local csig; csig="$(printf '%s' "$cout" | _check_signature)"
+    local csig; csig="$(printf '%s' "$cout" | _check_signature)"; _att_loop_record "$ldir" "$attempt" "$crc" "$wt"
     if [ "$have_prev" = "1" ] && [ "$csig" = "$prev_fail" ]; then
       state="blocked"; echo "[loop verify] $lid: the check reported the same failures two attempts running (timestamps and run ids ignored, so this is genuinely no new progress) — stopping to avoid a spin. Inspect $ldir, then steer or escalate a tier." >&2; break
     fi
-    prev_fail="$csig"; have_prev=1; feedback="$cout"
+    prev_fail="$csig"; have_prev=1; feedback="$(_att_loop_restore "$ldir" "$attempt" "$wt" "$cout")"
     # Time guard: checked BETWEEN attempts so a run in progress is never abandoned half-done.
     if [ "$_maxsec" -gt 0 ] && [ $(( $(date +%s) - _t0 )) -ge "$_maxsec" ]; then
       state="max_time"

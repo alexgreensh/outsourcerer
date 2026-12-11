@@ -63,7 +63,7 @@ _task_id_ok() {
 
 _plan_dir() { printf '%s/%s' "$(_plans_root)" "$1"; }
 
-for _ft_l in plan-current provider-alias; do [ ! -r "$(dirname "${BASH_SOURCE[0]}")/lib/$_ft_l.sh" ] || . "$(dirname "${BASH_SOURCE[0]}")/lib/$_ft_l.sh"; done; unset _ft_l   # _plan_current (per owner), _osrc_provider_alias
+for _ft_l in plan-current provider-alias attempts; do [ ! -r "$(dirname "${BASH_SOURCE[0]}")/lib/$_ft_l.sh" ] || . "$(dirname "${BASH_SOURCE[0]}")/lib/$_ft_l.sh"; done; unset _ft_l   # _plan_current (per owner), _osrc_provider_alias
 
 # _plan_resolve [plan] -> the plan name to use: the argument, else the current plan. Dies with a
 # next step when neither names an existing plan.
@@ -545,9 +545,7 @@ _task_brief() {
       printf '%s\n\n' "$ans"
     fi
 
-    if [ "$attempts" -gt 0 ] 2>/dev/null && [ -n "$prev" ]; then
-      printf '## Earlier attempt\n\nA previous attempt at this task did not finish. What went wrong: %s\nAvoid repeating it.\n\n' "$prev"
-    fi
+    _att_task_brief "$plan" "$tid" "$attempts" "$prev" "$repo" "$base"   # Earlier attempt + Tried already (lib/attempts.sh)
   } | _factory_write_file "$brief" || { echo "outsourcerer: could not write $brief" >&2; return 1; }
   printf '%s\n' "$brief"
 }
@@ -759,7 +757,7 @@ _task_dispatch() {
 
   errf="$(_task_dir "$plan" "$tid")/launch.log"
   out="$( export OSRC_WORKTREE="$wt" OSRC_TASK_REF="$plan/$tid" OSRC_TASK_ATTEMPT="$tok" OSRC_TASK_SHAPE="$shape"
-          if [ "$wt" = 1 ]; then export OSRC_WORKTREE_BASE="$base_sha" OSRC_WORKTREE_REQUIRED=1; else unset OSRC_WORKTREE_BASE OSRC_WORKTREE_REQUIRED; fi
+          if [ "$wt" = 1 ]; then export OSRC_WORKTREE_BASE="$(_att_task_start "$plan" "$tid" "$repo" "$base_sha")" OSRC_WORKTREE_REQUIRED=1; else unset OSRC_WORKTREE_BASE OSRC_WORKTREE_REQUIRED; fi
           _task_bg_launch "$wd" "${args[@]}" 2>"$errf" )" || rc=$?
   jid="$(printf '%s\n' "$out" | grep -E '^[0-9]{8}-[0-9]{6}-[0-9A-Za-z]+$' | tail -n 1)"
   if [ "$rc" -ne 0 ] || [ -z "$jid" ]; then
@@ -1557,7 +1555,7 @@ _task_cli_retry() {
     echo "$tid was stuck starting (its launcher stopped before the worker began); it is back in line."
     return 0
   fi
-  FACTORY_EVENT_NOTE="retry by hand" _task_update "$_TASK_PLAN" "$tid" \
+  _att_task_record "$_TASK_PLAN" "$tid" "$(printf '%s' "$t" | _ft_jq -r '.result // ""')"; FACTORY_EVENT_NOTE="retry by hand" _task_update "$_TASK_PLAN" "$tid" \
     'if (.attempt_token // "") != $tok or ((.state == "failed" or .state == "canceled") | not) then error("not retryable")
      else .state = "todo" | .job = "" | .worktree = "" | .branch = "" | .base_sha = "" | .head_sha = "" | .evidence = "" | .launch_failed = false end' \
     --arg tok "$tok" \
