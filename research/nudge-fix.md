@@ -39,7 +39,7 @@ Green after the fix: `underused: 26 passed, 0 failed`.
 | test_disk_policy | killed by my 400 s timeout while 8 suites ran in parallel, no FAIL lines before the kill. Solo rerun: see below |
 | `bash -n` outsourcerer.sh, underused.sh; `scripts/check_file_size.py` | OK |
 
-Solo reruns of test_done_contract and test_disk_policy: PENDING at write time (started 21:51).
+Solo reruns: test_done_contract 53/0 (green). test_disk_policy: PENDING at write time (started 21:51).
 
 ## Not verified
 - No live tmux session or real delegate was started: the dispatcher test stubs tmux and the send internals.
