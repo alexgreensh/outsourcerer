@@ -203,7 +203,9 @@ _sv_target_screen() {
       if _sv_handin_moved_on "$id" "$(_sv_fp "$hit")" "$(_sv_pane_text "$id" "$cap" | cksum | awk '{print $1}')"; then
         ev="$ev (screen changed since $(basename "$hit") was reported; no new hand-in)"
       else printf 'done\nhand-in %s written\n' "$(basename "$hit")"; return 0; fi
-    fi ;;
+    fi
+    # A READY commit in its worktree from this round is a hand-in too (lib/handin_local.sh), pushed or not.
+    if type _sv_local_ready >/dev/null 2>&1 && hit="$(_sv_local_ready "$id")"; then printf 'done\n%s\n' "$hit"; return 0; fi ;;
   esac
   printf '%s\n%s\n' "$st" "$ev"
 }
@@ -373,8 +375,11 @@ _sv_observe() { # <id> <now> [src] [owner]
         case "$ev" in
           "background shell still running"*)
             # Its turn ended while its own shell runs: after OSRC_STALL_MIN of unchanged screen it is
-            # stalled (lib/stall.sh).
-            _sv_stall_observe "$id" "$now" bgshell "${ev#background shell still running: }" "$src" "$owner" || SVS_LK=- ;;
+            # stalled (lib/stall.sh), unless that shell is burning CPU (a test run making progress).
+            rf=1; ! type _sv_bg_progress >/dev/null 2>&1 || { _sv_bg_progress "$id" "$now"; rf=$?; }
+            if [ "$rf" = 0 ]; then SVS_CHANGED="$now"; _sv_stall_working "$id" "$now"; SVS_LK=-
+            elif [ "$rf" = 2 ]; then SVS_LK=-   # first CPU reading: no verdict until the next poll
+            else _sv_stall_observe "$id" "$now" bgshell "${ev#background shell still running: }" "$src" "$owner" || SVS_LK=-; fi ;;
           *) _sv_stall_working "$id" "$now"
              if [ $(( now - SVS_CHANGED )) -ge "$stall" ]; then
                SV_K=stalled; SV_RM="$stall"   # a long foreground tool: reminded every OSRC_SUPERVISE_STALL, not 5 min
@@ -823,6 +828,7 @@ _sv_main() { # <sid> <once> [ids...]
     [ "$cursor" -le "$size" ] || cursor=0
     new="$(printf '%s\n%s' "$older" "$(_sv_read_range "$f" "$cursor" "$size" "$tj" "$sid")" | grep .)"
     new="$(_sv_ledger_filter "$ledger" "$new")"   # rows another supervise for this orchestrator already printed
+    ! type _sv_rows_live >/dev/null 2>&1 || new="$(_sv_rows_live "$new")"   # stopped sessions, answered menus
     case ",${OSRC_SUPERVISE_AUTO:-}," in *,done,*) new="$(_sv_auto_filter "$new" "$dir")" ;; esac
     real="$(printf '%s\n' "$new" | awk -F '\t' '$3 != "approved" && $3 != "nudged"' | grep .)"
     if [ -n "$real" ]; then
