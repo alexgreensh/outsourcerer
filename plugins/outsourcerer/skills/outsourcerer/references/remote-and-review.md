@@ -127,7 +127,7 @@ Run inside a lane worktree before READY: `outsourcerer guards run --base <branch
 ## Proof (lib/proof.sh): READY needs a proof for its head sha
 
 ```
-proof run [--lane ID] [--dir DIR] [--base REF] [--cmd "<check>"]... [--method none|review --reason R] [--json]
+proof run [--lane ID] [--dir DIR] [--base REF] [--cmd "<check>"]... [--method none|review --reason R] [--no-detect] [--json]
 proof show <lane> [--json] | stamp <lane> | check <lane> [sha] | sendback <lane> | reset <lane> | require [on|off]
 proof base <lane> [--dir DIR] [REF|SHA]      show or pin the lane's base sha
 ```
@@ -161,6 +161,17 @@ proof base <lane> [--dir DIR] [REF|SHA]      show or pin the lane's base sha
   (a test title) never overrides a green exit code. Review items and briefs show a stamp only
   for the exact head ("unproved at <sha7>" otherwise).
 
+- No check configured (no `--cmd`, base verify or done contract): `proof run` and a cloud lane's READY
+  detect one from the repo's files at the pinned base (lib/proof-detect.sh), first hit wins:
+  `.outsourcerer.toml` `[factory] check`; `package.json` scripts.test (not npm's stub; pnpm/yarn/bun by
+  lockfile); a Makefile `test:` target; pytest config (pyproject.toml naming pytest, pytest.ini,
+  setup.cfg `[tool:pytest]`, tox.ini `[pytest]`); `Cargo.toml`; an executable `tests/conformance.sh`,
+  `tests/run.sh`, `scripts/test.sh` or `test.sh`. The command, its source and timeout
+  (`OSRC_PROOF_DETECT_SECS`, 900; a cloud lane uses `OSRC_CHECK_TIMEOUT`) print before it runs; the
+  proof records `source: detected:<file>`. A detector whose tool is missing here is skipped and named.
+  A diff that edits the detected file needs a reviewer (`check_file_changed`). Opt out with
+  `--no-detect` or `OSRC_PROOF_DETECT=0`. Nothing found: `proof run` refuses as before and a cloud
+  READY records method none, both naming every file looked for.
 - `proof run` runs the checks itself and writes `$OSRC_HOME/proof/<lane>/proof.json`: head sha, each
   command with exit code, seconds, pass/fail counts when the output shows them, last 30 lines, the
   `guards` JSON (lane S1's `guards run --json --base <lane base> --lane <id>`, always with an explicit

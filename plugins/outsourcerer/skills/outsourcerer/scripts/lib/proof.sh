@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # lib/proof.sh -- proof files, the verification stamp and the three-rounds cap (0.17).
 #
-#   proof run [--lane ID] [--dir DIR] [--base REF] [--cmd "<check>"]... [--method none|review --reason R] [--json]
+#   proof run [--lane ID] [--dir DIR] [--base REF] [--cmd "<check>"]... [--method none|review --reason R] [--no-detect] [--json]
 #   proof show <lane> [--json] | stamp <lane> | check <lane> [sha] | sendback <lane> | reset <lane>
 #   proof require [on|off]        gate every .DONE hand-in, not only lanes that already ran proof
 #
@@ -10,8 +10,8 @@
 #     {schema:1, lane, head, dir, base, dirty, ts, method, reason, source, ok, stamp, round,
 #      commands:[{cmd, exit, secs, pass, fail, tail:[<= 30 lines]}], totals:{pass,fail}|null,
 #      guards:<`guards run --json` object>|"unavailable", checks_changed:bool}
-#     method: verify-run (the repo's .outsourcerer/verify, read from the BASE ref) | tests (--cmd or
-#     the done contract's check:) | review | none. review and none carry a required reason.
+#     method: verify-run (the repo's .outsourcerer/verify, read from the BASE ref) | tests (--cmd,
+#     the done contract's check:, or a check lib/proof-detect.sh found: source detected:<file>) | review | none. review and none carry a required reason.
 #   rounds.json  {fails, stopped, counted:[keys], last:{why, lines}}: failed proof rounds. Every
 #     failed run and every hand-in sent back for missing/stale proof is one round; a pass resets it.
 #     After OSRC_PROOF_MAX_ROUNDS (3) failures the lane is stopped: no more retries or sendbacks,
@@ -334,7 +334,7 @@ _osrc_proof_stamp_of() { # <proof-json> -> one line for review items and Mission
     else "proved: " + ((.commands|length)|tostring) + (if (.commands|length) == 1 then " check" else " checks" end) + " passed" end
     + (if .ok == true and .reviewer_required == true and .method != "none" and .method != "review" then "; reviewer must look ("
         + (if (.guards|type) == "object" and .guards.allowed != null then "guards allowed: " + .guards.allowed
-           elif .checks_changed then "the diff edits .outsourcerer/" else "guards changed" end) + ")" else "" end)' <<<"$1"
+           elif .checks_changed then "the diff edits " + (.check_file_changed // ".outsourcerer/") else "guards changed" end) + ")" else "" end)' <<<"$1"
 }
 
 # The engine behind `proof run` and the remote READY runner. Writes proof.json, counts the round.
@@ -342,7 +342,7 @@ _osrc_proof_stamp_of() { # <proof-json> -> one line for review items and Mission
 # Inputs via _PR_* globals so the remote runner (bash 3.2, no namerefs) can call it too.
 _osrc_proof_exec() { # <lane> <dir> <head> <base> <method> <reason> <source> <cmd>...
   local lane="$1" dir="$2" head="$3" base="$4" method="$5" reason="$6" source="$7" pdir log i=0 c ok=true rc dirty=false
-  local changed=false totals vtmp="" why="" rec stamp n r
+  local changed=false totals vtmp="" why="" rec stamp n r why_file=""
   shift 7
   pdir="$(_osrc_proof_dir "$lane")"; mkdir -p "$pdir" 2>/dev/null || { echo "proof: cannot create $pdir" >&2; return 2; }
   if osrc_proof_stopped "$lane"; then
@@ -353,6 +353,8 @@ _osrc_proof_exec() { # <lane> <dir> <head> <base> <method> <reason> <source> <cm
     # Tracked edits AND untracked files (outside .gitignore): either way the run did not test the head.
     [ -n "$(git -C "$dir" status --porcelain 2>/dev/null)" ] && dirty=true
     if [ -n "$base" ] && [ -n "$(git -C "$dir" diff --name-only "$base...$head" -- .outsourcerer 2>/dev/null)" ]; then changed=true; fi
+    # A detected check (lib/proof-detect.sh) is named by a repo file the lane can edit: same rule.
+    if [ -n "$base" ] && [ -n "${_PR_WATCH:-}" ] && [ -n "$(git -C "$dir" diff --name-only "$base...$head" -- "$_PR_WATCH" 2>/dev/null)" ]; then changed=true; why_file="$_PR_WATCH"; fi
   fi
   _PR_CMDS='[]'; _PR_GUARDS='"unavailable"'
   for c in "$@"; do
@@ -377,10 +379,11 @@ _osrc_proof_exec() { # <lane> <dir> <head> <base> <method> <reason> <source> <cm
                    then {pass:([.[].pass // 0]|add), fail:([.[].fail // 0]|add)} else null end' <<<"$_PR_CMDS")"
   rec="$(jq -cn --arg lane "$lane" --arg head "$head" --arg dir "$dir" --arg base "${_PR_BASE_REF:-$base}" --arg bsha "$base" --argjson dirty "$dirty" \
     --argjson ts "$(date +%s)" --arg method "$method" --arg reason "$reason" --arg source "$source" --argjson ok "$ok" \
-    --argjson cmds "$_PR_CMDS" --argjson totals "$totals" --argjson guards "$_PR_GUARDS" --argjson changed "$changed" --arg why "$why" '
+    --argjson cmds "$_PR_CMDS" --argjson totals "$totals" --argjson guards "$_PR_GUARDS" --argjson changed "$changed" --arg why "$why" --arg wf "$why_file" '
     {schema:1, lane:$lane, head:$head, dir:$dir, base:$base, base_sha:$bsha, dirty:$dirty, ts:$ts, method:$method, reason:$reason,
      source:$source, ok:$ok, commands:$cmds, totals:$totals, guards:$guards, checks_changed:$changed}
     + (if $why == "" then {} else {why:$why} end)
+    + (if $wf == "" then {} else {check_file_changed:$wf} end)
     + {reviewer_required:((($guards|type) == "object" and $guards.reviewer_required == true) or $changed
                           or $method == "none" or $method == "review")}')"
   stamp="$(_osrc_proof_stamp_of "$rec")"
@@ -437,7 +440,7 @@ cmd_proof() {
         off) rm -f "$(_osrc_proof_root)/require"; echo "proof required only for lanes that have run proof" ;;
         '') [ -f "$(_osrc_proof_root)/require" ] && echo on || echo off ;;
         *) die "proof require [on|off]" ;; esac ;;
-    *) die "proof: run [--lane ID] [--dir DIR] [--base REF] [--cmd \"<check>\"]... [--method none|review --reason R] [--json] | show <lane> [--json] | stamp <lane> | check <lane> [sha] | sendback <lane> | reset <lane> | base <lane> [--dir DIR] [REF|SHA] | require [on|off]" ;;
+    *) die "proof: run [--lane ID] [--dir DIR] [--base REF] [--cmd \"<check>\"]... [--method none|review --reason R] [--no-detect] [--json] | show <lane> [--json] | stamp <lane> | check <lane> [sha] | sendback <lane> | reset <lane> | base <lane> [--dir DIR] [REF|SHA] | require [on|off]" ;;
   esac
 }
 
@@ -486,6 +489,7 @@ _osrc_proof_run() {
       --method) method="${2:-}"; shift 2 ;;
       --reason) reason="${2:-}"; shift 2 ;;
       --json) json=1; shift ;;
+      --no-detect) local OSRC_PROOF_DETECT=0; shift ;;
       *) die "proof run: unknown option '$1'" ;;
     esac
   done
@@ -545,6 +549,13 @@ _osrc_proof_run() {
       [ "$ncmd" -eq 0 ] || src="${src:+$src+}cmd"
       if [ "${#own[@]}" -gt 0 ]; then
         if [ "$ncmd" -gt 0 ]; then _PR_ARGS=("${own[@]}" "${_PR_ARGS[@]}"); else _PR_ARGS=("${own[@]}"); fi
+      fi
+      if [ "${#_PR_ARGS[@]}" -eq 0 ] && declare -F _osrc_proof_detect >/dev/null 2>&1; then
+        if _osrc_proof_detect "$dir" "${base:-HEAD}"; then   # lib/proof-detect.sh
+          local OSRC_PROOF_CMD_SECS="${OSRC_PROOF_DETECT_SECS:-900}" _PR_WATCH="$_PR_DETECT_FILE"
+          _osrc_proof_detect_note "$([ -n "$base" ] && printf 'base %s' "${base:0:7}" || printf 'HEAD (no base pinned)')" "$OSRC_PROOF_CMD_SECS" >&2
+          _PR_ARGS=("$_PR_DETECT_CMD"); src="detected:$_PR_DETECT_FILE"
+        else echo "proof: no check detected: $_PR_DETECT_WHY" >&2; fi
       fi
       [ "${#_PR_ARGS[@]}" -gt 0 ] || die "proof run: no checks for $lane. Pass --cmd \"<test command>\", commit .outsourcerer/verify on the base branch, set a done contract (check:...), or say why not: --method none --reason \"...\"" ;;
     *) die "proof run: --method is none or review (verify-run and tests are set by what ran)" ;;
@@ -714,7 +725,7 @@ _osrc_proof_remote_base() { # <id> <lane-json> <cache> -> prints the pinned base
 # nothing to run, record an honest method-none proof so the lane is reviewed and stamped unverified.
 osrc_proof_remote_ready() { # <id> <lane-json> <head>
   local id="$1" f="$2" head="$3" cache
-  _PR_REMOTE_CHECK=""; _PR_BASE_REF=""
+  _PR_REMOTE_CHECK=""; _PR_REMOTE_DETECTED=""; _PR_BASE_REF=""
   _osrc_proof_id_ok "$id" || return 1
   # Proved by hand on this sha already: keep that proof. A failing one sends the READY back (rc 2).
   if [ "$(jq -r '.head // ""' "$(_osrc_proof_file "$id")" 2>/dev/null)" = "$head" ]; then
@@ -728,19 +739,30 @@ osrc_proof_remote_ready() { # <id> <lane-json> <head>
      && git --git-dir="$cache" cat-file -e "$bsha:.outsourcerer/verify" 2>/dev/null; then
     _PR_REMOTE_CHECK=__osrc_verify__; return 0
   fi
-  _osrc_proof_exec "$id" "" "$head" "" none "no check configured: add --done-when to the lane or commit .outsourcerer/verify on the base branch" remote >/dev/null 2>&1
+  local looked="the base could not be fetched, so nothing was looked for"
+  if [ -n "${bsha:-}" ] && declare -F _osrc_proof_detect >/dev/null 2>&1; then   # lib/proof-detect.sh
+    if _osrc_proof_detect "$cache" "$bsha"; then
+      _PR_REMOTE_CHECK="$_PR_DETECT_CMD"; _PR_REMOTE_DETECTED="$_PR_DETECT_CMD"; return 0
+    fi
+    looked="$_PR_DETECT_WHY"
+  fi
+  _osrc_proof_exec "$id" "" "$head" "" none "no check configured: add --done-when to the lane or commit .outsourcerer/verify on the base branch ($looked)" remote >/dev/null 2>&1
   return 1
 }
 
 osrc_proof_remote_run() { # <id> <worktree> <head> <check|__osrc_verify__> <log> <cache>   (background)
-  local id="$1" wt="$2" head="$3" check="$4" log="$5" cache="$6" base="" method=tests rc=0
+  local id="$1" wt="$2" head="$3" check="$4" log="$5" cache="$6" base="" method=tests rc=0 src=remote-check _PR_WATCH=""
   _PR_ARGS=()
   base="$(_osrc_proof_remote_base "$id" "$(_osrc_lane_json "$id")" "$cache")" || base=""
   _PR_BASE_REF="$(jq -r '.base // "main"' "$(_osrc_lane_json "$id")" 2>/dev/null)"
   if [ -n "$base" ] && git -C "$wt" cat-file -e "$base:.outsourcerer/verify" 2>/dev/null; then _PR_ARGS+=("verify@$base"); method=verify-run; fi
   [ "$check" = __osrc_verify__ ] || _PR_ARGS+=("$check")
   [ "${#_PR_ARGS[@]}" -gt 0 ] || { echo "proof: nothing to run" >>"$log"; return 125; }
-  OSRC_PROOF_CMD_SECS="${OSRC_CHECK_TIMEOUT:-900}" _osrc_proof_exec "$id" "$wt" "$head" "$base" "$method" "" remote-check "${_PR_ARGS[@]}" >>"$log" 2>&1 || rc=$?
+  if [ -n "${_PR_REMOTE_DETECTED:-}" ] && [ "$check" = "$_PR_REMOTE_DETECTED" ] && _osrc_proof_detect "$cache" "${base:-osrc-base}"; then
+    _osrc_proof_detect_note "base ${base:0:7}" "${OSRC_CHECK_TIMEOUT:-900}" >>"$log"
+    src="detected:$_PR_DETECT_FILE"; _PR_WATCH="$_PR_DETECT_FILE"
+  fi
+  OSRC_PROOF_CMD_SECS="${OSRC_CHECK_TIMEOUT:-900}" _osrc_proof_exec "$id" "$wt" "$head" "$base" "$method" "" "$src" "${_PR_ARGS[@]}" >>"$log" 2>&1 || rc=$?
   jq -r '.stamp, (.commands[] | "--- " + .cmd + " (exit " + (.exit|tostring) + ")", .tail[])' "$(_osrc_proof_file "$id")" >>"$log" 2>/dev/null
   return "$rc"
 }
