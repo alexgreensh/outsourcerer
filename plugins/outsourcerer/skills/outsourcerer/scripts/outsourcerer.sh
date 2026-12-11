@@ -8871,7 +8871,7 @@ record_outcome() {
   esac
   # reason MUST be a fixed enum (never task text) — an unknown reason is dropped, not stored verbatim.
   case "$reason" in
-    ''|test_failure|compile_failure|invalid_output|empty-output|permission_denied|consent_denied|secret_scan|rate_limited|provider_error|proxy_tls|timeout|watchdog|merge_conflict|user_cancelled|missing_tool|lane_down|refused|external_kill) ;;
+    ''|test_failure|compile_failure|invalid_output|empty-output|permission_denied|consent_denied|secret_scan|rate_limited|provider_error|proxy_tls|timeout|watchdog|merge_conflict|user_cancelled|refused|external_kill|missing_tool|lane_down) ;;
     *) reason="" ;;
   esac
   # repo_key MUST be a cksum (numeric) or the PII guarantee breaks; turns MUST be numeric or omitted.

@@ -252,10 +252,14 @@ _devin_free_rate_limited "$TMP/jd-quote/out.log" \
 printf 'Error: Agent error: Reached free model rate limit. Your limit will reset in 20 minutes.\n>>> [devin free rate limit] Devin refused "swe-2-high" with its rolling FREE-MODEL rate limit — x\n' > "$TMP/jd-real/out.log"
 grep -q '^>>> \[devin free rate limit\] Devin refused' "$TMP/jd-real/out.log" \
   && ok "refinement: the block's own marker line is what matches" || bad "refinement: real marker missed"
-grep -q '_rsn="rate_limited"' "$SRC" && grep -qF '>>> \[devin free rate limit\] Devin refused' "$LIBDEVFREE" \
+# run_job's classifier moved to lib/outcome_map.sh (_outcome_refine_job, outcomes lane 15d488d):
+# the anchor follows it, and it still has to key on the marker RE, never the raw detector.
+LIBOUTMAP="$SCRIPT_DIR/../lib/outcome_map.sh"
+grep -qF 'grep -qE "$_DEVIN_FREE_RATE_LIMIT_MARKER_RE" "$jd/out.log" 2>/dev/null; then rsn=rate_limited' "$LIBOUTMAP" \
+  && grep -qF '>>> \[devin free rate limit\] Devin refused' "$LIBDEVFREE" \
   && ok "source: outcome classifier refines on the block's own marker line" \
   || bad "source: rate_limited refinement lost its marker anchor"
-grep -q '_devin_free_rate_limited "$jd/out.log"' "$SRC" \
+grep -q '_devin_free_rate_limited "$jd/out.log"' "$SRC" "$LIBOUTMAP" \
   && bad "source: run_job still greps the whole job log with the raw detector" \
   || ok "source: no raw-detector scan of out.log remains"
 
