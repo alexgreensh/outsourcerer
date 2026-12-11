@@ -68,6 +68,8 @@ Start every session by running `brief`. It returns the ready lanes, the user's l
 - **B) You-drive**: delegate only when asked. When asked, state the proposed task, lane/model, permission, and limit impact, then wait.
 - **C) Hybrid**: agree once which task types auto-delegate (tests, repo-mapping, mechanical grind) and which always ask (edits, architecture, external actions, paid APIs). When a task's type is uncertain, ask rather than stretch a category.
 
+On a user's first `brief`, a `welcome to outsourcerer` block comes first: relay it, offer its free first job, and run it (bg + `supervise`) before the mode question; offer `install-cli` when it says the `outsourcerer` command is missing.
+
 Set it with `mode auto|manual|hybrid` (A/B/C accepted). The user re-steers anytime in plain language ("take the wheel", "ask me first"). No mode weakens safety, consent, or permission mode. Non-interactive callers (bg, fanout, CI) skip the handshake: `brief` and `mode` only print there, so a piped or detached call can't hang.
 
 ## Conserve on your own (watch the fuel gauge)

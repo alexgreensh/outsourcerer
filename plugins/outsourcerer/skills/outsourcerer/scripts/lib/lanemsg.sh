@@ -749,6 +749,7 @@ cmd_brief() {
   local lanes limits mode
   lanes="$(_ready_lanes 2>/dev/null)"
   limits="$(_session_limits 2>/dev/null)"
+  type _osrc_first_run_hello >/dev/null 2>&1 && _osrc_first_run_hello "$lanes"   # one-time hello + free first job (lib/firstrun.sh)
   printf '== outsourcerer session brief ==\n'
   # "installed", not "ready". This list is built from which CLIs are present and logged in, which is
   # not the same as which can currently serve a request: a lane stays installed and authenticated while

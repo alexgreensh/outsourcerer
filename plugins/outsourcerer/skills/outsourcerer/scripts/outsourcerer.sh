@@ -18756,6 +18756,7 @@ main() {
     parity-droid)  parity_droid ;;                         # reverse bridge: Factory droid -> outsourcerer (global ~/.factory/AGENTS.md)
     parity-cursor) parity_cursor ;;                        # reverse bridge: Cursor -> outsourcerer (repo-root AGENTS.md)
     parity-hermes) parity_hermes ;;                        # reverse bridge: Hermes -> outsourcerer (skill symlink into ~/.hermes/skills)
+    install-cli) cmd_install_cli "$@" ;;                  # put a bare `outsourcerer` launcher on PATH: [status|remove] [--dir DIR] (lib/launcher.sh)
     continue|cont)
       [ "$PROVIDER" = "devin" ] || die "continue is Devin-only for now (provider=$PROVIDER). For OR interactive follow-ups use the sibling tmux harness: scripts/run-or-{model,codex}.sh"
       continue_turn "$@" ;;
@@ -18772,7 +18773,6 @@ main() {
          -*) die "'$cmd' looks like a flag, not a subcommand. Global flags (--provider X, --cloud-ack) are accepted before OR after the subcommand, but a subcommand is required. Example: $0 run --provider cc --cloud-ack \"task\"" ;;
        esac
        die "unknown subcommand '$cmd' (try: doctor|brief|mode|consent|cloud|exclude|models|plan|task|land|flow|lane|review|guards|team|run|research|edit|yolo|explore|deals|bg|fanout|fleet|status|classify|explain|rundown|bearings|heartbeat|watch|wait|supervise|result|logs|cancel|cleanup|gc|tab|hub|estimate|suggest|advise|second-opinion|image|continue|session|adopt|handover|parity|parity-codex|parity-droid|parity-cursor|parity-hermes; providers: devin|cc|codex|droid|cursor|hermes|warp|cline|pi|gemini|gm|claudex|local|tokenrouter|grokbot|opencode)" ;;
-
   esac
   # ---- blind-turn guard: refuse to end the orchestrating turn while live delegated work needs a
   # human. Fires at the exact moment of walking away. Suppressed for internal commands (the detached
