@@ -25,7 +25,7 @@ Decide these yourself every time, without putting them to the user:
 
 - Which lane, model, effort, and verb a task gets, and whether to delegate it at all.
 - Branch, worktree, and version strategy. Which commit to cut from, what the next version number is.
-- Task order, parallelism, and when to fan out.
+- Task order, parallelism, and when to fan out. Cut work into the most independent lanes and launch them together, never one by one; give ETAs in hours, never days, for work already in flight.
 - Cleanup of junk your own tooling produced: test litter, stale locks, stray job dirs, unrotated logs.
 - Whether a result is good enough, or goes back to the delegate for another pass.
 - Which bug to fix first when you find several.
@@ -42,7 +42,7 @@ A green checkmark from a delegate is a claim, not evidence. Verify before you re
 
 ## Default flow: a task list becomes a running plan
 
-When work splits into two or more pieces, do not start them one `session start` at a time. Write the list and start it as a plan in one command:
+Whenever Outsourcerer is invoked with work, split it into independent lanes and launch them together: one lane at a time is the bug. A brief with several independent deliverables goes through `plan start`, not one `session start` or `run`; a launch that misses this prints `FAN OUT` with the split command, and `supervise` raises `EVENT underused` while ready work waits under the cap. Start the list as a plan in one command:
 
 ```
 outsourcerer.sh plan start <name> tasks.txt        # or: ... plan start <name> - <<'EOF'
@@ -53,7 +53,7 @@ docs | document the endpoint               | files=docs
 
 Each line is `<key> | <what to do>` plus optional `after=`, `files=`, `shape=`, `verb=`, `model=`, `provider=`, `check=`, `retries=`, `hold=` (with `default=`, `until=`, `risk=`). It prints the order, adds the tasks, and launches every task without `after` at once, up to the launch cap. `--dry-run` shows the order only; `--run` drives the plan to the end. Otherwise `plan run <name>` (or the heartbeat) keeps it moving; rerunning the same list finishes a half-built plan. Shared `files=` never order tasks: each build branches from the plan base, so waiting would not give it the earlier work. `plan start` prints a note for each overlap; expect a conflict at land or split the work. A ship task needs a check, a spec or a dependency, or it is held as too thin to start.
 
-- **Launch cap**: `--max-parallel N`, else `OSRC_FACTORY_PARALLEL`, else the repo profile, else 3 (2 on 4 cores or fewer, 1 on 2). Before each launch pass a gate pauses launches (never fails them): the launch disk gate (free disk under the launch floor, max(10 GB, 5% of the disk) unless `OSRC_DISK_MIN_GB` sets it, until disk is freed), load per core over `OSRC_FACTORY_LOAD_MAX` (2), or on macOS swap over `OSRC_FACTORY_SWAP_MAX_PCT` (off unless set); the reason names the reading and the setting (0 turns a check off). A repo can add its own `gate`; it fails closed (any exit but 0, or no answer in 30 s, holds the pass). Missing load or swap readings never block.
+- **Launch cap**: `--max-parallel N`, else `OSRC_FACTORY_PARALLEL`, else the repo profile, else derived from idle cores, free memory and plan size (never below 2, ceiling `OSRC_FACTORY_PARALLEL_MAX`, 16); `plan start` prints the cap and why, how many tasks start now, and the critical path. Before each launch pass a gate pauses launches (never fails them): the launch disk gate (free disk under the launch floor, max(10 GB, 5% of the disk) unless `OSRC_DISK_MIN_GB` sets it, until disk is freed), load per core over `OSRC_FACTORY_LOAD_MAX` (2), or on macOS swap over `OSRC_FACTORY_SWAP_MAX_PCT` (off unless set); the reason names the reading and the setting (0 turns a check off). A repo can add its own `gate`; it fails closed (any exit but 0, or no answer in 30 s, holds the pass). Missing load or swap readings never block.
 - **Questions never freeze the plan.** `task hold <tid> --reason "..." --default "..." --until +2h` waits on that task only; everything else keeps running, and the default applies at the deadline. `--risk irreversible|paid|publish` holds never auto-apply. Ask through `hub report --ask ... --rec ...`, then keep working.
 - **Review rounds cap at 3** (`OSRC_FACTORY_REVIEW_ROUNDS`). A fourth round is held for the captain; `task release <reviewer> --answer "..."` runs it. The ask is recorded at `$OSRC_HOME/plans/<plan>/escalations/<tid>.json`, pending, then stamped approved on release.
 - **Repo profile** (optional) `<repo>/.outsourcerer.toml`: `[factory] check`, `gate`, `parallel`; `[factory.heavy] "cmd" = "where it runs"`; `[factory.bench] "path/" = true`. Workers get the heavy commands and benchmark paths in their brief. Everything works without it.

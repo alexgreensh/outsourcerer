@@ -3,8 +3,8 @@
 # load order does not matter. _ff_next_default, _ff_apply_defaults, _ff_dispatch, _ff_review_failed
 # and _task_worker_prompt moved here from factory-flow.sh / factory-tasks.sh (size ratchet).
 # What this adds, documented for users in references/factory-flow-cli.md:
-#   - launch cap: --max-parallel, else OSRC_FACTORY_PARALLEL, else the profile's parallel, else a
-#     default from the CPU count (3; 2 on <=4 cores; 1 on <=2 cores). Whole number 1-16.
+#   - launch cap: --max-parallel, else OSRC_FACTORY_PARALLEL, else the profile's parallel, else
+#     derived from cores, load, free memory and plan size (lib/fanout.sh). Whole number 1-32.
 #   - resource gate: before each launch pass. Profile `gate`/OSRC_FACTORY_GATE names a script run as
 #     `<gate> can-run` (rc1 pauses; any other failure, a missing script included, holds too). Built in: the launch path's own disk
 #     gate (_osrc_disk_gate, cleanup ack included), 1-minute load per core over OSRC_FACTORY_LOAD_MAX
@@ -208,20 +208,15 @@ _osrc_fp_profile_pin() {
   return 1
 }
 
-# _osrc_fp_max_parallel [explicit] -> the launch cap (see header). rc1 with a message on a bad value.
+# _osrc_fp_max_parallel [explicit] [plan-tasks] -> the launch cap (see header). rc1 with a message on a bad value.
 _osrc_fp_max_parallel() {
   local v="${1:-}" src=--max-parallel n
   if [ -z "$v" ]; then v="${OSRC_FACTORY_PARALLEL:-}"; src=OSRC_FACTORY_PARALLEL; fi
   if [ -z "$v" ]; then v="$(_osrc_fp_get factory parallel)"; src="the repo profile's parallel"; fi
-  if [ -z "$v" ]; then
-    n="$(_osrc_fp_ncpu)"; v=3
-    [ -n "$n" ] && [ "$n" -le 4 ] && v=2
-    [ -n "$n" ] && [ "$n" -le 2 ] && v=1
-    printf '%s' "$v"; return 0
-  fi
-  case "$v" in *[!0-9]*) printf 'outsourcerer: %s (%s) must be a whole number 1-16\n' "$src" "$v" >&2; return 1 ;; esac
+  if [ -z "$v" ]; then _osrc_fo_auto_cap "${2:-}" | cut -f1; return 0; fi   # lib/fanout.sh
+  case "$v" in *[!0-9]*) printf 'outsourcerer: %s (%s) must be a whole number 1-32\n' "$src" "$v" >&2; return 1 ;; esac
   v="$(printf '%s' "$v" | sed 's/^0*//')"
-  [ -n "$v" ] && [ "$v" -ge 1 ] && [ "$v" -le 16 ] || { printf 'outsourcerer: %s must be 1-16\n' "$src" >&2; return 1; }
+  [ -n "$v" ] && [ "$v" -ge 1 ] && [ "$v" -le 32 ] || { printf 'outsourcerer: %s must be 1-32\n' "$src" >&2; return 1; }
   printf '%s' "$v"
 }
 

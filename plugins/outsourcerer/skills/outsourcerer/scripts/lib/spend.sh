@@ -933,42 +933,7 @@ _osrc_envrun() {
 # and the trap caveat (vars are unset in this shell while the command runs).
 _osrc_nojob() { _osrc_envrun -u OSRC_JOB_DIR -u OSRC_JOB_TOKEN "$@"; }
 
-# _osrc_claude_plan_login -> rc0 ONLY when `claude auth status` proves a claude.ai PLAN
-# login. The CLI's exit code is captured FIRST: a non-zero exit is not proof even if
-# JSON was printed (rc1 -> billing unknown, the spend gate asks). The CLI pretty-prints
-# its status (JSON.stringify(_, null, 2) — ~16 indented lines), so the WHOLE output is
-# parsed as a JSON stream, never line-by-line: sed drops anything before the first line
-# that opens a JSON object (a warning banner cannot poison the parse) and jq's stream
-# reader takes the first object via first(), which stops before any trailing junk the
-# CLI may print after the payload (update notices, stub PONG lines). That object must carry loggedIn==true,
-# authMethod=="claude.ai", apiProvider=="firstParty", apiKeySource==null (a key/helper
-# source configured beside the plan login bills per-use — the CLI reports it in this
-# field, covering settings.local.json and project settings the file check cannot see),
-# and a subscriptionType that is a known plan (pro|max|team|enterprise,
-# case-insensitive) or a variant starting with one (max_20x); anything else is not
-# proof. KNOWN LIMIT (r11 F6, as specified): the prefix rule trusts names nobody has
-# seen — pro_api or team_premium classify plan while "maximum" does not. If tighter
-# proof is ever wanted the CLI's planTier field is the candidate; until then the
-# prefix list is the documented contract. jq emits only the verdict word or nothing — email, org, ids and tokens are
-# never printed, cached or logged. A credentials file or keychain entry existing proves
-# a login was once written, not what it bills, so neither is consulted. The probe runs
-# under _osrc_envrun -u CLAUDECODE so an orchestrator's nested-session marker cannot
-# make the CLI misreport its login.
-_osrc_claude_plan_login() {
-  have claude && have jq || return 1
-  local _out _rc
-  _out="$(_osrc_envrun -u CLAUDECODE _timeout "${OSRC_BRIEF_TIMEOUT:-5}" claude auth status 2>/dev/null)"; _rc=$?
-  [ "$_rc" -eq 0 ] || return 1
-  [ "$(printf '%s\n' "$_out" | sed -n '/^[[:space:]]*{/,$p' | jq -n -r '
-    first(inputs | objects) |
-    if (.loggedIn == true) and (.authMethod == "claude.ai") and (.apiProvider == "firstParty")
-       and (.apiKeySource == null)
-       and ((.subscriptionType | tostring | ascii_downcase) as $st |
-            ($st == "pro" or $st == "max" or $st == "team" or $st == "enterprise"
-             or ($st | (startswith("pro_") or startswith("pro-") or startswith("max_") or startswith("max-")
-                        or startswith("team_") or startswith("team-") or startswith("enterprise_") or startswith("enterprise-")))))
-    then "plan" else "" end' 2>/dev/null)" = "plan" ]
-}
+# _osrc_claude_plan_login lives in lib/cc-plan-read.sh (the probe, its retry and its last-good reading).
 
 # osrc_limits_summary — the limits feed's ORIGINAL name (pre-rename callers, CONTRACT).
 # The implementation moved to lib/limits.sh with the rest of the meter readers; this

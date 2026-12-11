@@ -165,6 +165,7 @@ _ALL_SUITES="$_ALL_SUITES test_factory_tasks"
 _ALL_SUITES="$_ALL_SUITES test_lock_owner_probe"
 _ALL_SUITES="$_ALL_SUITES test_factory_exclude"
 _ALL_SUITES="$_ALL_SUITES test_factory_flow"
+_ALL_SUITES="$_ALL_SUITES test_fanout test_underused test_cc_plan_slow"   # wide by default: derived cap, EVENT underused, FAN OUT nudge; D14 slow plan read
 _ALL_SUITES="$_ALL_SUITES test_factory_e2e"
 _ALL_SUITES="$_ALL_SUITES test_factory_pstack"
 _ALL_SUITES="$_ALL_SUITES test_job_meta_lane"
