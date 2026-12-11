@@ -27,9 +27,13 @@
 #   * park = delegate stopped, status `blocked`, reason `cash-cap-parked: ...`, exit 3,
 #     wrapup.md + last.txt hold the note, cashcap.json records cap/spent/park, and the job's
 #     ledger row carries cash_cap / parked / cash_spent (record_ledger merges cashcap.json).
-#   * Foreground runs are not supervised, so `run --cash-cap` refuses and points at `bg`.
+#   * Foreground runs are not supervised, so `run --cash-cap` refuses and points at `bg`; sessions,
+#     second-opinion and image refuse it too.
+#   * Real or refuse: a metered lane with no live meter (everything but `or`), no jq, or an unwritable
+#     cashcap.json refuses the job before launch (status failed, reason cash-cap-refused: ...).
 # Bash 3.2 safe. Defines functions only.
 # =============================================================================
+unset _OSRC_LIBEND_CASHCAP   # set again on the last line: a truncated reload leaves it unset (_osrc_spend_libs_ok)
 
 _osrc_cashcap_num_ok() {  # <usd> -> rc0 for a positive decimal amount
   case "${1:-}" in ''|.|*.*.*|*[!0-9.]*) return 1 ;; esac
@@ -63,9 +67,14 @@ _osrc_cashcap_argv() {
     _OSRC_CC_ARGV+=("$a")
   done
   [ "$found" = 1 ] || return 1
+  [ -n "${OSRC_JOB_DIR:-}" ] && return 0
   case "$cmd" in
-    run|explore|research|edit|yolo|continue|cont|session)
-      [ -n "${OSRC_JOB_DIR:-}" ] || die "--cash-cap is enforced on supervised jobs only, and '$cmd' runs in the foreground. Run it as a background job instead: $0 bg --cash-cap ${OSRC_CASH_CAP} $cmd ..." ;;
+    run|explore|research|edit|yolo)
+      die "--cash-cap is enforced on supervised jobs only, and '$cmd' runs in the foreground. Run it as a background job instead: $0 bg --cash-cap ${OSRC_CASH_CAP} $cmd ..." ;;
+    continue|cont|session)
+      die "--cash-cap cannot cap '$cmd': an interactive session is not supervised, so nothing can read its spend or park it. Drop --cash-cap, or hand the work to a capped background job: $0 bg --cash-cap ${OSRC_CASH_CAP} edit \"<task>\"" ;;
+    second-opinion|second|image)
+      die "--cash-cap is not enforced on '$cmd': it runs in the foreground with no supervisor to park it. Drop --cash-cap (its spend is asked for up front by the spend gate)." ;;
   esac
   return 0
 }
@@ -101,10 +110,22 @@ osrc_lane_cash_cap() {
                    echo "lane cash-cap: cleared the default for $lane"; return 0 ;;
   esac
   _osrc_cashcap_num_ok "$act" || { rm -f "$tmp"; die "usage: lane cash-cap <lane> <usd> | lane cash-cap <lane> --clear (e.g. lane cash-cap or 5)"; }
+  local b note=""; b="$(osrc_lane_billing "$lane" 2>/dev/null)"; b="${b:-unknown}"
+  case "$b" in
+    subscription|free) note='; no cash is spent here, so the cap stays idle until the lane bills' ;;
+    *) _osrc_cashcap_live_meter "$lane" || { rm -f "$tmp"; die "lane cash-cap: $(_osrc_cashcap_unreadable_why "$lane" "$b")"; } ;;
+  esac
   printf '%s %s\n' "$lane" "$act" >> "$tmp"
   mv -f "$tmp" "$f" || { rm -f "$tmp"; die "lane cash-cap: could not update $f"; }
-  local b; b="$(osrc_lane_billing "$lane" 2>/dev/null)"
-  echo "lane cash-cap: $lane jobs park at \$$act (billing now: ${b:-unknown}$(case "$b" in subscription|free) printf '; no cash is spent here, so the cap stays idle until the lane bills' ;; esac))"
+  echo "lane cash-cap: $lane jobs park at \$$act (billing now: ${b}${note})"
+}
+
+# _osrc_cashcap_live_meter <lane> -> rc0 when the job's spend can be read WHILE it runs. Only `or`
+# (each OpenRouter generation priced as it lands, _osrc_cashcap_or_live). Every other metered lane
+# reports cost at exit or not at all, so a cap there could only notice after the money is gone.
+_osrc_cashcap_live_meter() { [ "${1:-}" = or ] && declare -F _or_gen_cost >/dev/null; }
+_osrc_cashcap_unreadable_why() {  # <lane> <billing> -> why a cap on this lane is refused
+  printf 'lane %s bills %s and outsourcerer cannot read its spend while a job runs (only the or lane is metered live), so a cash cap there would be a promise nobody keeps. Route the job to the or lane, or drop the cap.' "${1:-?}" "${2:-unknown}"
 }
 
 # ---- per-job state ------------------------------------------------------------------
@@ -112,29 +133,46 @@ _osrc_cashcap_get() { jq -r "${2} // empty" "$1/cashcap.json" 2>/dev/null; }   #
 
 # _osrc_cashcap_arm <jd> -- <child argv...> -> writes <jd>/cashcap.json when a cap applies, plus the
 # user's original args (NUL-separated, --spend-ok and --cash-cap removed) for `resume`.
+# rc0 = go (capped, idle on a no-cash lane, or no cap at all). rc2 = REFUSE the job: a cap was asked
+# for but cannot be enforced (no jq, state not writable, metered lane with no live spend reading);
+# the reason is in _OSRC_CC_REFUSED. Fail closed: a requested cap never silently becomes no cap.
 _osrc_cashcap_arm() {
   local jd="${1:-}"; shift; [ "${1:-}" = "--" ] && shift
-  [ -n "$jd" ] && [ -d "$jd" ] && have jq || return 0
+  _OSRC_CC_REFUSED=""
+  [ -n "$jd" ] && [ -d "$jd" ] || return 0
   rm -f "$jd/WRAPUP_NOW" "$jd/.cashcap.warned" "$jd/.cashcap.req" "$jd/.cashcap.gens" 2>/dev/null
-  local lane model cap src
-  lane="$(jq -r '.lane // ""' "$jd/meta.json" 2>/dev/null)"; [ -n "$lane" ] || lane="${OSRC_JOB_LANE:-}"
-  model="$(jq -r '.model // ""' "$jd/meta.json" 2>/dev/null)"
+  local lane="" model="" cap src
+  if have jq; then
+    lane="$(jq -r '.lane // ""' "$jd/meta.json" 2>/dev/null)"; model="$(jq -r '.model // ""' "$jd/meta.json" 2>/dev/null)"
+  fi
+  [ -n "$lane" ] || lane="${OSRC_JOB_LANE:-}"
   if [ -n "${OSRC_CASH_CAP:-}" ]; then cap="$OSRC_CASH_CAP"; src=flag
-  else cap="$(_osrc_cashcap_lane_default "$lane" 2>/dev/null)" || cap=""; src=lane; fi
+  else cap="$(_osrc_cashcap_lane_default "$lane" 2>/dev/null)" || cap=""; src=lane
+    # No lane known and standing defaults exist: one of them may cover this job, so do not guess.
+    [ -n "$lane" ] || ! [ -s "$(_osrc_cashcap_file)" ] || cap="${cap:-?}"
+  fi
   [ -n "$cap" ] || return 0
-  _osrc_cashcap_num_ok "$cap" || { echo "[cash-cap] job ${jd##*/}: ignoring malformed cap '$cap'" >&2; return 0; }
+  local fix="drop --cash-cap"; [ "$src" = lane ] && fix="clear the standing default: lane cash-cap ${lane:-<lane>} --clear"
+  have jq || { _OSRC_CC_REFUSED="jq is missing, so the cash cap cannot be tracked; refusing to run uncapped (install jq, or $fix)"; return 2; }
+  [ "$cap" = "?" ] && { _OSRC_CC_REFUSED="the job's lane is unknown, so it cannot tell which standing cash cap covers it; refusing to run uncapped (lane cash-cap lists them)"; return 2; }
+  _osrc_cashcap_num_ok "$cap" || { _OSRC_CC_REFUSED="malformed cash cap '$cap' (from $src); refusing to run uncapped ($fix)"; return 2; }
   local carry="${OSRC_CASHCAP_CARRY:-0}"; _osrc_cashcap_num_ok "$carry" || carry=0
   local _from="${OSRC_CASHCAP_RESUME_FROM:-}"
   # A resume leg's carry/source belong to THIS job only: never let the delegate's own nested jobs inherit them.
   unset OSRC_CASHCAP_CARRY OSRC_CASHCAP_RESUME_FROM
   local bill applied=true why=""
   bill="$(osrc_lane_billing "$lane" "$model" 2>/dev/null)"; bill="${bill:-unknown}"
-  case "$bill" in subscription|free) applied=false; why="lane $lane bills $bill, so this job spends no cash" ;; esac
+  case "$bill" in
+    subscription|free) applied=false; why="lane $lane bills $bill, so this job spends no cash" ;;
+    *) _osrc_cashcap_live_meter "$lane" || { _OSRC_CC_REFUSED="$(_osrc_cashcap_unreadable_why "$lane" "$bill") To proceed: $fix."; return 2; } ;;
+  esac
   jq -cn --argjson cap "$cap" --arg src "$src" --arg lane "$lane" --arg bill "$bill" --argjson ap "$applied" \
      --arg why "$why" --argjson carry "$carry" --arg from "$_from" \
      '{cap:$cap,source:$src,lane:$lane,billing:$bill,applied:$ap,carry:$carry,parked:false}
       + (if $why=="" then {} else {why:$why} end) + (if $from=="" then {} else {resumed_from:$from} end)' \
-     > "$jd/cashcap.json.tmp" 2>/dev/null && mv -f "$jd/cashcap.json.tmp" "$jd/cashcap.json"
+     > "$jd/cashcap.json.tmp" 2>/dev/null && mv -f "$jd/cashcap.json.tmp" "$jd/cashcap.json" \
+     && [ "$(_osrc_cashcap_get "$jd" .cap)" != "" ] \
+     || { rm -f "$jd/cashcap.json.tmp" 2>/dev/null; _OSRC_CC_REFUSED="could not write $jd/cashcap.json, so the cap could not be enforced; refusing to run uncapped"; return 2; }
   # The user's own args: everything after the verb in the child argv, consent and cap stripped.
   local seen=0 pre_prov="" prev="" a verb="${OSRC_JOB_VERB:-}"
   : > "$jd/cashcap.argv"
@@ -342,9 +380,24 @@ osrc_cashcap_resume() {
   while IFS= read -r -d '' a; do args+=("$a"); done < "$jd/cashcap.argv"
   prov="$(cat "$jd/cashcap.provider" 2>/dev/null)"; [ -n "$prov" ] && pre=(--provider "$prov")
   [ "$ok" = 1 ] && args=(--spend-ok ${args[@]+"${args[@]}"})
-  jq '.resumed=true' "$jd/cashcap.json" > "$jd/cashcap.json.tmp" 2>/dev/null && mv -f "$jd/cashcap.json.tmp" "$jd/cashcap.json"
+  # One resume per parked leg: the carry is this leg's spend, so a second resume would spend the
+  # raised cap again on top of the first (5.2 + 3 x 4.8 against $10). mkdir is the atomic claim;
+  # .resumed covers legs resumed before the claim existed. A launch that fails releases the claim.
+  [ "$(_osrc_cashcap_get "$jd" .resumed)" = true ] && [ ! -d "$jd/.resume.claim" ] \
+    && die "resume: job $id was already resumed. Resume the newer leg instead if it parked too ($0 status)."
+  mkdir "$jd/.resume.claim" 2>/dev/null \
+    || die "resume: job $id was already resumed ($(cat "$jd/.resume.claim/at" 2>/dev/null || echo 'in progress')). Resume the newer leg instead if it parked too ($0 status)."
+  date '+%Y-%m-%dT%H:%M:%S' > "$jd/.resume.claim/at" 2>/dev/null
   printf '>>> [cash-cap] resuming %s: new cap $%s total ($%s already spent)\n' "$id" "$cap" "$(_osrc_cashcap_money "$spent")" >&2
   OSRC_CASH_CAP="$cap" OSRC_CASHCAP_CARRY="$spent" OSRC_CASHCAP_RESUME_FROM="$id" \
     "${OSRC_CASHCAP_SELF:-$SCRIPT_PATH}" ${pre[@]+"${pre[@]}"} bg "$verb" ${args[@]+"${args[@]}"}
+  local rc=$?
+  if [ "$rc" = 0 ]; then
+    jq '.resumed=true' "$jd/cashcap.json" > "$jd/cashcap.json.tmp" 2>/dev/null && mv -f "$jd/cashcap.json.tmp" "$jd/cashcap.json"
+  else
+    rm -rf "$jd/.resume.claim" 2>/dev/null
+    echo "resume: the relaunch of $id failed (rc $rc); the job is still parked and can be resumed again." >&2
+  fi
+  return "$rc"
 }
 _OSRC_LIBEND_CASHCAP=1   # last line: the loader proves this lib loaded whole (_osrc_spend_libs_ok)
