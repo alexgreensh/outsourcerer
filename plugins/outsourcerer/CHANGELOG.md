@@ -2,7 +2,7 @@
 
 All notable changes to the Outsourcerer plugin are documented here.
 
-## Unreleased
+## 0.19.0
 
 ### Added and fixed
 
@@ -16,7 +16,7 @@ All notable changes to the Outsourcerer plugin are documented here.
 - **A session that hits its plan limit moves its work.** When a Claude Code, Codex, Devin or Antigravity session shows its own limit banner, supervise now parks that lane until the reset the banner states, so new runs and plan tasks skip it. It saves the stopped screen as a handoff and names a ready lane to continue on: in auto mode it starts that session for you once, in manual or hybrid mode the event carries the exact command. It never moves work onto a paid lane without your consent, waits out short backoffs instead of moving, and ignores screens that only quote a limit message.
 - **Lanes share what they find, candidates stay independent, judges come from another family.** `lane msg "<text>"` with no recipient now goes to every lane. Best-of-n candidates and council advisors can't message each other until the judge starts, and a reviewer or judge that would run on the same model family as the work it checks moves to another family when its list has one.
 - **Every lane shows one attention state.** `fleet ls` has an ATTENTION column, and `fleet show`, `fleet ls --json` and the Mission Control export (`attentionState` on each lane) carry the same word: needs-you, working, stuck, done-unchecked or done-verified. "Verified" means a passing proof that ran real checks, an approving review or a merge; anything else that finished reads unchecked.
-- **Cash caps for paid jobs.** `bg --cash-cap 5 ...` (or a lane default with `lane cash-cap or 5`) watches what a job spends while it runs: at 80% you get a heads-up, at 100% the job is asked for a short wrap-up note (what's done, what's left, how to resume) and then parked instead of failing. `resume <job> --cash-cap 10 --spend-ok` picks it up with the note in hand. The Tab's ledger row shows the cap and the park.
+- **Cash caps for paid jobs.** `bg --cash-cap 5 ...` (or a lane default with `lane cash-cap or 5`) watches what a job spends while it runs on an OpenRouter lane (other per-use lanes refuse the flag, since their spend can't be read live): at 80% you get a heads-up in the log and Mission Control, at 100% the job is asked for a short wrap-up note (what's done, what's left, how to resume) and then parked instead of failing. `resume <job> --cash-cap 10 --spend-ok` picks it up with the note in hand. The Tab's ledger row shows the cap and the park.
 - **Outsourcerer works in parallel by default.** `plan start` sizes its launch cap from your idle cores, free memory and plan size (not a flat 3, never below 2) and says why, how many tasks start now, and the critical path. A single lane handed several independent deliverables prints a `FAN OUT` line with a ready `plan start` split, and `supervise` raises `EVENT underused` with the exact launch command while ready work waits under the cap. A Claude plan session no longer reads "bills unknown" and gets refused when `claude auth status` is slow under load: the read is retried, then the last plan reading (15 min) is reused.
 - **Mission Control on your phone keeps one link.** `hub link <url>` pins one private artifact for all your sessions (a second one is refused), `hub report` and `mc` print that phone link, and supervise wakes one orchestrator with `EVENT mc-sync` at most every 5 minutes, only when something really changed, with a size-capped payload of just the changed projects.
 - **`--perm safe` stops asking about harmless commands.** Its ask rules now match a flag only as its own word, so `tail -3 lib/devin-free.sh`, `echo syntax-ok` and `ps -eo … | grep -E` run without a human, and no rule matches flag text inside a quoted argument any more (`ps -o etime=`, `sed 's/--out//'`), while `tail -f`, `find -ok`, `ps -E` and the other risky forms still ask.
@@ -30,6 +30,15 @@ All notable changes to the Outsourcerer plugin are documented here.
 - **A `done?` job records `completed_unverified`.** A delegate that exits 0 without the `OSRC::DONE` marker was stored as `blocked/provider_error`; it now records what it is — finished but unproven.
 - **The outcome log stops blaming providers for endings they didn't cause.** A job you cancel records `abandoned/user_cancelled`, a job killed from outside records `external_kill`, an Antigravity print timeout records `timeout`, and a lane refusing an unsafe verb records `refused`, instead of all four reading as `provider_error`. Interactive sessions now write one outcome row per run when they stop or reach their done contract.
 - **Honesty checks follow every lane.** Worker briefs now say not to weaken tests and to list what was not verified, READY proofs and review items carry any reward-hacking findings, and supervise wakes you mid-run the first time a lane's commits show a new one.
+
+- **Hardened before release.** A 16-agent torture room went through this release before it shipped, and every serious finding below the known issues was fixed with a test that failed first: the cash cap now refuses instead of reading $0 on lanes it cannot meter, and a parked job resumes once; a limit hop never puts two agents in one worktree; the supervise lock has one owner and breaks a stale lock atomically; the honesty guard can no longer be blinded by `diff.noprefix`, and a fresh state folder no longer skips it; `install-cli` quotes its path; `--perm safe` asks again for `sort -o`, `pytest --basetemp`, quoted and fused flags; the Devin harvest no longer overwrites your dotfiles or symlinks; parallel Devin overlays and the send queue no longer lose or double messages; a multi-part brief sent with `session start` gets the fan-out nudge.
+
+### Known issues
+
+- **Spend events don't notify yet.** Lane events (approvals, questions, limits, failures, hand-ins) notify you; cash-cap and spend-cap events (the 80% heads-up, a park) are written to the log and Mission Control but don't send a desktop notification. Fix is in progress for the next release.
+- **The cash cap meters OpenRouter lanes only.** On any other per-use lane, `--cash-cap` refuses rather than pretend to watch spend it cannot read live.
+- **Devin MCP reaping is not in this release.** Devin jobs start only the MCP servers they ask for, but leftover MCP processes from older runs are not cleaned up for you.
+- **A few smaller rough edges** found by the torture room are open: a limit hop says "launched" before the launch is confirmed; a truncated proof file can blank the attention column for every lane; `supervise --stop` can miss a waiter in its first second; `--perm safe` does not ask about fused flag clusters like `sort -uo f`.
 
 ## 0.18.1
 
