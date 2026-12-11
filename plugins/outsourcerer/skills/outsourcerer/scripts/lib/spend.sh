@@ -948,7 +948,7 @@ osrc_limits_summary() { osrc_lane_summary "$@"; }
 # half-installed update refuses launches instead of skipping the gate (torture-room arch F2).
 _OSRC_SPEND_GATE_FNS="_osrc_spend_gate _osrc_session_spend_gate _osrc_spend_ok _osrc_lane_spendable _osrc_dv_launch_prepare _osrc_dv_launch_id _osrc_session_relaunch_gated _osrc_session_model_gate _osrc_or_member_gate _osrc_cap_gate _osrc_session_cap_gate"
 _osrc_spend_libs_ok() {
-  [ "${_OSRC_LIBEND_SPEND:-}${_OSRC_LIBEND_SPENDPATHS:-}${_OSRC_LIBEND_DEVINFREE:-}${_OSRC_LIBEND_CAPS:-}" = 1111 ] || return 1
+  [ "${_OSRC_LIBEND_SPEND:-}${_OSRC_LIBEND_SPENDPATHS:-}${_OSRC_LIBEND_DEVINFREE:-}${_OSRC_LIBEND_CAPS:-}${_OSRC_LIBEND_CASHCAP:-}" = 11111 ] || return 1
   declare -F $_OSRC_SPEND_GATE_FNS >/dev/null 2>&1
 }
 _OSRC_LIBEND_SPEND=1   # last line: the loader proves this lib loaded whole

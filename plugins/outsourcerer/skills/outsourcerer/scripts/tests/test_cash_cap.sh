@@ -140,8 +140,11 @@ chmod +x "$T/self.sh"
 ( osrc_cashcap_resume coop ) >/dev/null 2>"$T/r0.err" && bad "resume without a cap accepted" || { grep -q 'anything above that sends the next step' "$T/r0.err" && ok "resume without a cap states the least raise" || bad "r0: $(cat "$T/r0.err")"; }
 RESUME_OUT="$T/resume.out" OSRC_CASHCAP_SELF="$T/self.sh" osrc_cashcap_resume coop --cash-cap 5 >/dev/null 2>&1
 if [ "$(head -1 "$T/resume.out")" = '--provider|or|bg|explore|-m|glm|fix the parser|' ] && [ "$(tail -1 "$T/resume.out")" = "5 $(cc coop .spent_at_park) coop" ]; then ok "resume relaunches bg with the same verb/args, no stored consent, cap+carry+source in env"; else bad "resume: $(cat "$T/resume.out")"; fi
-RESUME_OUT="$T/resume2.out" OSRC_CASHCAP_SELF="$T/self.sh" osrc_cashcap_resume coop --cash-cap 5 --spend-ok >/dev/null 2>&1
+# A parked leg resumes once (torture H3), so the --spend-ok passthrough is checked on a second parked copy.
+cp -R "$OSRC_JOBS/coop" "$OSRC_JOBS/coop2"; rm -rf "$OSRC_JOBS/coop2/.resume.claim"; jq '.resumed=false' "$OSRC_JOBS/coop/cashcap.json" > "$OSRC_JOBS/coop2/cashcap.json"
+RESUME_OUT="$T/resume2.out" OSRC_CASHCAP_SELF="$T/self.sh" osrc_cashcap_resume coop2 --cash-cap 5 --spend-ok >/dev/null 2>&1
 grep -q '^--provider|or|bg|explore|--spend-ok|-m|' "$T/resume2.out" && ok "--spend-ok on the resume command is passed through fresh" || bad "resume2: $(cat "$T/resume2.out")"
+( osrc_cashcap_resume coop --cash-cap 5 ) >/dev/null 2>&1 && bad "parked job resumed twice" || ok "a parked job resumes once"
 ( osrc_cashcap_resume nocap --cash-cap 5 ) >/dev/null 2>&1 && bad "resumed a job that never parked" || ok "only cash-cap parks resume"
 
 # 11. prompt: capped child gets the CASH CAP block; a resumed leg also gets the parked note.

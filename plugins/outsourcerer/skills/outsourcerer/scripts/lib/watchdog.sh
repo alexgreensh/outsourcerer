@@ -115,7 +115,14 @@ _supervise() {
   # this shell's own, and falls back to a tree walk when isolation did not take; a
   # mis-recorded value therefore degrades to the old behaviour instead of mis-killing.
   # Per-job cash cap (lib/cashcap.sh): resolve it BEFORE the delegate starts so its prompt carries the wrap-up rule.
-  ! declare -F _osrc_cashcap_arm >/dev/null || _osrc_cashcap_arm "$jd" -- "$@"
+  # Fail closed: a cap that cannot be armed (or a missing cashcap lib while a cap is asked for) refuses the job.
+  local _ccr=""
+  if declare -F _osrc_cashcap_arm >/dev/null; then _osrc_cashcap_arm "$jd" -- "$@" || _ccr="${_OSRC_CC_REFUSED:-the cash cap could not be armed}"
+  elif [ -n "${OSRC_CASH_CAP:-}" ] || [ -s "${OSRC_HOME:-/nonexistent}/lane-cash-caps" ]; then _ccr="lib/cashcap.sh is not loaded, so the cash cap cannot be enforced; reinstall outsourcerer"; fi
+  if [ -n "$_ccr" ]; then
+    echo failed > "$jd/status"; printf 'cash-cap-refused: %s\n' "$_ccr" > "$jd/reason" 2>/dev/null || true; echo 1 > "$jd/exit"
+    printf '>>> [cash-cap] job %s refused before launch: %s\n' "${jd##*/}" "$_ccr" >&2; return 1
+  fi
   local _mon=0; case "$-" in *m*) _mon=1 ;; esac
   [ "$_mon" = 1 ] || set -m
   ( OSRC_JOB_DIR="$jd" exec "$@" </dev/null >> "$jd/out.log" 2>&1 ) &
