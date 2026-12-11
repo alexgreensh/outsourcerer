@@ -374,7 +374,6 @@ _devin_free_rate_limit_classify_job() {
   return 1
 }
 
-_OSRC_LIBEND_DEVINFREE=1   # last line: the loader proves this lib loaded whole (_osrc_spend_libs_ok)
 
 
 # The THIRD refusal family: neither balance is spent — the current PLAN simply may not use the
@@ -405,3 +404,4 @@ _devin_plan_tier_line() {
 _devin_plan_tier_note() {
   printf '>>> [plan-tier] Devin refused "%s": %s — the model is not available on your current Devin plan. This is a plan tier, not a quota or an outage, so retrying it will fail the same way. Choose a model your plan includes ('"'"'devin models list'"'"' marks per-plan access) or see https://devin.ai/pricing.\n' "${1:-}" "$(_devin_plan_tier_line "${2:-}")" >&2
 }
+_OSRC_LIBEND_DEVINFREE=1   # last line: the loader proves this lib loaded whole (_osrc_spend_libs_ok)
