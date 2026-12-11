@@ -65,6 +65,22 @@ out="$(osrc install-cli remove --dir "$E/mybin" 2>&1)"; rc=$?
 left="$(find "$BIN" "$E/mybin" -name '.outsourcerer.install.*' 2>/dev/null)"
 [ -z "$left" ] && ok "no temp files left behind" || bad "temp file left behind: $left"
 
+# ---- 2b. hostile install paths: a space works, $(...) / backticks / quotes are data, never code ----
+# (torture H9: awk -v ate the %q escapes, so a space gave rc 127 and $(...) ran on every launch)
+for name in 'John Smith' 'x$(touch PWNED)y' 'a`touch PWNED`b' "it's \"q\" \\ \$HOME *" "$(printf 'new\nline')"; do
+  d="$E/odd/$name/skills/outsourcerer/scripts"; mkdir -p "$d"
+  printf '#!/bin/sh\necho "REAL $*"\n' > "$d/outsourcerer.sh"; chmod +x "$d/outsourcerer.sh"
+  ob="$E/oddbin"; rm -rf "$ob" "$E/work/PWNED" "$ob/PWNED"; mkdir -p "$ob"
+  out="$(cd "$E/work" && OSRC_SOURCED=1 bash -c '. "$1" >/dev/null 2>&1; SCRIPT_PATH="$3"; cmd_install_cli --dir "$2"' _ "$SRC" "$ob" "$d/outsourcerer.sh" 2>&1)"; rc=$?
+  [ "$rc" -eq 0 ] && [ -x "$ob/outsourcerer" ] || { bad "install-cli from [$name]: rc=$rc $out"; continue; }
+  r="$(cd "$E/work" && "$ob/outsourcerer" go "a b" 2>&1)"; rc=$?
+  [ "$rc" -eq 0 ] && [ "$r" = "REAL go a b" ] && ok "launcher baked from [$name] runs that script with args intact" || bad "launcher from [$name]: rc=$rc out='$r'"
+  [ ! -e "$E/work/PWNED" ] && [ ! -e "$ob/PWNED" ] && ok "path [$name] is never evaluated as shell code" || bad "path [$name] was executed"
+  case "$out" in *"runs: $d/outsourcerer.sh "*) ok "install-cli reports the real path for [$name]" ;; *) bad "runs line for [$name]: $out" ;; esac
+  sh -n "$ob/outsourcerer" 2>/dev/null && ok "wrapper for [$name] parses under sh" || bad "wrapper for [$name] has a sh syntax error"
+done
+rm -rf "$E/odd" "$E/oddbin"
+
 # ---- 3. first-run hello: shown once, before the mode question, offers a free read-only job --------
 printf '#!/bin/sh\nexit 0\n' > "$E/bin/agy"; chmod +x "$E/bin/agy"   # keyless Gemini lane present
 mkdir -p "$HOME/.gemini/antigravity-cli"; echo tok > "$HOME/.gemini/antigravity-cli/antigravity-oauth-token"   # signed in: billing proves "subscription"
