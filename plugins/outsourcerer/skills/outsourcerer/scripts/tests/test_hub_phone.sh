@@ -33,7 +33,7 @@ for u in http://claude.ai/artifact/abc123 https://evil.example/artifact/abc123 '
 done; [ ! -e "$URL" ] && ok "non-claude.ai, http, odd-character and empty-id links are refused" || bad "bad link written: $(cat "$URL")"
 o="$(cmd_hub link "$A" 2>&1)"; [ "$(cat "$URL")" = "$A" ] && case "$o" in *"on your phone: $A"*) true ;; *) false ;; esac \
   && ok "hub link <url> pins it and prints the phone link" || bad "pin: $o"
-m="$(stat -f %Lp "$URL" 2>/dev/null || stat -c %a "$URL")"; [ "$m" = 600 ] && ok "the pin file is private (600)" || bad "mode $m"
+m="$(stat -c %a "$URL" 2>/dev/null || stat -f %Lp "$URL")"; [ "$m" = 600 ] && ok "the pin file is private (600)" || bad "mode $m"
 cmd_hub link "$A" >/dev/null 2>&1 && ok "pinning the same URL again is a no-op success" || bad "re-pin same URL failed"
 e="$(cmd_hub link "$B" 2>&1)"; rc=$?
 [ "$rc" != 0 ] && [ "$(cat "$URL")" = "$A" ] && case "$e" in *"already lives at $A"*) true ;; *) false ;; esac \

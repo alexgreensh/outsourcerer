@@ -56,8 +56,8 @@ reg() { # <session> <event> [receipt] [epoch]
 commit() { git -C "$1" commit -q --allow-empty -m "$2"; }
 
 echo "=== D11: a lane added with a local clone sees a READY commit that was never pushed ==="
-git init -q --bare "$TMP/origin.git"
-git clone -q "$TMP/origin.git" "$TMP/work" 2>/dev/null
+git -c init.defaultBranch=main init -q --bare "$TMP/origin.git"
+git -c init.defaultBranch=main clone -q "$TMP/origin.git" "$TMP/work" 2>/dev/null
 commit "$TMP/work" "base"; git -C "$TMP/work" push -q origin HEAD:main 2>/dev/null
 git -C "$TMP/work" checkout -q -b lane/a
 commit "$TMP/work" "lane a: the fix READY"
@@ -125,7 +125,7 @@ grep -q '^EVENT done all' <<<"$out" && ! grep -q '^EVENT approval st2' <<<"$out"
 grep -q '^EVENT done all .*stopped: st2' <<<"$out" && ok "supervise: the stopped lane settles as stopped" || no "supervise: [$out]"
 
 echo "=== D12: a READY commit in the pane's worktree is a hand-in, not a stall ==="
-git init -q "$TMP/wt"; commit "$TMP/wt" "start"
+git -c init.defaultBranch=main init -q "$TMP/wt"; commit "$TMP/wt" "start"
 cp "$FX/cc-idle-after-work.txt" "$TMP/panes/r1.screen"; printf '%s\n' "$TMP/wt" > "$TMP/panes/r1.cwd"
 reg r1 start "" $(( $(date +%s) - 600 ))
 out="$(_sv_target_screen r1)"; [ "$(head -1 <<<"$out")" = idle ] && ok "no READY commit: idle" || no "no-READY: [$out]"
