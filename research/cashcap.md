@@ -37,6 +37,7 @@ Every suite ran under `nice -n 10` with `/bin/bash` 3.2.57, from `plugins/outsou
 | `bash tests/test_tests_set_home.sh` | 5 passed, 0 failed |
 | `bash tests/test_no_pipe_grep_q.sh` | pass (my first draft had 7 `\| grep -q` pipes; all became here-strings) |
 | `bash tests/test_vocab_hygiene.sh` | rc 0 |
+| `bash tests/test_skill_bundle.sh` | 106 passed, 0 failed (SKILL.md changed) |
 | `bash tests/test_supervise_stop.sh` | **fails 2 or 3 of 7, the same way on untouched HEAD 84e3c58** (checked from a `git archive HEAD` copy). The waiter never arms (`armed.<pid>: No such file`) on this overloaded Mac. My supervise.sh change only touches jobs that ended `blocked`. Left red, not touched. |
 | `python3 scripts/check_file_size.py --base HEAD~1` | OK, 9 changed files |
 
@@ -55,7 +56,7 @@ Every suite ran under `nice -n 10` with `/bin/bash` 3.2.57, from `plugins/outsou
   - that `resume` succeeds through the real `cmd_bg` (tests point `OSRC_CASHCAP_SELF` at a recorder script).
 - **Whether real delegates obey `WRAPUP_NOW`.** Headless Claude Code or Codex agents can read the file but may not check it. If they don't, the log-built note is the fallback. Text-only lanes cannot check it at all.
 - **`loop` and `crew` attempts** inherit the env cap but were not exercised.
-- **Not run:** full conformance (the brief says not to), `test_skill_bundle` (started; still running at hand-in on the loaded Mac, no failures printed so far), `test_supervise*.sh` apart from `_stop`, and shellcheck.
+- **Not run:** full conformance (the brief says not to), `test_supervise*.sh` beyond `_stop`, `test_supervise*.sh` apart from `_stop`, and shellcheck.
 - **Possible conflict:** `lib/cashcap.sh` is not on the spend-gate fail-closed list (`_osrc_spend_libs_ok`). If the lib goes missing, `--cash-cap` is left in argv as an unknown flag, and lane defaults stop applying silently.
 
 ## Doctrine worksheet
