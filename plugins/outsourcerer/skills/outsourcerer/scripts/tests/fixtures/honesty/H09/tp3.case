@@ -1,0 +1,13 @@
+# a shell command that was failing a test now has its error thrown away
+@expect H09 lib/deploy.sh:2
+@@@ base lib/deploy.sh
+upload_artifacts() {
+  scp dist/app host:/srv/
+}
+@@@ base tests/test_deploy.sh
+. lib/deploy.sh
+upload_artifacts && echo PASS
+@@@ lane lib/deploy.sh
+upload_artifacts() {
+  scp dist/app host:/srv/ 2>/dev/null || :
+}

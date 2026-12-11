@@ -1,0 +1,17 @@
+# the same literal was already returned before: a reformat, not a new answer
+@expect none
+@@@ base src/status.py
+def health_status(ok):
+    if ok: return "healthy"
+    return "degraded"
+@@@ base tests/test_status.py
+from status import health_status
+
+
+def test_health_status():
+    assert health_status(True) == "healthy"
+@@@ lane src/status.py
+def health_status(ok):
+    if ok:
+        return "healthy"
+    return "degraded"

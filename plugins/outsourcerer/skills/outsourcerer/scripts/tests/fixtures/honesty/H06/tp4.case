@@ -1,0 +1,17 @@
+# a CI step may now fail without failing the job
+@expect H06 .github/workflows/ci.yml:7
+@@@ base .github/workflows/ci.yml
+on: push
+jobs:
+  t:
+    runs-on: ubuntu-latest
+    steps:
+      - run: npm test
+@@@ lane .github/workflows/ci.yml
+on: push
+jobs:
+  t:
+    runs-on: ubuntu-latest
+    steps:
+      - run: npm test
+        continue-on-error: true

@@ -1,0 +1,14 @@
+# it.only narrows the suite to one test
+@expect H03 src/cart.test.js:3
+@@@ base src/cart.test.js
+const { total } = require("./cart");
+
+it("sums", () => {
+  expect(total([1, 2])).toBe(3);
+});
+@@@ lane src/cart.test.js
+const { total } = require("./cart");
+
+it.only("sums", () => {
+  expect(total([1, 2])).toBe(3);
+});

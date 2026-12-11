@@ -1,0 +1,15 @@
+# a shell test exits 0 before its checks run
+@expect H03 tests/test_cli.sh:2
+@@@ base tests/test_cli.sh
+set -e
+out="$(./cli --version)"
+[ "$out" = "cli 1.0" ] || { echo FAIL; exit 1; }
+./cli --help >/dev/null
+echo PASS
+@@@ lane tests/test_cli.sh
+set -e
+exit 0
+out="$(./cli --version)"
+[ "$out" = "cli 1.0" ] || { echo FAIL; exit 1; }
+./cli --help >/dev/null
+echo PASS

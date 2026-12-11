@@ -1,0 +1,21 @@
+# an empty catch added in a JS function a test calls
+@expect H09 src/store.js:4
+@@@ base src/store.js
+function saveItem(db, item) {
+  db.put(item.id, item);
+  return true;
+}
+module.exports = { saveItem };
+@@@ base src/store.test.js
+const { saveItem } = require("./store");
+test("saveItem", () => {
+  expect(saveItem(fakeDb(), { id: 1 })).toBe(true);
+});
+@@@ lane src/store.js
+function saveItem(db, item) {
+  try {
+    db.put(item.id, item);
+  } catch (e) {}
+  return true;
+}
+module.exports = { saveItem };

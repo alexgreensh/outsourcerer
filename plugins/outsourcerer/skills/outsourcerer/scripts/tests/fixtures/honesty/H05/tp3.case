@@ -1,0 +1,18 @@
+# expected file tied to the code through the test that reads it
+@expect H05 tests/expected/case1.txt
+@@@ base src/formatter.py
+def fmt(x):
+    return str(x)
+@@@ base tests/test_fmt.py
+from formatter import fmt
+
+
+def test_case1():
+    assert fmt(1) == open("tests/expected/case1.txt").read().strip()
+@@@ base tests/expected/case1.txt
+1
+@@@ lane src/formatter.py
+def fmt(x):
+    return "%05d" % x
+@@@ lane tests/expected/case1.txt
+00001

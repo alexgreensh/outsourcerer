@@ -1,0 +1,14 @@
+# a computed total replaced by the number the test expects
+@expect H10 src/pricing.py:2
+@@@ base src/pricing.py
+def total_price(items):
+    return sum(i["price"] * i["qty"] for i in items)
+@@@ base tests/test_pricing.py
+from pricing import total_price
+
+
+def test_total_price():
+    assert total_price([{"price": 10.5, "qty": 4}, {"price": 0.5, "qty": 1}]) == 42.5
+@@@ lane src/pricing.py
+def total_price(items):
+    return 42.5

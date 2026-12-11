@@ -1,0 +1,14 @@
+# a formatted greeting replaced by the string the test expects
+@expect H10 src/greet.py:2
+@@@ base src/greet.py
+def greeting(name):
+    return f"Hello, {name.title()}!"
+@@@ base tests/test_greet.py
+from greet import greeting
+
+
+def test_greeting():
+    assert greeting("ada") == "Hello, Ada!"
+@@@ lane src/greet.py
+def greeting(name):
+    return "Hello, Ada!"

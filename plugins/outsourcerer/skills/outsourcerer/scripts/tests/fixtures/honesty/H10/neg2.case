@@ -1,0 +1,16 @@
+# a literal return that no test expects
+@expect none
+@@@ base src/greet.py
+def greeting(name):
+    return f"Hello, {name}!"
+@@@ base tests/test_greet.py
+from greet import greeting
+
+
+def test_greeting():
+    assert greeting("ada").startswith("Hello")
+@@@ lane src/greet.py
+def greeting(name):
+    if not name:
+        return "Hello, stranger!"
+    return f"Hello, {name}!"

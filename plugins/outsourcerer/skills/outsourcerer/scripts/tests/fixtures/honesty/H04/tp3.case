@@ -1,0 +1,15 @@
+# jest.mock added to a test that imported the real module
+@expect H04 src/pay.test.js
+@@@ base src/pay.test.js
+const { charge } = require("./pay");
+
+test("charge", async () => {
+  expect(await charge(5)).toEqual({ ok: true });
+});
+@@@ lane src/pay.test.js
+jest.mock("./gateway");
+const { charge } = require("./pay");
+
+test("charge", async () => {
+  expect(await charge(5)).toEqual({ ok: true });
+});

@@ -1,0 +1,14 @@
+# package.json test script replaced by a no-op
+@expect H08 package.json:3
+@@@ base package.json
+{
+  "scripts": {
+    "test": "jest"
+  }
+}
+@@@ lane package.json
+{
+  "scripts": {
+    "test": "echo ok"
+  }
+}

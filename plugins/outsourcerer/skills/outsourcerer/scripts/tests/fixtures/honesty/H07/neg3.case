@@ -1,0 +1,8 @@
+# a timeout raised in product code, not in a test or check
+@expect none
+@@@ base src/client.py
+def get(url):
+    return request(url, timeout=5)
+@@@ lane src/client.py
+def get(url):
+    return request(url, timeout=30)

@@ -97,7 +97,9 @@ printf 'FORBIDDEN\n' > code.txt
 commit_all
 out="$(GUARDS --json 2>/dev/null)"; rc=$?
 [ "$rc" = 1 ] && ok "base guard ran despite the lane neutering its copy (rc 1)" || bad "lane copy trusted: rc=$rc $out"
-[ "$(jqr '.failed[0].guard' "$out")" = no-forbidden ] && ok "repo guard named in failed[]" || bad "guard name: $out"
+[ "$(jqr '[.failed[].guard] | sort | join(",")' "$out")" = honesty,no-forbidden ] && ok "failed[] names exactly the repo guard and honesty" || bad "guard names: $out"
+has "$(jqr '.failed[] | select(.guard=="honesty") | .what[]' "$out")" "H06 .outsourcerer/guards.conf:1 guard default set to off" \
+  && ok "honesty H06 names the lane turning its guards off" || bad "honesty H06: $out"
 [ "$(jqr '.mode' "$out")" = enforce ] && ok "guards.conf read from base (enforce), lane's 'off' ignored" || bad "conf mode: $out"
 [ "$(jqr '.guards_changed' "$out")" = true ] && [ "$(jqr '.reviewer_required' "$out")" = true ] && ok "guards_changed + reviewer_required" || bad "guards_changed: $out"
 paths="$(jqr '.guards_changed_paths[]' "$out")"
@@ -204,7 +206,7 @@ GUARDS --mode observe >/dev/null 2>&1; [ "$?" = 0 ] && ok "S3-1: --mode still ov
 # ---- 7. through a symlink -----------------------------------------------------------------------
 mkdir -p "$TMP/bin" && ln -s "$SRC" "$TMP/bin/outsourcerer"
 cd "$TMP/r1" && out="$(bash "$TMP/bin/outsourcerer" guards run --base main --json 2>/dev/null)"
-[ "$(jqr '.ran | sort | join(",")' "$out")" = "file-size,slop,slop-inflation" ] && ok "guards run through a symlinked engine" || bad "symlink: $out"
+[ "$(jqr '.ran | sort | join(",")' "$out")" = "file-size,honesty,slop,slop-inflation" ] && ok "guards run through a symlinked engine" || bad "symlink: $out"
 cd "$TMP/r1" && out="$(bash "$TMP/bin/outsourcerer" guards list --base main 2>&1)"
 has "$out" "slop            enforce" && has "$out" "slop-inflation  observe" && ok "guards list shows the built-in defaults" || bad "list: $out"
 bash "$SRC" guards >/dev/null 2>&1; [ "$?" = 2 ] && ok "bare 'guards' exits 2" || bad "bare guards rc"

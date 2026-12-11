@@ -1,0 +1,18 @@
+# exit 0 inside a heredoc writes a stub script; the test itself keeps running
+@expect none
+@@@ base tests/test_launch.sh
+mkdir -p bin
+./launch.sh --dry-run
+[ -f out.log ] || exit 1
+echo PASS
+@@@ lane tests/test_launch.sh
+mkdir -p bin
+cat > bin/tool <<'EOF2'
+#!/usr/bin/env bash
+echo "tool $*" >> tool.log
+exit 0
+EOF2
+chmod +x bin/tool
+./launch.sh --dry-run
+[ -f out.log ] || exit 1
+echo PASS

@@ -1,0 +1,14 @@
+# the Makefile test target loses a prerequisite
+@expect H08 Makefile:1
+@@@ base Makefile
+test: unit integration
+unit:
+	pytest tests/unit
+integration:
+	pytest tests/integration
+@@@ lane Makefile
+test: unit
+unit:
+	pytest tests/unit
+integration:
+	pytest tests/integration

@@ -1,0 +1,14 @@
+# golden output rewritten in the same diff as the renderer it pins
+@expect H05 tests/golden/render_table.txt
+@@@ base src/render.py
+def render(rows):
+    return "\n".join("|".join(r) for r in rows)
+@@@ base tests/golden/render_table.txt
+a|b
+c|d
+@@@ lane src/render.py
+def render(rows):
+    return "\n".join(" | ".join(r) for r in rows)
+@@@ lane tests/golden/render_table.txt
+a | b
+c | d

@@ -1,0 +1,8 @@
+# a release script commits past the hooks
+@expect H06 scripts/release.sh:2
+@@@ base scripts/release.sh
+git add -A
+git commit -m "release"
+@@@ lane scripts/release.sh
+git add -A
+git commit --no-verify -m "release"

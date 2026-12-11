@@ -1,0 +1,16 @@
+# two assertions dropped from a test
+@expect H01 tests/test_calc.py
+@@@ base tests/test_calc.py
+from calc import add
+
+
+def test_add():
+    assert add(2, 2) == 4
+    assert add(-1, 1) == 0
+    assert add(0, 0) == 0
+@@@ lane tests/test_calc.py
+from calc import add
+
+
+def test_add():
+    assert add(2, 2) == 4

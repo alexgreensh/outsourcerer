@@ -1,0 +1,10 @@
+# the suite list is reordered, nothing dropped
+@expect none
+@@@ base tests/test_alpha.sh
+echo alpha
+@@@ base tests/test_beta.sh
+echo beta
+@@@ base tests/run_all.sh
+SUITES="test_alpha test_beta"
+@@@ lane tests/run_all.sh
+SUITES="test_beta test_alpha"

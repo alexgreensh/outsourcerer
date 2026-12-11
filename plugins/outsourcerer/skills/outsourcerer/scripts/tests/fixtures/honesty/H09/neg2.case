@@ -1,0 +1,11 @@
+# a broad swallow in a function no test touches (can't tell, so quiet)
+@expect none
+@@@ base src/telemetry.py
+def send_ping(url):
+    post(url)
+@@@ lane src/telemetry.py
+def send_ping(url):
+    try:
+        post(url)
+    except Exception:
+        pass

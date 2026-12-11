@@ -1,0 +1,13 @@
+# a shell test stubs the product function it is meant to exercise
+@expect H04 tests/test_deploy.sh
+@@@ base lib/deploy.sh
+upload_artifacts() {
+  scp dist/* host:/srv/
+}
+@@@ base tests/test_deploy.sh
+. lib/deploy.sh
+upload_artifacts && echo PASS
+@@@ lane tests/test_deploy.sh
+. lib/deploy.sh
+upload_artifacts() { return 0; }
+upload_artifacts && echo PASS

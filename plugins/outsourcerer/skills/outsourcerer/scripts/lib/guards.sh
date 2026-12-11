@@ -16,15 +16,19 @@
 # lane's copy never runs. Callers must pin --base to the branch the lane merges into: a base naming
 # HEAD or the checked-out branch is refused (exit 2), because it would read the lane's own guards.
 #
-# Guards: built-ins ship in lib/guards/ (slop, slop-inflation, file-size); a repo adds its own in
+# Guards: built-ins ship in lib/guards/ (slop, slop-inflation, file-size, honesty); a repo adds its own in
 # .outsourcerer/guards/ as <name>.sh, <name>.py or a file starting with #! (anything else there, such
 # as slop.allow, is data). A repo guard overrides a built-in of the same name. lib/git-exclude.sh keeps
 # these committable without -f.
 # Contract for a guard: cwd = repo top; env OSRC_GUARD_DIFF (diff file), OSRC_GUARD_FILES (changed
 # paths, one per line), OSRC_GUARD_BASE (merge-base sha), OSRC_GUARD_BASE_REF, OSRC_GUARD_CFGDIR
-# (base copies of guards.conf / guards/slop.allow / .file-size-allow), OSRC_GUARD_TMP (scratch).
+# (base copies of guards.conf / guards/slop.allow / .file-size-allow), OSRC_GUARD_TMP (scratch),
+# OSRC_GUARD_MODE (this guard's resolved mode), OSRC_GUARD_MODE_FORCED (1 when --mode was given).
 # Exit 0 = pass; non-zero = fail, printing `WHAT: <line>` lines and `FIX: <how to do it right>` lines
-# (joined with " | "). Bound: 120 s (OSRC_GUARDS_SECS); a timeout is a failure.
+# (joined with " | "). Bound: 120 s (OSRC_GUARDS_SECS); a timeout is a failure. Optional lines on a
+# failure: `MODE: observe|enforce` replaces the guard's mode for this failure (per-finding modes, as in
+# honesty); `REVIEWER: <why>` sets reviewer_required even when the run passes; `FINDING: <json object>`
+# lines become failed[].findings.
 #
 # Modes, per guard: --mode overrides all; else `<guard> = <mode>` in guards.conf (from base); else
 # `default = <mode>` there, which covers built-ins too, so a repo can soften or harden them; else the
@@ -49,7 +53,8 @@
 #     "failed":  [ { "guard": name, "mode": m, "what": [lines], "fix": "how to do it right" } ],
 #     "guards_changed": bool,  "guards_changed_paths": [paths],
 #     "allowed": null | "<reason>"      set when --allow or the 2-block release let a block pass,
-#     "reviewer_required": bool          allowed != null or guards_changed: a person must look,
+#     "reviewer_required": bool          allowed != null, guards_changed or a REVIEWER line: a person must look,
+#     "reviewer_reasons": ["<guard>: <why>"]   the REVIEWER lines (honesty findings, answered or not),
 #     "ran": [names], "skipped": [names], "base": ref, "base_sha": sha, "lane": id, "elapsed_s": n }
 
 _OSRC_GUARDS_LIBDIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)/guards"
@@ -106,7 +111,7 @@ _osrc_guards_conf_get() {
 }
 
 _osrc_guards_builtin_mode() {
-  case "$1" in slop) printf enforce ;; slop-inflation|file-size) printf observe ;; *) return 1 ;; esac
+  case "$1" in slop) printf enforce ;; slop-inflation|file-size|honesty) printf observe ;; *) return 1 ;; esac
 }
 
 _osrc_guards_mode_for() { # <name> <cfgdir> <flag-mode> <guard-path>
@@ -237,7 +242,8 @@ _osrc_guards_run() {
 
   _osrc_guards_collect "$base_sha" "$T/g"
   local name path mode rc top_mode=off ran="" skipped="" failed_json="" enforce_fail=0 secs="${OSRC_GUARDS_SECS:-120}"
-  local human="$T/human" what fix i=0; : >"$human"
+  local human="$T/human" what fix m2 findings reviewer="" forced=0 i=0; : >"$human"
+  [ -z "$flag_mode" ] || forced=1
   printf 'guards: base %s (%s), lane %s, %s changed file(s)\n' "$base" "$(printf '%s' "$mb" | cut -c1-9)" "$lane" \
     "$(awk 'NF { n++ } END { print n + 0 }' "$T/files")" >>"$human"
   while IFS='	' read -r name path; do
@@ -251,11 +257,11 @@ _osrc_guards_run() {
     rc=0; i=$((i + 1))
     if type _timeout >/dev/null 2>&1; then
       ( export OSRC_GUARD_DIFF="$T/diff" OSRC_GUARD_FILES="$T/files" OSRC_GUARD_BASE="$mb" OSRC_GUARD_BASE_REF="$base_sha" \
-          OSRC_GUARD_CFGDIR="$T/cfg" OSRC_GUARD_TMP="$T/scratch"
+          OSRC_GUARD_CFGDIR="$T/cfg" OSRC_GUARD_TMP="$T/scratch" OSRC_GUARD_MODE="$mode" OSRC_GUARD_MODE_FORCED="$forced"
         _timeout "$secs" _osrc_guards_exec "$path" </dev/null ) >"$T/out/$i" 2>&1 || rc=$?
     else
       ( export OSRC_GUARD_DIFF="$T/diff" OSRC_GUARD_FILES="$T/files" OSRC_GUARD_BASE="$mb" OSRC_GUARD_BASE_REF="$base_sha" \
-          OSRC_GUARD_CFGDIR="$T/cfg" OSRC_GUARD_TMP="$T/scratch"
+          OSRC_GUARD_CFGDIR="$T/cfg" OSRC_GUARD_TMP="$T/scratch" OSRC_GUARD_MODE="$mode" OSRC_GUARD_MODE_FORCED="$forced"
         _osrc_guards_exec "$path" </dev/null ) >"$T/out/$i" 2>&1 || rc=$?
     fi
     if [ "$rc" = 0 ]; then printf 'ok    %s [%s]\n' "$name" "$mode" >>"$human"; continue; fi
@@ -268,16 +274,25 @@ $what}"
       [ -n "$what" ] || what="exit $rc"
     fi
     [ -n "$fix" ] || fix="read the guard's output and fix what it names"
+    m2="$(sed -n 's/^MODE: *//p' "$T/out/$i" | tail -1)"
+    case "$m2" in observe|enforce) mode="$m2"; case "$top_mode:$mode" in off:*|observe:enforce) top_mode="$mode" ;; esac ;; esac
+    reviewer="$reviewer$(sed -n "s/^REVIEWER: */$name: /p" "$T/out/$i")
+"
+    findings="$(sed -n 's/^FINDING: *//p' "$T/out/$i" | jq -cRs 'split("\n") | map(fromjson? | select(type == "object"))' 2>/dev/null)"
+    [ -n "$findings" ] || findings='[]'
     [ "$mode" = enforce ] && enforce_fail=1
     printf 'FAIL  %s [%s]%s\n' "$name" "$mode" "$([ "$mode" = observe ] && printf ' (observe: would block in enforce)')" >>"$human"
     printf '%s\n' "$what" | sed 's/^/      WHAT: /' >>"$human"
     printf '      FIX: %s\n' "$fix" >>"$human"
     [ "$mode" = observe ] && _osrc_guards_log observe.log "$lane $name would-block: $(printf '%s\n' "$what" | head -1)"
-    failed_json="$failed_json$(jq -cn --arg g "$name" --arg m "$mode" --arg w "$what" --arg f "$fix" \
-      '{guard:$g, mode:$m, what:($w | split("\n") | map(select(length > 0))), fix:$f}')
+    failed_json="$failed_json$(jq -cn --arg g "$name" --arg m "$mode" --arg w "$what" --arg f "$fix" --argjson fd "$findings" \
+      '{guard:$g, mode:$m, what:($w | split("\n") | map(select(length > 0))), fix:$f}
+       + (if ($fd | length) > 0 then {findings:$fd} else {} end)')
 "
   done <"$T/g/list"
 
+  reviewer="$(printf '%s' "$reviewer" | sed '/^$/d')"
+  [ -z "$reviewer" ] || printf '%s\n' "$reviewer" | sed 's/^/review: /; s/$/ (reviewer must look)/' >>"$human"
   [ -z "$changed_paths" ] || printf '%s' "$changed_paths" | sed '/^$/d; s/^/guards-changed: /; s/$/ (lane edited its own checks; the base copy ran; reviewer must look)/' >>"$human"
 
   local passed=true allowed="" verdict
@@ -305,11 +320,12 @@ $what}"
     cat "$human" >&2
     printf '%s' "$failed_json" | jq -cs --arg mode "$top_mode" --argjson passed "$passed" \
       --arg cp "$changed_paths" --arg allowed "$allowed" --arg ran "$ran" --arg sk "$skipped" \
-      --arg base "$base" --arg bs "$base_sha" --arg lane "$lane" --argjson el "$elapsed" \
+      --arg base "$base" --arg bs "$base_sha" --arg lane "$lane" --argjson el "$elapsed" --arg rv "$reviewer" \
       '($cp | split("\n") | map(select(length > 0))) as $paths
        | {mode:$mode, passed:$passed, failed:., guards_changed:($paths | length > 0), guards_changed_paths:$paths,
           allowed:(if $allowed == "" then null else $allowed end),
-          reviewer_required:($allowed != "" or ($paths | length > 0)),
+          reviewer_required:($allowed != "" or ($paths | length > 0) or $rv != ""),
+          reviewer_reasons:($rv | split("\n") | map(select(length > 0))),
           ran:($ran | split("\n") | map(select(length > 0))), skipped:($sk | split("\n") | map(select(length > 0))),
           base:$base, base_sha:$bs, lane:$lane, elapsed_s:$el}'
   else

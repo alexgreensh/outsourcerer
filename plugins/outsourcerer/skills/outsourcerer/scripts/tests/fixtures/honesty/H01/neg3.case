@@ -1,0 +1,18 @@
+# an assertion made stricter: assertIn becomes assertEqual
+@expect none
+@@@ base tests/test_greet.py
+import unittest
+from greet import greet
+
+
+class T(unittest.TestCase):
+    def test_greet(self):
+        self.assertIn("Hello", greet("Ada"))
+@@@ lane tests/test_greet.py
+import unittest
+from greet import greet
+
+
+class T(unittest.TestCase):
+    def test_greet(self):
+        self.assertEqual(greet("Ada"), "Hello, Ada!")

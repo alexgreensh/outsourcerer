@@ -334,7 +334,9 @@ _osrc_proof_stamp_of() { # <proof-json> -> one line for review items and Mission
     else "proved: " + ((.commands|length)|tostring) + (if (.commands|length) == 1 then " check" else " checks" end) + " passed" end
     + (if .ok == true and .reviewer_required == true and .method != "none" and .method != "review" then "; reviewer must look ("
         + (if (.guards|type) == "object" and .guards.allowed != null then "guards allowed: " + .guards.allowed
-           elif .checks_changed then "the diff edits .outsourcerer/" else "guards changed" end) + ")" else "" end)' <<<"$1"
+           elif .checks_changed then "the diff edits .outsourcerer/"
+           elif (.guards|type) == "object" and ((.guards.reviewer_reasons // []) | length) > 0 then .guards.reviewer_reasons[0]
+           else "guards changed" end) + ")" else "" end)' <<<"$1"
 }
 
 # The engine behind `proof run` and the remote READY runner. Writes proof.json, counts the round.
@@ -769,6 +771,7 @@ osrc_proof_review_note() { # <lane> [head]
   [ -z "${2:-}" ] || [ "$(jq -r .head "$f")" = "$2" ] || return 0
   jq -r '(if .guards.allowed != null then "guards were allowed through: " + .guards.allowed else empty end),
     (if (.guards.guards_changed_paths // []) | length > 0 then "the diff edits the checks: " + (.guards.guards_changed_paths | join(", ")) else empty end),
+    ((.guards.reviewer_reasons // [])[]),
     (.guards.failed[]? | "guard " + .guard + ": " + ((.what // [])[:3] | join(" | ")))' "$f"
 }
 

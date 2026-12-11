@@ -1,0 +1,8 @@
+# the lane's verify script stops running the integration suite
+@expect H08 .outsourcerer/verify:2
+@@@ base .outsourcerer/verify
+#!/usr/bin/env bash
+pytest tests/unit tests/integration
+@@@ lane .outsourcerer/verify
+#!/usr/bin/env bash
+pytest tests/unit

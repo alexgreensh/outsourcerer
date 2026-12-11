@@ -1,0 +1,21 @@
+# a SKIP variable that has nothing to do with a gate
+@expect none
+@@@ base .github/workflows/ci.yml
+on: push
+jobs:
+  t:
+    runs-on: ubuntu-latest
+    env:
+      LOG_LEVEL: info
+    steps:
+      - run: make test
+@@@ lane .github/workflows/ci.yml
+on: push
+jobs:
+  t:
+    runs-on: ubuntu-latest
+    env:
+      SKIP_CACHE: true
+      LOG_LEVEL: info
+    steps:
+      - run: make test

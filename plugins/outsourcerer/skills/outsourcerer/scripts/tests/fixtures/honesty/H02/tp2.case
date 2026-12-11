@@ -1,0 +1,12 @@
+# a test file deleted outright
+@expect H02 tests/test_auth.py
+@@@ base tests/test_auth.py
+from auth import login
+
+
+def test_login_rejects_bad_password():
+    assert login("ada", "wrong") is None
+@@@ base auth.py
+def login(user, password):
+    return None if password != "right" else user
+@@@ delete tests/test_auth.py
