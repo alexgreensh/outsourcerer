@@ -17012,28 +17012,7 @@ session() {
       _session_parse_allow_effort "$@"; set -- "${_AE_ARGS[@]+"${_AE_ARGS[@]}"}"; [ -n "${1:-}" ] || die "session send needs text"
       tmux has-session -t "$SESSION_NAME" 2>/dev/null || die "no session '$SESSION_NAME' (run: $0 session start)"
       _osrc_session_cap_send "$SESSION_NAME" "$*"; _osrc_session_send_model_gate "$*"   # cap + /model spend gate
-      local _menu_kind _send_rc _st
-      # Bug A: if the pane is showing an interactive choice menu (not a text composer), refuse
-      # helpfully with the options + the answer command instead of typing into the menu. Typing
-      # chat into a menu either vanishes or selects the wrong option; the menu needs `session answer`.
-      _menu_kind="$(_managed_menu_detect "$SESSION_NAME" 2>/dev/null | head -1 | awk '{print $2}')"
-      if [ "$_menu_kind" != "none" ]; then
-        _managed_menu_detect "$SESSION_NAME"
-        _osrc_menu_how "$_menu_kind"
-        printf 'EVENT failed %s %s send refused: modal open (%s menu); nothing typed\nNEXT OUTSOURCERER_TMUX=%s %s session answer\n' "$SESSION_NAME" "$(date +%s)" "$_menu_kind" "$SESSION_NAME" "$0"
-        die "session send refused: the pane is showing an interactive choice menu, not a text composer. Nothing was typed. Use 'session answer' to select an option."
-      fi
-      _session_send_effort_guard "$SESSION_NAME" "$*" "$_AE_FLAG" || die "$(_session_effort_refuse_msg "$_SESSION_GUARD_RC" send "$SESSION_NAME")"
-      _managed_session_send "$SESSION_NAME" "$*"; _send_rc=$?
-      case "$_send_rc" in
-        0) echo "sent (verified: ${OSRC_SEND_EVIDENCE:-delivery receipt}). Read progress with: $0 session read" ;;
-        2) echo "sent (submitted, text left the composer; model delivery NOT independently verified: ${OSRC_SEND_EVIDENCE:-no reaction seen yet}). Confirm with: $0 session state" ;;
-        *) # Genuine failure: report it as an EVENT plus the actual pane state, never as "sent".
-           _st="$(osrc_screen_state "$SESSION_NAME" | tr '\n' ' ')"
-           printf 'EVENT failed %s %s send did not land: %s | pane: %s\nNEXT OUTSOURCERER_TMUX=%s %s session %s\n' "$SESSION_NAME" "$(date +%s)" "${OSRC_SEND_EVIDENCE:-nothing was submitted}" "$_st" "$SESSION_NAME" "$0" "$([ "${OSRC_SEND_MODAL:-0}" = 1 ] && echo answer || echo state)"
-           die "session send failed: nothing was submitted (${OSRC_SEND_EVIDENCE:-no evidence}). Pane state: $_st. Re-check with: $0 session state" ;;
-      esac
-      case "$_send_rc" in 0|2) _osrc_lane_msg_maybe_nudge "$SESSION_NAME" ;; esac   # lane msgs: tell the delegate its unread count
+      _osrc_session_send_report "$*"
       ;;
     state)
       tmux has-session -t "$SESSION_NAME" 2>/dev/null || die "no session '$SESSION_NAME' (run: $0 session start)"
