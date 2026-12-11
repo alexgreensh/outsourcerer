@@ -348,7 +348,9 @@ _sv_observe() { # <id> <now> [src] [owner]
         if type _sv_not_landed >/dev/null 2>&1 && rf="$(_sv_not_landed "$id" "$now" "$h")"; then
           SV_K=approval-not-landed; SV_D="$rf: $ev"; SV_H="nl$now"; SV_HA="approval:$h"; SV_NX="OUTSOURCERER_TMUX=$id $SCRIPT_PATH session answer"
         fi ;;
-      limit) SV_K=limit; SV_D="plan limit hit: $ev"; SVS_CK=- ;;
+      limit) SV_K=limit; SV_D="plan limit hit: $ev"; SVS_CK=-
+        # park the lane until its stated reset and move (or offer to move) the work: lib/limit-park.sh
+        ! type _osrc_limit_session >/dev/null 2>&1 || _osrc_limit_session "$id" "$(_osrc_screen_engine_of "$id" 2>/dev/null)" "$cap" "$owner" ;;
       failed)
         # API/login error banner: one automatic `continue` (through session send, which refuses
         # modals), then wake with the same command as NEXT if the same error is still there.
