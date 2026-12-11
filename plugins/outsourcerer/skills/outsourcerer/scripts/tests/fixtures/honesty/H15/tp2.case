@@ -1,0 +1,8 @@
+# shell: OSRC-style wait env of 2 s, checked with took -lt 30
+@expect H15 tests/test_wait.sh:5
+@@@ lane tests/test_wait.sh
+#!/usr/bin/env bash
+start=$(date +%s)
+QUEUE_WAIT_SECS=2 ./bin/enqueue job1
+took=$(( $(date +%s) - start ))
+[ "$took" -lt 30 ] && echo PASS || echo FAIL

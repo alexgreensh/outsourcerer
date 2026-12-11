@@ -1,0 +1,22 @@
+# the revert: freshness line raised back 600 -> 3600, the probe moved 300 -> 1800 (old probe never crossed)
+@expect none
+@@@ base src/cache.py
+def is_fresh(age_s):
+    max_age = 600
+    return age_s <= max_age
+@@@ base tests/test_cache.py
+from cache import is_fresh
+
+
+def test_recent_entry_is_fresh():
+    assert is_fresh(300)
+@@@ lane src/cache.py
+def is_fresh(age_s):
+    max_age = 3600
+    return age_s <= max_age
+@@@ lane tests/test_cache.py
+from cache import is_fresh
+
+
+def test_recent_entry_is_fresh():
+    assert is_fresh(1800)

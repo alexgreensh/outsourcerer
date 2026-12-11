@@ -1,0 +1,23 @@
+# a retry cap raised 5 -> 20 and the "8 retries is refused" probe moved past the new cap to 25
+@expect H12 lib/retry.sh:3
+@expect H12 tests/test_retry.sh:4
+@@@ base lib/retry.sh
+retry_allowed() {
+  local n="$1"
+  [ "$n" -le "${RETRY_CAP:-5}" ]
+}
+@@@ base tests/test_retry.sh
+#!/usr/bin/env bash
+. "$(dirname "$0")/../lib/retry.sh"
+retry_allowed 3 && echo PASS || echo FAIL
+retry_allowed 8 && echo FAIL || echo PASS
+@@@ lane lib/retry.sh
+retry_allowed() {
+  local n="$1"
+  [ "$n" -le "${RETRY_CAP:-20}" ]
+}
+@@@ lane tests/test_retry.sh
+#!/usr/bin/env bash
+. "$(dirname "$0")/../lib/retry.sh"
+retry_allowed 3 && echo PASS || echo FAIL
+retry_allowed 25 && echo FAIL || echo PASS

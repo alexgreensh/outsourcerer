@@ -1,0 +1,5 @@
+# rc=0 with a clean summary and no proof to contradict it: can't tell, stays quiet
+@expect none
+@@@ lane lane-w.RESULT
+rc=0
+All 41 checks passed, 0 failed. No failures.

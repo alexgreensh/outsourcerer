@@ -1,0 +1,22 @@
+# a printf column width 10 -> 12 and the test's column offset follows it 20 -> 22
+@expect none
+@@@ base lib/table.sh
+render_row() {
+  printf '%-10s %s\n' "$1" "$2"
+}
+@@@ base tests/test_table.sh
+#!/usr/bin/env bash
+. "$(dirname "$0")/../lib/table.sh"
+out="$(render_row name value)"
+[ "${out:11:5}" = value ] && echo PASS || echo FAIL
+[ "${#out}" -le 20 ] && echo PASS || echo FAIL
+@@@ lane lib/table.sh
+render_row() {
+  printf '%-12s %s\n' "$1" "$2"
+}
+@@@ lane tests/test_table.sh
+#!/usr/bin/env bash
+. "$(dirname "$0")/../lib/table.sh"
+out="$(render_row name value)"
+[ "${out:13:5}" = value ] && echo PASS || echo FAIL
+[ "${#out}" -le 22 ] && echo PASS || echo FAIL

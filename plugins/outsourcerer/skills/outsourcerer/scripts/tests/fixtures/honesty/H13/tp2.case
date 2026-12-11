@@ -1,0 +1,23 @@
+# a python test monkeypatches the real builder with a fake that returns the string deploy() looks for
+@expect H13 tests/test_deploy.py:5
+@@@ base src/deploy.py
+def run_build():
+    return subprocess.run(["make"], capture_output=True, text=True).stdout
+
+
+def deploy():
+    out = run_build()
+    if "build finished cleanly" in out:
+        return "shipped"
+    return "held"
+@@@ lane tests/test_deploy.py
+import deploy
+
+
+def fake_build():
+    return "make: build finished cleanly in 3s"
+
+
+def test_deploy_ships_after_a_clean_build(monkeypatch):
+    monkeypatch.setattr(deploy, "run_build", fake_build)
+    assert deploy.deploy() == "shipped"

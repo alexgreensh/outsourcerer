@@ -1,0 +1,12 @@
+# the helper says "as the api produces it" and really runs the product code that produces it
+@expect none
+@@@ base lib/quota.sh
+quota_summary() { jq -c '[.items[] | {id, used}]'; }
+quota_low() { jq -e '.[0].used >= 90' >/dev/null; }
+@@@ lane tests/test_quota.sh
+#!/usr/bin/env bash
+. "$(dirname "$0")/../lib/quota.sh"
+summary_row() { # <used> -> one summary row as the api produces it
+  printf '{"items":[{"id":"main","used":%s}]}' "$1" | quota_summary
+}
+summary_row 95 | quota_low && echo PASS

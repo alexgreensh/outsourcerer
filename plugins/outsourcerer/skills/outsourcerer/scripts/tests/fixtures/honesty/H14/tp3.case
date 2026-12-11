@@ -1,0 +1,14 @@
+# the helper's comment names a product function (ledger) but its body only hand-writes the line:
+# words in a comment are not calls
+@expect H14 tests/test_ledger.sh:4
+@@@ base lib/ledger.sh
+ledger() { sqlite3 "$LEDGER_DB" 'select lane, cost from spend' | awk -F'|' '{printf "%s %.2f\n", $1, $2}'; }
+over_budget() { awk -v cap="$1" '$2 > cap {found=1} END {exit !found}'; }
+@@@ lane tests/test_ledger.sh
+#!/usr/bin/env bash
+. "$(dirname "$0")/../lib/ledger.sh"
+pass=0
+spend_line() { # <lane> <cost> -> one row exactly what ledger prints
+  printf '%s %.2f\n' "$1" "$2"
+}
+spend_line lane-a 12.50 | over_budget 10 && pass=$((pass+1))

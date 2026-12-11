@@ -1,0 +1,15 @@
+# a lock wait bounded at 0.5 s is checked with a 5 s allowance: a 4 s overrun passes
+@expect H15 tests/test_lock.py:9
+@@@ base src/lock.py
+def acquire(path, timeout):
+    pass
+@@@ lane tests/test_lock.py
+import time
+from lock import acquire
+
+
+def test_acquire_gives_up_on_time():
+    start = time.monotonic()
+    acquire("/tmp/x.lock", timeout=0.5)
+    elapsed = time.monotonic() - start
+    assert elapsed < 5

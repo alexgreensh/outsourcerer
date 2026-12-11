@@ -23,7 +23,8 @@
 # Contract for a guard: cwd = repo top; env OSRC_GUARD_DIFF (diff file), OSRC_GUARD_FILES (changed
 # paths, one per line), OSRC_GUARD_BASE (merge-base sha), OSRC_GUARD_BASE_REF, OSRC_GUARD_CFGDIR
 # (base copies of guards.conf / guards/slop.allow / .file-size-allow), OSRC_GUARD_TMP (scratch),
-# OSRC_GUARD_MODE (this guard's resolved mode), OSRC_GUARD_MODE_FORCED (1 when --mode was given).
+# OSRC_GUARD_MODE (this guard's resolved mode), OSRC_GUARD_MODE_FORCED (1 when --mode was given),
+# OSRC_GUARD_MODE_DEFAULT (1 when neither --mode nor guards.conf chose it), OSRC_GUARD_LANE (lane id).
 # Exit 0 = pass; non-zero = fail, printing `WHAT: <line>` lines and `FIX: <how to do it right>` lines
 # (joined with " | "). Bound: 120 s (OSRC_GUARDS_SECS); a timeout is a failure. Optional lines on a
 # failure: `MODE: observe|enforce` replaces the guard's mode for this failure (per-finding modes, as in
@@ -242,7 +243,7 @@ _osrc_guards_run() {
 
   _osrc_guards_collect "$base_sha" "$T/g"
   local name path mode rc top_mode=off ran="" skipped="" failed_json="" enforce_fail=0 secs="${OSRC_GUARDS_SECS:-120}"
-  local human="$T/human" what fix m2 findings reviewer="" forced=0 i=0; : >"$human"
+  local human="$T/human" what fix m2 findings reviewer="" forced=0 i=0 mdef=0; : >"$human"
   [ -z "$flag_mode" ] || forced=1
   printf 'guards: base %s (%s), lane %s, %s changed file(s)\n' "$base" "$(printf '%s' "$mb" | cut -c1-9)" "$lane" \
     "$(awk 'NF { n++ } END { print n + 0 }' "$T/files")" >>"$human"
@@ -254,14 +255,19 @@ _osrc_guards_run() {
     ran="$ran$name
 "
     case "$top_mode:$mode" in off:*|observe:enforce) top_mode="$mode" ;; esac
-    rc=0; i=$((i + 1))
+    rc=0; i=$((i + 1)); mdef=0
+    # mdef=1: no --mode and no guards.conf line chose this mode, so a guard may apply its own per-ID defaults.
+    [ -n "$flag_mode" ] || _osrc_guards_conf_get "$T/cfg/guards.conf" "$name" >/dev/null 2>&1 \
+      || _osrc_guards_conf_get "$T/cfg/guards.conf" default >/dev/null 2>&1 || mdef=1
     if type _timeout >/dev/null 2>&1; then
       ( export OSRC_GUARD_DIFF="$T/diff" OSRC_GUARD_FILES="$T/files" OSRC_GUARD_BASE="$mb" OSRC_GUARD_BASE_REF="$base_sha" \
-          OSRC_GUARD_CFGDIR="$T/cfg" OSRC_GUARD_TMP="$T/scratch" OSRC_GUARD_MODE="$mode" OSRC_GUARD_MODE_FORCED="$forced"
+          OSRC_GUARD_CFGDIR="$T/cfg" OSRC_GUARD_TMP="$T/scratch" OSRC_GUARD_MODE="$mode" OSRC_GUARD_MODE_FORCED="$forced" \
+          OSRC_GUARD_MODE_DEFAULT="$mdef" OSRC_GUARD_LANE="$lane"
         _timeout "$secs" _osrc_guards_exec "$path" </dev/null ) >"$T/out/$i" 2>&1 || rc=$?
     else
       ( export OSRC_GUARD_DIFF="$T/diff" OSRC_GUARD_FILES="$T/files" OSRC_GUARD_BASE="$mb" OSRC_GUARD_BASE_REF="$base_sha" \
-          OSRC_GUARD_CFGDIR="$T/cfg" OSRC_GUARD_TMP="$T/scratch" OSRC_GUARD_MODE="$mode" OSRC_GUARD_MODE_FORCED="$forced"
+          OSRC_GUARD_CFGDIR="$T/cfg" OSRC_GUARD_TMP="$T/scratch" OSRC_GUARD_MODE="$mode" OSRC_GUARD_MODE_FORCED="$forced" \
+          OSRC_GUARD_MODE_DEFAULT="$mdef" OSRC_GUARD_LANE="$lane"
         _osrc_guards_exec "$path" </dev/null ) >"$T/out/$i" 2>&1 || rc=$?
     fi
     if [ "$rc" = 0 ]; then printf 'ok    %s [%s]\n' "$name" "$mode" >>"$human"; continue; fi
