@@ -54,6 +54,34 @@ grep -q 'WAKE   : to be told when it finishes' <<<"$err" && ! grep -q 'FAN OUT' 
 [ "$(grep -c '_wake_on_finish_hint "$id" "$@"' "$SRC")" -ge 3 ] && grep -q '_wake_on_finish_hint "$_ad_sess" "$@"' "$SRC" \
   && ok "every bg and auto-detach launch path hands its launch args to the nudge" || bad "launch paths do not pass args"
 
+# ------------------------------------------------------------------ 6b. plain session start / send (H14)
+# SKILL.md: a brief with several deliverables launched as one `session start` prints FAN OUT. A session
+# gets its brief through `session send` (start takes no task), so the real dispatcher must nudge there,
+# and on a start that was handed the brief as an argument. tmux and the typing path are stubbed: the
+# dispatcher, its arg parsing and the nudge are the real code.
+_h14() { # <session-subcommand args...> -> stderr of the real session() dispatcher
+  ( tmux() { return 0; }; have() { return 0; }; _osrc_disk_session_gate() { return 0; }
+    _osrc_session_cap_send() { :; }; _osrc_session_send_model_gate() { :; }; _osrc_session_send_report() { echo sent; }
+    _session_parse_allow_effort() { _AE_ARGS=("$@"); _AE_FLAG=""; }
+    parse_model() { die "stub: start stops after the nudge"; }
+    OSRC_PLATFORM=mac OUTSOURCERER_TMUX=h14-lane; SESSION_NAME=h14-lane
+    session "$@" ) 2>&1 >/dev/null
+}
+err="$(_h14 send "$BRIEF")"
+grep -q '^>>>   FAN OUT: this one lane got 4 independent deliverables (of 5 listed); run them side by side instead: .* plan start split-h14-lane '"$OSRC_HOME/splits/h14-lane.tasks"'$' <<<"$err" \
+  && [ -s "$OSRC_HOME/splits/h14-lane.tasks" ] \
+  && ok "H14: session send of a 4-deliverable brief prints FAN OUT and writes the split file" || bad "H14 send: $err"
+rm -f "$OSRC_HOME/splits/h14-lane.tasks"
+err="$(_h14 start -m opus "$BRIEF")"
+grep -q '^>>>   FAN OUT: this one lane got 4 independent deliverables' <<<"$err" \
+  && ok "H14: session start handed a 4-deliverable brief prints FAN OUT" || bad "H14 start: $err"
+rm -f "$OSRC_HOME/splits/h14-lane.tasks"
+err="$(_h14 start -m opus)"; err2="$(_h14 send "fix the typo in README")"
+! grep -q 'FAN OUT' <<<"$err$err2" && [ ! -f "$OSRC_HOME/splits/h14-lane.tasks" ] \
+  && ok "H14: a bare session start and a one-line send get no nudge" || bad "H14 false nudge: $err $err2"
+err="$(OSRC_FANOUT_NUDGE=0 _h14 send "$BRIEF")"
+! grep -q 'FAN OUT' <<<"$err" && ok "H14: OSRC_FANOUT_NUDGE=0 silences the session nudge too" || bad "H14 off: $err"
+
 # ------------------------------------------------------------------ 5. EVENT underused (plan work)
 SID=orch-1; EV="$OSRC_HOME/lanes/events.jsonl"
 mkdir -p "$OSRC_HOME/owners/$SID"
