@@ -118,6 +118,18 @@ ASK	eslint --fix .
 ASK	eslint . -o report.txt
 ASK	prettier --write .
 ASK	ruff check --fix .
+ASK	ruff check --output-file=/u/.zshrc .
+ASK	ruff check -o /u/.zshrc .
+ASK	rspec --out /u/.zshrc
+ASK	rspec -o /u/.zshrc spec
+ASK	ruff check --watch .
+ASK	pyright --watch
+ASK	jq -n env
+ASK	jq -n '$ENV'
+RUN	ruff check .
+RUN	rspec spec/models
+RUN	pyright src
+RUN	jq -r .name package.json
 TABLE
 echo "test_perm_ask_tokens: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

@@ -405,7 +405,9 @@ _osrc_perm_ask_rules() {
     'playwright|--ui*' 'playwright|--debug*' 'vitest|--ui*' \
     'go build|-o*' 'go test|-o*' 'dotnet|-o *' 'cargo|--target-dir*' \
     'eslint|--fix*' 'eslint|-o *' \
-    'prettier|--write*' 'ruff|--fix*'
+    'prettier|--write*' 'ruff|--fix*' \
+    'ruff|--output-file*' 'ruff|-o *' 'rspec|--out*' 'rspec|-o *' 'ruff,pyright|--watch*' 'pyright|-w*' \
+    'jq|~*env*' 'jq|~*$ENV*'
 }
 
 _osrc_perm_ask_patterns() {
