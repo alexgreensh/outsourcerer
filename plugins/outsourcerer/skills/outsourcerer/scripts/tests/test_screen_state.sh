@@ -64,6 +64,9 @@ agy-idle-after-work|agy|idle||
 agy-approval|agy|approval|shell|touch made-by-agy.txt && ls
 agy-file-approval|agy|approval|write|/Users/dev/work/demo-projects/example-workspace/project/outsourcerer/outputs/build/wt-auto-L3/.osrc-test-L3/work-agy/notes.txt
 agy-trust-folder-menu|agy|approval|trust|
+agy-idle-after-turn|agy|composer||
+cx-unsent-wrapped|codex|composer||
+dv-limit-free-model|devin|limit||
 gm-trust-folder-menu|gemini|approval|trust|
 gm-approval-shell|gemini|approval|other|
 cc-limit-usage|cc|limit||
