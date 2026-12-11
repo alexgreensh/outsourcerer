@@ -142,6 +142,7 @@ _ALL_SUITES="$_ALL_SUITES test_lane_down_marker test_lane_down_gate test_delegat
 _ALL_SUITES="$_ALL_SUITES test_devin_plan_quota test_nowrite_watchdog test_advise_task_shape"
 _ALL_SUITES="$_ALL_SUITES test_devin_nowrite_floor test_noinit_cap"
 _ALL_SUITES="$_ALL_SUITES test_supervise_pid_baseline"
+_ALL_SUITES="$_ALL_SUITES test_supervise_stop"
 _ALL_SUITES="$_ALL_SUITES test_parity_insource_refresh"
 _ALL_SUITES="$_ALL_SUITES test_lib_symlink_loader"
 _ALL_SUITES="$_ALL_SUITES test_devin_plan_quota_probe"

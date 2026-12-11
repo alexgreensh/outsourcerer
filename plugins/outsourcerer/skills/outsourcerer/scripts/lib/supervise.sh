@@ -3,6 +3,7 @@
 #
 #   outsourcerer.sh supervise [--session SID | --all] [--loop] [--watch DIR|FILE ...] [id ...]
 #   outsourcerer.sh supervise --unwatch DIR|FILE
+#   outsourcerer.sh supervise --stop [--session SID]   (end running waiters; never pgrep -f them)
 #
 # Blocks until something the current Claude Code session owns ($OSRC_HOME/owners/<sid>/, or the
 # explicit ids) needs the orchestrator, then prints, per CONTRACT.md, one pair per target:
@@ -640,8 +641,27 @@ _sv_fail() { # <reason> <rearm>
   printf 'NEXT %s\n' "$2"
 }
 
+# supervise --stop: end the waiters recorded in <dir>. armed.<pid> and loop.<pid> name the outer
+# supervise process. Matching command-line text is never used: from inside an agent's shell it also
+# matches that shell and its parents. Each pid must still be an outsourcerer supervise process and
+# must not be this process or one of its parents. A stop.<pid> marker tells the waiter the signal
+# was a requested stop, so it exits cleanly instead of asking to be re-armed.
+_sv_stop_waiters() { # <dir>
+  local dir="$1" f pid n=0 anc=" " p="$$" seen=" "
+  while [ -n "$p" ] && [ "$p" -gt 1 ] 2>/dev/null; do anc="$anc$p "; p="$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ')"; done
+  for f in "$dir"/armed.* "$dir"/loop.*; do
+    [ -e "$f" ] || continue
+    pid="${f##*.}"; case "$pid" in ''|*[!0-9]*) continue ;; esac
+    case "$seen$anc" in *" $pid "*) continue ;; esac; seen="$seen$pid "
+    ps -o command= -p "$pid" 2>/dev/null | grep -q 'outsourcerer.* supervise' || continue
+    : > "$dir/stop.$pid"
+    if kill -TERM "$pid" 2>/dev/null; then n=$((n + 1)); else rm -f "$dir/stop.$pid"; fi
+  done
+  printf '[outsourcerer] supervise: stopped %s waiter(s) for %s\n' "$n" "${dir##*/}" >&2
+}
+
 cmd_supervise() {
-  local _sv_all=0 scope="" sid="" ids="" once=0 loop=0 rearm rc watches="" unwatch="" w wid auto="" kind
+  local _sv_stop=0 _sv_all=0 scope="" sid="" ids="" once=0 loop=0 rearm rc watches="" unwatch="" w wid auto="" kind
   # A signal before the worker starts must still print the failure line, never exit silently.
   trap '_sv_fail "killed by a signal before it armed" "$SCRIPT_PATH supervise"; exit 2' TERM INT HUP
   while [ "$#" -gt 0 ]; do
@@ -662,6 +682,7 @@ cmd_supervise() {
         watches="$watches
 $w" ;;
       --unwatch) unwatch="${2:-}"; shift 2 ;;   # tests: one pass (plus settle), exit 1 when nothing is new
+      --stop) _sv_stop=1; shift ;;   # end this session's running waiters safely (never the caller or its parents)
       -h|--help) sed -n '2,/^$/p' "$_SV_SELF" 2>/dev/null | sed 's/^# \{0,1\}//'; return 0 ;;
       -*) _sv_fail "unknown flag $1" "$SCRIPT_PATH supervise"; return 2 ;;
       *) case "$1" in */*|.|..) ;; *) ids="$ids $1" ;; esac; shift ;;
@@ -673,6 +694,11 @@ $w" ;;
   else
     [ -n "$sid" ] || sid="$(_owner_sid)"
     scope="${sid:+ --session $sid}"
+  fi
+  if [ "$_sv_stop" = 1 ]; then
+    if [ "$_sv_all" = 1 ]; then _sv_stop_waiters "$OSRC_HOME/supervise/@all"; return 0; fi
+    [ -n "$sid" ] || { _sv_fail "--stop needs a session (CLAUDE_CODE_SESSION_ID unset)" "$SCRIPT_PATH supervise --stop --session <your-session-id>"; return 2; }
+    _sv_stop_waiters "$OSRC_HOME/supervise/$sid"; return 0
   fi
   if [ -n "$unwatch" ]; then
     wid="$(_sv_watch_rm "$unwatch" "$sid")"; printf '[outsourcerer] supervise: stopped watching %s (%s)\n' "$unwatch" "$wid" >&2; return 0
@@ -703,7 +729,8 @@ $w" ;;
   local child="" signalled=0
   export OSRC_SUPERVISE_AUTO="$auto" OSRC_SUPERVISE_LOOP="$loop"
   w="$OSRC_HOME/supervise/$sid/loop.$$"; [ "$loop" = 0 ] || { mkdir -p "${w%/*}" && printf '%s\n' ${ids:-'*'} > "$w" && touch -t 200001010000 "$w"; } || { _sv_fail "cannot write the loop marker" "$rearm"; return 2; }
-  trap 'if [ "$signalled" = 0 ]; then signalled=1; _sv_fail "killed by a signal" "$rearm"; fi; kill -TERM "$child" 2>/dev/null' TERM INT HUP
+  local stopmark="$OSRC_HOME/supervise/${sid:-@all}/stop.$$"; rm -f "$stopmark"   # a reused pid never inherits an old stop
+  trap 'if [ "$signalled" = 0 ]; then if [ -e "$stopmark" ]; then signalled=3; rm -f "$stopmark"; printf "[outsourcerer] supervise: stopped by supervise --stop\\n" >&2; else signalled=1; _sv_fail "killed by a signal" "$rearm"; fi; fi; kill -TERM "$child" 2>/dev/null' TERM INT HUP
   while [ "$signalled" = 0 ]; do
     ( _sv_main "$sid" "$once" $ids ) & child=$!
     [ "$signalled" = 0 ] || kill -TERM "$child" 2>/dev/null   # a signal that landed just before the fork
@@ -716,6 +743,7 @@ $w" ;;
   trap - TERM INT HUP
   [ "$loop" = 0 ] || rm -f "$OSRC_HOME/supervise/$sid/loop.$$"
   [ "$signalled" != 1 ] || return 2
+  [ "$signalled" != 3 ] || return 0
   case "$rc" in
     0) return 0 ;;
     1) [ "$once" = 1 ] && return 1; _sv_fail "internal error (rc 1)" "$rearm"; return 2 ;;

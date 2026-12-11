@@ -108,7 +108,7 @@ Offer a bounded delegate→check→retry cycle on a cheap model whenever a task 
 
 ## Watch what you launch, and report on a clock
 
-Every delegated run gets a watcher in the same turn you launch it, and you report every ~2 minutes (or on a state change) until it ends: what is happening, which models and lanes run, which agent is on what. If you cannot watch a run, say so and cancel it. A launch prints **NOW WATCH IT**; watch or cancel any unwatched job first. After every launch and every wake, arm ONE `outsourcerer.sh supervise` as a background command; run each `NEXT` line it returns, then arm it again. Message-driven orchestrators set `OSRC_HEARTBEAT_WAKE` instead. After each actionable wake run `handover --check-context`. Watch folders, pane state, auto mode, handover and review rounds: `references/factory-operating-rules.md`.
+Every delegated run gets a watcher in the same turn you launch it, and you report every ~2 minutes (or on a state change) until it ends: what is happening, which models and lanes run, which agent is on what. If you cannot watch a run, say so and cancel it. A launch prints **NOW WATCH IT**; watch or cancel any unwatched job first. After every launch and every wake, arm ONE `outsourcerer.sh supervise` as a background command; run each `NEXT` line it returns, then arm it again. To end waiters run `outsourcerer.sh supervise --stop`; never find them with `pgrep -f` / `pkill -f`, which match your own shell and can kill your session. Message-driven orchestrators set `OSRC_HEARTBEAT_WAKE` instead. After each actionable wake run `handover --check-context`. Watch folders, pane state, auto mode, handover and review rounds: `references/factory-operating-rules.md`.
 
 ## Operating rules
 
