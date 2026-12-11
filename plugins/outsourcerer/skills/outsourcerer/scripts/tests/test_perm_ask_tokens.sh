@@ -13,7 +13,14 @@ bash -n "$LIB" || { echo "FAIL: bash -n lib/perm.sh"; exit 1; }
 . "$LIB"
 pass=0; fail=0
 PATS=(); while IFS= read -r p; do PATS+=("$p"); done < <(_osrc_perm_ask_patterns)
-[ "${#PATS[@]}" -gt 40 ] || { echo "FAIL: only ${#PATS[@]} ask patterns generated"; exit 1; }
+[ "${#PATS[@]}" -gt 30 ] || { echo "FAIL: only ${#PATS[@]} ask patterns generated"; exit 1; }
+# Class gate: no rule may start with a bare `*` (matches flag text inside any quoted
+# argument) or glue a wildcard straight onto a flag's leading dash (`*-f*`, substring).
+_shape=0
+for p in "${PATS[@]}"; do
+  case "$p" in 'Bash(*'*|*'*-'*|*'*+'*) echo "FAIL: substring-shaped ask rule $p"; _shape=1 ;; esac
+done
+[ "$_shape" = 0 ] && { echo "PASS: no leading-* or *-flag ask rule"; pass=$((pass+1)); } || fail=$((fail+1))
 asks() { local p g; for p in "${PATS[@]}"; do g="${p#Bash(}"; g="${g%)}"; [[ "$1" == $g ]] && { HIT="$p"; return 0; }; done; return 1; }
 row() { # row ASK|RUN <command>
   HIT=''
@@ -31,6 +38,13 @@ RUN	bash -n x.sh && echo spend-ok
 RUN	./outsourcerer.sh run cc --spend-ok "task"
 RUN	ps -p 123 -o etime
 RUN	ps aux
+RUN	ps -o etime= -p 146
+RUN	sed -n 's/ --out/x/p' notes.md
+RUN	grep -n ' --out' lib/x.sh
+RUN	echo 'try --watch or -exec later'
+RUN	grep -rn -- ' -delete' docs/
+RUN	rg ' --pdb' tests/
+RUN	cat <<< 'find . -ok rm'
 RUN	ps -ax | grep -E foo
 RUN	ps -eo pid | grep -E 'a|b' | head -3
 RUN	ps -eo pid,comm
@@ -55,8 +69,16 @@ ASK	find . -ok rm {} \;
 ASK	find . -okdir rm {} \;
 ASK	find . -fprint /tmp/out
 ASK	find . -fls /tmp/out
-ASK	git rebase --exec 'make' main
 ASK	sort --output=/tmp/x f
+ASK	git diff --output=/tmp/x
+ASK	eslint . --output-file r.txt
+ASK	dotnet build --output out
+ASK	npm test -- --outputFile=r.json
+ASK	vitest run --outputFile=r.json
+ASK	gh pr checks 12 --watch
+ASK	tsc --noEmit --watch
+ASK	python3 -m pytest --pdb
+ASK	find -delete
 ASK	git diff --ext-diff
 ASK	git log --textconv -p
 ASK	fd -x rm

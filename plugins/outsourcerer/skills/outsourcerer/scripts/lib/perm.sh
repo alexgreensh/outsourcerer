@@ -378,8 +378,8 @@ EOF
 # What remains asks on flags the parser does not model as separate operations.
 # Every rule is `<cmd prefix>|<flag>`: the flag must start its own word (a space before
 # it), so `tail -3 lib/devin-free.sh` (no ` -f`), `echo syntax-ok` (no ` -ok`) and
-# `ps -eo pid | grep -E` (`-E` is grep's) no longer prompt. An empty prefix means any
-# command. A non-empty prefix emits two rules, flag first (`tail -f*`) and flag later
+# `ps -eo pid | grep -E` (`-E` is grep's) no longer prompt. A prefix may list several
+# commands (`a,b|-x`). Each prefix emits two rules, flag first (`tail -f*`) and flag later
 # (`tail * -f*`), because the glob needs the literal space either way. A `^` flag is
 # first-word only (`ps eaux`: BSD env cluster; `ps -o etime` must not ask); a `~` flag
 # is later-word only. ps -E is pinned to positions a piped `grep -E` cannot reach, in
@@ -387,17 +387,21 @@ EOF
 # a flag fused into a cluster (`tail -qf`, `fd -Hx`) is not caught; it never was for
 # most of these, and the substring form cost real lanes a human stop for nothing.
 _osrc_perm_ask_rules() {
+  # No rule starts with a bare `*`: that shape matched flag text inside quotes too
+  # (`sed 's/--out//'`). Each flag is tied to the allowed commands that take it.
+  local _t='jest,vitest,mocha,ava,tsc,deno,bun,npm,yarn,pnpm,playwright'
+  local _w="sort,git,eslint,dotnet,jest,vitest,playwright,cargo,npm,yarn,pnpm"
   printf '%s\n' \
-    '|-delete*' '|-exec*' '|--exec*' '|-ok *' '|-okdir *' '|-fprint*' '|-fls *' '|--out*' \
-    '|--ext-diff*' '|--textconv*' \
-    'fd|-x*' 'fd|-X*' \
+    'find|-delete*' 'find|-exec*' 'find|-ok *' 'find|-okdir *' 'find|-fprint*' 'find|-fls *' \
+    "$_w|--out*" 'git|--ext-diff*' 'git|--textconv*' \
+    'fd|-x*' 'fd|-X*' 'fd|--exec*' \
     'rg|--pre*' 'rg|--hostname-bin*' 'rg|--pager*' 'ag|--pager*' \
     'sort|--compress-program*' \
     'git grep|-O*' 'git grep|--open-files-in-pager*' 'git fsck|--lost-found*' \
     'tail|-f*' 'tail|-F*' 'tail|--follow*' \
     'ps|^e*' 'ps|e' 'ps|e *' 'ps|^-E*' 'ps|^-*E' 'ps|^-*E -*' 'ps|~-E' 'ps|~-E -*' \
     'lsof|+r*' \
-    '|--watch*' '|--pdb*' \
+    "$_t|--watch*" 'gh|--watch*' 'pytest,py.test,python,python3|--pdb*' \
     'playwright|--ui*' 'playwright|--debug*' 'vitest|--ui*' \
     'go build|-o*' 'go test|-o*' 'dotnet|-o *' 'cargo|--target-dir*' \
     'eslint|--fix*' 'eslint|-o *' \
@@ -405,19 +409,20 @@ _osrc_perm_ask_rules() {
 }
 
 _osrc_perm_ask_patterns() {
-  local r pre flag
+  local r pres pre flag
   while IFS= read -r r; do
     [ -n "$r" ] || continue
-    pre="${r%%|*}"; flag="${r#*|}"
-    if [ "${flag#^}" != "$flag" ]; then
-      printf 'Bash(%s %s)\n' "$pre" "${flag#^}"
-    elif [ "${flag#\~}" != "$flag" ]; then
-      printf 'Bash(%s * %s)\n' "$pre" "${flag#\~}"
-    elif [ -z "$pre" ]; then
-      printf 'Bash(* %s)\n' "$flag"
-    else
-      printf 'Bash(%s %s)\nBash(%s * %s)\n' "$pre" "$flag" "$pre" "$flag"
-    fi
+    pres="${r%%|*},"; flag="${r#*|}"
+    while [ -n "$pres" ]; do
+      pre="${pres%%,*}"; pres="${pres#*,}"
+      if [ "${flag#^}" != "$flag" ]; then
+        printf 'Bash(%s %s)\n' "$pre" "${flag#^}"
+      elif [ "${flag#\~}" != "$flag" ]; then
+        printf 'Bash(%s * %s)\n' "$pre" "${flag#\~}"
+      else
+        printf 'Bash(%s %s)\nBash(%s * %s)\n' "$pre" "$flag" "$pre" "$flag"
+      fi
+    done
   done < <(_osrc_perm_ask_rules)
 }
 
