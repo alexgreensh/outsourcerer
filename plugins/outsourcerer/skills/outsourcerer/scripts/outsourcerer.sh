@@ -2247,7 +2247,7 @@ _utf8_guard_prompt() {
 # is how `parity` already carries whole skill trees. This makes that transfer automatic for the
 # skills a run is actually granted: each --with skills=<name> (or all) is symlinked in before
 # dispatch, and the prompt says exactly what arrived. Sets global DEVIN_WITH_PRE (possibly empty).
-# Dies loud when a grant cannot be honored - mcp= has no meaning on this lane, a skill name that
+# Dies loud when a grant cannot be honored (mcp= is honored by lib/devin-mcp.sh): a skill name that
 # resolves to nothing FAILS the dispatch outright, and a skill whose directory cannot be linked
 # must not be reported as present.
 # _skill_tree_names_safe <dir> -> rc0 when NO entry name under <dir> contains a control character
@@ -2431,9 +2431,6 @@ _devin_skills_lock_release() {
 
 _devin_with_prepare() {
   DEVIN_WITH_PRE=""
-  if _with_mcp_requested; then
-    die "--with mcp=... cannot be honored on the Devin lane: MCP parity exists only on the Claude CLI lanes (ccnative, claudex, cc) today, and a Devin delegate would silently run WITHOUT the server(s). Refusing to dispatch. Route via --provider cc (or drop the mcp= grant)."
-  fi
   local names name dir dst="$HOME/.config/devin/skills" ok=""
   names="$(_with_skill_names)"   # empty when this dispatch grants no skills
   if [ -z "$names" ] && _with_specs | grep -q '^skills='; then
@@ -2589,7 +2586,7 @@ Finish your edits, then run the task's own unit tests and requested --check with
   # DETECTED precisely (bug 1). _run_tee_stderr (lib/stderr-capture.sh) waits for tee, so the file is
   # complete before it is classified; stdout and devin's $? are untouched. Both dispatch paths capture.
   local _dverr="$OSRC_HOME/.dverr.$$"; : > "$_dverr" 2>/dev/null || _dverr=""
-  if declare -F _osrc_dv_headless >/dev/null; then _osrc_dv_headless "$_dverr" "$perm" ${sbx[@]+"${sbx[@]}"} -- "$prompt"; else _run_tee_stderr "$_dverr" devin --model "$MODEL" --permission-mode "$perm" ${sbx[@]+"${sbx[@]}"} --respect-workspace-trust false -p "$prompt" </dev/null; fi || rc=$?   # lib/task-perm.sh
+  _osrc_dv_job "$_dverr" "$perm" ${sbx[@]+"${sbx[@]}"} -- "$prompt" || rc=$?   # lib/devin-mcp.sh: lean MCP HOME; lib/task-perm.sh runs devin
   if [ -n "$sandbox" ] && [ "$rc" -ne 0 ] && [ -n "$_dverr" ] && _devin_autonomous_policy_blocked "$_dverr"; then
     _policy_blocked=1
     _posture_set devin autonomous restricted
