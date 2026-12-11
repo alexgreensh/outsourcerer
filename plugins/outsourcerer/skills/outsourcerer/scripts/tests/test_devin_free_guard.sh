@@ -43,6 +43,8 @@ eval "$(sed -n '/^_devin_zombie_preflight() {/,/^}/p' "$SRC")"
 eval "$(sed -n '/^_devin_is_free_model() {/,/^}/p' "$SCRIPT_DIR/../lib/devin-free.sh")"
 eval "$(sed -n '/^_devin_free_own_quota() {/,/^}/p' "$SRC")"
 eval "$(sed -n '/^_devin_probe_classify() {/,/^}/p' "$SRC")"
+# the classifier consults the plan-tier constant (lib/devin-free.sh); carry it so the extracted function sees the real RE
+eval "$(grep -m1 '^_DEVIN_PLAN_TIER_RE=' "$SCRIPT_DIR/../lib/devin-free.sh")"
 eval "$(sed -n '/^_devin_probe_pick() {/,/^}/p' "$SCRIPT_DIR/../lib/devin-free.sh")"
 eval "$(sed -n '/^_osrc_devin_free_for_spend() {/,/^}/p' "$SCRIPT_DIR/../lib/spend.sh")"   # the probe's strict proof
 eval "$(sed -n '/^_devin_free_ids_get() {/,/^}/p' "$SCRIPT_DIR/../lib/spend.sh")"
