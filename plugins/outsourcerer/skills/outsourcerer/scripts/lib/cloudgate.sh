@@ -225,8 +225,11 @@ _cloud_autoisolate() {
 # hit alone (avoid crying wolf); only an actual credential FILE hard-blocks.
 # Issue #51: run/edit/bg/fanout call _cloud_autoisolate BEFORE this, so a checkout whose only hits are
 # gitignored never reaches the block below; it runs in a secret-free snapshot worktree instead.
+# Optional 3rd arg <ctx>: "hosted" (cloud start: the vendor VM clones the pushed remote, so a gitignored
+# untracked file in this checkout can never reach it; those hits are dropped, every other hit still
+# blocks) or "session" (interactive session start: same block, the refusal names the run/edit route).
 _secret_scan() {
-  local prompt="${1:-}" f scan="$1" lane="${2:-}" trusted=0
+  local prompt="${1:-}" f scan="$1" lane="${2:-}" ctx="${3:-}" trusted=0
   if _lane_trusted_for_pwd "$lane"; then trusted=1; fi
   # (1) hard block: an actual credential file in scope. Skipped ONLY for a lane explicitly trusted for
   # THIS repo. The pattern scan (2) and the pasted-VALUE block (3) below still run either way: trusting
@@ -235,12 +238,25 @@ _secret_scan() {
   if [ "$trusted" = "0" ]; then
     _cred_file_hits
     [ "$_CRED_SCAN_RC" = "0" ] || die "CLOUD GATE: workspace credential scan could not complete (find rc=$_CRED_SCAN_RC) — refusing cloud route (fail closed). Fix the scan or set OSRC_SECRET_SCAN_DEEP=0 to skip it (NOT recommended for cloud lanes)."
+    if [ "$ctx" = "hosted" ] && [ "${#_CRED_HITS[@]}" -gt 0 ]; then
+      local _h _keep=() _ndrop=0
+      for _h in "${_CRED_HITS[@]}"; do
+        if _cred_hit_ignored_untracked "$_h"; then _ndrop=$((_ndrop + 1)); else _keep+=("$_h"); fi
+      done
+      _CRED_HITS=(${_keep[@]+"${_keep[@]}"})
+      [ "$_ndrop" -gt 0 ] && printf '>>> [cloud] gate: %s gitignored, untracked secret file(s) stay on this machine; the hosted session clones the remote and never sees them.\n' "$_ndrop" >&2
+    fi
     if [ "${#_CRED_HITS[@]}" -gt 0 ]; then
       local _hit="${_CRED_HITS[0]}" _hint=""
       # Name the way out when the file is only local (gitignored, untracked): the delegate can still
       # read it from THIS checkout, but a worktree of the repo never contains it.
-      _cred_hit_ignored_untracked "$_hit" \
-        && _hint=" It is gitignored, so a fresh worktree never contains it: start the delegate from one (git worktree add <dir> HEAD), or let run/edit/bg/fanout do that for you (on unless OSRC_CLOUD_AUTOISOLATE=0)."
+      if _cred_hit_ignored_untracked "$_hit"; then
+        if [ "$ctx" = "session" ]; then
+          _hint=" It is gitignored, so a fresh worktree never contains it. An interactive session does not isolate itself: send the same task through run or edit (they copy the checkout into a secret-free worktree automatically), or start the session from a worktree (git worktree add <dir> HEAD, then cd there)."
+        else
+          _hint=" It is gitignored, so a fresh worktree never contains it: start the delegate from one (git worktree add <dir> HEAD), or let run/edit/bg/fanout do that for you (on unless OSRC_CLOUD_AUTOISOLATE=0)."
+        fi
+      fi
       die "CLOUD GATE: real credential file in delegated scope: $_hit — refusing cloud route. Remove it, or delegate to a local (ollama/lmstudio) lane which never leaves the machine.$_hint"
     fi
   fi
@@ -283,7 +299,7 @@ _OSRC_GATE_SPECS
 # _cloud_disclose <lane> <model> <prompt> -> the cloud gate. Idempotent per process via
 # OSRC_CLOUD_ACKED (set on any successful ack so fanout does not re-prompt N times).
 _cloud_disclose() {
-  local lane="$1" model="${2:-}" prompt="${3:-}"
+  local lane="$1" model="${2:-}" prompt="${3:-}" ctx="${4:-}"   # ctx: passed to _secret_scan
   _is_cloud_lane "$lane" || return 0                 # local/ollama/lmstudio: skip entirely
   # SECURITY (CRITICAL): the credential hard-block MUST run for every cloud delegation,
   # BEFORE any acknowledgement short-circuit. OSRC_CLOUD_ACKED is exported and therefore inherited by
@@ -291,7 +307,7 @@ _cloud_disclose() {
   # scan, `OSRC_CLOUD_ACKED=1` in the environment would ship a repo with a live .env to a third-party
   # API with the hard-block silently skipped. An ack only suppresses the human-facing notice/prompt --
   # never the scan.
-  _secret_scan "$prompt" "$lane"                     # dies here if a real cred file is in scope
+  _secret_scan "$prompt" "$lane" "$ctx"              # dies here if a real cred file is in scope
   [ "${OSRC_CLOUD_ACKED:-0}" = "1" ] && return 0     # already disclosed in-process -> skip the notice only
   local cwd="${PWD/#$HOME/~}"
   local train="paid/non-training route (no training on your data)"

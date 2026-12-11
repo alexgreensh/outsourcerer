@@ -667,7 +667,7 @@ _cloudrun_start() {
   _cloudrun_private_check "$pack" \
     || die "cloud: pack failed the private-name check — sanitize the brief (no machine-local paths or denylisted names) and retry"
   local WITH_SPEC=""
-  _secret_scan "$packtext" "cloudrun"     # dies on credential files in scope / secret values
+  _secret_scan "$packtext" "cloudrun" hosted   # dies on secret values / files a clone would carry
   # vehicle + spend gate + consent + launch
   local claude_bin
   claude_bin="$(_cloudrun_claude_path)" || claude_bin=""
