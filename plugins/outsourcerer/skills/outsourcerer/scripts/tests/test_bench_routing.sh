@@ -47,6 +47,8 @@ echo "codex stub done"
 EOF
 chmod +x "$TMP/bin/codex"
 export PATH="$TMP/bin:$PATH" OSRC_LOCAL_API=responses OSRC_LOCAL_URL="http://127.0.0.1:9/v1"
+# A non-executable stub is skipped by PATH lookup and the real codex runs instead (seen while building this).
+[ "$(command -v codex)" = "$TMP/bin/codex" ] || { echo "FAIL: codex resolves to $(command -v codex), not the stub; refusing to dispatch"; exit 1; }
 
 bench() (
   export OSRC_SOURCED=1; . "$SRC" >/dev/null 2>&1
