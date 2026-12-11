@@ -158,7 +158,10 @@ _sv_observe_watch() { # <id> <src> <owner>
 _sv_done_fp() { # <id>
   local j spec cwd p
   j="$OSRC_HOME/done/$1.json"
-  if [ ! -f "$j" ]; then p="$(_sv_handin_file "$1")" && _sv_fp "$p"; return 0; fi
+  if [ ! -f "$j" ]; then
+    if p="$(_sv_handin_file "$1")"; then _sv_fp "$p"; elif type _sv_local_ready_fp >/dev/null 2>&1; then _sv_local_ready_fp "$1"; fi
+    return 0
+  fi
   spec="$(jq -r '.spec // ""' "$j" 2>/dev/null)"; cwd="$(jq -r '.cwd // ""' "$j" 2>/dev/null)"
   case "$spec" in
     file:*) p="${spec#file:}"; case "$p" in /*) ;; *) p="${cwd:-.}/$p" ;; esac; _sv_fp "$p" ;;

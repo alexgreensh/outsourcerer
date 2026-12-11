@@ -156,6 +156,8 @@ _osrc_repo_resolve() { # <repo-arg-or-empty>
 _osrc_lane_fetch_url() { # <lane-json> -> URL git can fetch
   local t u
   t="$(jq -r '.transport' "$1")"; u="$(jq -r '.url' "$1")"
+  # the head was read from the lane's local clone (not pushed yet): fetch it from there
+  if [ "$(jq -r '.head_src // ""' "$1")" = local ] && type _osrc_lane_local_repo >/dev/null 2>&1 && u="$(_osrc_lane_local_repo "$1")"; then printf '%s' "$u"; return 0; fi
   if [ "$t" = gh ]; then printf 'https://github.com/%s.git' "$u"; else printf '%s' "$u"; fi
 }
 
@@ -237,6 +239,12 @@ _osrc_lane_poll_locked() { # <id> <json> <now>
   fi
   break
   done
+  # A lane added with a local clone may have committed READY there without pushing (lib/handin_local.sh).
+  local ltip=""
+  if type _osrc_lane_local_tip >/dev/null 2>&1 && ltip="$(_osrc_lane_local_tip "$f" "$prim" "$head")"; then
+    head="$ltip"; branch="$prim"; transport=git
+  fi
+  [ "$(jq -r '.head_src // ""' "$f")" = "${ltip:+local}" ] || _osrc_jq_set "$f" --arg s "${ltip:+local}" '.head_src=$s'
   # success path: clear error state, record the poll
   _osrc_jq_set "$f" --argjson now "$now" '.last_poll_ts=$now | .last_ok_ts=$now | .err_count=0 | .err_kind="" | .err_msg=""'
   rm -f "$OSRC_HOME/remote/.ev/$id"/pollfail* 2>/dev/null   # a later failure is a new episode: report it again
@@ -532,7 +540,8 @@ osrc_remote_events() {
     # A lane that has not pushed: "never started" (failed) only when the launch reported no session.
     # Cloud lanes often push only when done, so a lane whose launch reported a session is `stalled`,
     # not failed, and says so again every stall interval: nothing here checks that the session lives.
-    if [ "$st" = live ] && [ -z "$head" ] && [ "$errn" = 0 ] && [ "$_RR_seen" != true ] && _osrc_lane_never_started "$_RR_created" "$now"; then
+    if [ "$st" = live ] && [ -z "$head" ] && [ "$errn" = 0 ] && [ "$_RR_seen" != true ] && _osrc_lane_never_started "$_RR_created" "$now" \
+       && ! { type _sv_target_stopped >/dev/null 2>&1 && _sv_target_stopped "$id"; }; then
       if [ -n "$_RR_ref" ]; then
         _osrc_ev_due "$id" neverstarted "${stall:-0}" && _osrc_emit stalled "$id" "no push yet after $(( (now - _RR_created) / ${OSRC_TIME_UNIT:-60} ))m (the launch reported session ${_RR_ref#url:}; cloud lanes often push only when done)" "$(_osrc_self) lane show $id"
       elif _osrc_ev_due "$id" neverstarted 0; then
@@ -544,7 +553,8 @@ osrc_remote_events() {
        && { [ -n "$head" ] || [ "$(_osrc_mins "${OSRC_REMOTE_NEVER_START:-45}")" -le 0 ]; }; then
       last_move="$_RR_lastpush"; vts="$(type _osrc_review_last_verdict_ts >/dev/null 2>&1 && _osrc_review_last_verdict_ts "$id" || echo 0)"
       [ "$vts" -gt "$last_move" ] 2>/dev/null && last_move="$vts"
-      if [ $(( now - last_move )) -ge "$stall" ] && _osrc_ev_due "$id" stalled "$stall"; then
+      if [ $(( now - last_move )) -ge "$stall" ] && ! { type _sv_target_stopped >/dev/null 2>&1 && _sv_target_stopped "$id"; } \
+         && _osrc_ev_due "$id" stalled "$stall"; then
         _osrc_emit stalled "$id" "no push on $_RR_pbranch for $(( (now - last_move) / ${OSRC_TIME_UNIT:-60} ))m (head ${sha7:-none}, last: $_RR_msg)" "$(_osrc_self) lane show $id" "$last_move"
       fi
     fi
@@ -677,6 +687,7 @@ _osrc_lane_add() {
   [ -z "$brief" ] || { [ -f "$brief" ] || die "--brief file not found: $brief"; brief="$(cd "$(dirname "$brief")" && pwd)/$(basename "$brief")"; }
   rr="$(_osrc_repo_resolve "$repo")" || die "cannot resolve a repo from '${repo:-the current directory}' (give owner/name, a git URL, or a path to a clone or bare repo)"
   transport="${rr%%	*}"; url="${rr#*	}"
+  [ -z "$repo" ] || [ ! -d "$repo" ] || repo="$(cd "$repo" && pwd)"   # a local clone is read by later polls from any cwd
   mkdir -p "$(_osrc_rdir)" || die "cannot create $(_osrc_rdir)"
   [ ! -e "$(_osrc_lane_json "$id")" ] || die "lane '$id' already exists (lane rm $id first)"
   now="$(_osrc_now)"
