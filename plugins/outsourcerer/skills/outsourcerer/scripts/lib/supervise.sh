@@ -443,7 +443,9 @@ _sv_append() { # <kind> <target> <detail> <next> <src> [owner]
   _SV_SEQ=$(( ${_SV_SEQ:-0} + 1 ))   # row id: unique per append (ts, pid, sequence, random)
   jq -cn --argjson ts "$(_sv_now)" --arg k "$1" --arg t "$2" --arg d "$3" --arg n "$4" --arg src "$5" --arg o "${6:-}" \
     --arg id "${7:-$(_sv_now)-$$-$_SV_SEQ-$RANDOM}" \
-    '{id:$id,ts:$ts,kind:$k,target:$t,detail:$d,next:$n,src:$src} + (if $o == "" then {} else {owner:$o} end)' >> "$f"
+    '{id:$id,ts:$ts,kind:$k,target:$t,detail:$d,next:$n,src:$src} + (if $o == "" then {} else {owner:$o} end)' >> "$f" || return 1
+  declare -F osrc_notify_event >/dev/null && osrc_notify_event "$1" "$2"   # tell the person (lib/notify.sh)
+  return 0
 }
 
 # Log SV_K for <id> unless the same kind+hash was logged within OSRC_SUPERVISE_REMIND minutes.

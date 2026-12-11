@@ -180,6 +180,7 @@ _ALL_SUITES="$_ALL_SUITES test_sigint_ignored_start"
 _ALL_SUITES="$_ALL_SUITES test_lane_coord test_send_lock_wait test_rv_watch"   # file leases + inbox --wait; concurrent sends wait for the ledger lock
 _ALL_SUITES="$_ALL_SUITES test_rv_disk"   # 0.18.0 release review: cleanup <id> content safety, disk pause records
 _ALL_SUITES="$_ALL_SUITES test_rv_hub test_rv_factory"   # release review pass 2 (F32-F58): Mission Control truth, hub token, factory verdicts, landing, gates, plan start
+_ALL_SUITES="$_ALL_SUITES test_notify"   # lane needs-you/done reaches the person: dedupe, cap, quiet hours, channels
 _ALL_SUITES="$_ALL_SUITES test_plumbing_lanes_plans"   # ship-task Devin rung, --provider alias table, plan start reruns, current plan per owner
 _ALL_SUITES="$_ALL_SUITES test_naming_aliases"   # friendly aliases (checkin, spend, advisors, connect, supervise --install, autopilot/ask-first) reach the same handler
 _PYTHON_SUITES="test_approval_audit test_shim test_sealed_runner test_sealed_fixes test_review_packet test_supervise_signal test_lean_launch test_rotation_context test_supervise_auto test_agentic_local_cert test_review_lifecycle test_supervise_tick test_sandbox_final test_shell_scratch"
@@ -455,6 +456,8 @@ export TMUX_TMPDIR="$_conf_tmux_dir"; unset TMUX TMUX_PANE
 # The gate itself loads the machine; the factory's load brake would then pause the very launches a
 # suite is testing. Suites that test the brake set or unset it themselves.
 export OSRC_FACTORY_LOAD_MAX="${OSRC_FACTORY_LOAD_MAX:-0}"
+# Suites log lane events; none of them may pop a real desktop notification (test_notify uses a stub).
+export OSRC_NOTIFY="${OSRC_NOTIFY:-0}"
 # How many suites run at once. 1 is the original one-at-a-time gate. Suites share nothing but the
 # machine: each already gets its own OSRC_HOME, and in parallel each also gets its own tmux server.
 _conf_cpus="$(getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 1)"
