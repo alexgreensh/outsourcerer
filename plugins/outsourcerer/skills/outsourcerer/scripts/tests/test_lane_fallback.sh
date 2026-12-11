@@ -69,7 +69,22 @@ grep -q 'ORIG\[$((_i+1))\]="$_dvm"' "$SRC" && ok "reroute rewrites the model tok
 # --- Scenario 5: Devin effort is advisory and never masquerades as a native flag. ---
 grep -q 'advisory: prompt directive; Devin lane has no native effort knob' "$SRC" && ok "Devin lane labels effort advisory" || bad "Devin effort advisory missing"
 # The Devin CLI invocation must NOT include an unsupported --effort flag.
-grep -q 'devin --model "$MODEL" --permission-mode "$perm" ${sbx' "$SRC" && ok "devin CLI invocation unchanged (no --effort arg)" || bad "devin CLI invocation altered unexpectedly"
+# The call moved into lib/devin-mcp.sh (_osrc_dv_job, lean MCP HOME) and lib/task-perm.sh
+# (_osrc_dv_headless); outsourcerer.sh only calls _osrc_dv_job. Anchor every copy, then run it.
+DVLIBS="$SCRIPT_DIR/../lib/devin-mcp.sh $SCRIPT_DIR/../lib/task-perm.sh"
+grep -q '_osrc_dv_job "$_dverr" "$perm" ${sbx' "$SRC" \
+  && [ "$(cat $DVLIBS | grep -c 'devin --model "$MODEL" --permission-mode "$perm" ${sbx\[@\]+"${sbx\[@\]}"} --respect-workspace-trust false -p')" -ge 2 ] \
+  && ! cat "$SRC" $DVLIBS | grep -E 'devin --model "\$MODEL"' | grep -q -- '--effort' \
+  && ok "devin CLI invocation unchanged (no --effort arg)" || bad "devin CLI invocation altered unexpectedly"
+. "$SCRIPT_DIR/lib_devin_launch.sh"
+DVT="$OSRC_TEST_ROOT/dv"   # inside the sandbox root (lib_sandbox.sh)
+for m in lean full; do
+  dv_launch_probe "$DVT/$m" "$SRC" "$m"
+  [ "$(dv_launch_expected "$DVT/$m/home")" = "$(cat "$DVT/$m/argv" 2>/dev/null)" ] \
+    && ok "devin launch ($m MCP): argv identical to the pre-lib inline call" \
+    || bad "devin launch ($m MCP): argv differs: $(tr '\n' ' ' < "$DVT/$m/argv" 2>/dev/null)"
+done
+rm -rf "$DVT"
 
 echo
 echo "RESULT: $pass passed, $fail failed"

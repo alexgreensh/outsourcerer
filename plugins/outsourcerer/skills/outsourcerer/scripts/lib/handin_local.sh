@@ -73,14 +73,15 @@ _sv_target_stopped() { # <id>
   rc="$(printf '%s' "$last" | jq -r '.receipt // empty' 2>/dev/null)"
   [ "$ev" = end ] && [ "$rc" != crash-reap ]
 }
-# A live tmux pane that is not showing an approval prompt now: its approval was answered.
+# A live tmux pane that is not showing an approval prompt now: its approval was answered. A menu
+# still open under unsent composer text (menu-unsent) is NOT answered: its rows stay live.
 _sv_approval_closed() { # <id>
   local cap
   have tmux || return 1
   tmux has-session -t "=$1" 2>/dev/null || return 1
   cap="$(_osrc_screen_capture "$1" 2>/dev/null)" || return 1
   _osrc_screen_analyze_text "$(_osrc_screen_engine_of "$1" 2>/dev/null)" <<<"$cap"
-  [ "${OSRC_SCR_STATE:-}" != approval ]
+  case "${OSRC_SCR_STATE:-}" in approval|menu-unsent) return 1 ;; esac
 }
 # Filter delivery rows (TSV: prio ts kind target detail next id). A hand-in (done, unreviewed) and
 # informational rows always pass; one verdict per target per call.

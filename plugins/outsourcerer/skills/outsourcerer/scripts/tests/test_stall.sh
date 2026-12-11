@@ -194,13 +194,22 @@ grep -q 'approval-not-landed' <<<"$out" && no "a landed answer followed by a new
 # from when the prompt was first seen.
 fresh 25; own S a25; pane a25 codex-approval.ansi
 obs a25 $((N0 - 600)) >/dev/null
-lib osrc_keys_sent a25 "hub button"; f="$OSRC_HOME/lanes/state/a25.keysent"
+# The keystroke note is stamped on the fake clock too: a wall-clock stamp drifts with the suite run time.
+OSRC_NOW="$N0" lib osrc_keys_sent a25 "hub button"; f="$OSRC_HOME/lanes/state/a25.keysent"
 ts=0; h=""; who=""; [ -f "$f" ] && IFS="$(printf '\t')" read -r ts h who < "$f"; printf '%s\t%s\t%s\n' $((ts - 8)) "$h" "$who" > "$f"
 obs a25 "$ts" >/dev/null; obs a25 $((ts + 10)) >/dev/null
 [ "$(kinds a25)" = "approval approval-not-landed " ] && ok "after approval-not-landed the same prompt is not re-logged as a new approval" || no "rows: $(kinds a25)"
 obs a25 $((ts + 301)) >/dev/null
 d="$(jq -r 'select(.target=="a25" and .kind=="approval") | .detail' "$OSRC_HOME/lanes/events.jsonl" | tail -1)"
-case "$d" in "still unresolved, waiting 1"[0-9]"m: "*) ok "the reminder keeps the original age ($d)" ;; *) no "age after not-landed: $d / rows $(kinds a25)" ;; esac
+case "$d" in "still unresolved, waiting 15m: "*) ok "the reminder keeps the original age ($d)" ;; *) no "age after not-landed: $d / rows $(kinds a25)" ;; esac
+
+# M6: an approval menu still open under unsent composer text (menu-unsent) is not answered, so its
+# approval rows stay deliverable; the same rows drop once the pane is back at a plain prompt.
+fresh 25m; own S m25; cp "$SCRIPT_DIR/fixtures/screen/cc-menu-composer-unsent.ansi" "$TMP/panes/m25.screen"
+row="$(printf '1\t%s\tapproval\tm25\tapproval prompt open\t-\tr1' "$N0")"
+[ "$(lib _sv_rows_live "$row")" = "$row" ] && ok "menu-unsent: the approval row stays live (menu still open)" || no "menu-unsent: approval row dropped while the menu is open"
+pane m25 cc-idle-promise-noshell.txt
+[ -z "$(lib _sv_rows_live "$row")" ] && ok "menu closed: the same approval row is dropped" || no "closed menu: approval row still delivered"
 
 # A long foreground tool (spinner, screen still): one stalled at 15 min, then every 15, not every 5.
 fresh 26; own S f26; pane f26 cc-working-bgshell-footer.txt

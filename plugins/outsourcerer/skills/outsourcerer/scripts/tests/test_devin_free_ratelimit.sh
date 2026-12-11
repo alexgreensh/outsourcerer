@@ -252,10 +252,17 @@ _devin_free_rate_limited "$TMP/jd-quote/out.log" \
 printf 'Error: Agent error: Reached free model rate limit. Your limit will reset in 20 minutes.\n>>> [devin free rate limit] Devin refused "swe-2-high" with its rolling FREE-MODEL rate limit — x\n' > "$TMP/jd-real/out.log"
 grep -q '^>>> \[devin free rate limit\] Devin refused' "$TMP/jd-real/out.log" \
   && ok "refinement: the block's own marker line is what matches" || bad "refinement: real marker missed"
-grep -q '_rsn="rate_limited"' "$SRC" && grep -qF '>>> \[devin free rate limit\] Devin refused' "$LIBDEVFREE" \
+# The classifier moved to lib/outcome_map.sh (_outcome_refine_job); run_job calls _record_job_outcome.
+LIBOUTCOME="$SCRIPT_DIR/../lib/outcome_map.sh"
+grep -q '_record_job_outcome "$id" "$jd"' "$SRC" && grep -qF '"$_DEVIN_FREE_RATE_LIMIT_MARKER_RE" "$jd/out.log"' "$LIBOUTCOME" \
+  && grep -q 'rsn=rate_limited' "$LIBOUTCOME" && grep -qF '>>> \[devin free rate limit\] Devin refused' "$LIBDEVFREE" \
   && ok "source: outcome classifier refines on the block's own marker line" \
   || bad "source: rate_limited refinement lost its marker anchor"
-grep -q '_devin_free_rate_limited "$jd/out.log"' "$SRC" \
+[ "$(_outcome_refine_job "$TMP/jd-real" failed 1 blocked provider_error)" = "$(printf 'blocked\trate_limited')" ] \
+  && [ "$(_outcome_refine_job "$TMP/jd-quote" failed 1 blocked provider_error)" = "$(printf 'blocked\tprovider_error')" ] \
+  && ok "classifier: the marker line relabels rate_limited, quoted prose stays provider_error" \
+  || bad "classifier: real=[$(_outcome_refine_job "$TMP/jd-real" failed 1 blocked provider_error)] quote=[$(_outcome_refine_job "$TMP/jd-quote" failed 1 blocked provider_error)]"
+cat "$SRC" "$LIBOUTCOME" | grep -q '_devin_free_rate_limited "$jd/out.log"' \
   && bad "source: run_job still greps the whole job log with the raw detector" \
   || ok "source: no raw-detector scan of out.log remains"
 
