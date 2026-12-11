@@ -593,6 +593,19 @@ capacity; both are described in `jobs-and-safety.md`.
   `brief`/`status` show a proactive meter, "N Devin plan jobs today", with a WARN past
   `OSRC_DEVIN_PLAN_JOBS_WARN` (default 8): routing advice only, never a block. The older claim that
   GLM does not draw Devin limits described the ACU pool only; do not read it as "unlimited".
+- **A THIRD refusal sits next to both pools: the rolling free-model rate limit.** "Reached free
+  model rate limit … Your limit will reset in N minutes (at HH:MM UTC)" — one short shared bucket
+  across ALL free swe models, retryable (every refusal seen so far named a free swe model; whether a paid run draws on it is unconfirmed). On that wording
+  (`_devin_free_rate_limited`) the whole `dv` lane parks for Devin's stated reset, no sibling
+  probe (every free model shares the bucket, so a probe could only spend the same window): both
+  stated forms are read off the refusal line itself, the clock wins when it agrees with the
+  duration (~10m slack) and the duration wins when a stale or just-passed clock overshoots, and a
+  stated window past ~6h — implausible for a rolling limit — is treated as unparseable. Nothing
+  parseable parks a labeled estimate, `OSRC_DEVIN_RATE_LIMIT_DOWN_TTL` (default 20m). A shorter
+  window never truncates a longer confirmed down mark (an 11h plan-quota park stands), a minutes-long
+  limit never reconciles a declared daily cap, `posture reset` clears early, and the job's outcome
+  records `rate_limited` — keyed on the block's own log marker, so a job that merely quotes the
+  wording keeps `provider_error`.
 
 ## Alias quick table, full rows
 
