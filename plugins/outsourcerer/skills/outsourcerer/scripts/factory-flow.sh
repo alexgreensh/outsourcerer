@@ -1101,7 +1101,7 @@ else
         elif ($s | has("fallback")) and (($s.fallback | strlist) | not) then "stage \($s.id): fallback must be a list of model names"
         elif ([("title","prompt","check","setup","model","provider","land","shape","verb","deliver") as $f | select(optstr($s[$f]) | not) | $f] | length) > 0
           then "stage \($s.id): \([("title","prompt","check","setup","model","provider","land","shape","verb","deliver") as $f | select(optstr($s[$f]) | not) | $f][0]) must be text"
-        elif (optbool($s.hold) and optbool($s.verdict)) | not then "stage \($s.id): hold and verdict must be true or false"
+        elif (optbool($s.hold) and optbool($s.verdict) and optbool($s.independent) and optbool($s.judge)) | not then "stage \($s.id): hold, verdict, independent and judge must be true or false"
         elif ($s | has("repeat")) and (($s.repeat | type) as $t | ($t == "string" or $t == "number") | not) then "stage \($s.id): repeat must be a number"
         elif ($s | has("retries")) and (($s.retries | type) != "number" or $s.retries < 0 or $s.retries > 10 or ($s.retries | floor) != $s.retries)
           then "stage \($s.id): retries must be a whole number from 0 to 10"
@@ -1196,7 +1196,7 @@ _ff_flow_expand() {
            prompt: (($s.prompt // "") | sub($vv)), check: (($s.check // "") | sub($vv)), setup: (($s.setup // "") | sub($vv)),
            deps: ($s.deps // []), hold: ($s.hold // false), land: ($s.land // ""), verdict: ($s.verdict // false),
            retries: ($s.retries // 1), deliver: ($s.deliver // "local"),
-           provider: ($s.provider // ""),
+           provider: ($s.provider // ""), independent: ($s.independent // false), judge: ($s.judge // false),
            cands: ((if ($s.models // []) | length > 0
                     then ($s.models | length) as $L | [range(0; $L)] | map($s.models[(. + ($i | tonumber) - 1) % $L])
                     else [($s.model // "")] + ($s.fallback // []) end) | map(sub($vv)) | map(select(. != "")))}')" \
@@ -1472,7 +1472,7 @@ _ff_flow_run() (
        hold:{reason:"",until:"",answer:""}, result:"", evidence:"",
        flow:{name:$flow, stage:.sid}, created:$now, updated:$now,
        hold_after_deps:.hold, gate:(.hold and .prompt == "" and .land == ""), land_target:$ltid, require_verdict:.verdict,
-       fallback:(if .land != "" then [] else .cands end)}
+       fallback:(if .land != "" then [] else .cands end), independent:(.independent and .land == ""), judge:.judge}
       + (if .setup != "" then {setup: .setup} else {} end)')" || { _ff_flow_rollback "$plan" $made; die "could not build stage $sid; nothing was added"; }
     tid="$(_task_new "$plan" "$json")" || {
       # shellcheck disable=SC2086

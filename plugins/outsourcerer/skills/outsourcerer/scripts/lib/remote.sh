@@ -640,7 +640,7 @@ cmd_lane() {
           else local i; for i in $(_osrc_remote_ids); do _osrc_lane_poll "$i" force; done; fi ;;
     rm|remove) _osrc_lane_rm "${1:-}" ;;
     events) osrc_remote_events ;;
-    msg) [ -n "${1:-}" ] && [ -n "${2:-}" ] || die "lane msg <to|all|orchestrator> \"<text>\""; osrc_lane_msg "$@" ;;
+    msg) [ -n "${1:-}" ] || die "lane msg [<to|all|orchestrator>] \"<text>\" (no recipient = all)"; osrc_lane_msg "$@" ;;
     inbox) osrc_lane_inbox "$@" ;;
     # L7 spend/cap verbs (lib/spend.sh + lib/limits.sh): billing classifier, standing caps, limits feed.
     cap)     osrc_lane_cap "$@" ;;
