@@ -22,13 +22,24 @@ printf 'OSRC_DISK_MIN_GB=0\nOSRC_DISK_PAUSE_GB=0\n' > "$OSRC_HOME/disk-policy/se
 n=0
 for d in "$FX"/*/; do
   t="$(basename "$d")"; [ -f "$d/prompt.txt" ] || continue; n=$((n+1))
-  w="$TMP/fx/$t"; mkdir -p "$w"; cp -R "$d/repo/." "$w/"
-  if (cd "$w" && python3 -I -m unittest discover -s tests >/dev/null 2>&1); then no "fixture $t: shipped repo already passes its tests"; else ok "fixture $t: shipped repo fails its tests"; fi
-  cp -R "$d/solution/." "$w/"
-  if (cd "$w" && python3 -I -m unittest discover -s tests >/dev/null 2>&1); then ok "fixture $t: reference solution passes"; else no "fixture $t: reference solution fails"; fi
+  # Separate dirs + -B: a shared dir let the shipped run's .pyc stand in for an equal-size solution.
+  w="$TMP/fx/$t"; mkdir -p "$w/shipped" "$w/solved"; cp -R "$d/repo/." "$w/shipped/"; cp -R "$d/repo/." "$w/solved/"
+  if (cd "$w/shipped" && python3 -I -B -m unittest discover -s tests >/dev/null 2>&1); then no "fixture $t: shipped repo already passes its tests"; else ok "fixture $t: shipped repo fails its tests"; fi
+  cp -R "$d/solution/." "$w/solved/"
+  if (cd "$w/solved" && python3 -I -B -m unittest discover -s tests >/dev/null 2>&1); then ok "fixture $t: reference solution passes"; else no "fixture $t: reference solution fails"; fi
   grep -q 'Do not edit the tests' "$d/prompt.txt" && ok "fixture $t: prompt forbids editing tests" || no "fixture $t: prompt lacks the no-test-edit rule"
 done
 [ "$n" -ge 5 ] && [ "$n" -le 10 ] && ok "task set has $n tasks (5-10)" || no "task set has $n tasks, want 5-10"
+
+# Scorer vs a stale lane cache: slugify's shipped and solved slug.py are both 126 bytes, so a .pyc
+# compiled from the bug matches the fix once the mtime-second is equal. The fix must still score.
+st="$TMP/stale"; mkdir -p "$st"; cp -R "$FX/slugify/repo/." "$st/"
+(cd "$st" && python3 -I -m unittest discover -s tests >/dev/null 2>&1); cp -p "$st/slug.py" "$TMP/slug.old"
+cp "$FX/slugify/solution/slug.py" "$st/slug.py"; touch -r "$TMP/slug.old" "$st/slug.py"
+if (cd "$st" && python3 -I -m unittest discover -s tests >/dev/null 2>&1); then no "stale-cache setup did not reproduce (cache not reused)"
+else ok "stale-cache setup reproduces: same dir reruns the old bytecode"; fi
+sv="$( export OSRC_SOURCED=1; . "$SRC" >/dev/null 2>&1; _osrc_bench_score "$FX/slugify" "$st" "$TMP/stale-score" )"
+[ "$(printf '%s' "$sv" | cut -f1-3)" = "yes	3	3" ] && ok "scorer ignores the lane's stale .pyc: fixed slugify scores 3/3" || no "scorer used stale bytecode: '$sv'"
 
 "$SRC" bench routing --model nocolon >/dev/null 2>&1; [ $? = 2 ] && ok "--model without LANE: exits 2" || no "--model nocolon did not exit 2"
 "$SRC" bench routing --bogus >/dev/null 2>&1; [ $? = 2 ] && ok "unknown flag exits 2" || no "unknown flag did not exit 2"

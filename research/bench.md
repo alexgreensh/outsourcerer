@@ -80,3 +80,30 @@ Free check wired in: the suite now refuses to dispatch unless `command -v codex`
   classification, guards, ledger and scoring are real code. Nothing claimed that I did not run. The
   incident above is the line I'd most want re-checked: the real codex process was killed and only
   ever pointed at a dead loopback URL.
+
+## Verify round 1: "fixture slugify: reference solution fails" (fixed)
+
+**What was wrong: the test harness, and the same flaw in the bench's scorer. The fixture and its
+tests were right.** The suite ran the shipped check and then the solution check in ONE directory.
+The shipped run writes `__pycache__/slug.*.pyc`. slugify's shipped and solution `slug.py` are both
+exactly 126 bytes, and Python trusts a `.pyc` whose recorded source size and mtime-second match. On a
+fast machine both copies land in the same second, so the "solution" run executed the buggy bytecode.
+The other five tasks have different sizes, which is why only slugify failed. On my load-60 Mac the
+copies straddled a second, so I never saw it.
+
+Reproduced by forcing the mtime (`cp -p` + `touch -r`): the same dir fails (`FAILED (failures=2)`),
+and it passes once `__pycache__` is removed. Passes on Python 3.9.6, 3.13.3 and 3.15.0 when clean.
+
+Same class in the product: `_osrc_bench_score` copied the lane's work dir with `tar` (which keeps
+`__pycache__` and mtimes), so a lane that ran the tests before its fix could be scored on stale
+bytecode, in either direction. Fixes:
+- `lib/bench.sh`: the scoring copy excludes `__pycache__` and `*.pyc`; scoring runs `python3 -I -B`.
+- `tests/test_bench_routing.sh`: shipped and solved fixture checks use separate dirs with `-B`.
+  New regression: build the stale cache on purpose (slugify's equal-size pair, same mtime), assert
+  the setup really reproduces, then assert the scorer still gives the fix 3/3.
+- Red first: the committed (old) scorer on that setup returned `no 1 3`; the new one `yes 3 3`.
+
+Proof: `nice -n 10 bash tests/test_bench_routing.sh` → **44 passed, 0 failed** (42 before + 2 new).
+Gate: no assertion loosened. The fixture checks are unchanged in what they demand; they now run
+in clean directories. Not verified: the orchestrator's exact machine. I reproduced the mechanism
+by forcing the mtime, not by matching its timing.

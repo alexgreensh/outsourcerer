@@ -80,12 +80,14 @@ _osrc_bench_route() {
 _osrc_bench_score() {
   local fx="$1" wd="$2" sc="$3" out rc=0 ran fails errs
   rm -rf "$sc"; mkdir -p "$sc"
-  (cd "$wd" && tar cf - --exclude .git . ) | (cd "$sc" && tar xf -) || return 1
+  # A lane's bytecode cache is never copied: tar keeps mtimes, so a .pyc built before the fix can
+  # match the fixed source's size and mtime-second and run the old code. -B writes no new cache.
+  (cd "$wd" && tar cf - --exclude .git --exclude __pycache__ --exclude '*.pyc' . ) | (cd "$sc" && tar xf -) || return 1
   rm -rf "$sc/tests"; cp -R "$fx/repo/tests" "$sc/tests"
   if type _timeout >/dev/null 2>&1; then
-    out="$(cd "$sc" && _timeout 120 python3 -I -m unittest discover -s tests 2>&1)" || rc=$?
+    out="$(cd "$sc" && _timeout 120 python3 -I -B -m unittest discover -s tests 2>&1)" || rc=$?
   else
-    out="$(cd "$sc" && python3 -I -m unittest discover -s tests 2>&1)" || rc=$?
+    out="$(cd "$sc" && python3 -I -B -m unittest discover -s tests 2>&1)" || rc=$?
   fi
   ran="$(printf '%s\n' "$out" | sed -n 's/^Ran \([0-9]*\) test.*/\1/p' | tail -1)"
   fails="$(printf '%s\n' "$out" | sed -n 's/.*failures=\([0-9]*\).*/\1/p' | tail -1)"
