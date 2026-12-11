@@ -207,8 +207,8 @@ Mission Control shows your projects, running work, decisions, and lane limits on
 
 The first time it wakes up in a session, Outsourcerer shows you what's ready, how much of your token budget is left, and asks one question: how do you want to drive?
 
-- **Auto-pilot.** It takes the wheel. Picks the engine, offloads the grind, conserves your limits, and just tells you what it did. For when you want the work done, not the decisions.
-- **You-drive.** Nothing moves without your say-so. It proposes, shows you the cost, and waits. For when the call is yours to own.
+- **Autopilot.** It takes the wheel. Picks the engine, offloads the grind, conserves your limits, and just tells you what it did. For when you want the work done, not the decisions.
+- **Ask-first.** Nothing moves without your say-so. It proposes, shows you the cost, and waits. For when the call is yours to own.
 - **Hybrid.** You agree once on what it can handle alone (tests, repo-mapping, the mechanical stuff), and it asks about everything else. The sweet spot most people settle into.
 
 Pick once and it remembers. Change your mind in plain language any time ("take the wheel", "ask me first"). And no mode is a trap: safety, cloud consent, and your sign-off on anything risky hold in all three. Beginners aren't dropped at a command line, they're handed a steering wheel and told what each pedal does.
@@ -225,7 +225,7 @@ You shouldn't have to memorize which model is best at what, or keep up with a le
 
 It shows you the score and the reason it chose what it chose, and you can always overrule it. When it can't reach the live boards, it falls back to a built-in capability map. Whether a routed pick beats sending everything to one strong model has not been measured yet. A side-by-side bench is on the roadmap, and this README makes no quality promise for the pick until it reports.
 
-This is the same brain your **copilot** uses to choose. In auto-pilot it scores the models, takes the top score, and proceeds (telling you which and why). In you-drive or hybrid it scores them the same way, then shows you the pick and waits for your nod. The benchmarks drive the choice in every mode; the mode only decides whether it asks first.
+This is the same brain your **copilot** uses to choose. In autopilot it scores the models, takes the top score, and proceeds (telling you which and why). In ask-first or hybrid it scores them the same way, then shows you the pick and waits for your nod. The benchmarks drive the choice in every mode; the mode only decides whether it asks first.
 
 ### One spell, tailored to each model
 
@@ -360,7 +360,7 @@ Add capability to one offload with `--with skills=<name>` / `--with mcp=<name>`.
 
 <img src="readme-assets/section-roadmap.png" alt="The sorcerer facing a row of magic portals, two open and two still forming in the distance" width="100%">
 
-**Today it drives like a copilot.** It greets you each session, shows your live token budget, and hands you the wheel: **auto-pilot**, **you-drive**, or **hybrid**, then conserves your limits on its own when the session runs hot. And it works across **Claude Code · Codex · Antigravity · Devin · Cursor · Droid · Hermes**, on Mac, Linux, and Windows (Git Bash, no WSL). Next up:
+**Today it drives like a copilot.** It greets you each session, shows your live token budget, and hands you the wheel: **autopilot**, **ask-first**, or **hybrid**, then conserves your limits on its own when the session runs hot. And it works across **Claude Code · Codex · Antigravity · Devin · Cursor · Droid · Hermes**, on Mac, Linux, and Windows (Git Bash, no WSL). Next up:
 
 - More harnesses as the frontier expands.
 - An OpenRouter server-side subagent lane, and pushed completion events for chat-bot orchestrators.

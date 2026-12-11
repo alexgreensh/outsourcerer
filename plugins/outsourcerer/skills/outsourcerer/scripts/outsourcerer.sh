@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # outsourcerer.sh, hands work from your Claude Code or Codex session to your other AI tools, supervises it, checks it, keeps the receipt.
-# Self-contained helper for the `outsourcerer` Claude Code skill.
+# Start here: doctor, checkin, run, edit, fanout, plan, mc, tab. Friendlier aliases are listed at the end.
 #
 # Subcommands:
 #   doctor                         Preflight: platform, state-home writability, lanes, auth, consent.
 #   brief                          Session-start handshake: ready lanes, live limits, conserve rec, mode.
 #   accounts [add NAME [DIR]|check NAME|rm NAME]  Manage Claude accounts; --account NAME selects one.
-#   mode [status|auto|manual|hybrid|reset]   The copilot driving mode (persisted, remembered once).
+#   mode [status|autopilot|ask-first|hybrid|reset]   Driving mode (persisted; auto|manual still accepted).
 #   consent status|grant|revoke    Cloud-disclosure consent, remembered ONCE in ~/.outsourcerer
 #                                  (the secret-scan still runs on every delegation regardless).
 #   cloud start|where|ls           Hosted-session (cloud) delegation: claude|devin|codex cloud VMs.
@@ -486,8 +486,8 @@ OSRC_CONSERVE_THRESHOLD="${OSRC_CONSERVE_THRESHOLD:-50}"
 
 _mode_meaning() {
   case "$1" in
-    auto)   printf '%s' 'auto-pilot — I pick the best ready lane/model and conserve tight windows, asking only for safety/consent/ambiguity/new spend' ;;
-    manual) printf '%s' 'you-drive — I never delegate unless you tell me to, and I show the lane + limit impact before each run' ;;
+    auto)   printf '%s' 'autopilot — I pick the best ready lane/model and conserve tight windows, asking only for safety/consent/ambiguity/new spend' ;;
+    manual) printf '%s' 'ask-first — I never delegate unless you tell me to, and I show the lane + limit impact before each run' ;;
     hybrid) printf '%s' 'hybrid — we agree once which task-types I auto-delegate (tests, repo-mapping, mechanical grind); I ask about everything else' ;;
     *)      return 1 ;;
   esac
@@ -515,10 +515,10 @@ _lane_read_trusted() {
 
 _mode_menu() {
   printf 'driving mode: NOT SET — pick once (remembered after):\n'
-  printf '  A) auto   — %s\n' "$(_mode_meaning auto)"
-  printf '  B) manual — %s\n' "$(_mode_meaning manual)"
-  printf '  C) hybrid — %s\n' "$(_mode_meaning hybrid)"
-  printf 'set with: %s mode auto|manual|hybrid  (change anytime)\n' "$0"
+  printf '  A) autopilot — %s\n' "$(_mode_meaning auto)"
+  printf '  B) ask-first — %s\n' "$(_mode_meaning manual)"
+  printf '  C) hybrid    — %s\n' "$(_mode_meaning hybrid)"
+  printf 'set with: %s mode autopilot|ask-first|hybrid  (change anytime)\n' "$0"
 }
 
 _mode_persist() {
@@ -538,11 +538,11 @@ cmd_mode() {
     status)
       local mode; if mode="$(_mode_read)"; then printf 'driving mode: %s\n  %s\n' "$mode" "$(_mode_meaning "$mode")"
       else [ -f "$OSRC_MODE_FILE" ] && printf '>>> [notice] ignoring invalid driving mode in %s (expected auto|manual|hybrid)\n' "$OSRC_MODE_FILE" >&2; _mode_menu; fi ;;
-    auto|manual|hybrid|a|A|b|B|c|C)
-      case "$action" in a|A) action=auto ;; b|B) action=manual ;; c|C) action=hybrid ;; esac
+    auto|manual|hybrid|autopilot|ask-first|a|A|b|B|c|C)   # autopilot/ask-first are the taught names; the file keeps auto|manual
+      case "$action" in a|A|autopilot) action=auto ;; b|B|ask-first) action=manual ;; c|C) action=hybrid ;; esac
       _mode_persist "$action"; printf 'driving mode set: %s\n  %s\n' "$action" "$(_mode_meaning "$action")" ;;
     reset) rm -f "$OSRC_MODE_FILE" 2>/dev/null; printf 'driving mode: reset (the session-start menu shows again next time).\n' ;;
-    *) die "mode: unknown action '$action' (use: status|auto|manual|hybrid|reset)" ;;
+    *) die "mode: unknown action '$action' (use: status|autopilot|ask-first|hybrid|reset)" ;;
   esac
 }
 
@@ -18663,7 +18663,7 @@ main() {
       *) break ;;
     esac
   done
-  local cmd="${1:-}"; shift || true
+  ! declare -F _osrc_name_resolve >/dev/null || { _osrc_name_resolve "$@"; set -- ${_OSRC_NAMED[@]+"${_OSRC_NAMED[@]}"}; }; local cmd="${1:-}"; shift || true   # aliases -> canonical verb first (lib/naming.sh)
   # Spend/cap add-on: the runnable NEXT a refusing spend/cap gate prints must be the refused
   # command verbatim + --spend-ok directly after the verb — _osrc_spend_next_build reads
   # the _OSRC_USER_ARGV snapshot so global flags (--cloud-ack, leading --provider/--cap)
@@ -18765,13 +18765,12 @@ main() {
       [ "$PROVIDER" = "devin" ] || die "parity syncs into Devin only. cc inherits your Claude skills/MCP natively; codex uses its own AGENTS.md + MCP."
       parity ;;
     ""|-h|--help|help)
-      # The whole leading comment block, so the help never ends mid-sentence as the header grows.
-      awk 'NR > 1 && !/^#/ { exit } NR > 1' "$0" | sed 's/^# \{0,1\}//'
+      awk 'NR > 1 && !/^#/ { exit } NR > 1' "$0" | sed 's/^# \{0,1\}//'; ! declare -F _osrc_names_help >/dev/null || _osrc_names_help   # whole header block, then the alias names (lib/naming.sh)
       ;;
     *) case "$cmd" in
          -*) die "'$cmd' looks like a flag, not a subcommand. Global flags (--provider X, --cloud-ack) are accepted before OR after the subcommand, but a subcommand is required. Example: $0 run --provider cc --cloud-ack \"task\"" ;;
        esac
-       die "unknown subcommand '$cmd' (try: doctor|brief|mode|consent|cloud|exclude|models|plan|task|land|flow|lane|review|guards|team|run|research|edit|yolo|explore|deals|bg|fanout|fleet|status|classify|explain|rundown|bearings|heartbeat|watch|wait|supervise|result|logs|cancel|cleanup|gc|tab|hub|estimate|suggest|advise|second-opinion|image|continue|session|adopt|handover|parity|parity-codex|parity-droid|parity-cursor|parity-hermes; providers: devin|cc|codex|droid|cursor|hermes|warp|cline|pi|gemini|gm|claudex|local|tokenrouter|grokbot|opencode)" ;;
+       die "unknown subcommand '$cmd' (try: doctor|checkin|brief|mode|consent|cloud|exclude|models|plan|task|land|flow|lane|review|guards|team|run|research|edit|yolo|explore|deals|bg|fanout|fleet|status|classify|explain|rundown|bearings|heartbeat|watch|wait|supervise|result|logs|cancel|cleanup|gc|tab|spend|mc|hub|estimate|suggest|advise|second-opinion|advisors|image|continue|session|adopt|handover|connect|parity|parity-codex|parity-droid|parity-cursor|parity-hermes; providers: devin|cc|codex|droid|cursor|hermes|warp|cline|pi|gemini|gm|claudex|local|tokenrouter|grokbot|opencode)" ;;
 
   esac
   # ---- blind-turn guard: refuse to end the orchestrating turn while live delegated work needs a
