@@ -1007,7 +1007,7 @@ _devin_plan_probe_model() {
 # reporting is handled separately by the mandatory bounded GLM probe in doctor.
 _devin_guard_before_delegation() {
   _devin_zombie_preflight
-  logged_in || die "Not logged in to Devin, or bounded auth status did not answer. Run interactively: ! devin auth login"
+  logged_in || die "Not logged in to Devin, or bounded auth status did not answer. Run interactively: ! devin auth login"; _devin_plan_pinned_guard "${1:-}"   # #95: pinned Pro-only -m on a recorded Free plan
 }
 
 # Extract an optional leading "-m MODEL" / "--model MODEL"; echoes MODEL, sets REST via global.
@@ -2602,7 +2602,7 @@ Finish your edits, then run the task's own unit tests and requested --check with
     # dispatch gate + fallback shortlist skip it instead of absorbing more full-timeout dispatches.
     _lane_down_mark dv || true
   fi
-  if [ "$rc" -ne 0 ] && [ -n "$_dverr" ] && _devin_plan_tier_refusal "$_dverr"; then _devin_plan_tier_note "$MODEL" "$_dverr"; fi   # plan-tier refusal (#95): neither quota family matches it, so hook it before both chains
+  if [ "$rc" -ne 0 ] && [ -n "$_dverr" ] && _devin_plan_tier_refusal "$_dverr"; then _devin_plan_tier_note "$MODEL" "$_dverr"; _devin_plan_tier_retry; fi   # plan-tier refusal (#95): neither quota family matches it, so hook it before both chains; an unpinned job retries once on the Free-plan model (lib/devin-plan.sh)
   # Bug-1 hint: a FREE-tier model that fails should never leave the user thinking the paid "0%%" gated it.
   # Now PRECISE — we captured Devin's stderr above, so we can tell a real quota/ACU/billing refusal from
   # an unrelated failure instead of hedging on every error:
@@ -17752,11 +17752,11 @@ doctor() {
         echo "  Devin free probe: using $_dpick (${OSRC_DEVIN_PROBE_MODEL:-glm-5-2} is on your exclude list)"
       fi
     fi
-    [ "${_dstate:-}" = skipped ] || { _dpt="$(_devin_free_probe 2>&1)" || _drc=$?; _dstate="$(_devin_probe_classify "$_drc" "$_dpt")"; }
+    [ "${_dstate:-}" = skipped ] || { _dpt="$(OSRC_DEVIN_PLAN_REPROBE=1 _devin_free_probe 2>&1)" || _drc=$?; _dstate="$(_devin_probe_classify "$_drc" "$_dpt")"; }
     case "$_dstate" in
       skipped) : ;;
       up)
-        _lane_down_clear dv   # authoritative probe answered: drop any still-unexpired down marker
+        _lane_down_clear dv; _devin_doctor_plan_up   # authoritative probe answered: drop any still-unexpired down marker, and a Free-plan record once a Pro-only probe answers (#95)
         echo "  Devin GLM (free): UP — glm-5-2 plan-included probe answered within ${OSRC_DEVIN_PROBE_SECS:-30}s" ;;
       paid-tier-exhausted)
         echo "  Devin GLM (free): NOT MARKED DOWN — probe returned a paid-tier quota signal, which cannot gate glm-5-2/swe-1-7"
@@ -17765,7 +17765,7 @@ doctor() {
         _lane_down_mark dv   # close the doctor->dispatch loop: the dispatch gate skips a marked lane
         echo "  Devin GLM (free): GENUINELY DOWN — glm-5-2 probe timed out after ${OSRC_DEVIN_PROBE_SECS:-30}s after orphan reap preflight" ;;
       free-rate-limited) _devin_doctor_rate_limited "$_dpt" ;;
-      plan-upgrade-required) echo "  Devin GLM (free): PLAN-GATED — devin refused the probe model: $(grep -oiE "$_DEVIN_PLAN_TIER_RE" <<<"$_dpt" | head -1) (plan tier, not an outage or a spent quota; the current plan cannot use this model — pick one your plan includes, 'devin models list' marks per-plan access, or see https://devin.ai/pricing)" ;;
+      plan-upgrade-required) echo "  Devin GLM (free): PLAN-GATED — devin refused the probe model: $(grep -oiE "$_DEVIN_PLAN_TIER_RE" <<<"$_dpt" | head -1) (plan tier, not an outage or a spent quota; the current plan cannot use this model — pick one your plan includes, 'devin models list' marks per-plan access, or see https://devin.ai/pricing)"; _devin_doctor_plan_tier "$_dpt" ;;
       *) echo "  Devin GLM (free): UNCONFIRMED (bounded probe rc=$_drc, did not time out) — not reporting the free lane unavailable without a timed-out probe" ;;
     esac
     # The current devin CLI has NO `usage` subcommand ("'usage' is neither a known subcommand nor an

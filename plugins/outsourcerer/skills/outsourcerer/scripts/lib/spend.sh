@@ -244,7 +244,8 @@ _osrc_pick_best_free() {
 # _route_provider_default_model, osrc_lane_billing dv.
 _devin_default_free_model() {
   local ids rows main swe cand
-  if _devin_free_ids_get && ids="$_OSRC_DV_FREE_IDS" && [ -n "$ids" ]; then
+  if _devin_free_ids_get && ids="$_OSRC_DV_FREE_IDS" && _devin_plan_free; then ids="$(_devin_plan_free_ids $ids)"; fi   # #95: a recorded Free plan skips Pro-only ids (lib/devin-plan.sh)
+  if _devin_free_ids_get && [ -n "${ids// /}" ]; then
     rows="$(_osrc_free_lines "$ids")"
     main=$(printf '%s\n' "$rows" | awk 'tolower($0) !~ /(flash|fast|lightning)/')
     [ -n "$main" ] || main="$rows"
@@ -256,6 +257,7 @@ _devin_default_free_model() {
   # The fallback is a money-relevant decision (swe-2-high is a static free-for-spend id whose
   # pricing is unverifiable offline), so it must never be silent — one line, stderr only,
   # stdout stays the bare id every caller expects.
+  _devin_plan_free && { printf '>>> [model] Devin plan is Free (recorded from Devin'"'"'s own "Upgrade to Pro" refusal), so the offline fallback swe-2-high would be refused — using swe-2-flash. %s doctor re-checks the plan.\n' "$0" >&2; printf 'swe-2-flash'; return 0; }
   printf '>>> [model] live catalog unreachable or no verified Free model — using offline fallback swe-2-high (static free-for-spend id; see docs: offline exception).\n' >&2
   printf 'swe-2-high'
 }
