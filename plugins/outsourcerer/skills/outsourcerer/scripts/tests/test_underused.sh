@@ -11,7 +11,7 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 SRC="$SCRIPT_DIR/../outsourcerer.sh"
 [ -f "$SRC" ] || { echo "FAIL: cannot find $SRC"; exit 1; }
 command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not installed"; exit 0; }
-TMP="$(mktemp -d "$TMPDIR/osrc-test-underused.XXXXXX")"; trap 'rm -rf "$TMP"' EXIT
+TMP="$(mktemp -d "${TMPDIR%/}/osrc-test-underused.XXXXXX")"; trap 'rm -rf "$TMP"' EXIT
 export OSRC_HOME="$TMP/state" HOME="$TMP/home" GIT_CEILING_DIRECTORIES="$TMP"; mkdir -p "$OSRC_HOME" "$HOME"
 export OSRC_HEARTBEAT_DISABLED=1 OSRC_FACTORY_GATE=off OSRC_FACTORY_PROFILE=/nonexistent
 unset OSRC_FACTORY_PARALLEL OSRC_FACTORY_PARALLEL_MAX CLAUDE_CODE_SESSION_ID OSRC_PLAN_OWNER

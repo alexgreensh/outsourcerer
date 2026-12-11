@@ -72,9 +72,11 @@ grep -q 'advisory: prompt directive; Devin lane has no native effort knob' "$SRC
 # The call moved into lib/devin-mcp.sh (_osrc_dv_job, lean MCP HOME) and lib/task-perm.sh
 # (_osrc_dv_headless); outsourcerer.sh only calls _osrc_dv_job. Anchor every copy, then run it.
 DVLIBS="$SCRIPT_DIR/../lib/devin-mcp.sh $SCRIPT_DIR/../lib/task-perm.sh"
+dv_hits="$(grep -h 'devin --model "$MODEL" --permission-mode "$perm" ${sbx\[@\]+"${sbx\[@\]}"} --respect-workspace-trust false -p' $DVLIBS | wc -l | tr -d ' ')"
+dv_effort="$(grep -hE 'devin --model "\$MODEL"' "$SRC" $DVLIBS | grep -c -- '--effort')"
 grep -q '_osrc_dv_job "$_dverr" "$perm" ${sbx' "$SRC" \
-  && [ "$(cat $DVLIBS | grep -c 'devin --model "$MODEL" --permission-mode "$perm" ${sbx\[@\]+"${sbx\[@\]}"} --respect-workspace-trust false -p')" -ge 2 ] \
-  && ! cat "$SRC" $DVLIBS | grep -E 'devin --model "\$MODEL"' | grep -q -- '--effort' \
+  && [ "$dv_hits" -ge 2 ] \
+  && [ "$dv_effort" = 0 ] \
   && ok "devin CLI invocation unchanged (no --effort arg)" || bad "devin CLI invocation altered unexpectedly"
 . "$SCRIPT_DIR/lib_devin_launch.sh"
 DVT="$OSRC_TEST_ROOT/dv"   # inside the sandbox root (lib_sandbox.sh)

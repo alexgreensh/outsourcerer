@@ -12,7 +12,7 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 SRC="$SCRIPT_DIR/../outsourcerer.sh"
 [ -f "$SRC" ] || { echo "FAIL: cannot find $SRC"; exit 1; }
 command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not installed"; exit 0; }
-TMP="$(mktemp -d "$TMPDIR/osrc-test-ccslow.XXXXXX")"; trap 'rm -rf "$TMP"' EXIT
+TMP="$(mktemp -d "${TMPDIR%/}/osrc-test-ccslow.XXXXXX")"; trap 'rm -rf "$TMP"' EXIT
 export OSRC_HOME="$TMP/state" HOME="$TMP/home"; mkdir -p "$OSRC_HOME" "$HOME" "$TMP/bin"
 OSRC_SOURCED=1 . "$SRC" >/dev/null 2>&1
 

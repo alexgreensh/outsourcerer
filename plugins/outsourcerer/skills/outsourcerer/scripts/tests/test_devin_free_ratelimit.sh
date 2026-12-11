@@ -262,7 +262,7 @@ grep -q '_record_job_outcome "$id" "$jd"' "$SRC" && grep -qF '"$_DEVIN_FREE_RATE
   && [ "$(_outcome_refine_job "$TMP/jd-quote" failed 1 blocked provider_error)" = "$(printf 'blocked\tprovider_error')" ] \
   && ok "classifier: the marker line relabels rate_limited, quoted prose stays provider_error" \
   || bad "classifier: real=[$(_outcome_refine_job "$TMP/jd-real" failed 1 blocked provider_error)] quote=[$(_outcome_refine_job "$TMP/jd-quote" failed 1 blocked provider_error)]"
-cat "$SRC" "$LIBOUTCOME" | grep -q '_devin_free_rate_limited "$jd/out.log"' \
+grep -q '_devin_free_rate_limited "$jd/out.log"' "$SRC" "$LIBOUTCOME" \
   && bad "source: run_job still greps the whole job log with the raw detector" \
   || ok "source: no raw-detector scan of out.log remains"
 

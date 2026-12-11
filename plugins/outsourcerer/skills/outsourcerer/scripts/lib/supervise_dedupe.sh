@@ -42,6 +42,7 @@ _sv_lock_dir() { printf '%s/state/%s.lock' "$(_sv_lanes)" "$1"; }
 #   Release: only by the owner, so a holder that ran past the stale limit never frees its successor.
 # bash 3.2 has no BASHPID; a ( subshell ) is a different holder from its parent, so ask the kernel.
 _sv_lock_me() { # sets _SV_ME to "<real pid> <nonce>" for this (sub)shell
+  _SV_ME_AT="${_SV_ME_AT:-}"   # set -u on bash 4+ aborts on the ${var#pat} reads below while it is unset
   if [ "${BASH_SUBSHELL:-0}" = 0 ]; then _SV_ME_AT="0:$$"
   elif [ "${_SV_ME_AT:-x}" = "${_SV_ME_AT#*:}" ] || [ "${_SV_ME_AT%%:*}" != "$BASH_SUBSHELL" ]; then
     _SV_ME_AT="$BASH_SUBSHELL:$(exec /bin/sh -c 'echo $PPID')"
@@ -54,7 +55,7 @@ _sv_lock_take() { # <lock-dir>: mkdir it and stamp this process as owner
 }
 _sv_lock_stale() { # <lock-dir> <stale-seconds>
   local o="" m
-  [ -r "$1/owner" ] && read -r o _ < "$1/owner" 2>/dev/null
+  [ -r "$1/owner" ] && read -r o _ 2>/dev/null < "$1/owner"
   case "$o" in ''|*[!0-9]*) ;; *) kill -0 "$o" 2>/dev/null || return 0 ;; esac
   m="$(stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null)"
   case "$m" in ''|*[!0-9]*) return 1 ;; esac
@@ -78,8 +79,8 @@ _sv_lock_rel() { # <lock-dir>: release only a lock this process owns
   local o=""
   _sv_lock_me; _sv_held_del "$1"
   [ -d "$1" ] || return 0
-  [ -r "$1/owner" ] && IFS= read -r o < "$1/owner" 2>/dev/null
-  [ "$o" = "$_SV_ME" ] || return 0
+  [ -r "$1/owner" ] && IFS= read -r o 2>/dev/null < "$1/owner"
+  [ "$o" = "${_SV_ME:-}" ] || return 0
   rm -f -- "$1/owner"; rmdir "$1" 2>/dev/null
   return 0
 }

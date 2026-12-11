@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+. "$(dirname "${BASH_SOURCE[0]}")/lib_scratch.sh" || exit 1
 # test_perm_ask_tokens.sh — `--perm safe` ask rules match a flag only as its own word.
 #
 # Each row runs a command through every generated ask rule with bash's [[ == glob ]], which
@@ -11,7 +12,7 @@
 set -uo pipefail
 LIB="$(cd "$(dirname "$0")/.." && pwd)/lib/perm.sh"
 bash -n "$LIB" || { echo "FAIL: bash -n lib/perm.sh"; exit 1; }
-T="$(mktemp -d "${TMPDIR:-/tmp}/osrc-permask.XXXXXX")" || { echo "FAIL: cannot create scratch directory"; exit 1; }; trap 'rm -rf "$T"' EXIT
+T="$(mktemp -d "${TMPDIR%/}/osrc-permask.XXXXXX")" || { echo "FAIL: cannot create scratch directory"; exit 1; }; trap 'rm -rf "$T"' EXIT
 export HOME="$T/home"; mkdir -p "$HOME"
 . "$LIB"
 pass=0; fail=0

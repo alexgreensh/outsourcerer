@@ -31,7 +31,7 @@ _osrc_proof_detect() { # <git-dir-or-checkout> <ref>
     || { _PR_DETECT_WHY="no commit $_PD_REF to read the repo's files from"; return 1; }
   # The profile goes through the same line reader `plan run` uses (lib/factory-parallel.sh): never sourced.
   if _osrc_pd_has .outsourcerer.toml && declare -F _osrc_fp_profile >/dev/null 2>&1; then
-    tmp="$(mktemp "${TMPDIR:-/tmp}/osrc-proof-toml.XXXXXX")" && _osrc_pd_cat .outsourcerer.toml > "$tmp"
+    local _tb="${TMPDIR:-/tmp}"; tmp="$(mktemp "${_tb%/}/osrc-proof-toml.XXXXXX")" && _osrc_pd_cat .outsourcerer.toml > "$tmp"
     v="$(OSRC_FACTORY_PROFILE="$tmp" _osrc_fp_profile | awk -F '\t' '!f && $1 == "factory" && $2 == "check" { print $3; f = 1 }')"
     rm -f "$tmp"
     [ -z "${v//[[:space:]]/}" ] || { _osrc_pd_hit "$v" .outsourcerer.toml ".outsourcerer.toml [factory] check"; return 0; }

@@ -9,7 +9,7 @@ set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 SRC="$SCRIPT_DIR/../outsourcerer.sh"
 [ -f "$SRC" ] || { echo "FAIL: cannot find $SRC"; exit 1; }
-TMP="$(mktemp -d "$TMPDIR/osrc-test-fanout.XXXXXX")"
+TMP="$(mktemp -d "${TMPDIR%/}/osrc-test-fanout.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
 export OSRC_HOME="$TMP/state" HOME="$TMP/home"; mkdir -p "$OSRC_HOME" "$HOME"
 export GIT_CEILING_DIRECTORIES="$TMP"

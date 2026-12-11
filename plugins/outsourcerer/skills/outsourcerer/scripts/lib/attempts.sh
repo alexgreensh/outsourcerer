@@ -168,7 +168,7 @@ _att_task_brief() {
 # (two weeks by default), enough for the loop and a later `loop resume`, and leaves no refs behind.
 _att_loop_snapshot() {
   local wt="$1" idx tree c
-  idx="$(mktemp "${TMPDIR:-/tmp}/osrc-att-idx.XXXXXX" 2>/dev/null)" || return 1
+  local _tb="${TMPDIR:-/tmp}"; idx="$(mktemp "${_tb%/}/osrc-att-idx.XXXXXX" 2>/dev/null)" || return 1
   rm -f "$idx"
   if GIT_INDEX_FILE="$idx" git -C "$wt" read-tree HEAD 2>/dev/null &&
      GIT_INDEX_FILE="$idx" git -C "$wt" add -A 2>/dev/null &&
