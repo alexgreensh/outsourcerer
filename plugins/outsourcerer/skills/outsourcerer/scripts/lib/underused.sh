@@ -109,7 +109,10 @@ _sv_underused() {
         "$SCRIPT_PATH plan run $plan --once" supervise "$sid"
     fi
   fi
-  # A running lane carrying several independent deliverables, with room to split.
+  # A running lane carrying several independent deliverables, with room to split. No owned lane has a
+  # split file (the usual case): stop before any liveness probe (a tmux call per session costs).
+  for id in $(ls -1 "$OSRC_HOME/owners/$sid" 2>/dev/null); do [ ! -s "$(_osrc_fo_split_path "$id")" ] || { split=x; break; }; done
+  [ -n "$split" ] || return 0; split=""
   for id in $(ls -1 "$OSRC_HOME/owners/$sid" 2>/dev/null); do
     if [ -f "$OSRC_JOBS/$id/status" ]; then
       case "$(cat "$OSRC_JOBS/$id/status" 2>/dev/null)" in running|starting|launching) ;; *) continue ;; esac
