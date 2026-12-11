@@ -25,14 +25,15 @@ cat > "$T/paid-lane.sh" <<'EOF'
 step="$1"; mode="${2:-cooperate}"; spent=0; i=0
 echo "OSRC::PROGRESS 1/3 reading the code"
 while [ "$i" -lt 60 ]; do
-  i=$((i+1)); spent="$(awk -v s="$spent" -v d="$step" 'BEGIN{printf "%.2f", s+d}')"
-  echo "OSRC::COST $spent"
-  echo "OSRC::PROGRESS 2/3 editing file $i"
+  # Like the prompt asks: check for the wrap-up request BEFORE each step, so no step is spent after it.
   if [ "$mode" != ignore ] && [ -f "$OSRC_JOB_DIR/WRAPUP_NOW" ]; then
     printf 'OSRC::WRAPUP\nDone: edited files 1-%s\nLeft: file %s onward and the tests\nResume: continue at file %s\nOSRC::WRAPUP_END\n' "$i" "$((i+1))" "$((i+1))"
     [ "$mode" = exit ] && exit 0
-    sleep 30; exit 0
+    sleep 300; exit 0
   fi
+  i=$((i+1)); spent="$(awk -v s="$spent" -v d="$step" 'BEGIN{printf "%.2f", s+d}')"
+  echo "OSRC::COST $spent"
+  echo "OSRC::PROGRESS 2/3 editing file $i"
   sleep 1
 done
 EOF
@@ -41,10 +42,10 @@ chmod +x "$T/paid-lane.sh"
 # 1. cooperative delegate: warn, ask, note, park.
 job coop or
 start=$(date +%s)
-OSRC_CASH_CAP=2 OSRC_JOB_VERB=explore OSRC_CASHCAP_GRACE=20 _supervise "$OSRC_JOBS/coop" 60 120 60 -- "$T/paid-lane.sh" 0.5 >/dev/null 2>"$T/coop.err"
+OSRC_CASH_CAP=2 OSRC_JOB_VERB=explore OSRC_CASHCAP_GRACE=900 _supervise "$OSRC_JOBS/coop" 60 120 600 -- "$T/paid-lane.sh" 0.5 >/dev/null 2>"$T/coop.err"
 rc=$?; el=$(( $(date +%s) - start ))
 if [ "$rc" = 3 ] && [ "$(cat "$OSRC_JOBS/coop/status")" = blocked ] && grep -q '^cash-cap-parked: spent \$' "$OSRC_JOBS/coop/reason"; then ok "cooperative job parks blocked rc3 with a cash-cap reason (${el}s)"; else bad "coop rc=$rc status=$(cat "$OSRC_JOBS/coop/status") reason=$(cat "$OSRC_JOBS/coop/reason" 2>/dev/null)"; fi
-if [ "$(cc coop .parked)" = true ] && [ "$(cc coop .note_from)" = delegate ] && [ "$(cc coop .cap)" = 2 ]; then ok "cashcap.json records cap, park and a delegate-written note"; else bad "coop cashcap.json: $(cat "$OSRC_JOBS/coop/cashcap.json")"; fi
+if [ "$(cc coop .parked)" = true ] && [ "$(cc coop .note_from)" = delegate ] && [ "$(cc coop .park_trigger)" = note ] && [ "$(cc coop .cap)" = 2 ]; then ok "cashcap.json records cap, park and a delegate-written note"; else bad "coop cashcap.json: $(cat "$OSRC_JOBS/coop/cashcap.json")"; fi
 if grep -q '^Left: file' "$OSRC_JOBS/coop/wrapup.md" && grep -q 'resume coop --cash-cap 4.00' "$OSRC_JOBS/coop/wrapup.md" && cmp -s "$OSRC_JOBS/coop/wrapup.md" "$OSRC_JOBS/coop/last.txt"; then ok "wrapup.md holds the delegate's Done/Left/Resume note + resume command, and is the job's result"; else bad "coop wrapup: $(cat "$OSRC_JOBS/coop/wrapup.md" 2>/dev/null)"; fi
 if grep -q '"kind":"limit".*"target":"coop".*cash-cap:\$2 spent' "$OSRC_HOME/lanes/events.jsonl" && grep -q 'cash-cap parked' "$OSRC_HOME/lanes/events.jsonl"; then ok "80% warning and park both land as EVENT limit rows"; else bad "coop events: $(cat "$OSRC_HOME/lanes/events.jsonl" 2>/dev/null)"; fi
 if [ "$(grep -c '"target":"coop".*cash-cap:\$2 spent' "$OSRC_HOME/lanes/events.jsonl")" = 1 ]; then ok "80% warning fires once"; else bad "80% warning count"; fi
@@ -55,19 +56,22 @@ sp="$(cc coop .spent_at_park)"; top="$(grep -oE '^OSRC::COST [0-9.]+' "$OSRC_JOB
 if awk -v s="$sp" -v t="$top" 'BEGIN{exit !(s>=2 && s==t)}'; then ok "parked after reaching the cap and recorded the true spend (\$$sp of \$2)"; else bad "coop spent_at_park=$sp top=$top"; fi
 [ -f "$OSRC_JOBS/coop/WRAPUP_NOW" ] && bad "WRAPUP_NOW left behind" || ok "WRAPUP_NOW cleared after the park"
 
-# 2. delegate that ignores the request: parked at cap+10% (before the grace ends), note built from its log.
+# 2. delegate that ignores the request: the overshoot bound (cap+10%) must be what parks it. Grace is set
+# far past the stub's own 60s life, so only the overshoot path can produce park_trigger=overshoot; a broken
+# bound ends as trigger=exit instead. No wall-clock assertion (load-independent).
 job deaf or
-start=$(date +%s)
-OSRC_CASH_CAP=2 OSRC_JOB_VERB=explore OSRC_CASHCAP_GRACE=40 _supervise "$OSRC_JOBS/deaf" 60 120 60 -- "$T/paid-lane.sh" 0.5 ignore >/dev/null 2>&1
-rc=$?; el=$(( $(date +%s) - start )); pid="$(cat "$OSRC_JOBS/deaf/pid")"
-if [ "$rc" = 3 ] && [ "$(cc deaf .note_from)" = log ] && [ "$el" -lt 30 ] && grep -q 'built from its log' "$OSRC_JOBS/deaf/wrapup.md" && grep -q 'OSRC::PROGRESS 2/3 editing file' "$OSRC_JOBS/deaf/wrapup.md"; then ok "deaf delegate parked by the overshoot bound (${el}s) with a log-built note"; else bad "deaf rc=$rc el=$el from=$(cc deaf .note_from)"; fi
+OSRC_CASH_CAP=2 OSRC_JOB_VERB=explore OSRC_CASHCAP_GRACE=900 _supervise "$OSRC_JOBS/deaf" 60 120 60 -- "$T/paid-lane.sh" 0.5 ignore >/dev/null 2>&1
+rc=$?; pid="$(cat "$OSRC_JOBS/deaf/pid")"
+if [ "$rc" = 3 ] && [ "$(cc deaf .note_from)" = log ] && [ "$(cc deaf .park_trigger)" = overshoot ] && grep -q 'built from its log' "$OSRC_JOBS/deaf/wrapup.md" && grep -q 'OSRC::PROGRESS 2/3 editing file' "$OSRC_JOBS/deaf/wrapup.md"; then ok "deaf delegate parked by the overshoot bound with a log-built note"; else bad "deaf rc=$rc from=$(cc deaf .note_from) trigger=$(cc deaf .park_trigger)"; fi
 kill -0 "$pid" 2>/dev/null && bad "deaf delegate still alive after park" || ok "parked delegate process is stopped"
 
-# 3. delegate exits on its own right after the note: still a park, not a finish.
+# 3. delegate exits on its own right after the note: still a park, not a finish. It normally lands on the
+# exit path (trigger=exit); a poll that catches the note in the microseconds before exit parks it via the
+# note path (trigger=note). Both are the correct park; anything else (unparked, grace, overshoot) fails.
 job quits or
 OSRC_CASH_CAP=1 OSRC_JOB_VERB=explore _supervise "$OSRC_JOBS/quits" 60 120 60 -- "$T/paid-lane.sh" 0.5 exit >/dev/null 2>&1
 rc=$?
-if [ "$rc" = 3 ] && [ "$(cc quits .parked)" = true ] && [ "$(cc quits .note_from)" = delegate ]; then ok "delegate that stops after its note is parked, not graded done"; else bad "quits rc=$rc status=$(cat "$OSRC_JOBS/quits/status") $(cat "$OSRC_JOBS/quits/cashcap.json" 2>/dev/null)"; fi
+if [ "$rc" = 3 ] && [ "$(cc quits .parked)" = true ] && [ "$(cc quits .note_from)" = delegate ] && case "$(cc quits .park_trigger)" in exit|note) true ;; *) false ;; esac; then ok "delegate that stops after its note is parked, not graded done"; else bad "quits rc=$rc status=$(cat "$OSRC_JOBS/quits/status") $(cat "$OSRC_JOBS/quits/cashcap.json" 2>/dev/null)"; fi
 
 # 4. free lane: cap recorded idle, job runs to its own end.
 job freebie local

@@ -41,6 +41,20 @@ Every suite ran under `nice -n 10` with `/bin/bash` 3.2.57, from `plugins/outsou
 | `bash tests/test_supervise_stop.sh` | **fails 2 or 3 of 7, the same way on untouched HEAD 84e3c58** (checked from a `git archive HEAD` copy). The waiter never arms (`armed.<pid>: No such file`) on this overloaded Mac. My supervise.sh change only touches jobs that ended `blocked`. Left red, not touched. |
 | `python3 scripts/check_file_size.py --base HEAD~1` | OK, 9 changed files |
 
+## Orchestrator re-verify fix (load 430: `FAIL: deaf rc=3 el=40 from=log`)
+
+The `deaf` case proved "the overshoot bound parked it" by wall time (`el < 30` against a 40s grace window). At load 430 the poll was slow enough that the grace window fired first. The park itself was correct; the proof depended on the clock.
+
+- **Product change:** every park now records which bound fired, as `park_trigger` in `cashcap.json`: `note`, `overshoot`, `grace` or `exit`. This is useful outside the test too, because it shows whether a park came from the delegate's note or from a timeout.
+- **Test changes:** each case now checks the trigger, so none depends on wall time.
+  - `deaf`: grace is set to 900s, well past the stub's 60s life, and the assertion is `park_trigger=overshoot`. If the overshoot bound were broken, the job would end with trigger `exit` instead, so the case fails on the condition, with the stub's own life as the deadline.
+  - `coop`: grace 900s and hard timeout 600s, asserting `park_trigger=note`. The cooperative stub now checks for the wrap-up request *before* each step, as the prompt tells real delegates. Before, it printed one more cost line first, which let the overshoot bound race the note under load.
+  - `quits`: accepts `exit` or `note`. Normally the stub prints its note and exits, so trigger is `exit`. A poll that lands between the printf and the exit parks it through the note path instead (`note`). Both are the same correct park. It still requires `parked` and a note written by the delegate.
+- **No bound was widened to hide an overrun:** no assertion kept a time limit. The grace and hard-timeout values were raised only so they can never be the trigger being tested.
+- **Three runs after the fix** (`nice -n 10 bash tests/test_cash_cap.sh` ×3, `/bin/bash` 3.2): **33/0, 33/0, 33/0**.
+  - Cooperative parks were recorded at $2.50, $3.50 and $3.00 against the $2 cap, always the true spend.
+  - Machine load during the runs, as 1/5/15-minute averages: about 26/109/250, 34/94/234 and 60/90/222. The 1-minute load was well under the 430 the orchestrator saw. The fix removes the clock from the assertions, so heavier load should only make the runs slower, but that is reasoning: it was not re-run at 430.
+
 ## Not verified
 
 - **Overshoot on the stub.** The stub spends $0.50/s, and on this loaded Mac a watchdog poll took several seconds, so the cooperative stub parked at $3.00 on one run and $4.50 on another against a $2 cap. The true spend was recorded each time. Enforcement happens once per poll (`OSRC_POLL`, 10s by default), so a job can run past the cap by whatever it spends between polls plus the grace window. This is not a pre-flight cap like AgentRun's model proxy.

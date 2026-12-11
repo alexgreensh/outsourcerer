@@ -223,12 +223,14 @@ _osrc_cashcap_poll() {
   grace="${OSRC_CASHCAP_GRACE:-90}"; case "$grace" in ''|*[!0-9]*) grace=90 ;; esac
   over="${OSRC_CASHCAP_OVER_PCT:-10}"; case "$over" in ''|*[!0-9]*) over=10 ;; esac
   seg="$(_osrc_cashcap_text_after "$jd" "${off:-0}")"
-  if grep -aqE '^[[:space:]]*OSRC::WRAPUP_END' <<<"$seg"; then note_src=delegate
-  elif [ $(( now - ${t_req:-$now} )) -lt "$grace" ] \
-       && awk -v s="$spent" -v c="$cap" -v o="$over" 'BEGIN{exit !(s < c*(1+o/100))}'; then
-    return 0
+  # trigger = which bound ended the wait (recorded in cashcap.json as park_trigger).
+  local trigger
+  if grep -aqE '^[[:space:]]*OSRC::WRAPUP_END' <<<"$seg"; then note_src=delegate; trigger=note
+  elif ! awk -v s="$spent" -v c="$cap" -v o="$over" 'BEGIN{exit !(s < c*(1+o/100))}'; then trigger=overshoot
+  elif [ $(( now - ${t_req:-$now} )) -ge "$grace" ]; then trigger=grace
+  else return 0
   fi
-  _osrc_cashcap_park "$jd" "$pid" "$cap" "$spent" "$note_src" "$seg"
+  _osrc_cashcap_park "$jd" "$pid" "$cap" "$spent" "$note_src" "$seg" "$trigger"
   return 3
 }
 
@@ -240,7 +242,7 @@ _osrc_cashcap_finish() {
   read -r off t_req < "$jd/.cashcap.req"
   seg="$(_osrc_cashcap_text_after "$jd" "${off:-0}")"
   grep -aqE '^[[:space:]]*OSRC::WRAPUP_END' <<<"$seg" && src=delegate
-  _osrc_cashcap_park "$jd" "" "$(_osrc_cashcap_get "$jd" .cap)" "$(_osrc_cashcap_spent "$jd")" "$src" "$seg"
+  _osrc_cashcap_park "$jd" "" "$(_osrc_cashcap_get "$jd" .cap)" "$(_osrc_cashcap_spent "$jd")" "$src" "$seg" exit
 }
 
 # _osrc_cashcap_text_after <jd> <offset> -> the delegate's text written after <offset>, unwrapped from a
@@ -254,7 +256,7 @@ _osrc_cashcap_text_after() {
 }
 
 _osrc_cashcap_park() {
-  local jd="$1" pid="$2" cap="$3" spent="$4" src="$5" seg="$6" id="${1##*/}" note=""
+  local jd="$1" pid="$2" cap="$3" spent="$4" src="$5" seg="$6" trigger="${7:-}" id="${1##*/}" note=""
   [ -n "$pid" ] && _kill_job "$jd" "$pid"
   if [ "$src" = delegate ]; then
     note="$(printf '%s\n' "$seg" | awk '/^[[:space:]]*OSRC::WRAPUP_END/{p=0} p{buf=buf $0 "\n"} /^[[:space:]]*OSRC::WRAPUP[[:space:]]*$/{p=1; buf=""} END{printf "%s", buf}')"
@@ -274,7 +276,7 @@ _osrc_cashcap_park() {
   } > "$jd/wrapup.md"
   cp -f "$jd/wrapup.md" "$jd/last.txt" 2>/dev/null; chmod 600 "$jd/wrapup.md" "$jd/last.txt" 2>/dev/null
   local ts; ts="$(date +%s)"
-  jq --argjson s "$spent" --argjson ts "$ts" --arg src "$src" '.parked=true | .spent_at_park=$s | .parked_at=$ts | .note_from=$src' \
+  jq --argjson s "$spent" --argjson ts "$ts" --arg src "$src" --arg tr "$trigger" '.parked=true | .spent_at_park=$s | .parked_at=$ts | .note_from=$src | .park_trigger=$tr' \
     "$jd/cashcap.json" > "$jd/cashcap.json.tmp" 2>/dev/null && mv -f "$jd/cashcap.json.tmp" "$jd/cashcap.json"
   rm -f "$jd/WRAPUP_NOW" 2>/dev/null
   echo blocked > "$jd/status"
