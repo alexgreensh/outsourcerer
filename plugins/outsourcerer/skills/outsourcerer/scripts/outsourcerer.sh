@@ -18756,6 +18756,7 @@ main() {
     parity-droid)  parity_droid ;;                         # reverse bridge: Factory droid -> outsourcerer (global ~/.factory/AGENTS.md)
     parity-cursor) parity_cursor ;;                        # reverse bridge: Cursor -> outsourcerer (repo-root AGENTS.md)
     parity-hermes) parity_hermes ;;                        # reverse bridge: Hermes -> outsourcerer (skill symlink into ~/.hermes/skills)
+    install-cli) cmd_install_cli "$@" ;;                  # put a bare `outsourcerer` launcher on PATH: [status|remove] [--dir DIR] (lib/launcher.sh)
     continue|cont)
       [ "$PROVIDER" = "devin" ] || die "continue is Devin-only for now (provider=$PROVIDER). For OR interactive follow-ups use the sibling tmux harness: scripts/run-or-{model,codex}.sh"
       continue_turn "$@" ;;
