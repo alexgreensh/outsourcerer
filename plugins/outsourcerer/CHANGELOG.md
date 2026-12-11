@@ -2,6 +2,10 @@
 
 All notable changes to the Outsourcerer plugin are documented here.
 
+## Unreleased
+
+- **`cloud start --vehicle claude` works on Windows Git Bash (#92).** Git Bash has no tmux, so claude used to start without a terminal and fail after 30 seconds. It now runs through the same winpty broker `session` already uses on Windows. A host with neither tmux nor winpty still refuses the claude vehicle up front and says why, and `doctor` shows a "cloud: claude vehicle" line (ready via tmux, ready via the winpty broker, or unavailable with the reason). `OSRC_CLOUD_ASSUME_TTY` is now documented as a test hook, not a user setting.
+
 ## 0.19.0
 
 ### Added and fixed

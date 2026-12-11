@@ -263,6 +263,44 @@ _cloudrun_claude_path() {
   case "$path" in /*) printf '%s' "$path" ;; *) printf '%s/%s' "$PWD" "$path" ;; esac
 }
 
+# ---- terminal for the claude vehicle (#92) --------------------------------------------------------
+# _cloudrun_winpty_broker -> path of the broker `session start` uses on Windows (one route, not two).
+_cloudrun_winpty_broker() { printf '%s' "${SCRIPT_DIR:-.}/outsourcerer-winpty-broker.sh"; }
+# _cloudrun_tty_route -> prints "tmux" or "winpty"; rc1 when this host can give claude no terminal.
+# winpty only on Git Bash (OSRC_PLATFORM=windows), the one platform the broker is built for.
+_cloudrun_tty_route() {
+  if have tmux; then printf tmux; return 0; fi
+  if [ "${OSRC_PLATFORM:-}" = windows ] && have winpty && [ -f "$(_cloudrun_winpty_broker)" ]; then
+    printf winpty; return 0
+  fi
+  return 1
+}
+# _cloudrun_tty_why -> why there is no terminal route (only meaningful when _cloudrun_tty_route fails).
+_cloudrun_tty_why() {
+  if [ "${OSRC_PLATFORM:-}" != windows ]; then
+    printf 'this launcher provides one through tmux, which is not installed'
+  elif ! have winpty; then
+    printf 'Git Bash has no tmux, and winpty (which Git for Windows ships) is not on PATH'
+  else
+    printf 'Git Bash has no tmux, and the winpty broker is missing: %s (installation corruption?)' "$(_cloudrun_winpty_broker)"
+  fi
+}
+# _cloudrun_doctor_tty -> doctor's tmux line plus the claude cloud vehicle's terminal state.
+_cloudrun_doctor_tty() {
+  local route claude=""
+  if have tmux; then echo "  tmux: $(tmux -V) (needed for: interactive session mode)"
+  else echo "  tmux: not installed ($( [ "${OSRC_PLATFORM:-}" = windows ] && echo "no tmux on Git Bash, 'session' uses the winpty broker instead" || echo "brew/apt install tmux, only needed for 'session' and the claude cloud vehicle"))"; fi
+  have claude || claude="; claude CLI not on PATH"
+  if route="$(_cloudrun_tty_route)"; then
+    case "$route" in
+      winpty) echo "  cloud: claude vehicle: ready via the winpty broker (Git Bash has no tmux)$claude" ;;
+      *)      echo "  cloud: claude vehicle: ready via tmux$claude" ;;
+    esac
+  else
+    echo "  cloud: claude vehicle: unavailable ($(_cloudrun_tty_why))$claude"
+  fi
+}
+
 # _cloudrun_vehicle_ok <vehicle> [codex-env-id] -> rc0 when usable; reason on stderr otherwise.
 # Probe output is CAPTURED before grepping: `cli | grep -q` lets grep -q exit early, SIGPIPE the
 # CLI, and an inherited `set -o pipefail` (SHELLOPTS) then reports a false "flag missing".
@@ -272,12 +310,14 @@ _cloudrun_vehicle_ok() {
     claude)
       have claude || { echo "claude CLI not on PATH" >&2; return 1; }
       local cli="${3-$(_cloudrun_claude_path)}"
-      # `claude --cloud` refuses to run without a terminal, and _cloudrun_launch only gives it one
-      # through tmux. Without tmux (Git Bash on Windows, or any host without it) the launch always
-      # dies after the wait, so say so up front and let `auto` pick another vehicle.
-      # OSRC_CLOUD_ASSUME_TTY=1 skips this check for hosts that provide a terminal another way.
-      if [ "${OSRC_CLOUD_ASSUME_TTY:-0}" != 1 ] && ! have tmux; then
-        echo "claude --cloud needs a terminal and this launcher only provides one through tmux (not found$( [ "${OSRC_PLATFORM:-}" = windows ] && echo '; Git Bash on Windows has none'))" >&2; return 1
+      # `claude --cloud` refuses to run without a terminal. _cloudrun_launch gives it one through
+      # tmux, or on Git Bash through the winpty broker (#92). With neither, the launch always dies
+      # after the wait, so say so up front and let `auto` pick another vehicle.
+      # OSRC_CLOUD_ASSUME_TTY=1 is a TEST HOOK, not a user setting: it skips this check so suites on
+      # hosts without tmux can drive a stub claude through the plain nohup path. A real claude still
+      # refuses there.
+      if [ "${OSRC_CLOUD_ASSUME_TTY:-0}" != 1 ] && ! _cloudrun_tty_route >/dev/null; then
+        echo "claude --cloud needs a terminal: $(_cloudrun_tty_why)" >&2; return 1
       fi
       out="$("$cli" --help 2>/dev/null)"; grep -q -- '--cloud' <<<"$out" \
         || { echo "claude has no --cloud flag" >&2; return 1; }
@@ -422,8 +462,9 @@ _cloudrun_launch() {
     codex)
       cmd=(codex cloud exec --env "$cxenv" --branch "$base" "$packtext") ;;
   esac
-  local pid="" sess="" attempt
-  if [ "$v" = claude ] && have tmux; then
+  local pid="" sess="" attempt watch="$log" bdir="" route=""
+  [ "$v" != claude ] || route="$(_cloudrun_tty_route)"
+  if [ "$route" = tmux ]; then
     # `claude --cloud` refuses to run without a terminal ("--cloud requires an interactive terminal"),
     # so a nohup launch died at once (2026-11-19). It runs in its own tmux pane instead; the pane is
     # piped to the log, and the launcher waits for the pipe so no early line is lost.
@@ -456,6 +497,17 @@ _cloudrun_launch() {
       tmux kill-session -t "$sess"; rm -rf "$attempt"; return 1
     fi
     rm -f "$fifo"
+  elif [ "$route" = winpty ]; then
+    # Git Bash has no tmux (#92): claude gets its terminal from the same broker `session start`
+    # uses (scripts/outsourcerer-winpty-broker.sh), so there is one Windows terminal route, not two.
+    # The broker writes claude's output to $bdir/out.log; the wait below watches that file, and the
+    # broker's own messages go to $log. Credentials stay in the inherited environment, never on disk.
+    attempt="$(mktemp -d "$log.XXXXXX")" || return 1
+    bdir="$attempt/tty"; watch="$bdir/out.log"
+    local LAUNCH=("${cmd[@]}")
+    { _mkdir_private "$bdir" && declare -p LAUNCH > "$bdir/launch.bash"; } 2>/dev/null || { rm -rf "$attempt"; return 1; }
+    ( cd "$root" || exit 1; exec nohup "$(_cloudrun_winpty_broker)" "$bdir" ) >"$log" 2>&1 &
+    pid="$!"
   else
     attempt="$(mktemp -d "$log.XXXXXX")" || return 1
     # The wrapper subshell's pid is not the vehicle's: record the vehicle pid (cpid) so a failed
@@ -470,17 +522,24 @@ _cloudrun_launch() {
   local i=0 max="${OSRC_CLOUD_LAUNCH_WAIT:-30}" ref=""
   case "$max" in ''|*[!0-9]*) max=30 ;; esac
   while [ "$i" -lt "$max" ]; do
-    ref="$(_cloudrun_extract_ref "$log" "$v" 2>/dev/null)" && [ -n "$ref" ] && break
-    _cloudrun_trust_prompt "$log" && break
+    ref="$(_cloudrun_extract_ref "$watch" "$v" 2>/dev/null)" && [ -n "$ref" ] && break
+    _cloudrun_trust_prompt "$watch" && break
     kill -0 "$pid" 2>/dev/null || break
     sleep 1; i=$((i+1))
   done
+  # The winpty route's output lives in the broker's out.log: copy it into $log so the failure
+  # diagnosis and the "its last output" lines see what claude printed.
+  [ "$watch" = "$log" ] || cat "$watch" >> "$log" 2>/dev/null
   ref="$(_cloudrun_extract_ref "$log" "$v" 2>/dev/null)"
   if [ -s "$attempt/exit" ] && [ "$(cat "$attempt/exit")" != 0 ]; then return 1; fi
   if [ -z "$ref" ]; then
     # Started means a session URL/id was printed. Anything else is a failed launch: stop the
     # launcher so it cannot create an unregistered session later (and never answer a trust prompt).
     [ -z "$sess" ] || tmux kill-session -t "$sess" 2>/dev/null
+    if [ -n "$bdir" ]; then   # the broker's stop command ends winpty (and claude) before the broker
+      mkdir -p "$bdir/cmd" 2>/dev/null && : > "$bdir/cmd/stop"
+      [ -s "$bdir/winpty.pid" ] && kill "$(cat "$bdir/winpty.pid")" 2>/dev/null
+    fi
     [ -s "$attempt/cpid" ] && kill "$(cat "$attempt/cpid")" 2>/dev/null
     kill "$pid" 2>/dev/null
     return 1
