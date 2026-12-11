@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# outsourcerer.sh, delegate subagent-style work to Devin CLI models (default GLM-5.2).
+# outsourcerer.sh, hands work from your Claude Code or Codex session to your other AI tools, supervises it, checks it, keeps the receipt.
 # Self-contained helper for the `outsourcerer` Claude Code skill.
 #
 # Subcommands:
