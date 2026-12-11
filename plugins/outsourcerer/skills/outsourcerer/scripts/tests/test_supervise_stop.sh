@@ -31,7 +31,7 @@ if ls "$OSRC_HOME/supervise/$SID"/armed.* >/dev/null 2>&1; then ok "waiter armed
 
 out="$(bash "$SRC" supervise --stop --session "$SID" 2>&1)"; rc=$?
 [ "$rc" = 0 ] && ok "--stop exits 0" || bad "--stop exited $rc: $out"
-printf '%s' "$out" | grep -q 'stopped 1 waiter' && ok "reports exactly one waiter stopped" || bad "unexpected report: $out"
+grep -q 'stopped 1 waiter' <<<"$out" && ok "reports exactly one waiter stopped" || bad "unexpected report: $out"
 
 for _ in $(seq 1 50); do kill -0 "$W" 2>/dev/null || break; sleep 0.2; done
 if kill -0 "$W" 2>/dev/null; then bad "waiter still running"; else ok "waiter is gone"; wait "$W"; wrc=$?; W=""
@@ -42,7 +42,7 @@ fi
 kill -0 $$ 2>/dev/null && ok "caller survived" || bad "caller died"
 
 out="$(bash "$SRC" supervise --stop --session "$SID" 2>&1)"; rc=$?
-[ "$rc" = 0 ] && printf '%s' "$out" | grep -q 'stopped 0 waiter' && ok "no-op when nothing runs" || bad "no-op case: rc=$rc $out"
+[ "$rc" = 0 ] && grep -q 'stopped 0 waiter' <<<"$out" && ok "no-op when nothing runs" || bad "no-op case: rc=$rc $out"
 
 out="$(CLAUDE_CODE_SESSION_ID= bash "$SRC" supervise --stop 2>&1)"; rc=$?
 [ "$rc" = 2 ] && ok "--stop without a session refuses" || bad "no-session case: rc=$rc $out"
