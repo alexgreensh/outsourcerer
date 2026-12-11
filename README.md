@@ -5,64 +5,41 @@
 [![Version](https://img.shields.io/github/v/release/alexgreensh/outsourcerer?color=8A5CF6&label=version)](https://github.com/alexgreensh/outsourcerer/releases)
 [![Security: repo-forensics](https://img.shields.io/badge/security-repo--forensics%20·%20500%2B%20patterns-2ea44f)](https://github.com/alexgreensh/repo-forensics)
 [![License: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/license-PolyForm--Noncommercial--1.0.0-blue)](LICENSE)
-![Works across](https://img.shields.io/badge/works%20across-Claude%20Code%20·%20Codex%20·%20Cursor%20·%20Droid%20·%20Antigravity%20·%20Devin%20·%20Hermes%20·%20Warp%20·%20Cline%20·%20Pi%20·%20Grok%20Bot-8A5CF6)
 
-![macOS](https://img.shields.io/badge/macOS-supported-000000?logo=apple&logoColor=white)
-![Linux](https://img.shields.io/badge/Linux-supported-FCC624?logo=linux&logoColor=black)
-![Windows](https://img.shields.io/badge/Windows-Git%20Bash%2C%20no%20WSL-0078D6?logo=windows&logoColor=white)
-![Copilot](https://img.shields.io/badge/🚗%20copilot-auto%20·%20manual%20·%20hybrid-2ea44f)
-![Model advisory](https://img.shields.io/badge/model%20advisory-benchmark--scored-2ea44f)
+### Stop being the bottleneck for your own AIs.
 
-### Your AIs, working as one team.
-
-Outsourcerer is the orchestrator for every AI you already have. It splits the work, hands each piece to the right model in the right harness, keeps long jobs running, checks the results, and shows you the receipt.
+Outsourcerer turns the Claude Code or Codex session you already use into a lead that hands work
+to your other AI tools, keeps it running, checks it, and calls you only when a decision is yours.
 
 </div>
 
----
+You pay for Claude, maybe ChatGPT, maybe Devin or Gemini. Most days one of them hits its limit
+while the others sit idle, and you spend the afternoon copying prompts between windows and
+answering "should I continue?". Outsourcerer ends that.
 
-You already have a fleet: Claude Code, Codex, Gemini, maybe Cursor or Devin, a stack of OpenRouter credits. Each is brilliant at something the others aren't, and they sit in separate rooms. **Outsourcerer gets them working as one team, with you as the boss.**
+- **Uses every plan you already pay for.** It reads your live limits and sends the grind to a
+  plan with room. Keyless on your own subscriptions; anything that costs cash asks first.
+  Over five months of the author's own use: 3,253 jobs, $14.30 in cash.
+- **Finishes big jobs without you babysitting.** A build lives on disk as a plan, runs pieces in
+  parallel on different models, and lands when your tests pass on the merged result. No tests
+  set up, and it says "unverified" and sends it to a reviewer instead of calling it done.
+- **Calls you for decisions, nothing else.** Questions wait with a default and a deadline while
+  the rest keeps moving. One page shows what is running and what needs you.
 
-The session you're talking to becomes the lead. It hands the grind to a budget model, the hard calls to a frontier one, the private stuff to a model on your own machine, and brings your own skills along to whichever engine does the job. No server, no framework to learn. You just talk to it.
+## Your first 60 seconds
 
-## Three things a router can't do
+1. In Claude Code:
+   `/plugin marketplace add alexgreensh/outsourcerer` then `/plugin install outsourcerer@outsourcerer`
+2. Say: **"Use Outsourcerer. What can you run for me?"**
+   It checks which AI tools you have signed in, how much of each plan is left, and asks one
+   question: decide on your own, ask me first, or a mix.
+3. Say: **"Have a cheap model map this repo while we keep talking."**
+   It picks the model, tells you the lane and the cost (usually $0 cash), runs it in the
+   background and comes back with the result and a one-line receipt.
 
-**It orchestrates.** One crew across Claude Code, Codex, Cursor, Droid, Antigravity, Devin, Hermes, Warp, Cline, Pi and even your Grok Bot. Specialists run side by side, advisors argue out a plan before anyone builds, and every job is watched until it ends with a clear result.
-
-**It runs long.** A big job lives on disk as a plan, not in a chat. Close the laptop, lose the session, come back tomorrow: the plan picks up where it stopped. Decisions that are yours wait for you, and a watcher can wake you when something needs you.
-
-**It proves the work.** Nothing grades its own homework. "Done" means your tests passed and the proof is saved. Reviews are tied to the exact build they approved, and merges land one at a time and get tested again.
-
-And it saves you money and limits along the way. That's what happens when the grind stops running on your most expensive model. *(The [Tab](#the-tab-a-receipt-you-can-actually-believe) shows exactly how much.)*
-
----
-
-## You talk. The sorcerer handles it.
-
-No flags to memorize, no routing tables. You say what you want; it checks what you actually have installed, picks the right engine for each piece, and offers the cheap path before spending a cent it didn't have to.
-
-<img src="readme-assets/convo-offload.svg" alt="Terminal: you ask to map auth; Outsourcerer offloads it to GLM-5.2 on OpenRouter and logs a real saving to your Tab" width="100%">
-
-If something isn't installed, it tells you the one command to fix it. You just say yes.
-
----
-
-## What you can ask it to do
-
-- **Run a whole build as a plan.** Advisors plan it, a worker builds it, another model reviews it, and it merges only after your tests pass on the result. Survives crashes and restarts. *(Its own section below.)*
-- **Run agents in parallel.** Fan out a whole multi-agent gauntlet (a QA sweep, a per-module review, N reviewers) across any backend at once with `fanout`, watch them live, and collect every finding into one file. No 16-session bootstrap tax.
-- **Convene advisors.** Have several stronger models review a plan or a diff in parallel, improve it, and only proceed on consensus.
-- **Bring your setup along.** Hand the job your skills (`--with skills=x`, or `all`) and the delegate works with the whole skill - docs, references, scripts - on tool-capable harnesses; text-only lanes get the complete docs with executables honestly marked NOT TRANSFERRED. MCP servers on request (`--with mcp=`), on the Claude lanes, verified present before launch.
-- **Loop it until it's green.** Try, check, try again on a cheap model, with *your* tests deciding when it's done. *(Its own section below.)*
-- **Offload the grind.** Repo mapping, mechanical refactors, running the test suite, big searches. Cheap model does it; your main agent stays the boss.
-- **Generate images.** **GPT-image first** on your Codex plan (keyless, no API credits), then nano-banana or an OpenRouter image model. *(Every illustration in this README was rendered exactly this way, by Outsourcerer, keyless, `$0` cash.)*
-- **Review anything visual.** Screenshots, UI, design, handed to Gemini, keyless on your Antigravity login.
-- **Run it on your own machine.** A local model on Ollama or LM Studio runs the job on your hardware: `$0`, no tokens burned, fully private. *(Its own section below.)*
-- **Find the cheap seats.** Ask what's free or cheap right now across your platforms (`suggest`). It reads each catalog live, so it keeps up as new models drop (a fresh free model on Devin or OpenRouter shows up on its own).
-- **See what you're saving.** The **Tab** shows real spend vs your frontier model, per lane.
-- **Ban a model for good.** `exclude add fable` and it is never picked again, by you or by the router. (It can't see a model an engine picks silently on its own.)
-
-All of it in plain language. The commands underneath are the sorcerer's, not yours.
+That is the whole interface. You talk; it runs the commands.
+(Codex, Antigravity, Devin and Hermes install: see [Get it](#get-it-30-seconds-per-host).)
+Everything else it can do, in one list: [docs/what-it-does.md](docs/what-it-does.md).
 
 ---
 
@@ -76,15 +53,13 @@ When Outsourcerer hands a job to a different engine or harness, that engine does
 
 <img src="readme-assets/section-advisors.png" alt="The sorcerer presenting work to a council of glowing advisor models that confer and reach consensus" width="100%">
 
-Delegation runs both directions. Push work *down* to a cheaper model to save money, or pull the **strongest** models *up* as advisors to make the work better, and not just one:
+Delegation runs both directions. Push work *down* to a plan with room, or pull strong models *up* as reviewers, and not just one:
 
 - **Convene a panel.** Spin up **several strong models in parallel**, one from each subscription if you like (say Sol on Codex, Fable on Claude, Hy3 on OpenRouter), to review a plan or a diff at the same time.
 - **Act only on consensus.** Outsourcerer greenlights the work when the panel agrees; a split is the signal to bring the decision back to you.
 - **Improve, don't just grade.** Ask the advisors to rewrite the weak parts and fold in each other's fixes, not merely flag them.
 
 <img src="readme-assets/convo-advisor.svg" alt="Terminal: you ask if the plan is sound; Outsourcerer convenes Sol, Fable and Hy3 in parallel across your subscriptions and greenlights on 3/3 consensus" width="100%">
-
-A second, differently-wired head at the right moment is where the real leverage is. Three of them, agreeing, is even better.
 
 ---
 
@@ -150,7 +125,7 @@ One run, start to finish:
 That's `council-build`, one of the ready-made shapes. A real plan is wider than one line of steps: anything that doesn't wait on something else runs **side by side**, each on its own engine, in its own worktree. Three features at once, a reviewer per feature, a scout mapping the next one. What makes it hold up:
 
 - **Every worker starts briefed.** It gets the spec, what the steps before it found, and the calls you made along the way.
-- **"Done" means proven.** A worker saying it's finished doesn't count. Code needs real commits, your tests passing and a clean secret scan, and the proof is saved.
+- **"Done" means checked.** A worker saying it's finished doesn't count. Code needs real commits, your tests passing and a clean secret scan, and the proof is saved. With no tests set up, the proof says "unverified" and a reviewer looks.
 - **Your decisions are part of the plan.** "Pick the winner" or "approve this migration" becomes a step that waits for you, then passes your answer downstream. Give it a default and a deadline, and a plan left running goes ahead with the default if you're away.
 - **Retries fit the failure.** A network blip retries the same model, a broken model moves to the next one on the list, and a run that was too big is retried as a smaller piece. The same failure twice comes to you for a re-plan.
 - **Merges wait their turn.** Work lands one change at a time, your tests run again on the merged result, and your uncommitted edits are never touched.
@@ -222,6 +197,10 @@ outsourcerer fleet show <id>
 
 Today it covers your Claude Code sessions and the jobs Outsourcerer runs. Seeing sessions other tools launched on their own is next.
 
+### Mission Control
+
+Mission Control shows your projects, running work, decisions, and lane limits on one page. Say "open Mission Control", or run `/outsourcerer:mission-control` in Claude Code.
+
 ---
 
 ## You decide how much you drive
@@ -238,27 +217,27 @@ Pick once and it remembers. Change your mind in plain language any time ("take t
 
 ## Smart about every pick, and every penny
 
-You're already smart about this. Even inside Claude Code you hand the small stuff to Sonnet instead of Opus. Outsourcerer takes that instinct across every engine you have: the right model for each job, prompted the way that model likes, without burning through the limits you need for the hard calls.
+You're already smart about this. Even inside Claude Code you hand the small stuff to Sonnet instead of Opus. Outsourcerer takes that instinct across every engine you have: it picks a model you have room on, prompts it in the format it expects, and tells you why it chose it.
 
-### It knows which model is actually worth it
+### It shows its homework on every pick
 
-You shouldn't have to memorize which model is best at what, or keep up with a leaderboard that shuffles every week. Ask Outsourcerer to pick, and it does the homework for you: it reads what the task really is (code? reasoning? a quick errand?), pulls **live benchmark scores** for every model you can reach, weighs quality against what each one actually costs you, and recommends the best *value* for this job, not just the most famous name.
+You shouldn't have to memorize which model is best at what, or keep up with a leaderboard that shuffles every week. Ask Outsourcerer to pick, and it does the homework for you: it reads what the task really is (code? reasoning? a quick errand?), pulls **live benchmark scores** for every model you can reach, weighs them against what each one costs you, and recommends one.
 
-That means a frontier-grade answer on a budget lane when the cheap model genuinely clears the bar, and a premium model only when the task truly earns it. It shows you the score and the reason it chose what it chose, so the pick is never a black box, and you can always overrule it. When it can't reach the live boards, it falls back to a built-in capability map, so the recommendation is never worse than a good default.
+It shows you the score and the reason it chose what it chose, and you can always overrule it. When it can't reach the live boards, it falls back to a built-in capability map. Whether a routed pick beats sending everything to one strong model has not been measured yet. A side-by-side bench is on the roadmap, and this README makes no quality promise for the pick until it reports.
 
-This is the same brain your **copilot** uses to choose. In auto-pilot it scores the models, takes the best value, and just proceeds (telling you which and why). In you-drive or hybrid it scores them the same way, then shows you the pick and waits for your nod. The benchmarks drive the choice in every mode; the mode only decides whether it asks first.
+This is the same brain your **copilot** uses to choose. In auto-pilot it scores the models, takes the top score, and proceeds (telling you which and why). In you-drive or hybrid it scores them the same way, then shows you the pick and waits for your nod. The benchmarks drive the choice in every mode; the mode only decides whether it asks first.
 
 ### One spell, tailored to each model
 
 <img src="readme-assets/section-model-aware.png" alt="The sorcerer casting a differently-shaped spell at each of three different model-creatures" width="100%">
 
-The models don't think alike, so Outsourcerer doesn't prompt them alike. The right prompting techniques are **baked in per capability tier**: it frames a task for GPT-5.6 one way, for Fable another, for a genuinely small model a third, each to its strengths. And cheap does not mean dumb: **GLM-5.2, Hy3 and DeepSeek are `capable` tier, frontier capability at a budget price (~Opus-4.8 class)**, so they get the same high-autonomy prompting as the flagships, not a hand-holding work order. You ask in plain language; the sorcerer translates it into the dialect each engine actually responds to. You get better output from the cheap lane than you'd get by sending it the prompt you'd send Claude. Dial thinking depth per task with `--effort`.
+The models expect different formats, so Outsourcerer wraps each prompt **per capability tier**: it frames a task for GPT-5.6 one way, for Fable another, for a small model a third. Its tier table puts GLM-5.2, Hy3 and DeepSeek in the `capable` tier, so they get the same high-autonomy wrapper as the flagships rather than a step-by-step work order. You ask in plain language; the sorcerer does the formatting. Dial thinking depth per task with `--effort`.
 
-### It watches your fuel gauge, so you never hit empty
+### It watches your fuel gauge
 
 You know the feeling: 2pm, deep in a build, and your 5-hour limit taps out. Work stops.
 
-Outsourcerer reads your live usage and, the moment you cross into the danger zone, quietly shifts the heavy lifting off your main model onto a cheaper lane that's still full, and tells you why it did. Your best model stays sharp for the judgment calls instead of getting spent on grep. The wall stops being a surprise you slam into and becomes a corner the sorcerer already saw coming. Different setup, same care: No Devin, and it leans on Codex. Only local models, and it keeps everything on your machine. It conserves with whatever *you* actually have.
+Outsourcerer reads your live usage and, once your Claude 5-hour window crosses the conserve line (50% by default, `OSRC_CONSERVE_THRESHOLD`), sends new grind work to a lane that still has room and tells you why. Your main plan keeps its headroom for the judgment calls. How many limit hits this avoids is not counted yet. Different setup, same care: No Devin, and it leans on Codex. Only local models, and it keeps everything on your machine. It conserves with whatever *you* actually have.
 
 ### Run it on your own machine
 
@@ -284,7 +263,7 @@ Most "cost saver" tools show you a number they made up. This one keeps two hones
 
 A number on the Tab is only as fresh as its last reading. A subscription window comes from whatever your CLI recorded the last time it ran, which can be hours old if you have been elsewhere, and usage only ever climbs, so an old number quietly reads as headroom you do not have. The sorcerer says how old it is, and won't send work down a lane the reading only *thinks* has room left.
 
-That `$0.002245` is not an estimate. For OpenRouter lanes the Tab reads the **exact per-generation cost** back from the provider after the run, because the harness's own built-in cost number runs roughly **28× high** on cheap lanes. For the subscription lanes it reads the real 5-hour and weekly rate-limit numbers the CLI records after each call. The archmage only gets billed for archmage work, and a no-cash line never pretends a plan lane was free.
+That `$0.002245` is not an estimate. For OpenRouter lanes the Tab reads the **exact per-generation cost** back from the provider after the run, because the harness's own built-in cost number runs roughly **28× high** on cheap lanes. For the subscription lanes it reads the real 5-hour and weekly rate-limit numbers the CLI records after each call. A no-cash line never pretends a plan lane was free.
 
 ---
 
@@ -306,7 +285,7 @@ Under the robe it's deliberately boring: a self-contained bash script you can re
 | Advisor panel + consensus | ✗ | ✗ | ✅ several top-tier models, act only when they agree |
 | Per-model prompting built in | ✗ | ✗ | ✅ tier-aware wrappers |
 | Keyless on what you already pay for | Claude sub only | API keys | ✅ your existing subscriptions, or the API key of your choice |
-| Shows you the money saved | ✗ | ✗ | ✅ the **Tab**, per lane, vs your frontier model |
+| Shows what you spent | ✗ | ✗ | ✅ the **Tab**: cash and plan limits, per lane |
 | Setup | zero | proxy + routing config | none, you just talk to it |
 | Server-side routing at scale | ✗ | ✅ | ✗ this is a local tool, on purpose |
 
@@ -322,7 +301,7 @@ Audited by [repo-forensics](https://github.com/alexgreensh/repo-forensics) on ev
 - **Single-key sourcing.** Only the one key a lane needs is read from `~/.env`, never your whole environment. A budget model never sees a secret it wasn't handed.
 - **Tells you the lane and tier on every dispatch** (and the sandbox posture, read-only / can-write), and asks before anything destructive.
 - **`:free` models may train on your prompts.** Outsourcerer flags `:free` lanes as may-train and defaults them to least-privilege, so you decide before sensitive context goes down one.
-- **Your credentials can't ride along to the cloud.** Before any cloud delegation, a hard-block refuses the route if a real credential file (`.env`, `id_rsa`, `credentials`, …) is anywhere in the working tree, root or nested, and it runs on every call, fails closed, and tells you exactly what left the machine. A local, gitignored `.env.local` does not stop your work: the job runs in a clean copy of your checkout that leaves it behind. Prefer nothing leaves at all? The **local lane** routes to a model on your own machine: no key, no network. See [SECURITY.md](SECURITY.md#your-repo--what-leaves-the-machine).
+- **Your credentials can't ride along to the cloud.** Before any cloud delegation, a hard-block refuses the route if a real credential file (`.env`, `id_rsa`, `credentials`, …) is anywhere in the working tree, root or nested, and it runs on every call, fails closed, and tells you exactly what left the machine. A local, gitignored `.env.local` does not stop your work: the job runs in a clean copy of your checkout that leaves it behind. If you would rather nothing leave at all, the **local lane** routes to a model on your own machine: no key, no network. See [SECURITY.md](SECURITY.md#your-repo--what-leaves-the-machine).
 
   You can trust one lane in one repo, and nothing wider. Name a lane and the repos you trust it in, and the credential-file block stands down *there* and nowhere else, never for a secret you pasted into a prompt, which is a different decision you did not make. Empty out of the box, so an untouched install is as strict as it ever was, and the disclosure always tells you when the gate stood down. Not an env var: that would leak into every background job you spawn. A file, scoped to the one repo you meant.
 
@@ -427,6 +406,3 @@ Built by [Alex Greenshpun](https://github.com/alexgreensh)
 *Delegate the grind. Keep the glory.*
 
 </div>
-## Mission Control
-
-Mission Control shows your projects, running work, decisions, and lane limits in one place. Open it with `outsourcerer mc`.
