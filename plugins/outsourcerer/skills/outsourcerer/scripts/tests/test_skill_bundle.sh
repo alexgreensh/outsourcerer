@@ -210,6 +210,7 @@ case "$DEVIN_WITH_PRE" in *"FULL directory contents"*confskill*) ok "the Devin p
   *) bad "Devin preamble missing/wrong: $DEVIN_WITH_PRE" ;; esac
 # mcp= is honored on the Devin lane now (lib/devin-mcp.sh builds a lean per-job MCP config), so the
 # skills prepare no longer refuses it; a server that resolves nowhere still FAILS before launch.
+_devin_skills_lock_release   # the grant above holds the lock in this shell; a new grant set would wait on it
 ( WITH_SPEC='mcp=slack' _devin_with_prepare ) >/dev/null 2>&1 \
   && ok "mcp= on the Devin lane passes the skills prepare (honored by the lean MCP home)" || bad "mcp= still refused by the Devin skills prepare"
 _devin_skills_lock_release
