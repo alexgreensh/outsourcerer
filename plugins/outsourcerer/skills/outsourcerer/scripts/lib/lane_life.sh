@@ -99,7 +99,7 @@ _sv_stretch_note() { # <id> <state> <now>
   [ -f "$f" ] && read -r s q p 2>/dev/null < "$f"
   s="$(_sv_num "$s" 0)"; q="$(_sv_num "$q" 0)"
   case "$2" in
-    working|approval) [ "$p" = working ] || s="$q"; p=working ;;
+    working|approval|menu-unsent) [ "$p" = working ] || s="$q"; p=working ;;
     *) q="$3"; p=quiet ;;
   esac
   mkdir -p "${f%/*}" 2>/dev/null && printf '%s %s %s\n' "$s" "$q" "$p" > "$f.tmp.$$" && mv -f "$f.tmp.$$" "$f"

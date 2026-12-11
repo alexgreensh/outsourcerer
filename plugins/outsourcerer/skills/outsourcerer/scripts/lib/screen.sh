@@ -7,7 +7,7 @@
 # orchestrator's own typed text matched as "DONE", and a C-locale shell never matched a box glyph.
 # This module is the single owner of that job. Callers ask `osrc_screen_state <pane> [engine]`.
 #
-#   osrc_screen_state <pane> [engine]   -> line 1: approval|question|working|idle|composer|unknown|limit|dead
+#   osrc_screen_state <pane> [engine]   -> line 1: approval|menu-unsent|question|working|idle|composer|unknown|limit|dead
 #                                          line 2: evidence (one line)
 #   osrc_screen_report <pane> [engine]  -> KEY=value lines (state, engine, pending command, ...)
 #   _osrc_screen_analyze_text [engine]  -> same analysis on text read from STDIN (fixtures, logs)
@@ -20,6 +20,9 @@
 #   idle      the composer is ready and a turn has finished since the last prompt
 #   composer  the composer is ready and no turn has finished (fresh boot), OR it holds text that
 #             was typed and never submitted (evidence says which)
+#   menu-unsent  an approval menu is open AND text sits unsent in the composer drawn under it
+#             (Claude: "Send or clear your message to answer"); every answer key is appended to the
+#             text, so the menu cannot be answered until the composer is cleared (lib/composer_menu.sh)
 #   limit     the engine's own rate-limit / quota banner sits in the bottom status region: the
 #             provider is parked until a stated reset, whatever the composer shows
 #   dead      pane-level only (never from analyze_text): tmux proves the pane's process exited
@@ -225,48 +228,71 @@ _osrc_scr_prose_question() { # <user-line-glob> <hist-end>
 
 # ---- per-engine readers --------------------------------------------------------------------------
 _osrc_scr_cc() {
-  local n=$_SCR_N last3_lo i l tl r1 r2 hdr
+  local n=$_SCR_N last3_lo f keep he
   last3_lo=$((n - 3)); [ "$last3_lo" -ge 0 ] || last3_lo=0
   # Modal open (permission / question / trust): its footer is the last line(s); no composer box.
-  if _osrc_scr_any "*Esc to cancel*" "$last3_lo" || _osrc_scr_any "*Enter to confirm*" "$last3_lo"; then
-    i="$(_osrc_scr_last "*Do you want to *" $((n - 40 > 0 ? n - 40 : 0)))"
-    if [ "$i" -ge 0 ] || _osrc_scr_any "*This command requires approval*" $((n - 40 > 0 ? n - 40 : 0)); then
-      [ "$i" -ge 0 ] || i="$(_osrc_scr_last "*This command requires approval*")"
-      OSRC_SCR_KIND=other
-      # The tool header sits right under the rule that opens the dialog.
-      hdr="$(_osrc_scr_last "──*" $((n - 40 > 0 ? n - 40 : 0)) "$i")"
-      if [ "$hdr" -ge 0 ]; then
-        tl="$(_osrc_scr_trim "${_SCR_L[$((hdr + 1))]}")"
-        case "$tl" in
-          "Bash command") OSRC_SCR_KIND=shell ;;
-          "Create file"|"Edit file"|"Write file"|"Overwrite file") OSRC_SCR_KIND=write; OSRC_SCR_PATH="$(_osrc_scr_trim "${_SCR_L[$((hdr + 2))]}")" ;;
-          "Read file") OSRC_SCR_KIND=read; OSRC_SCR_PATH="$(_osrc_scr_trim "${_SCR_L[$((hdr + 2))]}")" ;;
-        esac
-        if [ "$OSRC_SCR_KIND" = shell ]; then
-          r1="$(_osrc_scr_last "*╌╌╌╌*" "$hdr" "$i")"; r2=-1
-          [ "$r1" -ge 0 ] && r2="$(_osrc_scr_last "*╌╌╌╌*" "$hdr" $((r1 - 1)))"
-          if [ "$r2" -ge 0 ]; then
-            l=$((r2 + 1)); OSRC_SCR_CMD=""
-            while [ "$l" -lt "$r1" ]; do OSRC_SCR_CMD="${OSRC_SCR_CMD:+$OSRC_SCR_CMD
-}$(_osrc_scr_trim "${_SCR_L[$l]}")"; l=$((l + 1)); done
-          fi
-        fi
-      fi
-      i="$(_osrc_scr_last "*❯ *" "$i")"; [ "$i" -ge 0 ] && OSRC_SCR_SEL="$(_osrc_scr_trim "${_SCR_L[$i]#*❯}")"
-      _osrc_scr_set approval "$(_osrc_scr_trim "${_SCR_L[$(_osrc_scr_last "*Do you want to *")]:-permission prompt}") [${OSRC_SCR_KIND}] ${OSRC_SCR_CMD:-$OSRC_SCR_PATH}"
-      return 0
-    fi
-    if _osrc_scr_any "*trust this folder*" $((n - 12 > 0 ? n - 12 : 0)); then
-      OSRC_SCR_KIND=trust; _osrc_scr_set approval "folder trust prompt"; return 0
-    fi
-    if _osrc_scr_any "*Enter to select*" "$last3_lo" || _osrc_scr_any " ☐ *" $((n - 25 > 0 ? n - 25 : 0)); then
-      i="$(_osrc_scr_last "*?" $((n - 25 > 0 ? n - 25 : 0)))"
-      _osrc_scr_set question "picker: ${_SCR_L[$i]:-question menu}"; return 0
-    fi
-    OSRC_SCR_KIND=other; _osrc_scr_set approval "modal dialog: ${_SCR_L[$((n - 1))]}"; return 0
+  # 2.1.345 draws the footer lower-case ("tab to amend · ... · esc to cancel", "enter to confirm").
+  if _osrc_scr_any "*[Ee]sc to cancel*" "$last3_lo" || _osrc_scr_any "*[Ee]nter to confirm*" "$last3_lo"; then
+    _osrc_scr_cc_modal "$n"; return 0
   fi
   _osrc_scr_composer_box "❯" 6 || { _osrc_scr_generic; return 0; }
+  # D21: text typed while a menu is open lands in a composer drawn UNDER the menu, whose footer
+  # becomes "Send or clear your message to answer". Every answer key is then appended to that text
+  # (Enter sends it AND picks the highlighted row). Its own state, so nobody reads it as idle text.
+  if [ -n "$OSRC_SCR_COMPOSER" ]; then
+    f="$(_osrc_scr_last "*Send or clear your message to answer*" $((OSRC_SCR_HIST_END - 3 > 0 ? OSRC_SCR_HIST_END - 3 : 0)) "$OSRC_SCR_HIST_END")"
+    if [ "$f" -ge 0 ]; then
+      keep="$OSRC_SCR_COMPOSER"; he="$OSRC_SCR_HIST_END"
+      _osrc_scr_cc_modal $((f + 1))
+      OSRC_SCR_COMPOSER="$keep"; OSRC_SCR_COMPOSER_FOUND=1; OSRC_SCR_HIST_END="$he"
+      _osrc_scr_set menu-unsent "menu blocked by unsent composer text (\"Send or clear your message to answer\"): clear the composer, then answer. Text: $(printf '%s' "$keep" | cut -c1-40) | menu: $OSRC_SCR_EVIDENCE" "$f"
+      return 0
+    fi
+  fi
   _osrc_scr_after_composer "❯ *" "⏺ *"
+}
+
+# Claude's modal (permission / picker / trust / other) in rows [0, n). Called with n = _SCR_N for a
+# live modal, or n = the footer row + 1 for a menu drawn above a composer holding text (D21).
+_osrc_scr_cc_modal() { # <n>
+  local n="$1" last3_lo w40 i tl r1 r2 hdr l
+  last3_lo=$((n - 3)); [ "$last3_lo" -ge 0 ] || last3_lo=0
+  w40=$((n - 40 > 0 ? n - 40 : 0))
+  i="$(_osrc_scr_last "*Do you want to *" "$w40" $((n - 1)))"
+  if [ "$i" -ge 0 ] || _osrc_scr_any "*This command requires approval*" "$w40" $((n - 1)); then
+    [ "$i" -ge 0 ] || i="$(_osrc_scr_last "*This command requires approval*" "$w40" $((n - 1)))"
+    OSRC_SCR_KIND=other
+    # The tool header sits right under the rule that opens the dialog.
+    hdr="$(_osrc_scr_last "──*" "$w40" "$i")"
+    if [ "$hdr" -ge 0 ]; then
+      tl="$(_osrc_scr_trim "${_SCR_L[$((hdr + 1))]}")"
+      case "$tl" in
+        "Bash command") OSRC_SCR_KIND=shell ;;
+        "Create file"|"Edit file"|"Write file"|"Overwrite file") OSRC_SCR_KIND=write; OSRC_SCR_PATH="$(_osrc_scr_trim "${_SCR_L[$((hdr + 2))]}")" ;;
+        "Read file") OSRC_SCR_KIND=read; OSRC_SCR_PATH="$(_osrc_scr_trim "${_SCR_L[$((hdr + 2))]}")" ;;
+      esac
+      if [ "$OSRC_SCR_KIND" = shell ]; then
+        r1="$(_osrc_scr_last "*╌╌╌╌*" "$hdr" "$i")"; r2=-1
+        [ "$r1" -ge 0 ] && r2="$(_osrc_scr_last "*╌╌╌╌*" "$hdr" $((r1 - 1)))"
+        if [ "$r2" -ge 0 ]; then
+          l=$((r2 + 1)); OSRC_SCR_CMD=""
+          while [ "$l" -lt "$r1" ]; do OSRC_SCR_CMD="${OSRC_SCR_CMD:+$OSRC_SCR_CMD
+}$(_osrc_scr_trim "${_SCR_L[$l]}")"; l=$((l + 1)); done
+        fi
+      fi
+    fi
+    i="$(_osrc_scr_last "*❯ *" "$i" $((n - 1)))"; [ "$i" -ge 0 ] && OSRC_SCR_SEL="$(_osrc_scr_trim "${_SCR_L[$i]#*❯}")"
+    _osrc_scr_set approval "$(_osrc_scr_trim "${_SCR_L[$(_osrc_scr_last "*Do you want to *" 0 $((n - 1)))]:-permission prompt}") [${OSRC_SCR_KIND}] ${OSRC_SCR_CMD:-$OSRC_SCR_PATH}"
+    return 0
+  fi
+  if _osrc_scr_any "*trust this folder*" $((n - 12 > 0 ? n - 12 : 0)) $((n - 1)); then
+    OSRC_SCR_KIND=trust; _osrc_scr_set approval "folder trust prompt"; return 0
+  fi
+  if _osrc_scr_any "*Enter to select*" "$last3_lo" $((n - 1)) || _osrc_scr_any " ☐ *" $((n - 25 > 0 ? n - 25 : 0)) $((n - 1)); then
+    i="$(_osrc_scr_last "*?" $((n - 25 > 0 ? n - 25 : 0)) $((n - 1)))"
+    _osrc_scr_set question "picker: ${_SCR_L[$i]:-question menu}"; return 0
+  fi
+  OSRC_SCR_KIND=other; _osrc_scr_set approval "modal dialog: ${_SCR_L[$((n - 1))]}"; return 0
 }
 
 # Shared tail for engines with a composer box: decide working / idle / question / composer.
@@ -700,7 +726,7 @@ _pane_state_classify() { # stdin text [engine] -> {"state","evidence"}
   [ -n "$tail_region" ] || { _pane_state_json unknown "empty pane capture"; return 0; }
   _osrc_screen_analyze_text "${1:-}" <<<"$tail_region"
   case "$OSRC_SCR_STATE" in
-    approval|question) st=waiting-approval ;;
+    approval|question|menu-unsent) st=waiting-approval ;;
     working) st=working ;;
     idle|composer) st=idle ;;
     *) st=unknown ;;

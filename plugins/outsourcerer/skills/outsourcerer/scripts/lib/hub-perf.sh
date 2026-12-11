@@ -171,7 +171,7 @@ _osrc_hub_lane_state() {
   if row="$(_osrc_hub_tmux_row "$id")" && [ -n "$row" ]; then
     c="${row%% *}"; a="${row##* }"
     out="$(_sv_target_screen "$id" 2>/dev/null)"; st="${out%%$'\n'*}"
-    case "$st" in composer) st=idle ;; approval|question|working|idle|limit|failed|done) ;; *)
+    case "$st" in composer) st=idle ;; menu-unsent) st=approval ;; approval|question|working|idle|limit|failed|done) ;; *)
       case "$(_owned_live_state "$id" 2>/dev/null)" in live|working|running) st=working ;; waiting) st=approval ;; idle) st=idle ;; done) st=done ;; *) st=unknown ;; esac ;; esac
   elif [ -d "$OSRC_JOBS/$id" ]; then
     if type _osrc_hub_job_state_fast >/dev/null 2>&1; then st="$(_osrc_hub_job_state_fast "$id")"; else st="$(_osrc_hub_job_state "$id")"; fi

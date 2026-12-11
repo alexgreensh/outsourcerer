@@ -38,7 +38,7 @@ _osrc_review_screen() { # <session> -> idle|working|approval|unknown (first word
       # request would submit that text with it). Only the evidence tells them apart.
       composer) case "$(printf '%s\n' "$st_out" | sed -n 2p)" in *"no turn yet"*) printf idle ;; *) printf unknown ;; esac ;;
       working) printf working ;;
-      approval|question) printf approval ;;
+      approval|question|menu-unsent) printf approval ;;
       *) printf unknown ;;
     esac
     return 0

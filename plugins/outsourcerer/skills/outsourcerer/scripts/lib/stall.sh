@@ -23,7 +23,7 @@ _sv_stall_secs() { printf '%s' $(( $(_sv_num "${OSRC_STALL_MIN:-}" 5) * 60 )); }
 # OSRC_SUPERVISE_REMIND (minutes) overrides every kind; an observation may set SV_RM (seconds) instead.
 _sv_remind_secs() { # <kind>
   if [ -n "${OSRC_SUPERVISE_REMIND:-}" ]; then printf '%s' $(( $(_sv_num "$OSRC_SUPERVISE_REMIND" 5) * 60 )); return 0; fi
-  case "$1" in idle|stalled|question|approval|approval-not-landed) printf 300 ;; *) printf 1200 ;; esac
+  case "$1" in idle|stalled|question|approval|approval-not-landed|composer-blocked) printf 300 ;; *) printf 1200 ;; esac
 }
 
 # ---- what an idle lane's last words say ---------------------------------------------------------------

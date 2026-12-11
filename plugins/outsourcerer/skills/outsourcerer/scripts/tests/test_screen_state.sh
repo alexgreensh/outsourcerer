@@ -37,6 +37,12 @@ cc-permission-bash-1|cc|approval|shell|ls -la /tmp/x-osrc-test-L3
 cc-permission-bash-rm|cc|approval|shell|rm -rf /tmp/x-osrc-test-L3 && echo "exit=$?"
 cc-permission-write|cc|approval|write|notes.txt
 cc-trust-folder-menu|cc|approval|trust|
+cc-menu-v2345|cc|approval|shell|curl -sI https://example.com | head -1
+cc-menu-composer-cleared|cc|approval|shell|curl -sI https://example.com | head -1
+cc-menu-composer-unsent|cc|menu-unsent|shell|curl -sI https://example.com | head -1
+cc-menu-composer-unsent-keyed|cc|menu-unsent|shell|curl -sI https://example.com | head -1
+cc-menu-composer-unsent-wrapped|cc|menu-unsent|shell|curl -sI https://example.com | head -1
+cc-menu-composer-partial-clear|cc|menu-unsent|shell|curl -sI https://example.com | head -1
 cx-idle|codex|composer||
 cx-working|codex|working||
 cx-idle-after-work|codex|idle||

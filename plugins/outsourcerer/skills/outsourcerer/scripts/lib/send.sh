@@ -261,10 +261,10 @@ _managed_session_send() { # <session-id> <message>
   # opens edit mode and the text lands in the pending command.
   eng="$(_osrc_screen_engine_of "$pane")"
   snip="$(printf '%s' "$message" | tr -s ' \t\n' '   ' | cut -c1-24)"
-  base="unknown"; bhist=""; OSRC_SEND_MODAL=0
+  base="unknown"; bhist=""; OSRC_SEND_MODAL=0; OSRC_SEND_QUEUED=0
   if cap="$(_osrc_screen_capture "$pane")"; then
     _osrc_screen_analyze_text "$eng" <<<"$cap"; base="$OSRC_SCR_STATE"; bhist="$(_osrc_scr_history_count "$snip")"
-    if [ "${OSRC_SCR_COMPOSER_FOUND:-0}" != 1 ] && { [ "$base" = approval ] || [ "$base" = question ]; }; then
+    if [ "$base" = menu-unsent ] || { [ "${OSRC_SCR_COMPOSER_FOUND:-0}" != 1 ] && { [ "$base" = approval ] || [ "$base" = question ]; }; }; then
       OSRC_SEND_MODAL=1; OSRC_SEND_EVIDENCE="modal open ($base): $OSRC_SCR_EVIDENCE; nothing typed"
       [ -n "$spillf" ] && rm -f "$spillf"; _endpoint_mutation_unlock "$key"; return 1
     fi
@@ -281,6 +281,18 @@ _managed_session_send() { # <session-id> <message>
     _osrc_screen_analyze_text "$eng" <<<"$cap"
     if [ "$OSRC_SCR_COMPOSER_FOUND" != 1 ] && { [ "$OSRC_SCR_STATE" = approval ] || [ "$OSRC_SCR_STATE" = question ]; }; then
       OSRC_SEND_MODAL=1; OSRC_SEND_EVIDENCE="a $OSRC_SCR_STATE prompt opened while typing, so the keys went into it; Enter NOT pressed: $OSRC_SCR_EVIDENCE"
+      _obligation_delivery_unknown "$oid" "$session_id"; _obligation_guard_end; _endpoint_mutation_unlock "$key"; return 1
+    fi
+    # D21: a menu opened while typing and the text sits in the composer UNDER it. Enter would send it
+    # AND pick the highlighted row (approve). Never press it: clear the text, queue the message.
+    if [ "$OSRC_SCR_STATE" = menu-unsent ]; then
+      OSRC_SEND_MODAL=1
+      if _osrc_composer_unblock_locked "$pane" "$eng" 0 && osrc_sendq_put "$session_id" "$message"; then
+        OSRC_SEND_QUEUED=1; spillf=""
+        OSRC_SEND_EVIDENCE="an approval menu opened while typing (the text sat unsent in the composer under it); Enter NOT pressed; composer cleared, message queued for after the menu closes"
+      else
+        OSRC_SEND_EVIDENCE="an approval menu opened while typing; Enter NOT pressed; ${OSRC_UNBLOCK_EVIDENCE:-the message could not be queued}"
+      fi
       _obligation_delivery_unknown "$oid" "$session_id"; _obligation_guard_end; _endpoint_mutation_unlock "$key"; return 1
     fi
     case "$(printf '%s' "$OSRC_SCR_COMPOSER" | tr -s ' \t\n' '   ')" in
@@ -341,7 +353,7 @@ _osrc_session_adopt_record() {
 
 # `session send` after its gates: refuse a menu, type, verify, and say plainly what happened.
 _osrc_session_send_report() { # <text>
-  local _menu_kind _send_rc _st
+  local _menu_kind _send_rc _st _q
   # Bug A: if the pane is showing an interactive choice menu (not a text composer), refuse
   # helpfully with the options + the answer command instead of typing into the menu. Typing
   # chat into a menu either vanishes or selects the wrong option; the menu needs `session answer`.
@@ -349,8 +361,16 @@ _osrc_session_send_report() { # <text>
   if [ "$_menu_kind" != "none" ]; then
     _managed_menu_detect "$SESSION_NAME"
     _osrc_menu_how "$_menu_kind"
-    printf 'EVENT failed %s %s send refused: modal open (%s menu); nothing typed\nNEXT OUTSOURCERER_TMUX=%s %s session answer\n' "$SESSION_NAME" "$(date +%s)" "$_menu_kind" "$SESSION_NAME" "$0"
-    die "session send refused: the pane is showing an interactive choice menu, not a text composer. Nothing was typed. Use 'session answer' to select an option."
+    # D21: never type into a menu; keep the message and deliver it once the menu closes.
+    _q="not queued"; osrc_sendq_put "$SESSION_NAME" "$1" && _q="menu open, message queued (delivered after the menu closes)"
+    printf 'EVENT failed %s %s send refused: modal open (%s menu); nothing typed; %s\nNEXT OUTSOURCERER_TMUX=%s %s session answer\n' "$SESSION_NAME" "$(date +%s)" "$_menu_kind" "$_q" "$SESSION_NAME" "$0"
+    die "session send refused: the pane is showing an interactive choice menu, not a text composer. Nothing was typed ($_q). Use 'session answer' to select an option."
+  fi
+  # Messages queued behind a menu go first; if they still cannot land, this one queues behind them.
+  if [ "$(osrc_sendq_count "$SESSION_NAME")" -gt 0 ] && ! osrc_sendq_flush "$SESSION_NAME"; then
+    osrc_sendq_put "$SESSION_NAME" "$1" || die "session send failed: earlier messages are queued behind a menu and this one could not be queued"
+    printf 'EVENT failed %s %s send queued behind %s earlier message(s) still waiting on a menu; nothing typed\nNEXT OUTSOURCERER_TMUX=%s %s session answer\n' "$SESSION_NAME" "$(date +%s)" "$(($(osrc_sendq_count "$SESSION_NAME") - 1))" "$SESSION_NAME" "$0"
+    die "session send: message queued behind earlier queued messages (a menu is still open)."
   fi
   _session_send_effort_guard "$SESSION_NAME" "$1" "${_AE_FLAG:-}" || die "$(_session_effort_refuse_msg "$_SESSION_GUARD_RC" send "$SESSION_NAME")"
   # D10: a send killed mid-verify (the caller's Bash timeout under load) printed nothing, so the
@@ -361,7 +381,11 @@ _osrc_session_send_report() { # <text>
   case "$_send_rc" in
     0) echo "sent (verified: ${OSRC_SEND_EVIDENCE:-delivery receipt}). Read progress with: $0 session read" ;;
     2) echo "sent (submitted, text left the composer; model delivery NOT independently verified: ${OSRC_SEND_EVIDENCE:-no reaction seen yet}). Confirm with: $0 session state" ;;
-    *) # Genuine failure: report it as an EVENT plus the actual pane state, never as "sent".
+    *) # A menu took the send (opened while typing, or open under the lock): the message is queued.
+       if [ "${OSRC_SEND_MODAL:-0}" = 1 ] && [ "${OSRC_SEND_QUEUED:-0}" != 1 ] && osrc_sendq_put "$SESSION_NAME" "$1"; then
+         OSRC_SEND_QUEUED=1; OSRC_SEND_EVIDENCE="${OSRC_SEND_EVIDENCE:-modal open}; menu open, message queued (delivered after the menu closes)"
+       fi
+       # Genuine failure: report it as an EVENT plus the actual pane state, never as "sent".
        _st="$(osrc_screen_state "$SESSION_NAME" | tr '\n' ' ')"
        printf 'EVENT failed %s %s send did not land: %s | pane: %s\nNEXT OUTSOURCERER_TMUX=%s %s session %s\n' "$SESSION_NAME" "$(date +%s)" "${OSRC_SEND_EVIDENCE:-nothing was submitted}" "$_st" "$SESSION_NAME" "$0" "$([ "${OSRC_SEND_MODAL:-0}" = 1 ] && echo answer || echo state)"
        die "session send failed: nothing was submitted (${OSRC_SEND_EVIDENCE:-no evidence}). Pane state: $_st. Re-check with: $0 session state" ;;
