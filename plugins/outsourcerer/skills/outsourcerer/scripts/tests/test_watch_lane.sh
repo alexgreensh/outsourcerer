@@ -62,11 +62,16 @@ r="$(vfy dv-working)"; case "$r" in 0\|*) ok "send that starts work is still ver
 echo "=== a finished agy lane whose prompt scrolled off reports idle ==="
 fresh 1; own S a1; cp "$FX/agy-idle-after-turn.ansi" "$TMP/panes/a1.screen"
 printf '> Phase 2: export the 10M chats and write PHASE2-REPORT.md\n▸ Thought for 4s\n' > "$TMP/panes/a1.scroll"
-out="$(OSRC_SUPERVISE_MAX_SECS=6 sup --session S)"
+# Waits on the condition, not a window: supervise exits the moment it delivers an event, so the
+# 300s cap is only a deadline (a fixed 6s window failed at load 430: two observations did not fit).
+out="$(T=330 OSRC_SUPERVISE_MAX_SECS=300 sup --session S)"
 grep -q '^EVENT idle a1 ' <<<"$out" && ok "finished agy lane delivers idle" || bad "no idle for finished agy lane: [$out]"
 fresh 2; own S a2; cp "$FX/agy-idle.ansi" "$TMP/panes/a2.screen"
-out="$(OSRC_SUPERVISE_MAX_SECS=6 sup --session S)"
-grep -q '^EVENT idle a2 ' <<<"$out" && bad "fresh agy pane with no turn reported idle: [$out]" || ok "agy pane that never took a turn stays quiet"
+# The negative must reach a verdict (done all, or the cap's stalled line): an empty run proves nothing.
+out="$(T=150 OSRC_SUPERVISE_MAX_SECS=120 sup --session S)"
+if grep -q '^EVENT idle a2 ' <<<"$out"; then bad "fresh agy pane with no turn reported idle: [$out]"
+elif grep -q '^EVENT ' <<<"$out"; then ok "agy pane that never took a turn stays quiet ($(head -1 <<<"$out" | cut -d' ' -f2-3))"
+else bad "supervise gave no verdict on the fresh agy pane: [$out]"; fi
 
 echo "=== another session never ends or replaces this session's waiter ==="
 fresh 6; own S w1; cp "$SFX/cc-working-turn.txt" "$TMP/panes/w1.screen"
