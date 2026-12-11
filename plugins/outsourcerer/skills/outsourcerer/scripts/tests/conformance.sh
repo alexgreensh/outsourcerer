@@ -145,6 +145,7 @@ _ALL_SUITES="$_ALL_SUITES test_devin_nowrite_floor test_noinit_cap"
 _ALL_SUITES="$_ALL_SUITES test_supervise_pid_baseline"
 _ALL_SUITES="$_ALL_SUITES test_supervise_stop"
 _ALL_SUITES="$_ALL_SUITES test_supervise_events"
+_ALL_SUITES="$_ALL_SUITES test_cash_cap"   # per-job cash cap: warn, wrap-up note, park, resume (lib/cashcap.sh)
 _ALL_SUITES="$_ALL_SUITES test_parity_insource_refresh"
 _ALL_SUITES="$_ALL_SUITES test_lib_symlink_loader"
 _ALL_SUITES="$_ALL_SUITES test_devin_plan_quota_probe"

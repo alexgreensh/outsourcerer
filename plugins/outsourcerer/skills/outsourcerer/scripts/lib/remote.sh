@@ -640,7 +640,7 @@ cmd_lane() {
   local sub="${1:-}"; shift || true
   # L7 verbs (cap|billing|summary|limits, handlers in lib/spend.sh) need no jq;
   # the remote-lane verbs below do.
-  case "$sub" in cap|billing|summary|limits) ;; *) have jq || die "lane needs jq" ;; esac
+  case "$sub" in cap|cash-cap|billing|summary|limits) ;; *) have jq || die "lane needs jq" ;; esac
   case "$sub" in
     add) _osrc_lane_add "$@" ;;
     ls|list) _osrc_lane_ls ;;
@@ -654,10 +654,11 @@ cmd_lane() {
     inbox) osrc_lane_inbox "$@" ;;
     # L7 spend/cap verbs (lib/spend.sh + lib/limits.sh): billing classifier, standing caps, limits feed.
     cap)     osrc_lane_cap "$@" ;;
+    cash-cap) osrc_lane_cash_cap "$@" ;;   # per-job dollar cap default for a paid lane (lib/cashcap.sh)
     billing) [ -n "${1:-}" ] || die "usage: lane billing <lane> [model]"; osrc_lane_billing "$@" ;;
     summary) osrc_lane_summary "$@" ;;
     limits)  osrc_lane_limits ;;
-    *) die "lane: add <id> --branch B [--repo R] [--ready M] [--base BR] [--brief F] [--done-when check:\"CMD\"] | ls | show <id> | poll [id] | rm <id> | events | msg <to> \"<text>\" | inbox [--peek] | cap <lane> <meter><=pct>|--clear | billing <lane> [model] | summary [--json] | limits" ;;
+    *) die "lane: add <id> --branch B [--repo R] [--ready M] [--base BR] [--brief F] [--done-when check:\"CMD\"] | ls | show <id> | poll [id] | rm <id> | events | msg <to> \"<text>\" | inbox [--peek] | cap <lane> <meter><=pct>|--clear | cash-cap [<lane> <usd>|--clear] | billing <lane> [model] | summary [--json] | limits" ;;
   esac
 }
 

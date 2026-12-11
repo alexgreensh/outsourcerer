@@ -4238,7 +4238,7 @@ _sign_markers() {
 wrap_prompt() {
   local tier="$1" task="$2" tmpl
   case "$tier" in
-    raw)             printf '%s\n\n%s\n' "$task" "$(osrc_protocol_block)"; return ;;
+    raw)             printf '%s\n\n%s\n%s' "$task" "$(osrc_protocol_block)" "$(! declare -F _osrc_cashcap_prompt >/dev/null || _osrc_cashcap_prompt)"; return ;;
     frontier|capable) tmpl="$(_wrap_frontier)" ;;   # capable = strong open-weight: trust it, thin wrapper
     budget)          tmpl="$(_wrap_budget)" ;;
     mid|*)           tmpl="$(_wrap_mid)" ;;
@@ -4247,7 +4247,7 @@ wrap_prompt() {
   # legitimately discuss these markers (a prompt about this very repo does). Signing after substitution
   # would stamp a live id onto the user's words and hand the delegate a ready-made forgery.
   tmpl="$(printf '%s' "$tmpl" | _sign_markers)"
-  printf '%s\n' "${tmpl//\{\{TASK\}\}/$task}"
+  printf '%s\n%s' "${tmpl//\{\{TASK\}\}/$task}" "$(! declare -F _osrc_cashcap_prompt >/dev/null || _osrc_cashcap_prompt)"   # + CASH CAP block in a capped job
 }
 
 # ---- capability injection (--with): skills contents + named MCP servers ----
@@ -5082,9 +5082,9 @@ record_ledger() {
   # the resolved lane here; cmd_tab's is_sub prefers .lane and falls back to the provider string.
   local _line; _line="$(jq -cn --arg ts "$ts" --argjson ep "$epoch" --arg p "$prov" --arg m "$model" --arg t "$tier" --arg v "$verb" \
      --arg c "$cost" --argjson it "$intok" --arg h "$hash" --arg lane "$lane" \
-     --arg rid "$run_id" --arg tc "$task_class" --arg rk "$repo_key" \
+     --arg rid "$run_id" --arg tc "$task_class" --arg rk "$repo_key" --arg cc "$(! declare -F _osrc_cashcap_ledger_json >/dev/null || _osrc_cashcap_ledger_json)" \
      '{ts:$ts,epoch:$ep,provider:$p,model:$m,tier:$t,verb:$v,in_tokens:$it,cost_usd:$c,task_hash:$h,run_id:$rid,task_class:$tc,repo_key:$rk}
-      + (if $lane=="" then {} else {lane:$lane} end)')" || return 0
+      + (if $lane=="" then {} else {lane:$lane} end) + (($cc | fromjson?) // {})')" || return 0
   [ -n "$_line" ] || return 0
   if [ "${OSRC_FORCE_MKDIR_ELECTION:-0}" != 1 ] && command -v flock >/dev/null 2>&1; then
     # Wait briefly for the lock; if it genuinely can't be acquired, do NOT silently drop the
@@ -10911,7 +10911,7 @@ run_job() {
   # Always record the run (even unmeasured): an empty cost is meaningful (cmd_tab counts it as
   # est-only), and the old `[ -n "$real_cost" ]` guard would DROP an unmeasured cash run entirely,
   # hiding a real offload from the Tab. record_ledger tolerates an empty cost arg.
-  OSRC_LEDGER_FORCE=1 record_ledger "$prov" "$id2" "$tier" "$verb" "job:$id" "$real_cost" "$lane"
+  OSRC_LEDGER_FORCE=1 OSRC_JOB_DIR="$jd" record_ledger "$prov" "$id2" "$tier" "$verb" "job:$id" "$real_cost" "$lane"   # JOB_DIR: the row carries the cash cap/park
   # Record the delegation OUTCOME, correlated by run_id (= job id), for advise learning.
   # Infra/permission/provider failures map to blocked/abandoned so they NEVER teach model quality
   # (only passed/failed/reverted feed the fold). A checkless success is completed_unverified (excluded);
@@ -18581,7 +18581,7 @@ main() {
   # that drops --provider/--cloud-ack or misplaces consent after the task text). A main()
   # local: callees (cmd_bg, run_job, the spend gate) see it by dynamic scope; each process
   # (preflight child, detached job child) snapshots its own argv.
-  local -a _OSRC_USER_ARGV=("$@")
+  local -a _OSRC_USER_ARGV=("$@"); ! declare -F _osrc_cashcap_argv >/dev/null || ! _osrc_cashcap_argv "$@" || set -- ${_OSRC_CC_ARGV[@]+"${_OSRC_CC_ARGV[@]}"}   # --cash-cap N anywhere -> OSRC_CASH_CAP (lib/cashcap.sh)
   # Surface neglected jobs on EVERY invocation (forgetting to watch is the observed failure), except
   # inside a detached job (it IS the work) and in commands whose whole purpose is already to look.
   case "${1:-}" in
@@ -18675,7 +18675,7 @@ main() {
     adopt)       cmd_adopt "$@" ;;                        # session handover: move another session's owned targets here (adopt --list | adopt <old-sid>)
     handover)    cmd_handover "$@" ;;                     # write the markdown brief a fresh session picks this fleet up with [--out FILE]
     lane) cmd_lane "$@" ;; review) cmd_review "$@" ;; guards) cmd_guards "$@" ;; proof) cmd_proof "$@" ;;   # remote lanes, reviewer queue, diff guards, proof files (lib/remote.sh, review.sh, guards.sh, proof.sh)
-    team)        osrc_team "$@" ;; lease) osrc_lease "$@" ;;   # team score (tests passed - token-cost penalty); file leases (lib/lease.sh)
+    team)        osrc_team "$@" ;; lease) osrc_lease "$@" ;; resume) osrc_cashcap_resume "$@" ;;   # team score (tests passed - token-cost penalty); file leases (lib/lease.sh)
     wait)        cmd_wait "$@" ;;                          # BLOCK until a job is terminal; honest exit code (0 done|done?, 3 blocked|permission-blocked, 1 other failure, 124 --for elapsed while live)
     result)      cmd_result "$@" ;;                        # print a job's final message (last.txt)
     logs)        cmd_logs "$@" ;;                          # tail a job's raw log (forensics only)
