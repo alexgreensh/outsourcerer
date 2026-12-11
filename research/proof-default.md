@@ -48,7 +48,7 @@ to land on both paths.
   lane stays method none with "looked for" in its stamp.
   pytest is not installed here, so the 4 pytest cases ran their "skipped, why says so" branch. The "detected"
   branch for pytest was not exercised.
-- `nice -n 10 bash tests/test_proof.sh` (still running at hand-in, past the 90-minute deadline): 139+ PASS so far, and 3 FAIL, all in the remote section (`cl2`
+- `nice -n 10 bash tests/test_proof.sh` (finished after hand-in): **`test_proof: 157 passed, 3 failed`**, rc 1. The 3 FAILs are, all in the remote section (`cl2`
   proof.json missing / not queued, `cl3 events`). Load average was 360 to 450. Those tests wait at most 10s
   (`seq 1 50` × 0.2s) for a background check, and rd1 in my own suite needed more than 15s on this box.
   Neither path reaches the new code: cl2 has a base verify and returns before detection, and cl3 has `--done-when`.
@@ -58,8 +58,8 @@ to land on both paths.
 - `shellcheck -S warning` on the new lib: clean. On the new test: the same SC1090/SC2034 that test_proof.sh carries.
 
 ## Not verified
-- The full `test_proof.sh` as a clean green run on this machine. It took more than an hour at load ~400 and
-  its 10s remote waits fail under that load (see above). The orchestrator's conformance run is the real check.
+- A clean green `test_proof.sh` on this machine: it finished 157/3, the 3 being its 10s remote waits under
+  load ~400 (see above). The orchestrator's conformance run is the real check.
 - The full conformance suite (forbidden by the brief).
 - pytest detection with pytest installed (only the skip branch ran). pnpm, yarn and cargo were checked for
   *selection* only, via stub binaries on PATH. Real `npm test` runs were not exercised end to end
