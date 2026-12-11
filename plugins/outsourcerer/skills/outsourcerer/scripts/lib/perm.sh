@@ -407,7 +407,8 @@ _osrc_perm_ask_rules() {
     'eslint|--fix*' 'eslint|-o *' \
     'prettier|--write*' 'ruff|--fix*' \
     'ruff|--output-file*' 'ruff|-o *' 'rspec|--out*' 'rspec|-o *' 'ruff,pyright|--watch*' 'pyright|-w*' \
-    'jq|~*env*' 'jq|~*$ENV*'
+    'jq|~*env*' 'jq|~*$ENV*' \
+    'sort|-o*' 'tree|-o*' 'uniq|~*' 'pytest,py.test,python,python3|--basetemp*'
 }
 
 _osrc_perm_ask_patterns() {
@@ -423,9 +424,23 @@ _osrc_perm_ask_patterns() {
         printf 'Bash(%s * %s)\n' "$pre" "${flag#\~}"
       else
         printf 'Bash(%s %s)\nBash(%s * %s)\n' "$pre" "$flag" "$pre" "$flag"
+        _osrc_perm_ask_disguised "$pre" "$flag"
       fi
     done
   done < <(_osrc_perm_ask_rules)
+}
+
+# H10: the shell strips quotes and backslashes, so `find . '-delete'`, `find . "-delete"`,
+# `find . \-delete` and a tab before the flag all run the flag. Emit those spellings of each
+# dash/plus flag too. The quote or backslash must sit right after a space or tab, so a flag
+# mentioned inside a longer quoted argument (`find . -name '*-delete*'`) still runs.
+_osrc_perm_ask_disguised() { # <prefix> <flag>
+  case "$2" in -*|+*) ;; *) return 0 ;; esac
+  local q tab='	'
+  for q in "'" '"' '\'; do
+    printf 'Bash(%s %s%s)\nBash(%s * %s%s)\n' "$1" "$q" "$2" "$1" "$q" "$2"
+  done
+  printf 'Bash(%s%s%s)\nBash(%s *%s%s)\n' "$1" "$tab" "$2" "$1" "$tab" "$2"
 }
 
 # Script-name families that also appear in colon form (`npm run test:unit`, `yarn build:prod`).
@@ -456,7 +471,10 @@ _osrc_perm_claude_args() {
     printf 'Bash(%s:*)\n' "$s"
   done < <(_osrc_perm_colon_families)
   printf '%s\n' '--settings'
-  while IFS= read -r a; do asks="$asks\"$a\","; done < <(_osrc_perm_ask_patterns)
+  while IFS= read -r a; do
+    a="${a//\\/\\\\}"; a="${a//\"/\\\"}"; a="${a//	/\\t}"
+    asks="$asks\"$a\","
+  done < <(_osrc_perm_ask_patterns)
   asks="${asks%,}"
   printf '{"permissions":{"ask":[%s]}}\n' "$asks"
 }
