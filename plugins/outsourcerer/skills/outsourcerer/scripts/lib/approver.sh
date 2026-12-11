@@ -120,6 +120,16 @@ osrc_approver_tick() { # <pane> [session-id]
   eng="$(_osrc_screen_engine_of "$pane")"
   cap="$(_osrc_screen_capture "$pane")" || return 1
   _osrc_screen_analyze_text "$eng" <<<"$cap"
+  # D21: unsent text in the composer under the menu swallows the Enter. Clear it first (the text is
+  # queued for after the menu closes), under the endpoint lock; still blocked = supervise reports it.
+  if [ "$OSRC_SCR_STATE" = menu-unsent ] && type _osrc_composer_unblock_locked >/dev/null 2>&1; then
+    if type _endpoint_mutation_lock >/dev/null 2>&1; then _endpoint_mutation_lock "$pane" || return 1; fi
+    _osrc_composer_unblock_locked "$pane" "$eng"; i=$?
+    type _endpoint_mutation_unlock >/dev/null 2>&1 && _endpoint_mutation_unlock "$(printf '%s' "$pane" | cksum | awk '{print $1}')"
+    [ "$i" -eq 0 ] || return 1
+    cap="$(_osrc_screen_capture "$pane")" || return 1
+    _osrc_screen_analyze_text "$eng" <<<"$cap"
+  fi
   hdir="$(_osrc_approver_dir)/held"
   if [ "$OSRC_SCR_STATE" != approval ]; then
     [ -n "$sid" ] && rm -f "$hdir/$sid".* 2>/dev/null
@@ -181,7 +191,7 @@ osrc_approver_tick() { # <pane> [session-id]
         sleep 0.2
         cap="$(_osrc_screen_capture "$pane")" || break
         _osrc_screen_analyze_text "$eng" <<<"$cap"
-        if [ "$OSRC_SCR_STATE" != approval ] || [ "$OSRC_SCR_CMD" != "$want_cmd" ] || [ "$OSRC_SCR_PATH" != "$want_path" ]; then
+        if { [ "$OSRC_SCR_STATE" != approval ] && [ "$OSRC_SCR_STATE" != menu-unsent ]; } || [ "$OSRC_SCR_CMD" != "$want_cmd" ] || [ "$OSRC_SCR_PATH" != "$want_path" ]; then
           [ -n "$lockkey" ] && _endpoint_mutation_unlock "$lockkey"
           _osrc_approver_log "$sid" "$eng" "${cmd1:-$want_path}" approve "$rule" "$root" "$OSRC_SCR_KIND" "$want_path"
           printf 'EVENT approved %s %s approved once by policy safe (%s): %s\n' "$sid" "$now" "$rule" "${cmd1:-$want_path}"

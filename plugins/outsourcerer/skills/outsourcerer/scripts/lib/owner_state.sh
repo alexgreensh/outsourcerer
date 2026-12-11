@@ -47,7 +47,7 @@ _owned_live_state() {
     local out ev; out="$(_sv_target_screen "$id" 2>/dev/null)"; st="${out%%$'\n'*}"; ev="${out#*$'\n'}"
     type _osrc_hub_prof >/dev/null 2>&1 && _osrc_hub_prof "ols.$id.scr"
     case "$st" in
-      approval|question|limit|failed) printf 'waiting' ;;
+      approval|question|menu-unsent|limit|failed) printf 'waiting' ;;
       done) printf 'idle' ;;
       composer) case "$ev" in *"no turn yet"*) printf 'idle' ;; *) _sg_confirmed_quiet "$id" composer ;; esac ;;
       idle) _sg_confirmed_quiet "$id" idle ;;

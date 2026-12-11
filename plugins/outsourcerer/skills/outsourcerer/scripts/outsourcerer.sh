@@ -16956,7 +16956,7 @@ session() {
       local _arep _akind
       if [ "$#" -eq 0 ]; then
         # No selector: detect the menu, report the visible options, print exactly how to answer.
-        _arep="$(_managed_menu_detect "$SESSION_NAME")"
+        _arep="$(_osrc_menu_detect_for_answer "$SESSION_NAME")"   # D21: clears unsent composer text over a menu first
         _akind="$(printf '%s\n' "$_arep" | head -1 | awk '{print $2}')"
         case "$_akind" in
           none) die "no interactive menu detected in '$SESSION_NAME'. Re-check with: $0 session read" ;;

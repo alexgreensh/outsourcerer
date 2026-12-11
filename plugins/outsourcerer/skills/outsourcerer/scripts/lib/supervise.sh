@@ -166,7 +166,7 @@ _sv_target_screen() {
   eng="$(_osrc_screen_engine_of "$id" 2>/dev/null)"
   _osrc_screen_analyze_text "$eng" <<<"$cap"
   st="${OSRC_SCR_STATE:-unknown}"; ev="$(printf '%s' "${OSRC_SCR_EVIDENCE:-}" | tr '\n' ' ' | cut -c1-160)"
-  case "$st" in approval|working) printf '%s\n%s\n' "$st" "$ev"; return 0 ;; esac
+  case "$st" in approval|working|menu-unsent) printf '%s\n%s\n' "$st" "$ev"; return 0 ;; esac
   # agy parked on its own quota timer / retry backoff is a limit, whatever shape the composer
   # gives the screen — it must never reach the "no turn yet" shortcut or the unknown tail.
   if [ "${OSRC_SCR_ENGINE:-$eng}" = agy ] && hit="$(_sv_agy_limit)"; then printf 'limit\n%s\n' "$hit"; return 0; fi
@@ -220,7 +220,7 @@ _sv_fleet_state() { # <endpoint> -> state<US>evidence
   out="$(_sv_target_screen "$pane" 2>/dev/null)"
   st="$(printf '%s\n' "$out" | head -1)"; ev="$(printf '%s\n' "$out" | sed -n 2p | tr -d '\037')"
   case "$st" in
-    approval|question) printf 'blocked?\037%s: %s' "$st" "$ev" ;;
+    approval|question|menu-unsent) printf 'blocked?\037%s: %s' "$st" "$ev" ;;
     limit) printf 'blocked?\037plan limit: %s' "$ev" ;;
     failed) printf 'blocked?\037%s' "$ev" ;;
     working) printf 'working\037%s' "$ev" ;;
@@ -342,6 +342,8 @@ _sv_observe() { # <id> <now> [src] [owner]
     h="$(_sv_pane_text "$id" "$cap" | cksum | awk '{print $1}')"; SV_H="$h"
     [ "$h" = "$SVS_HASH" ] || { SVS_HASH="$h"; SVS_CHANGED="$now"; }
     _sv_stretch_note "$id" "$st" "$now"
+    # Messages queued while a menu was open (lib/composer_menu.sh): deliver once the pane takes text.
+    case "$st" in idle|working|composer) [ "$(osrc_sendq_count "$id" 2>/dev/null)" = 0 ] || osrc_sendq_flush "$id" >/dev/null 2>&1 ;; esac
     rf="$(_sv_lanes)/state/$id.retry"
     [ "$st" = failed ] || rm -f "$rf" 2>/dev/null
     case "$st" in
@@ -351,6 +353,9 @@ _sv_observe() { # <id> <now> [src] [owner]
         if type _sv_not_landed >/dev/null 2>&1 && rf="$(_sv_not_landed "$id" "$now" "$h")"; then
           SV_K=approval-not-landed; SV_D="$rf: $ev"; SV_H="nl$now"; SV_HA="approval:$h"; SV_NX="OUTSOURCERER_TMUX=$id $SCRIPT_PATH session answer"
         fi ;;
+      menu-unsent) # D21: answer keys are being appended to text under the menu; the lane is frozen
+        SV_K=composer-blocked; SV_D="$ev"; SV_OUT=1; SVS_CK=-
+        SV_NX="OUTSOURCERER_TMUX=$id $SCRIPT_PATH session answer   # clears the composer first (its text is queued, sent after the menu closes), then lists the menu; then: session answer <n>" ;;
       limit) SV_K=limit; SV_D="plan limit hit: $ev"; SVS_CK=-
         # park the lane until its stated reset and move (or offer to move) the work: lib/limit-park.sh
         ! type _osrc_limit_session >/dev/null 2>&1 || _osrc_limit_session "$id" "$(_osrc_screen_engine_of "$id" 2>/dev/null)" "$cap" "$owner" ;;
@@ -537,7 +542,7 @@ _sv_read_range() { # <file> <from> <to|-> <targets-json> <owner>
   { if [ "$3" = - ]; then tail -c +"$(( $2 + 1 ))" "$1"; else tail -c +"$(( $2 + 1 ))" "$1" | head -c "$(( $3 - $2 ))"; fi; } 2>/dev/null \
   | jq -r --argjson set "$4" --arg all "${_sv_all:-0}" --arg owner "$5" --argjson since "$(( $(_sv_now) - 86400 ))" '
     select(type=="object" and .ts >= $since and ($all == "1" or ($owner != "" and .owner == $owner) or (.target as $t | $set | index($t))))
-    | ({approval:1,"approval-not-landed":1,question:2,failed:3,"poll-failed":3,limit:4,"disk-paused":4,done:5,idle:6,stalled:7,unreviewed:8,drift:9,"watcher-lost":10,approved:11}[.kind] // 12) as $p
+    | ({approval:1,"approval-not-landed":1,"composer-blocked":1,question:2,failed:3,"poll-failed":3,limit:4,"disk-paused":4,done:5,idle:6,stalled:7,unreviewed:8,drift:9,"watcher-lost":10,approved:11}[.kind] // 12) as $p
     | def f: (. // "" | tostring | gsub("[\t\n\r]";" ")) | if . == "" then "-" else . end;
       [($p|tostring), (.ts|tostring), (.kind|f), (.target|f), (.detail|f), (.next|f),
        ((.id // "\(.ts)/\(.kind)/\(.target)/\(.detail)") | f)] | join("\t")' 2>/dev/null   # not @tsv: it doubles every backslash in a %q NEXT

@@ -111,6 +111,7 @@ _osrc_menu_resolve() { # <report> <selector>
 _osrc_menu_how() { # <kind>: the answer hint printed under a menu report
   case "$1" in
     consent) echo "answer with:  $0 session answer y   |   $0 session answer n" ;;
+    blocked) echo "the composer holds unsent text over the menu, so answer keys go into it. Run:  $0 session answer   (clears the composer first, keeps the text queued for after the menu closes, then lists the options)" ;;
     *) echo "answer with:  $0 session answer yes|no   or   $0 session answer <index>   (yes/no pick the row starting with Yes/No; an index is the OPT/SEL number above; a label works only when it matches exactly one row, and never picks an always/don't-ask-again/auto-mode/bypass row)" ;;
   esac
 }
@@ -167,7 +168,13 @@ _managed_menu_detect() { # <pane>
     _osrc_screen_analyze_text "$_eng" <<<"$raw_cap"
   done
   if [ "${OSRC_SCR_GENERIC:-1}" != 1 ]; then
-    case "$OSRC_SCR_STATE" in approval|question) ;; *) printf 'MENU none\n'; return 0 ;; esac
+    case "$OSRC_SCR_STATE" in
+      approval|question) ;;
+      # D21: a menu with unsent text in the composer under it. Not answerable until the composer is
+      # cleared (`session answer` does that first); never "none", so send refuses to type into it.
+      menu-unsent) printf 'MENU blocked\nPROMPT %s\n' "$OSRC_SCR_EVIDENCE"; return 0 ;;
+      *) printf 'MENU none\n'; return 0 ;;
+    esac
     # A prose question ends a reply above a live composer: that is answered with `session send`.
     # Only a picker or prompt that has replaced the composer is a menu (seen live: history rows of a
     # prose "What should Claude do instead?" were read as cursor rows).
@@ -320,6 +327,15 @@ _managed_menu_answer() { # <pane> <selector>
   _endpoint_mutation_lock "$pane" || return 1
   type _sv_screen_hash >/dev/null 2>&1 && pre="$(_sv_screen_hash "$pane")"   # the prompt as it was before the keys
   key="$(printf '%s' "$pane" | cksum | awk '{print $1}')"
+  # D21: text sitting in the composer under the menu swallows every answer key. Clear it first (the
+  # text is queued, delivered after the menu closes); if it will not clear, nothing is answered.
+  if ! _osrc_composer_unblock_locked "$pane"; then
+    echo "menu not answered: $OSRC_UNBLOCK_EVIDENCE" >&2; _endpoint_mutation_unlock "$key"; return 1
+  fi
+  if [ -n "$OSRC_UNBLOCK_EVIDENCE" ]; then
+    echo "[outsourcerer] $OSRC_UNBLOCK_EVIDENCE" >&2
+    [ -z "$pre" ] || pre="$(_sv_screen_hash "$pane")"   # the prompt as it is now, before the answer keys
+  fi
   # Revalidate the menu UNDER the lock — a concurrent send/control may have closed it since the
   # caller's detect. Detecting again here is the revalidation: "none" means the menu is gone and
   # answering would type into a composer, so refuse without sending any keys.
