@@ -117,6 +117,18 @@ run_dv
 [ -d "$OSRC_HOME/dv-jobs/home.live1" ] && ok "a live job's overlay is left alone" || bad "sweep removed a live overlay"
 [ -f "$HOME/.gitconfig" ] && ok "sweeping never touches the real HOME" || bad "real .gitconfig gone"
 
+# --- 5b. a parallel launch's sweep never takes an overlay that is still being built (torture CRC1) ---
+rm -rf "$OSRC_HOME/dv-jobs"
+( . "$DLIB"; _dv_lean_home_build 2>/dev/null; echo "$DV_STAGED_HOME" > "$TMP/building"
+  ( _dv_sweep_dead_homes )
+  [ -d "$DV_STAGED_HOME" ] && [ -f "$DV_STAGED_HOME/.claude.json" ] && echo kept > "$TMP/building.r" || echo gone > "$TMP/building.r"
+  _dv_lean_home_cleanup "$DV_STAGED_HOME"; rm -f "$DV_STAGED_HOME.pid" ) >/dev/null 2>&1
+[ "$(cat "$TMP/building.r" 2>/dev/null)" = kept ] && ok "a sibling launch's sweep leaves an overlay that is mid-build alone" || bad "sibling sweep removed a mid-build overlay"
+mkdir -p "$OSRC_HOME/dv-jobs/home.nopid1"
+( . "$DLIB"; _dv_sweep_dead_homes ) >/dev/null 2>&1
+[ -d "$OSRC_HOME/dv-jobs/home.nopid1" ] && ok "a fresh overlay with no pid file yet is not swept" || bad "fresh pid-less overlay swept"
+rm -rf "$OSRC_HOME/dv-jobs"
+
 # --- 6. wiring ----------------------------------------------------------------------------------------
 grep -q '_osrc_dv_job "$_dverr"' "$SRC" && ok "delegate runs devin through _osrc_dv_job" || bad "delegate does not use _osrc_dv_job"
 

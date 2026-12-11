@@ -107,7 +107,9 @@ _dv_lean_home_build() {
   hidden="$(_dv_mcp_sources)"
   mkdir -p "$(_dv_jobs_dir)" 2>/dev/null || return 1
   staged="$(umask 077; mktemp -d "$(_dv_jobs_dir)/home.XXXXXX")" || return 1
-  if ! _dv_overlay_populate "$HOME" "$staged" "$hidden"; then _dv_lean_home_cleanup "$staged"; return 1; fi
+  # Own it before populating: a sibling launch's sweep treats a pid-less overlay as dead.
+  _dv_job_register "$staged"
+  if ! _dv_overlay_populate "$HOME" "$staged" "$hidden"; then _dv_lean_home_cleanup "$staged"; rm -f "$staged.pid"; return 1; fi
   while IFS= read -r rel; do
     mkdir -p "$(dirname "$staged/$rel")" 2>/dev/null
     [ "$rel" = ".config/devin/mcp_config.json" ] && continue
@@ -117,10 +119,10 @@ $hidden
 _DV_SRC
   if type _with_mcp_requested >/dev/null 2>&1 && _with_mcp_requested; then names="$(_with_mcp_names)"; fi
   if [ -n "$names" ]; then
-    _dv_declared_mcp "$staged/.config/devin/mcp_config.json" "$names" || { _dv_lean_home_cleanup "$staged"; return 1; }
+    _dv_declared_mcp "$staged/.config/devin/mcp_config.json" "$names" || { _dv_lean_home_cleanup "$staged"; rm -f "$staged.pid"; return 1; }
     echo "[outsourcerer] Devin MCP servers: lean, only those declared with --with mcp=$names" >&2
   else
-    ( umask 077; printf '{"mcpServers":{}}\n' > "$staged/.config/devin/mcp_config.json" ) || { _dv_lean_home_cleanup "$staged"; return 1; }
+    ( umask 077; printf '{"mcpServers":{}}\n' > "$staged/.config/devin/mcp_config.json" ) || { _dv_lean_home_cleanup "$staged"; rm -f "$staged.pid"; return 1; }
     echo "[outsourcerer] Devin MCP servers: none (lean default). A task that needs one: --with mcp=<names>, or OSRC_SESSION_MCP=full" >&2
   fi
   DV_STAGED_HOME="$staged"
@@ -173,7 +175,11 @@ _dv_sweep_dead_homes() {
     case "$d" in *.pid) continue ;; esac
     [ -d "$d" ] || continue
     owner="$(cat "$d.pid" 2>/dev/null)"
-    case "$owner" in ''|*[!0-9]*) ;; *) kill -0 "$owner" 2>/dev/null && continue ;; esac
+    case "$owner" in
+      ''|*[!0-9]*) # no owner yet: a launch between mktemp and register; only an old one is dead
+        [ -n "$(find "$d" -maxdepth 0 -mmin -"${OSRC_DV_SWEEP_GRACE_MIN:-10}" 2>/dev/null)" ] && continue ;;
+      *) kill -0 "$owner" 2>/dev/null && continue ;;
+    esac
     _dv_lean_home_cleanup "$d" || true; rm -f "$d.pid"
   done
 }
@@ -187,7 +193,6 @@ _osrc_dv_job() {
   if [ "$DV_MCP_MODE" = lean ]; then
     _dv_sweep_dead_homes
     _dv_lean_home_build || die "Devin MCP isolation setup failed; refusing to launch with every configured MCP server (OSRC_SESSION_MCP=full opts in to that)"
-    _dv_job_register "$DV_STAGED_HOME"
   else
     echo "[outsourcerer] Devin MCP servers: full (your configured set, OSRC_SESSION_MCP=full)" >&2
   fi
