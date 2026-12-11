@@ -387,6 +387,7 @@ _sv_observe() { # <id> <now> [src] [owner]
           case "$st" in
             question) SV_K=question; SV_D="stopped and asked: $ev"; SV_OUT=1 ;;
             done) SV_K=done; SV_D="finished: $ev"; _sv_stall_reset "$id"
+                  type _session_outcome_record >/dev/null 2>&1 && _session_outcome_record "$id" done 2>/dev/null   # one row per run (lib/outcome_map.sh)
                   # Key on the hand-in (contract file or branch tip), not only the screen: a lane
                   # that re-hands in by rewriting its DONE file is a new event.
                   rf="$(_sv_done_fp "$id")"

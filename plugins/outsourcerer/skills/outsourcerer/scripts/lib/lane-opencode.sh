@@ -261,7 +261,7 @@ delegate_opencode() {
   case "$tier" in
     auto)         aflag=(--agent plan);         cfg=readonly; posture="READ-ONLY (--agent plan + per-run deny-all policy re-allowing read/glob/grep/question only)" ;;
     accept-edits) aflag=(--agent build --auto); cfg=scoped;   posture="MUTATING (build agent, --auto; file tools scoped to the job dir, shell runs with full user rights — no sandbox)" ;;
-    autonomous)   die "opencode lane has NO OS sandbox; 'research' is unsafe here (a build agent would run with your full user rights). Use --provider codex/devin for sandboxed exec, or run/explore/edit/yolo on this lane. Nothing was run." ;;
+    autonomous)   _route_refuse "opencode lane has NO OS sandbox; 'research' is unsafe here (a build agent would run with your full user rights). Use --provider codex/devin for sandboxed exec, or run/explore/edit/yolo on this lane. Nothing was run." ;;
     dangerous)    aflag=(--agent build --auto); cfg=allowall; posture="DANGER (build agent, --auto, task subagents denied; no sandbox)" ;;
     *) die "delegate_opencode: bad tier: $tier" ;;
   esac

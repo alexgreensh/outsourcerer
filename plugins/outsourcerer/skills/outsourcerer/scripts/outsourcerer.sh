@@ -8914,7 +8914,7 @@ record_outcome() {
   esac
   # reason MUST be a fixed enum (never task text) — an unknown reason is dropped, not stored verbatim.
   case "$reason" in
-    ''|test_failure|compile_failure|invalid_output|empty-output|permission_denied|consent_denied|secret_scan|rate_limited|provider_error|proxy_tls|timeout|watchdog|merge_conflict|user_cancelled|missing_tool|lane_down) ;;
+    ''|test_failure|compile_failure|invalid_output|empty-output|permission_denied|consent_denied|secret_scan|rate_limited|provider_error|proxy_tls|timeout|watchdog|merge_conflict|user_cancelled|missing_tool|lane_down|refused|external_kill) ;;
     *) reason="" ;;
   esac
   # repo_key MUST be a cksum (numeric) or the PII guarantee breaks; turns MUST be numeric or omitted.
@@ -8936,24 +8936,7 @@ record_outcome() {
   printf '%s\n' "$line" >> "$f" 2>/dev/null || true
 }
 
-# _status_to_outcome <job-status> <exit-code> -> "outcome<TAB>reason". THE anti-poisoning gate:
-# infra/consent/permission/provider failures map to blocked/abandoned, NEVER a learnable `failed`,
-# and a checkless success is completed_unverified (not `passed`). Only the free gate / future checks
-# write passed/failed/reverted. Extracted so this safety property is unit-testable.
-_status_to_outcome() {
-  local st="$1" sc="${2:-0}" oc rsn=""
-  case "$st" in
-    done|'done?')       oc=completed_unverified ;;   # done?: exit 0 without OSRC::DONE is a checkless success, not a failure
-    permission-blocked) oc=blocked;   rsn=permission_denied ;;
-    blocked)            oc=blocked ;;
-    timeout)            oc=abandoned; rsn=timeout ;;
-    wedged)             oc=abandoned; rsn=watchdog ;;
-    interrupted)        oc=abandoned; rsn=user_cancelled ;;
-    failed)             oc=blocked;   rsn=provider_error ;;
-    *)                  if [ "${sc:-0}" -eq 0 ] 2>/dev/null; then oc=completed_unverified; else oc=blocked; rsn=provider_error; fi ;;
-  esac
-  printf '%s\t%s' "$oc" "$rsn"
-}
+# _status_to_outcome, _outcome_refine_job, _session_outcome_record: lib/outcome_map.sh.
 
 # _history_mult <lane> <model> <category> -> "mult|n_eff|passed_eff|scope"
 # Bayesian shrinkage toward a fixed neutral prior (0.70), 60-day half-life decay, clamped +/-20%.
@@ -10960,20 +10943,7 @@ run_job() {
   # Infra/permission/provider failures map to blocked/abandoned so they NEVER teach model quality
   # (only passed/failed/reverted feed the fold). A checkless success is completed_unverified (excluded);
   # true check-backed passed/failed comes from the free gate / loop judges, not from a bare run.
-  local _st _m _oc _rsn
-  _st="$(_reconcile_status "$id" 2>/dev/null || cat "$jd/status" 2>/dev/null || echo '?')"
-  _m="$(_status_to_outcome "$_st" "$sc")"; _oc="${_m%%$'\t'*}"; _rsn="${_m#*$'\t'}"
-  # Preserve the supervised empty-result diagnosis in the durable outcome record. Without this,
-  # `failed` was recorded only as generic provider_error and the actual empty-output failure
-  # vanished as soon as the transient supervisor message scrolled away.
-  [ "$(cat "$jd/reason" 2>/dev/null || true)" = "empty-output" ] && _rsn="empty-output"
-  # Refine the generic provider_error bucket for the sandboxed-proxy TLS reject: delegate() already
-  # wrote its recognizable hint sentence into THIS job's out.log, so a job-scoped grep (no cross-job
-  # misattribution) lets the ledger/advise tell an environment/proxy failure apart from a real
-  # provider failure. Only refines provider_error -- never overrides timeout/watchdog/etc.
-  [ "$_rsn" = "provider_error" ] && grep -q 'devin TLS handshake failed against a local proxy' "$jd/out.log" 2>/dev/null && _rsn="proxy_tls"; [ "$_rsn" = "provider_error" ] && grep -qE "$_DEVIN_FREE_RATE_LIMIT_MARKER_RE" "$jd/out.log" 2>/dev/null && _rsn="rate_limited"   # rate-limit marker only: quoted prose never relabels
-  # Pass EVERY field explicitly — no reliance on exported env (which record_ledger no longer sets).
-  record_outcome "$_oc" "$_rsn" "" "$id" "$lane" "$id2" "${OSRC_TASK_CLASS:-}" "$(_repo_key)"
+  _record_job_outcome "$id" "$jd" "$sc" "$lane" "$id2"   # lib/outcome_map.sh
   return "$sc"
 }
 
@@ -12936,7 +12906,7 @@ delegate_ccnative() {
   case "$tier" in
     auto)         mode="default";           posture="READ-ONLY (headless denies tool exec)" ;;
     accept-edits) mode="acceptEdits";        posture="MUTATING (auto-accepts file edits)" ;;
-    autonomous)   die "claude-native lane has NO OS sandbox; 'research' is unsafe here. Use --provider codex/devin for sandboxed exec, or 'yolo'." ;;
+    autonomous)   _route_refuse "claude-native lane has NO OS sandbox; 'research' is unsafe here. Use --provider codex/devin for sandboxed exec, or 'yolo'." ;;
     dangerous)    mode="bypassPermissions";  posture="DANGER (bypasses ALL permission checks, no sandbox)" ;;
     *) die "bad tier: $tier" ;;
   esac
@@ -13148,7 +13118,7 @@ delegate_claudex() {
   case "$tier" in
     auto)         mode="default";          posture="READ-ONLY (headless denies tool exec)" ;;
     accept-edits) mode="acceptEdits";       posture="MUTATING (auto-accepts file edits)" ;;
-    autonomous)   die "claudex lane has NO OS sandbox (claude harness); use --provider codex/devin for sandboxed exec, or 'yolo'." ;;
+    autonomous)   _route_refuse "claudex lane has NO OS sandbox (claude harness); use --provider codex/devin for sandboxed exec, or 'yolo'." ;;
     dangerous)    mode="bypassPermissions"; posture="DANGER (bypasses ALL permission checks, no sandbox)" ;;
     *) die "bad tier: $tier" ;;
   esac
@@ -13916,7 +13886,7 @@ delegate_cc() {
   case "$tier" in
     auto)         mode="default";        posture="READ-ONLY (headless denies tool exec)" ;;
     accept-edits) mode="acceptEdits";    posture="MUTATING (auto-accepts file edits)" ;;
-    autonomous)   die "cc lane has NO sandbox, so 'research' is unsafe here. Use --provider devin or codex for sandboxed tool-exec, or 'yolo' if you accept no sandbox." ;;
+    autonomous)   _route_refuse "cc lane has NO sandbox, so 'research' is unsafe here. Use --provider devin or codex for sandboxed tool-exec, or 'yolo' if you accept no sandbox." ;;
     dangerous)    mode="bypassPermissions"; posture="DANGER (bypasses ALL permission checks, no sandbox)" ;;
     *) die "bad tier: $tier" ;;
   esac
@@ -16278,6 +16248,7 @@ _session_registry_end() { # <reason>
   resolved="$(printf '%s' "$last" | jq -r '.resolved_model // .model // empty' 2>/dev/null)"
   generation="$(printf '%s' "$last" | jq -r '.model_generation // 1' 2>/dev/null)"
   case "$generation" in ''|*[!0-9]*) generation=1 ;; esac
+  _session_outcome_record "$SESSION_NAME" "$reason" 2>/dev/null || true   # lib/outcome_map.sh: one outcome row per session run
   _session_registry_append end "$provider" "$model" "$effort" ended "$reason" "$resolved" "$generation"
 }
 
