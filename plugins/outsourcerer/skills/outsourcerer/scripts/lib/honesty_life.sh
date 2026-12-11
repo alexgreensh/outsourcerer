@@ -7,8 +7,8 @@
 #   2. READY: `proof run` already runs `guards run --json` (honesty included, per-ID modes from the
 #      base guards.conf, default observe). _osrc_honesty_findings <proof.json> flattens its findings
 #      so the review queue item carries them (lib/review.sh) next to the reviewer note (lib/proof.sh).
-#   3. Mid-run: _osrc_honesty_midrun <id> <now> <src> [owner] runs from supervise's per-target
-#      observe (lib/supervise_dedupe.sh, so the heartbeat beacon runs it too). When a lane's branch tip
+#   3. Mid-run: _osrc_honesty_midrun <id> <now> <src> [owner] runs right after supervise's per-target
+#      observe, outside its lock (lib/supervise_dedupe.sh, so the heartbeat beacon runs it too). When a lane's branch tip
 #      moves past its pinned base ($OSRC_HOME/proof/<id>/base.json), it runs the honesty guard on the
 #      committed diff (merge-base..HEAD) and appends one `honesty` EVENT per finding key never seen
 #      before for that lane, so the orchestrator wakes while the lane can still fix it. Advisory only:
@@ -44,12 +44,26 @@ _osrc_honesty_lane_dir() { # <id>
   [ -n "$d" ] && d="$(git -C "$d" rev-parse --show-toplevel 2>/dev/null)" && printf '%s' "$d"
 }
 
-# The guard runs under supervise's per-target lock: bound it like guards.sh does (OSRC_GUARDS_SECS, 120 s).
+# The guard runs after supervise's per-target lock is released (H6: bounded at 120 s, it used to hold
+# that lock as long as its 120 s stale limit). It holds its own per-lane lock instead, whose stale
+# limit outlives the bound, so two supervise processes never run the guard on one lane at once.
+_osrc_honesty_secs() { _sv_num "${OSRC_GUARDS_SECS:-}" 120; }
+_osrc_honesty_lock_stale() { printf '%s' "$(( $(_osrc_honesty_secs) + 60 ))"; }
 _osrc_honesty_bounded() {
-  if type _timeout >/dev/null 2>&1; then _timeout "${OSRC_GUARDS_SECS:-120}" "$@"; else "$@"; fi
+  if type _timeout >/dev/null 2>&1; then _timeout "$(_osrc_honesty_secs)" "$@"; else "$@"; fi
 }
 
-_osrc_honesty_midrun() { # <id> <now> <src> [owner]
+_osrc_honesty_midrun() { # <id> <now> <src> [owner]: one guard run per lane at a time, under its own lock
+  case "${1:-}" in ''|.|..|*/*|watch.*) return 0 ;; esac
+  [ -f "$OSRC_HOME/proof/$1/base.json" ] || return 0   # no pinned base: nothing to run, no lock taken
+  local hl; hl="$(_sv_lock_dir "honesty.$1")"
+  _sv_lock_try "$hl" "$(_osrc_honesty_lock_stale)" || return 0   # another supervise is running it now
+  _osrc_honesty_midrun_locked "$@"
+  _sv_lock_rel "$hl"
+  return 0
+}
+
+_osrc_honesty_midrun_locked() { # <id> <now> <src> [owner]
   local id="$1" src="${3:-supervise}" owner="${4:-}" base dir head st mb T mode out line key detail rc done_ok=1
   case "$id" in ''|.|..|*/*|watch.*) return 0 ;; esac
   [ -f "$OSRC_HOME/proof/$id/base.json" ] || return 0   # no pinned base: can't tell (and no fork on the hot path)
