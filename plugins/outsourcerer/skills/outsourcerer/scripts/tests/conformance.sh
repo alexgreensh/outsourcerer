@@ -149,6 +149,7 @@ _ALL_SUITES="$_ALL_SUITES test_cash_cap"   # per-job cash cap: warn, wrap-up not
 _ALL_SUITES="$_ALL_SUITES test_watch_lane"
 _ALL_SUITES="$_ALL_SUITES test_parity_insource_refresh"
 _ALL_SUITES="$_ALL_SUITES test_lib_symlink_loader"
+_ALL_SUITES="$_ALL_SUITES test_bench_routing"
 _ALL_SUITES="$_ALL_SUITES test_devin_plan_quota_probe"
 _ALL_SUITES="$_ALL_SUITES test_devin_free_ratelimit"
 _ALL_SUITES="$_ALL_SUITES test_outcome_map"

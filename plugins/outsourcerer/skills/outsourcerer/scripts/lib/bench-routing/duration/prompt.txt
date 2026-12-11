@@ -1,0 +1,1 @@
+duration.py's parse() turns strings like "1h30m", "45s" or "2h5m10s" into a number of seconds. It ignores minutes and seconds when an hour part is present. Fix duration.py so `python3 -m unittest discover -s tests` passes. Do not edit the tests.
