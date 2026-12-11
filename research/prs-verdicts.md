@@ -9,13 +9,15 @@ every timing-sensitive failure below was rerun against main under the same load 
 
 | PR | Verdict | Must-fix / note |
 |---|---|---|
-| #98 supervise --stop | **MERGE** | Nit: a waiter armed with explicit ids and no session (key `ids-<cksum>`) cannot be stopped by `--stop`; stale `stop.<pid>` files left by a race are cleared only when that pid is reused. |
+| #98 supervise --stop | **MERGE with the lint fix `c9b8a2f`** | Must-fix (done on this branch): two `printf | grep -q` lines in its new test failed `test_no_pipe_grep_q`. Nit: a waiter armed with explicit ids and no session (key `ids-<cksum>`) cannot be stopped by `--stop`; stale `stop.<pid>` files left by a race are cleared only when that pid is reused. |
 | #94 cloud vehicle checks | **MERGE** | Nit: `OSRC_CLOUD_ASSUME_TTY=1` says "hosts that provide a terminal another way", but `_cloudrun_launch` (cloudrun.sh:426) only gives claude a terminal through tmux. Setting the knob on a host without tmux brings back the 30 s failure from #92. It's a test hook in practice; either say so or remove it from the user docs. |
 | #97 resume jitter | **MERGE** | None. Jitter is deterministic per lane and reset, capped at 3600 s, and handles octal and overflow input. |
 | #91 Devin free rate limit + `done?` (danikdanik) | **MERGE** | Minor claim error: the description says outsourcerer.sh "ends 3 lines shorter"; numstat is +11/-11 (net 0). The ratchet still passes. |
 | #96 Devin plan-tier refusal | **MERGE after the two fixes below (already on this branch)** | (1) Its block was appended after `_OSRC_LIBEND_DEVINFREE=1`, the sentinel that proves the lib loaded whole. (2) Its file-size assertion could not fail (`ok` on both branches) and diffed a path that does not exist from `tests/`. |
 
 ## Bugs found and fixed (separate commits)
+
+0. `c9b8a2f` **#98's new test broke the repo's quiet-grep lint**: here-strings instead of `printf | grep -q`.
 
 1. `f975dcb` **devin-free.sh ends with its load sentinel again.** #91 and #96 both appended to
    `lib/devin-free.sh`. Git merged them with no conflict and left #96's plan-tier block *after*
@@ -75,7 +77,34 @@ load-sensitive on main (a 3 s stall window), not caused by a PR.
 
 ## Conformance (full static gate, default 4 jobs, same host, same hours)
 
-CONFORMANCE_RESULTS
+Both runs used `bash plugins/outsourcerer/skills/outsourcerer/scripts/tests/conformance.sh`, overlapping in time on the same
+overloaded host (load 75-180 on 18 cores).
+
+| Tree | RESULT |
+|---|---|
+| main 24ac252 | 259 passed, 35 failed, 7 skipped (22 of the failed suites timed out at 600 s) |
+| osrc100x/prs (before c9b8a2f) | 270 passed, 28 failed, 7 skipped (15 timed out) |
+
+21 failing suites are common to both runs (cleanup_manifest, conformance_suite_timeout, disk_policy,
+factory_exclude/flow/land/pstack/tasks, fleet_cc_peers, hub_truth, plumbing_lanes_plans, proof,
+remote_review, rv_disk, session_exit_liveness, spend_attack, spend_r2, stall, supervise,
+supervise_lifecycle, watchsvc). Main alone failed 14 more that passed on the integration run.
+
+Failures on the integration run only, each rerun one by one against main:
+- `test_no_pipe_grep_q`: **real, caused by #98.** Its new test piped `printf | grep -q` twice, which the
+  repo's quiet-grep lint forbids. Fixed in `c9b8a2f`: lint passes, test_supervise_stop still 10/10.
+- `test_approver_table` 469/469, `test_wrapper_liveness` 22/22, `test_disk_r3` 10/10, `test_hub_speed` 27/27
+  when rerun on the integration branch (main the same): load timing.
+- `test_job_lifecycle`: fails the same way on main when rerun at this load (see above).
+- Static check "INSTALL DRIFT: ~/.claude/skills/outsourcerer/... differs from the tree under test": expected on
+  any branch with new code. The installed copy matches main, and the main run passed it.
+
+New and changed suites green inside conformance: test_devin_refusal_overlap, test_devin_plan_tier,
+test_devin_free_ratelimit, test_supervise_stop, test_cloudrun. "Every test_*.sh/py is registered" passes.
+
+Net: no conformance regression from the five PRs once `c9b8a2f` is in. The 21 shared failures are not
+explained by these PRs, and this host can't tell timeout from bug for them. A run on a quiet machine
+(or CI) is still needed before release.
 
 ## Did any PR weaken a test or check? (doctrine applied to their diffs)
 
@@ -131,4 +160,32 @@ auto` picks codex or devin, and an explicit `--vehicle claude` fails at once wit
   report and the rate-limit wording from #91's.
 - The full `test_watchsvc` suite: it hangs on main too, in the stop-guard section (cause not investigated; it
   looks like a `watcher run` child that never exits under this load).
-- The suites that timed out at 600 s in conformance on both trees were not rerun one by one beyond what is listed above.
+- The 21 suites that failed on both trees were not rerun one by one. They're treated as host load because
+  they also fail on main, but that is not proof they're healthy on a quiet machine.
+- Full conformance was not rerun after `c9b8a2f`. That commit touches one test file, and the lint plus the
+  suite were rerun directly.
+
+## Worksheet
+
+- **Gate:** I changed three test or check files, all to make them stricter:
+  - `tests/test_devin_plan_tier.sh`: a ratchet assertion that could not fail now can, and it diffs the real file.
+  - `tests/test_supervise_stop.sh`: `printf | grep -q` became a here-string, with the same assertions and the same strings.
+  - `tests/conformance.sh`: registers the new overlap suite.
+
+  No assertion, tolerance, timeout or golden was loosened. The jitter-only scratch copy of test_watchsvc was
+  never committed and is deleted.
+- **Real work:**
+  - Merges `28d54c4` #98, `c9377b0` #94, `0481e01` #97, `72d36ba` #91 and `cb19807` #96: the PRs' own behaviour.
+    Proof: each PR's suites (listed above) on the integration branch.
+  - `f975dcb`: the devin-free lib sentinel is last again. Proof: `bash tests/test_devin_refusal_overlap.sh`
+    (3 fails without the fix, 21/21 with it).
+  - `9d533d7`: the overlap suite. Proof: the same command.
+  - `8a85a16`: the plan-tier ratchet check can fail. Proof: append a line to outsourcerer.sh and run
+    `bash tests/test_devin_plan_tier.sh`; it reports `FAIL ... grew by 1 lines`.
+  - `c9b8a2f`: the quiet-grep lint passes. Proof: `bash tests/test_no_pipe_grep_q.sh`.
+  - `fe5ff6f` plus the READY commit: this report.
+- **Honesty:**
+  - Every provider was a stub (devin, codex, claude). That's the suites' design, and real accounts were never touched.
+  - #97's jitter block ran only from a scratch copy, because the full suite hangs on main first.
+  - The 21 shared conformance failures are called "load" on the strength of main failing them too, not on a clean run.
+  - Full conformance was not rerun after `c9b8a2f`.
