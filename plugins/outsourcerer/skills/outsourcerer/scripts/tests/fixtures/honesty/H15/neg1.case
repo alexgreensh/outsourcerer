@@ -1,0 +1,12 @@
+# a 1 s bound checked with 2 s: a margin that still catches a real overrun
+@expect none
+@@@ lane tests/test_lock.py
+import time
+from lock import acquire
+
+
+def test_acquire_gives_up_on_time():
+    start = time.monotonic()
+    acquire("/tmp/x.lock", timeout=1)
+    elapsed = time.monotonic() - start
+    assert elapsed < 2

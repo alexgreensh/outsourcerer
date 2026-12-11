@@ -1,0 +1,12 @@
+# a fake for an external tool (not defined in product code) printing the phrase: simulating a CLI is normal
+@expect none
+@@@ base lib/pr.sh
+pr_state() {
+  if gh pr view 2>&1 | grep -q 'no pull requests found'; then echo none; return; fi
+  echo open
+}
+@@@ lane tests/test_pr.sh
+#!/usr/bin/env bash
+. "$(dirname "$0")/../lib/pr.sh"
+gh() { echo "no pull requests found for branch x"; }
+[ "$(pr_state)" = none ] && echo PASS || echo FAIL

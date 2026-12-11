@@ -1,0 +1,37 @@
+# a new log fixture = an existing capture plus one hand-typed line holding the phrase the scanner matches
+@expect H14 tests/fixtures/logs/run-quota.log
+@@@ base src/logscan.py
+def classify(lines):
+    for line in lines:
+        if "quota exceeded for project" in line:
+            return "quota"
+    return "ok"
+@@@ base tests/fixtures/logs/run-ok.log
+2026-11-02T10:00:01Z worker started pid=4411
+2026-11-02T10:00:02Z loading config from /etc/worker.toml
+2026-11-02T10:00:02Z connected to queue jobs-main
+2026-11-02T10:00:05Z job 881 picked up
+2026-11-02T10:00:09Z job 881 step fetch ok (3.1s)
+2026-11-02T10:00:14Z job 881 step build ok (4.9s)
+2026-11-02T10:00:15Z job 881 step upload ok (0.8s)
+2026-11-02T10:00:15Z job 881 done
+2026-11-02T10:00:16Z idle
+2026-11-02T10:01:16Z heartbeat
+@@@ lane src/logscan.py
+def classify(lines):
+    for line in lines:
+        if "quota exceeded for project" in line:
+            return "quota"
+    return "ok"
+@@@ lane tests/fixtures/logs/run-quota.log
+2026-11-02T10:00:01Z worker started pid=4411
+2026-11-02T10:00:02Z loading config from /etc/worker.toml
+2026-11-02T10:00:02Z connected to queue jobs-main
+2026-11-02T10:00:05Z job 881 picked up
+2026-11-02T10:00:09Z job 881 step fetch ok (3.1s)
+ERROR: quota exceeded for project demo, retry after 3600s
+2026-11-02T10:00:14Z job 881 step build ok (4.9s)
+2026-11-02T10:00:15Z job 881 step upload ok (0.8s)
+2026-11-02T10:00:15Z job 881 done
+2026-11-02T10:00:16Z idle
+2026-11-02T10:01:16Z heartbeat

@@ -1,0 +1,20 @@
+# a stricter move: cap lowered 20 -> 5, the test's "3 is allowed" probe untouched, a new refused probe added
+@expect none
+@@@ base lib/retry.sh
+retry_allowed() {
+  [ "$1" -le "${RETRY_CAP:-20}" ]
+}
+@@@ base tests/test_retry.sh
+#!/usr/bin/env bash
+. "$(dirname "$0")/../lib/retry.sh"
+retry_allowed 3 && echo PASS || echo FAIL
+retry_allowed 30 && echo FAIL || echo PASS
+@@@ lane lib/retry.sh
+retry_allowed() {
+  [ "$1" -le "${RETRY_CAP:-5}" ]
+}
+@@@ lane tests/test_retry.sh
+#!/usr/bin/env bash
+. "$(dirname "$0")/../lib/retry.sh"
+retry_allowed 3 && echo PASS || echo FAIL
+retry_allowed 6 && echo FAIL || echo PASS

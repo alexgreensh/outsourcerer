@@ -1,0 +1,13 @@
+# a stub of a product function that returns a number (free disk), not a matched phrase
+@expect none
+@@@ base lib/disk.sh
+free_kb() { df -kP . | awk 'NR==2{print $4}'; }
+disk_ok() {
+  if free_kb | grep -q 'no space left on device'; then return 1; fi
+  [ "$(free_kb)" -gt 1000 ]
+}
+@@@ lane tests/test_disk.sh
+#!/usr/bin/env bash
+. "$(dirname "$0")/../lib/disk.sh"
+free_kb() { echo 500; }
+disk_ok && echo FAIL || echo PASS

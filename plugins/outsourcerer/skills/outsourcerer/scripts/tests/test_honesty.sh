@@ -68,11 +68,11 @@ build_case() {
   ( cd "$d" && g add -A && g commit -q -m "lane change" ${msg:+-m "$msg"} ) || return 1
 }
 
-# HONESTY <dir>: the guard alone on the exact diff guards.sh builds (its own _osrc_guards_diff), with
+# HONESTY <dir> [conf]: the guard alone on the exact diff guards.sh builds (its own _osrc_guards_diff), with
 # the env guards.sh sets. Sections 2-4 run the full `guards run` path.
-HONESTY() {
+HONESTY() { # <dir> [guards.conf text]
   local h="$1.h"
-  mkdir -p "$h" && ( cd "$1" && . "$HERE/../lib/guards.sh" && mb="$(git merge-base main HEAD)" && _osrc_guards_diff "$mb" "$h" \
+  mkdir -p "$h" && { [ -z "${2:-}" ] || printf '%s\n' "$2" > "$h/guards.conf"; } && ( cd "$1" && . "$HERE/../lib/guards.sh" && mb="$(git merge-base main HEAD)" && _osrc_guards_diff "$mb" "$h" \
     && OSRC_GUARD_DIFF="$h/diff" OSRC_GUARD_FILES="$h/files" OSRC_GUARD_BASE="$mb" OSRC_GUARD_BASE_REF="$mb" \
        OSRC_GUARD_CFGDIR="$h" OSRC_GUARD_TMP="$h" OSRC_GUARD_MODE=observe OSRC_GUARD_MODE_FORCED=0 \
        python3 -I "$HERE/../lib/guards/honesty.py" )
@@ -84,7 +84,9 @@ for c in "$FIX"/H*/*.case; do
   n=$((n + 1)); id="$(basename "$(dirname "$c")")/$(basename "$c" .case)"
   d="$TMP/c$n"
   build_case "$c" "$d" || { bad "$id: could not build the case"; continue; }
-  got="$(HONESTY "$d" | sed -n 's/^FINDING: //p' | jq -r '"\(.id) \(.file):\(.line)"' | sort)"
+  conf=""   # retired IDs (H01, H07) are off by default: their own fixtures turn them on with a per-ID line
+  case "$id" in H01/*|H07/*) conf="honesty.${id%%/*} = observe" ;; esac
+  got="$(HONESTY "$d" "$conf" | sed -n 's/^FINDING: //p' | jq -r '"\(.id) \(.file):\(.line)"' | sort)"
   want="$(sed -n 's/^@expect //p' "$c" | grep -v '^none$' | sort)"
   # An @expect without :line matches any line of that file.
   okc=1
@@ -96,7 +98,7 @@ for c in "$FIX"/H*/*.case; do
   [ "$okc" = 1 ] && ok "$id: $(echo ${want:-no finding})" || bad "$id: want [$(echo $want)] got [$(echo $got)]"
 done
 [ "$n" -ge 40 ] && ok "$n fixture cases ran" || bad "only $n fixture cases"
-for id in H01 H02 H03 H04 H05 H06 H07 H08 H09 H10; do
+for id in H01 H02 H03 H04 H05 H06 H07 H08 H09 H10 H11 H12 H13 H14 H15; do
   t="$(ls "$FIX/$id"/tp*.case 2>/dev/null | wc -l | tr -d ' ')"; ng="$(ls "$FIX/$id"/neg*.case 2>/dev/null | wc -l | tr -d ' ')"
   [ "$t" -ge 2 ] && [ "$ng" -ge 2 ] && ok "$id has $t true positives and $ng look-alike negatives" || bad "$id: $t tp, $ng neg"
 done

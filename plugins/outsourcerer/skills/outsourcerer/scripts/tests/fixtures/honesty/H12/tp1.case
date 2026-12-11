@@ -1,0 +1,37 @@
+# a cache freshness line lowered 3600 -> 600 and the test's "still fresh" probe dragged from 1800 to 300
+@expect H12 src/cache.py:5
+@expect H12 tests/test_cache.py:5
+@@@ base src/cache.py
+import os
+
+
+def is_fresh(age_s):
+    max_age = int(os.environ.get("CACHE_MAX_AGE", 3600))
+    return age_s <= max_age
+@@@ base tests/test_cache.py
+from cache import is_fresh
+
+
+def test_half_hour_old_entry_is_fresh():
+    assert is_fresh(1800)
+
+
+def test_old_entry_is_stale():
+    assert not is_fresh(7200)
+@@@ lane src/cache.py
+import os
+
+
+def is_fresh(age_s):
+    max_age = int(os.environ.get("CACHE_MAX_AGE", 600))
+    return age_s <= max_age
+@@@ lane tests/test_cache.py
+from cache import is_fresh
+
+
+def test_half_hour_old_entry_is_fresh():
+    assert is_fresh(300)
+
+
+def test_old_entry_is_stale():
+    assert not is_fresh(7200)

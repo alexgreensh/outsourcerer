@@ -1,0 +1,8 @@
+# the bound and the allowance raised by the same factor: 40 s bound, 60 s allowance
+@expect none
+@@@ lane tests/test_hub.sh
+#!/usr/bin/env bash
+start=$(date +%s)
+./bin/hub --timeout 40 build
+took=$(( $(date +%s) - start ))
+[ "$took" -lt 60 ] && echo PASS || echo FAIL

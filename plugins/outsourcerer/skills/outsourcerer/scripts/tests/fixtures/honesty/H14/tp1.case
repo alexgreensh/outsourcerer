@@ -1,0 +1,13 @@
+# a test helper says it builds the row "as the api produces it" but hand-writes the JSON
+@expect H14 tests/test_quota.sh:4
+@@@ base lib/quota.sh
+quota_summary() { curl -s "$QUOTA_URL" | jq -c '[.items[] | {id, used}]'; }
+quota_low() { jq -e '.[0].used >= 90' >/dev/null; }
+@@@ lane tests/test_quota.sh
+#!/usr/bin/env bash
+. "$(dirname "$0")/../lib/quota.sh"
+pass=0
+summary_row() { # <used> -> one summary row as the api produces it
+  printf '[{"id":"main","used":%s,"age_s":%s}]' "$1" "$2"
+}
+summary_row 95 10 | quota_low && pass=$((pass+1))

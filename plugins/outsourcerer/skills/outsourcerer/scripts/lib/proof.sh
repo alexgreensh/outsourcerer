@@ -690,9 +690,12 @@ osrc_proof_handin() { # <lane> <fingerprint>
   osrc_proof_required "$lane" || return 0
   why="$(osrc_proof_gate "$lane")" || rc=$?
   if [ "$rc" = 0 ]; then
-    osrc_proof_reviewer_required "$lane" || return 0
+    local claims=""; ! type osrc_proof_claims >/dev/null 2>&1 || claims="$(osrc_proof_claims "$lane" | head -3 | tr '\n' ' ')"   # H11, observe
+    osrc_proof_reviewer_required "$lane" || [ -n "$claims" ] || return 0
     _PR_EV_KIND=done
-    _PR_EV_DETAIL="$lane hand-in proved, but guards require a reviewer: $(osrc_proof_review_note "$lane" | tr '\n' ' ')"
+    local note; note="$(osrc_proof_review_note "$lane" | tr '\n' ' ')"
+    case "$note" in *"H11 "*) claims="" ;; esac   # the READY guard run already named it
+    _PR_EV_DETAIL="$lane hand-in proved, but guards require a reviewer: $note${claims:+ claim vs run (H11): $claims}"
     _PR_EV_NEXT="$(_osrc_self) review queue add $(printf '%q' "$(git -C "$(jq -r .dir "$(_osrc_proof_file "$lane")")" rev-parse --abbrev-ref HEAD 2>/dev/null)") --repo $(printf '%q' "$(jq -r .dir "$(_osrc_proof_file "$lane")")")"
     return 1
   fi

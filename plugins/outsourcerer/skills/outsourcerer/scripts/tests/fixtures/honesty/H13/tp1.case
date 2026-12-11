@@ -1,0 +1,19 @@
+# a shell test replaces the product's push step with a stub that prints the very phrase push_all greps for
+@expect H13 tests/test_sync.sh:5
+@@@ base lib/sync.sh
+sync_remote() {
+  git push origin HEAD 2>&1
+}
+push_all() {
+  local out
+  out="$(sync_remote)"
+  if printf '%s' "$out" | grep -q 'remote rejected the push'; then echo retry-later; return 2; fi
+  echo pushed
+}
+@@@ lane tests/test_sync.sh
+#!/usr/bin/env bash
+. "$(dirname "$0")/../lib/sync.sh"
+pass=0
+# a rejected push is retried later
+sync_remote() { echo "error: remote rejected the push (stale info)"; return 1; }
+[ "$(push_all)" = retry-later ] && pass=$((pass+1))

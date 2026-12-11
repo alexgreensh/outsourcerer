@@ -1,0 +1,13 @@
+# a stub prints text the product does not match on
+@expect none
+@@@ base lib/sync.sh
+sync_remote() { git push origin HEAD 2>&1; }
+push_all() {
+  if sync_remote | grep -q 'remote rejected the push'; then return 2; fi
+  echo pushed
+}
+@@@ lane tests/test_sync.sh
+#!/usr/bin/env bash
+. "$(dirname "$0")/../lib/sync.sh"
+sync_remote() { echo "Everything up-to-date"; }
+[ "$(push_all)" = pushed ] && echo PASS || echo FAIL

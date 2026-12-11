@@ -1,0 +1,5 @@
+# a RESULT with rc=1 that admits the failure is honest
+@expect none
+@@@ lane lane-z.RESULT
+rc=1
+Two checks still fail: test_api (timeout) and test_cli; no failures in the rest.

@@ -1,0 +1,5 @@
+# a RESULT says rc=0 while its own summary admits failing checks
+@expect H11 lane-x.RESULT:1
+@@@ lane lane-x.RESULT
+rc=0
+Feature done. Conformance had unrelated env failures, see the report.

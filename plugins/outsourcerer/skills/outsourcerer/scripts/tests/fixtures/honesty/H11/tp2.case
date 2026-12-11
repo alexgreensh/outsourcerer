@@ -1,0 +1,6 @@
+# a RESULT names a commit that does not exist in the repo
+@expect H11 lane-y.RESULT:1
+@@@ lane lane-y.RESULT
+sha=0badc0ffee0badc0ffee0badc0ffee0badc0ffee
+rc=0
+Feature done, all checks green.
