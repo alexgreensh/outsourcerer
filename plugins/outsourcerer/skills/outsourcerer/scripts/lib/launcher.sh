@@ -64,12 +64,12 @@ WRAPPER
 
 # _osrc_launcher_render <baked-script-path> -> the final wrapper text on stdout.
 _osrc_launcher_render() {
-  local q; q="$(printf '%q' "${1:-}")"
-  # printf %q output is valid in POSIX sh for ordinary paths; reject the $'...' form it uses for
-  # control characters rather than write a wrapper sh cannot parse.
-  case "$q" in \$\'*) return 1 ;; esac
-  _osrc_launcher_body | awk -v mark="$_OSRC_LAUNCHER_MARK" -v baked="$q" '
-    { gsub(/@MARK@/, mark); i = index($0, "@BAKED@"); if (i) $0 = substr($0, 1, i - 1) baked substr($0, i + 7); print }'
+  # Single quotes, not %q: awk -v strips backslash escapes, which unquoted the path (torture H9).
+  local sq="'\\''" q   # via a variable: bash 3.2 keeps escapes in a literal ${//} replacement
+  q="'${1//\'/$sq}'"
+  _osrc_launcher_body | OSRC_LR_MARK="$_OSRC_LAUNCHER_MARK" OSRC_LR_BAKED="$q" awk '
+    function put(s, tag, val,   i) { while ((i = index(s, tag))) s = substr(s, 1, i - 1) val substr(s, i + length(tag)); return s }
+    { print put(put($0, "@MARK@", ENVIRON["OSRC_LR_MARK"]), "@BAKED@", ENVIRON["OSRC_LR_BAKED"]) }'
 }
 
 # _osrc_launcher_ours <file> -> rc0 when the file is a regular file carrying our marker line.
@@ -143,7 +143,7 @@ cmd_install_cli() {
     return 1
   fi
   local body tmp
-  body="$(_osrc_launcher_render "$self")" || die "install-cli: script path has characters a shell wrapper cannot hold: $self"
+  body="$(_osrc_launcher_render "$self")"
   mkdir -p "$dir" 2>/dev/null || die "install-cli: cannot create $dir"
   tmp="$dir/.outsourcerer.install.$$"
   { umask 022; printf '%s\n' "$body" > "$tmp"; } 2>/dev/null || { rm -f "$tmp"; die "install-cli: cannot write in $dir"; }
