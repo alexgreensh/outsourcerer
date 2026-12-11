@@ -5,7 +5,8 @@
 # hours (held, then sent by the reminder), channel choice (custom command, osascript, notify-send,
 # none) and one real `supervise` run whose approval event reaches the stub channel.
 set -uo pipefail
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"; SRC="$SCRIPT_DIR/../outsourcerer.sh"; FX="$SCRIPT_DIR/fixtures/supervise"
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+SRC="$SCRIPT_DIR/../outsourcerer.sh"; FX="$SCRIPT_DIR/fixtures/supervise"
 [ -f "$SRC" ] || { echo "FAIL: cannot find $SRC"; exit 1; }
 command -v jq >/dev/null || { echo "FAIL: jq required"; exit 1; }
 TMP="$(mktemp -d "${TMPDIR%/}/.test-notify.XXXXXX")" || { echo "FAIL: cannot create scratch directory" >&2; exit 1; }

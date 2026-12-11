@@ -121,7 +121,8 @@ if have jq; then
   expect "launch that never came up" "$(srows | tail -1)" "blocked||cc"
   _session_outcome_record s-never stop
   expect "never-started session writes nothing" "$(srows | wc -l | tr -d ' ')" "5"
-  cat "$OSRC_HOME"/outcomes-*.jsonl | jq -r 'select(.task_class=="session") | .run_id' | grep -qv '^sess-[0-9]*$' \
+  sids="$(cat "$OSRC_HOME"/outcomes-*.jsonl | jq -r 'select(.task_class=="session") | .run_id')"
+  [ -n "$sids" ] && grep -qv '^sess-[0-9]*$' <<<"$sids" \
     && bad "session run_id carries text beyond a cksum" || ok "session run_id is a cksum (no name text)"
 else echo "SKIP: session rows (jq absent)"; fi
 

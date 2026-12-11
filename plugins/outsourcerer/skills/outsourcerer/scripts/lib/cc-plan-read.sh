@@ -66,7 +66,7 @@ _osrc_claude_plan_login() {
   if [ "$_rc" -eq 124 ]; then
     ttl="${OSRC_CC_PLAN_CACHE_TTL:-900}"; case "$ttl" in ''|*[!0-9]*) ttl=900 ;; esac
     [ "$ttl" -gt 0 ] && [ -f "$f" ] || return 1
-    IFS= read -r t < "$f" 2>/dev/null || return 1
+    IFS= read -r t 2>/dev/null < "$f" || return 1
     case "$t" in ''|*[!0-9]*) return 1 ;; esac
     age=$(( $(date +%s) - t ))
     [ "$age" -ge 0 ] && [ "$age" -lt "$ttl" ] || return 1

@@ -10,6 +10,8 @@
 set -uo pipefail
 LIB="$(cd "$(dirname "$0")/.." && pwd)/lib/perm.sh"
 bash -n "$LIB" || { echo "FAIL: bash -n lib/perm.sh"; exit 1; }
+T="$(mktemp -d "${TMPDIR:-/tmp}/osrc-permask.XXXXXX")" || { echo "FAIL: cannot create scratch directory"; exit 1; }; trap 'rm -rf "$T"' EXIT
+export HOME="$T/home"; mkdir -p "$HOME"
 . "$LIB"
 pass=0; fail=0
 PATS=(); while IFS= read -r p; do PATS+=("$p"); done < <(_osrc_perm_ask_patterns)

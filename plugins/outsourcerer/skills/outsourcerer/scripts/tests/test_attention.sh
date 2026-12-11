@@ -88,7 +88,7 @@ jq -en --argjson w "$want" --argjson g "${got:-null}" '$w == $g' >/dev/null \
 
 echo "=== fleet ls ==="
 listing="$(lib _fleet_ls_group "$f" managed Managed)"
-head -2 <<<"$listing" | grep -q 'ATTENTION$' && ok "fleet ls: the table has an ATTENTION column" || no "header: $(head -2 <<<"$listing")"
+grep -q 'ATTENTION$' <<<"$(head -2 <<<"$listing")" && ok "fleet ls: the table has an ATTENTION column" || no "header: $(head -2 <<<"$listing")"
 grep -q '⚠needs-you' <<<"$listing" && grep -q '⚠stuck' <<<"$listing" && grep -q 'done-verified' <<<"$listing" \
   && grep -q 'done-unchecked' <<<"$listing" && grep -Eq ' working$' <<<"$listing" \
   && ok "fleet ls: all five states print, needs-you and stuck flagged" || no "listing: $listing"

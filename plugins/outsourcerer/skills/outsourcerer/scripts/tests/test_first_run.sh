@@ -3,7 +3,8 @@
 # plugin copy at run time and never overwrites a file it did not write; the first `brief` prints a
 # one-time hello that offers a free read-only first job before the driving-mode question.
 set -uo pipefail
-HERE="$(cd "$(dirname "$0")" && pwd)"; SRC="$HERE/../outsourcerer.sh"
+HERE="$(cd "$(dirname "$0")" && pwd)"
+SRC="$HERE/../outsourcerer.sh"
 . "$HERE/lib_scratch.sh" || exit 1
 E="$(mktemp -d)"; E="$(cd "$E" && pwd -P)"; trap 'rm -rf "$E"' EXIT
 export HOME="$E/home" OSRC_HOME="$E/state" GIT_CEILING_DIRECTORIES="$E"; unset CLAUDE_CONFIG_DIR OUTSOURCERER_SCRIPT

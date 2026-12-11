@@ -38,7 +38,7 @@ _osrc_proof_detect() { # <git-dir-or-checkout> <ref>
   fi
   if _osrc_pd_has package.json; then
     v="$(_osrc_pd_cat package.json | python3 -c 'import json,sys
-try: t = (json.load(sys.stdin).get("scripts") or {}).get("test") or ""
+try: t = (json.load(sys.stdin.buffer).get("scripts") or {}).get("test") or ""
 except Exception: t = ""
 print(t if isinstance(t, str) else "")' 2>/dev/null)"
     case "$v" in

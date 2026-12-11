@@ -75,7 +75,7 @@ _sv_underused "$SID" 3100
 [ "$(rows | grep -c .)" = 2 ] && ok "after the remind window the same unresolved set is reported again" || bad "remind: $(rows)"
 _task_cli_add e --prompt "do e" --plan pu >/dev/null 2>&1
 _sv_underused "$SID" 3300
-[ "$(rows | grep -c .)" = 3 ] && rows | tail -1 | grep -q 't1 t2 t3 t5' && ok "a changed ready set is new: reported at the next check" || bad "new set: $(rows | tail -1)"
+[ "$(rows | grep -c .)" = 3 ] && grep -q 't1 t2 t3 t5' <<<"$(rows | tail -1)" && ok "a changed ready set is new: reported at the next check" || bad "new set: $(rows | tail -1)"
 for t in t1 t2 t3 t5; do _task_update pu "$t" '.state = "running"' >/dev/null 2>&1; done
 _task_cli_add f --prompt "do f" --plan pu >/dev/null 2>&1
 OSRC_FACTORY_PARALLEL=4 _sv_underused "$SID" 3500
@@ -90,7 +90,7 @@ gate 3700   # cap 6 from plan size, 4 running, t6 ready: only the gate stops it
 OSRC_SUPERVISE_UNDERUSED=0 _sv_underused "$SID" 9000
 [ "$(rows | grep -c .)" = 3 ] && ok "OSRC_SUPERVISE_UNDERUSED=0 turns the check off" || bad "off"
 _sv_underused "$SID" 9100
-[ "$(rows | grep -c .)" = 4 ] && rows | tail -1 | grep -q '1 ready task(s) wait (t6) while 3 of 6 lanes run' \
+[ "$(rows | grep -c .)" = 4 ] && grep -q '1 ready task(s) wait (t6) while 3 of 6 lanes run' <<<"$(rows | tail -1)" \
   && ok "derived cap 6 for a 6-task plan with 3 running: the waiting task is underuse" || bad "cap 6: $(rows | tail -1)"
 _sv_underused other-orch 9000
 [ "$(rows | grep -c .)" = 4 ] && ok "another orchestrator with no current plan gets nothing from this plan" || bad "other owner: $(rows | tail -1)"
