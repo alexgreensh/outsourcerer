@@ -170,7 +170,9 @@ _sv_target_screen() {
   # agy parked on its own quota timer / retry backoff is a limit, whatever shape the composer
   # gives the screen — it must never reach the "no turn yet" shortcut or the unknown tail.
   if [ "${OSRC_SCR_ENGINE:-$eng}" = agy ] && hit="$(_sv_agy_limit)"; then printf 'limit\n%s\n' "$hit"; return 0; fi
-  case "$st:$ev" in composer:*"no turn yet"*) printf 'composer\n%s\n' "$ev"; return 0 ;; esac
+  case "$st:$ev" in composer:*"no turn yet"*)
+    _sv_scrollback_turn "$id" "${OSRC_SCR_ENGINE:-$eng}" || { printf 'composer\n%s\n' "$ev"; return 0; }
+    st=idle; ev="turn ended (its prompt has scrolled off the screen)" ;; esac
   # A lane that asked something, or whose done contract holds, is never `failed`, whatever its
   # text mentions: those checks come first.
   [ "$st" = question ] && q="$ev"
@@ -661,7 +663,7 @@ _sv_stop_waiters() { # <dir>
 }
 
 cmd_supervise() {
-  local _sv_stop=0 _sv_all=0 scope="" sid="" ids="" once=0 loop=0 rearm rc watches="" unwatch="" w wid auto="" kind
+  local _sv_stop=0 _sv_all=0 scope="" sid="" ids="" once=0 loop=0 rearm rc watches="" unwatch="" w wid auto="" kind _SV_SIDE_KEY=""
   # A signal before the worker starts must still print the failure line, never exit silently.
   trap '_sv_fail "killed by a signal before it armed" "$SCRIPT_PATH supervise"; exit 2' TERM INT HUP
   while [ "$#" -gt 0 ]; do
@@ -694,11 +696,12 @@ $w" ;;
   else
     [ -n "$sid" ] || sid="$(_owner_sid)"
     scope="${sid:+ --session $sid}"
+    _SV_SIDE_KEY="$(_sv_side_key "$sid")" && printf '[outsourcerer] supervise: %s is another session; watching it on the side, its own waiter is left alone\n' "$sid" >&2
   fi
   if [ "$_sv_stop" = 1 ]; then
     if [ "$_sv_all" = 1 ]; then _sv_stop_waiters "$OSRC_HOME/supervise/@all"; return 0; fi
     [ -n "$sid" ] || { _sv_fail "--stop needs a session (CLAUDE_CODE_SESSION_ID unset)" "$SCRIPT_PATH supervise --stop --session <your-session-id>"; return 2; }
-    _sv_stop_waiters "$OSRC_HOME/supervise/$sid"; return 0
+    _sv_stop_waiters "$OSRC_HOME/supervise/${_SV_SIDE_KEY:-$sid}"; return 0
   fi
   if [ -n "$unwatch" ]; then
     wid="$(_sv_watch_rm "$unwatch" "$sid")"; printf '[outsourcerer] supervise: stopped watching %s (%s)\n' "$unwatch" "$wid" >&2; return 0
@@ -757,7 +760,7 @@ _sv_main() { # <sid> <once> [ids...]
   local sid="$1" once="$2"; shift 2
   local explicit="$*" seen="" pend=0 key dir cursor size targets tj now poll settle first="" maxs t0 id out=0 new nl idle_list stopped_list=""
   local scope="${scope:-${sid:+ --session $sid}}" fowner gen cgen older="" real f armed ledger drc newer head rc
-  key="${sid:-ids-$(printf '%s' "$explicit" | cksum | awk '{print $1}')}"
+  key="${_SV_SIDE_KEY:-${sid:-ids-$(printf '%s' "$explicit" | cksum | awk '{print $1}')}}"
   [ "${_sv_all:-0}" = 0 ] || key="@all"
   dir="$OSRC_HOME/supervise/$key"; mkdir -p "$dir" "$(_sv_lanes)" || exit 1
   ledger="$dir/delivered"   # per orchestrator key: sid-less explicit-id runs get their own
@@ -765,7 +768,8 @@ _sv_main() { # <sid> <once> [ids...]
   trap '_sv_bounded_kill; _sv_main_exit' EXIT   # removes the armed/arm-seq files and releases every lock this run holds
   trap 'exit 10' TERM INT HUP
   printf '%s\n' "${explicit:-*}" | tr ' ' '\n' | grep . > "$armed"
-  _sv_arm_seq "$dir" || exit 1
+  [ "$key" = "${_SV_SIDE_KEY:-}" ] && [ ! -f "$dir/cursor" ] && cp "$OSRC_HOME/supervise/$sid/cursor" "$dir/cursor" 2>/dev/null
+  [ "$once" = 1 ] || _sv_arm_seq "$dir" || exit 1   # a one-shot look never outranks the standing waiter
   if [ -n "$sid" ] && [ -s "$OSRC_HOME/owners/$sid/.unguarded" ]; then
     sed 's/^/[outsourcerer] was: /' "$OSRC_HOME/owners/$sid/.unguarded" >&2; rm -f "$OSRC_HOME/owners/$sid/.unguarded"
   fi

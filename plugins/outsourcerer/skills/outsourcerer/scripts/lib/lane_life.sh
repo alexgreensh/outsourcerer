@@ -176,3 +176,13 @@ _sg_ps_waits() {
     esac
   done
 }
+
+# "No turn yet" is read off the visible screen. A long last answer pushes the lane's own prompt into
+# the scrollback, and a finished agy lane then read as never started: no idle, no done, nobody told
+# (live 2026-12-11). A user prompt row in the scrollback above the screen proves a turn happened.
+_sv_scrollback_turn() { # <id> <engine>
+  local g
+  case "$2" in agy|gemini) g='> ' ;; devin) g='❭ ' ;; codex) g='› ' ;; cc|claude) g='❯ ' ;; *) return 1 ;; esac
+  tmux capture-pane -p -t "$1:" -S -2000 -E -1 2>/dev/null | LC_ALL="$(_osrc_utf8_locale)" grep -q "^$g[^[:space:]]"
+}
+
