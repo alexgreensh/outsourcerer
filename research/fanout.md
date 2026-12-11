@@ -41,7 +41,7 @@ Over the 90-minute deadline: the Mac sat at load 300-380 for most of the lane, a
 | `bash tests/test_underused.sh` | 22 passed, 0 failed (bash 3.2: rc 0); rerun after the last edit: 22/0 |
 | `bash tests/test_cc_plan_slow.sh` | 10 passed, 0 failed, including 12 parallel launches against a slow CLI: 12/12 `subscription` |
 | `python3 scripts/check_file_size.py` | OK, 18 changed files, limit 1000 |
-| `bash tests/test_factory_flow.sh` (includes the edited `lib_factory_flow_l5.sh`) | 129+ PASS seen, 1 FAIL: `two drivers: A ticks=0 B ticks=0 B rc=4` (see Not verified). The run had not finished when I handed in |
+| `bash tests/test_factory_flow.sh` (includes the edited `lib_factory_flow_l5.sh`) | 219 passed, 1 failed: `two drivers: A ticks=0 B ticks=0 B rc=4` (see Not verified). All new L5 plan-start assertions passed |
 | Real parser + report: `_osrc_fs_parse` on a list with `after=` and `hold=` | `In parallel now: 2 of 4`, path `a -> b` (held and after= tasks are not counted) |
 | Cost of one underused check (5 owned sessions, no plan) | 1016 ms before, 492 ms after the early return (load ~65) |
 
