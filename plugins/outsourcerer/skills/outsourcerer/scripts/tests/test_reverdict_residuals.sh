@@ -41,7 +41,8 @@ _obligation_append killed proof typing_started ""; _obligation_recover_stranded
 SESSION_CLAIM_TOKEN=stolen; before="$(wc -l < "$TRACE")"; _external_reply proof denied >/dev/null 2>&1 || true; after="$(wc -l < "$TRACE")"
 [ "$before" = "$after" ] && ok "wrong claim token sends no bytes" || bad "wrong token authorized input"
 
-grep -q ' _managed_session_send "\$SESSION_NAME" "\$\*"' "$SRC" && ok "managed session send uses mutation endpoint path" || bad "session send bypasses mutation path"
+# The send body lives in lib/send.sh since 0.18.2: dispatch hands "$*" over, the function calls the mutation path.
+grep -q ' _osrc_session_send_report "\$\*"' "$SRC" && grep -q ' _managed_session_send "\$SESSION_NAME" "\$1"' "$HERE/../lib/send.sh" && ok "managed session send uses mutation endpoint path" || bad "session send bypasses mutation path"
 grep -q ' _managed_session_clear "\$SESSION_NAME"' "$SRC" && grep -q ' _managed_session_model "\$SESSION_NAME"' "$SRC" && ok "manual clear and model use managed mutation paths" || bad "manual clear or model bypasses managed mutation path"
 grep -q 'send-keys -t "\$pane" -l -- "\$filter"' "$SRC" && ! grep -qE 'send-keys -t "\$[A-Za-z_]+" -l "\$filter"' "$SRC" && ok "arbitrary filter text has tmux delimiter" || bad "filter delimiter missing"
 grep -q '_external_receipt_valid' "$SRC" && ok "receipt is target and generation validated" || bad "receipt validation missing"
