@@ -143,9 +143,10 @@ out="$( _osrc_screen_capture() { cat "$FX/cc-menu-composer-unsent.ansi"; }; _osr
   _osrc_screen_capture() { cat "$FX/cc-menu-composer-unsent.ansi"; }; _osrc_screen_engine_of() { printf cc; }
   _sv_observe lane-j "$(date +%s)" supervise S; _sv_emit lane-j "$(date +%s)" supervise S ) >/dev/null 2>&1
 row="$(jq -c 'select(.target=="lane-j")' "$OSRC_HOME/lanes/events.jsonl" 2>/dev/null | tail -1)"
+row_detail="$(printf '%s' "$row" | jq -r .detail)"; row_next="$(printf '%s' "$row" | jq -r .next)"
 if [ "$(printf '%s' "$row" | jq -r .kind)" = composer-blocked ] \
-   && printf '%s' "$row" | jq -r .detail | grep -q 'Send or clear your message to answer.*clear the composer, then answer' \
-   && printf '%s' "$row" | jq -r .next | grep -q '^OUTSOURCERER_TMUX=lane-j .* session answer .*clears the composer first'; then
+   && grep -q 'Send or clear your message to answer.*clear the composer, then answer' <<<"$row_detail" \
+   && grep -q '^OUTSOURCERER_TMUX=lane-j .* session answer .*clears the composer first' <<<"$row_next"; then
   ok "supervise logs EVENT composer-blocked: reason + NEXT (clear the composer, then answer)"
 else bad "supervise event row: ${row:-none}"; fi
 
