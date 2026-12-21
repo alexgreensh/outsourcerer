@@ -3,6 +3,7 @@
 # one shared "waiting on you" rule, folds that stay put, and names and release text that say what they are.
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"; LIB="$HERE/../lib"; AS="$LIB/hub-assets"; PAGE="$LIB/hub.html"
+export HOME="$(mktemp -d)"; trap 'rm -rf "$HOME"' EXIT
 pass=0; fail=0; ok() { pass=$((pass+1)); echo "ok: $*"; }; bad() { fail=$((fail+1)); echo "FAIL: $*"; }
 have() { command -v "$1" >/dev/null 2>&1; }
 command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not installed"; exit 0; }
@@ -58,7 +59,7 @@ _sv_num() { case "${1:-}" in ''|*[!0-9]*) printf '%s' "$2" ;; *) printf '%s' "$1
 eval "$(sed -n '/^_osrc_hub_mt() {/,/^}/p' "$LIB/hub.sh")"
 _state_jsonl_read() { echo r >> "$OSRC_HOME/reads"; cat "$1"; }
 . "$LIB/hub-fast.sh"; . "$LIB/hub-history.sh"
-OSRC_HOME="$(mktemp -d)"; trap 'rm -rf "$OSRC_HOME"' EXIT; C="$OSRC_HOME/hub/cache"; mkdir -p "$C/scr"
+OSRC_HOME="$HOME/osrc"; C="$OSRC_HOME/hub/cache"; mkdir -p "$C/scr"
 OSRC_SESSION_REGISTRY="$OSRC_HOME/reg.jsonl"
 printf '%s\n' '{"session_id":"a","ts":"2026-01-01T00:00:00Z","cwd":"/old"}' '{"session_id":"a","ts":"2026-01-02T00:00:00Z","cwd":"/a b"}' '{"session_id":"b","ts":"2026-01-01T00:00:00Z","cwd":"/b"}' > "$OSRC_SESSION_REGISTRY"
 g="$(_osrc_hub_regidx_ensure; _osrc_hub_regidx_get a | jq -r .cwd; _osrc_hub_regidx_get b | jq -r .cwd; _osrc_hub_regidx_get zz; _osrc_hub_regidx_ensure; wc -l < "$OSRC_HOME/reads" | tr -d ' ')"

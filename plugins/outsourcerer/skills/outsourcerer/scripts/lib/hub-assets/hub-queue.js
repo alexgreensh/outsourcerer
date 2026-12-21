@@ -44,7 +44,7 @@
       });
       if (isOpen) {
         const body = el('div', 'qbody'); const c = ctx.decCard && ctx.decCard(p, d); if (c) body.append(c);
-        const o = el('button', 'pt-more', 'Open ' + p.name); o.type = 'button'; o.id = 'tpo-' + k; o.addEventListener('click', () => ctx.go(p.id, k)); body.append(o);
+        const o = el('button', 'pt-more', 'Open '); o.append(h.nameInto(el('span'), p.name, el)); o.type = 'button'; o.id = 'tpo-' + k; o.addEventListener('click', () => ctx.go(p.id, k)); body.append(o);
         li.append(body);
       }
       return li;
