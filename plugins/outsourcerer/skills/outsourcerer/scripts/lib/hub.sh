@@ -421,7 +421,7 @@ _osrc_hub_annotate_freshness() {
     | . + {cardStaleMin:$cmin, decisionStaleH:$dh, cardStale:$cst}
     | (if $cst then . + {cardAgeMin:((($now - $rep) / 60) | floor)} | del(.next) else del(.cardAgeMin) end)
     | .decisions |= (if type == "array" then map(
-        if (.status // "wait") == "done" then .
+        if ((.status // "wait") | IN("done", "note")) then .
         else
           ((.confirmedAt // .askedAt // $prep // "") | iso_ep) as $dep
           | (if (.askedAt // "") == "" and (.confirmedAt // "") == "" and ($prep | type) == "string" then . + {askedAt:$prep} else . end)
@@ -432,7 +432,7 @@ _osrc_hub_annotate_freshness() {
             end
         end) else [] end)
     | (((.liveLanes // 0) > 0)
-       or ([.decisions[]? | select((.status // "wait") != "done")] | length > 0)
+       or ([.decisions[]? | select((.status // "wait") | IN("done", "note") | not)] | length > 0)
        or ($rep != null and (($now - $rep) < ((.staleHours // 24) * 3600)))) as $active
     | . + {quiet: ((.status != "shipped") and ($active | not))}
   ' <<<"$pj" 2>/dev/null || printf '%s' "$pj"
@@ -863,7 +863,7 @@ _osrc_hub_visible() {
   case "$m" in ''|*[!0-9]*) m=30 ;; esac
   case "$days" in ''|*[!0-9]*) days=7 ;; esac
   jq -e '(.liveLanes // 0) > 0 or ([.lanes[]? | select((.ended // false) | not) | select(.session != null or ((.state // "") | IN("working", "approval", "question", "limit")))] | length > 0)
-         or ([.decisions[]? | select((.status // "wait") != "done")] | length > 0)' >/dev/null 2>&1 <<<"$pj" && return 0
+         or ([.decisions[]? | select((.status // "wait") | IN("done", "note") | not)] | length > 0)' >/dev/null 2>&1 <<<"$pj" && return 0
   if jq -e '.status == "shipped"' >/dev/null 2>&1 <<<"$pj"; then
     for f in "$OSRC_HOME/hub/projects/$slug.json" "$OSRC_HOME/hub/status/$slug.json"; do
       [ -f "$f" ] && [ -n "$(find "$f" -mmin "-$((days * 1440))" 2>/dev/null)" ] && return 0

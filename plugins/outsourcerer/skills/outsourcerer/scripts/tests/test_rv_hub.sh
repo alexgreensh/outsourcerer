@@ -236,11 +236,8 @@ fi
 
 if on F48; then
   # Two sessions' D1 on one merged card: the Home buttons carry the owning session, as the decision cards do.
-  H="$LIB/hub-assets/hub-home.js"
-  for k in gn tp; do
-    grep -Fq "b.id = '$k-' + p.id + '-' + d.id" "$H" && no "F48: $k- button ids use the card id, not the decision owner" \
-      || { grep -Fq "b.id = '$k-' + (d.owner || p.id) + '-' + d.id" "$H" && ok "F48: $k- button ids carry the decision owner" || no "F48: no $k- button id found"; }
-  done
+  Q="$LIB/hub-assets/hub-queue.js"
+  grep -Fq "b.id = 'tp-' + k" "$Q" && grep -Eq "keyOf = .*d\.owner \|\| (x\.)?p\.id" "$Q" && ok "F48: question button ids carry the decision owner" || no "F48: question buttons are not keyed by owner"
 fi
 
 if on F49; then

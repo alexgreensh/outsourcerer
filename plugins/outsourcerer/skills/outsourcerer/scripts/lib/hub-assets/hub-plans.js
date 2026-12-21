@@ -22,7 +22,7 @@
   const short = (t) => String(t || '').replace(/Claude and GPT Models/i, 'Claude/GPT').replace(/Gemini Models/i, 'Gemini').replace(/ · 5 hours$/, ' · 5h');
   // "in 4 days · Thu 3 Dec" -> "Thu 3 Dec"; today and tomorrow keep their time.
   const when = (w) => (w.renews || renew(w.renews_at)).replace(/^in \d+ days · /, '');
-  const tone = (left) => (left <= 10 ? 'lbo' : left <= 50 ? 'lbl' : 'lbk');
+  const tone = (left) => (left <= 10 ? 'lb-out' : left <= 50 ? 'lb-low' : 'lb-ok');
   // One bar per window: label, how much is left, and when it renews. A plan with no meter gets one
   // plain line saying why (l.short), so a word never sits where a number belongs without a reason.
   function windows(l, el, ic) {

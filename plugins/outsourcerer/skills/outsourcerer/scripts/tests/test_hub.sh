@@ -225,7 +225,7 @@ grep -q 'id="sfold"' "$PAGE" && grep -q 'id="slist"' "$PAGE" && grep -q 'id="shi
   && grep -q 'mc-shipped-open' "$PAGE" && grep -q "status === 'shipped' ? slist : list" "$PAGE" \
   && ok "Shipped rail section (sfold/slist/shipwrap/mc-shipped-open)" || bad "shipped rail section missing"
 grep -q 'done.some((p) => p.id === current)' "$PAGE" \
-  && ok "shipped section auto-opens for the current project" || bad "shipped auto-open missing"
+  && grep -q 'const sopen = shipOpen();' "$PAGE" && ok "shipped section opens once on arrival, and the fold still closes" || bad "shipped auto-open missing"
 grep -q 'lst.stale' "$PAGE" && grep -q "stamp-top, .lst" "$PAGE" \
   && grep -q 'l.updatedAt' "$PAGE" && grep -q "ls.dataset.live = '1'" "$PAGE" \
   && ok "limits stamp joins staleCheck (.lst.stale, updatedAt feed)" || bad "limits stale stamp missing"

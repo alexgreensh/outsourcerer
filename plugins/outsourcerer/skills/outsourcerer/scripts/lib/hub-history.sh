@@ -269,10 +269,29 @@ _osrc_hub_history_build() {
   printf '%s' "$out"
 }
 
+# _osrc_hub_history_queue <sid> <project-json>: rebuild this project's history in the background. ONE worker
+# drains the queue, oldest first, so ten stale projects are one worker's ten builds, not ten workers.
+_osrc_hub_history_queue() {
+  local q="$OSRC_HOME/hub/cache/history-q" lk="$OSRC_HOME/hub/cache/history.wlock"
+  type _osrc_hub_worker_lock >/dev/null 2>&1 && mkdir -p "$q" 2>/dev/null && [ ! -L "$q" ] || return 0
+  [ -f "$q/$1" ] || { printf '%s\n' "${2:-}" > "$q/.$1.$$" && mv -f "$q/.$1.$$" "$q/$1"; } 2>/dev/null
+  ( _osrc_hub_close_fds
+    _osrc_hub_worker_lock "$lk" 300 || exit 0   # one build may take minutes on a loaded machine
+    local f s pj
+    _osrc_hub_regidx_ensure
+    while :; do
+      s="$(ls -tr "$q" 2>/dev/null | head -n 1)"; f="$q/$s"
+      [ -n "$s" ] && [ -f "$f" ] || break
+      _osrc_hub_worker_beat "$lk" || break; pj="$(cat "$f" 2>/dev/null)"; rm -f "$f" 2>/dev/null; [ ! -e "$f" ] || break
+      _OSRC_HUB_MEMO="" _osrc_hub_history_build "$s" "$pj" "$OSRC_HOME/hub/cache/history-$s.json" >/dev/null 2>&1
+    done
+    _osrc_hub_worker_unlock "$lk" ) </dev/null >/dev/null 2>&1 &
+}
+
 # _osrc_hub_history <sid> <project-json> -> {repo, github: ok|unreachable|none, since, items[], summary{}, week{}}.
 # Stale-while-revalidate under `hub serve` (OSRC_HUB_FAST=1); plain `hub export` always computes.
 _osrc_hub_history() {
-  local sid="$1" pj="${2:-}" c ttl="${OSRC_HUB_HISTORY_TTL:-60}" age lk grepo gat
+  local sid="$1" pj="${2:-}" c ttl="${OSRC_HUB_HISTORY_TTL:-60}" age grepo gat
   case "$sid" in ''|.*|*/*) printf 'null'; return 0 ;; esac
   case "$ttl" in ''|*[!0-9]*) ttl=60 ;; esac
   c="$OSRC_HOME/hub/cache/history-$sid.json"
@@ -288,12 +307,7 @@ _osrc_hub_history() {
     if type _osrc_hub_mt >/dev/null 2>&1; then
       age=$(( $(date +%s) - $(_osrc_hub_mt "$c") ))
       if [ "$age" -ge "$ttl" ] || [ "$age" -lt 0 ]; then
-        lk="$c.lock"
-        [ -d "$lk" ] && [ $(( $(date +%s) - $(_osrc_hub_mt "$lk") )) -gt 300 ] && rmdir "$lk" 2>/dev/null
-        if mkdir "$lk" 2>/dev/null; then
-          ( type _osrc_hub_close_fds >/dev/null 2>&1 && _osrc_hub_close_fds
-            _OSRC_HUB_MEMO="" _osrc_hub_history_build "$sid" "$pj" "$c" >/dev/null 2>&1; rmdir "$lk" 2>/dev/null ) </dev/null >/dev/null 2>&1 &
-        fi
+        _osrc_hub_history_queue "$sid" "$pj"
       fi
     fi
     cat "$c"; return 0

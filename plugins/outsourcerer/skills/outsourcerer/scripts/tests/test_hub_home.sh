@@ -57,7 +57,7 @@ grep -q "@media (hover: none) { .ph .hcact { min-height: 44px; } }" "$PAGE" && o
 grep -q ".app:has(.ph.home) .main > .ph.home { order: 1;" "$PAGE" && grep -q ".app:has(.ph.home) .main > .toppri { order: 1;" "$PAGE" && ok "phone Home puts the headline and top-priority bar above the rail list" || bad "phone Home order missing"
 grep -q "min-width: 1200px) { .pt-prog" "$PAGE" && bad "the tile stamp still shares the bar row at 1200px+" || { grep -q ".pt-meta { display: flex; flex-direction: column;" "$PAGE" && ok "tile stamp on its own row at every width" || bad "pt-meta is not a column"; }
 grep -q ".tprow { display: grid; grid-template-columns: 4.25rem minmax(0, 1fr) auto;" "$PAGE" && ok "fixed pill column in the top-priority rows" || bad "pill column not fixed"
-grep -q "row.append(stPill(p)" "$PAGE" && grep -q "top.append(nb, stPill(p))" "$JS" && grep -q "' st-wait'" "$PAGE" && ok "hover card and tile share one status pill" || bad "hover pill differs from the tile"
+grep -q "row.append(stPill(p)" "$PAGE" && grep -q "' st-wait'" "$PAGE" && grep -q 'openNow(p).length; return el' "$PAGE" && ok "the status pill says waiting only for a question Home still counts" || bad "hover pill differs from the tile"
 grep -q "}, 6000);" "$JS" && grep -q "'Undo'" "$JS" && ok "Undo toast, 6 s" || bad "Undo toast missing"
 miss=""; for i in layout-grid hand arrow-right circle-check chevron-right rotate-ccw refresh-cw clock pause rocket check; do
   grep -q "^    '$i': '<" "$PAGE" || miss="$miss $i"
@@ -133,12 +133,13 @@ else echo "SKIP: node not installed (refreshBtn unit)"; fi
 
 echo "=== live lane summary under the bar (node, no browser) ==="
 if command -v node >/dev/null 2>&1; then
-  sm="$(node - "$JS" <<'EOF' 2>&1
+  sm="$(node - "$JS" "$(dirname "$JS")/hub-queue.js" <<'EOF' 2>&1
 const fs = require('fs'), vm = require('vm');
 function mk(tag, cls, txt) { return { tag, className: cls || '', text: txt, children: [], dataset: {}, style: {}, id: '', title: '',
   append(...k) { this.children.push(...k); }, appendChild(k) { this.children.push(k); return k; }, replaceChildren(...k) { this.children = k; },
   setAttribute() {}, addEventListener() {}, classList: { contains: () => false, add() {} } }; }
 const win = {}; vm.runInNewContext(fs.readFileSync(process.argv[2], 'utf8'), { window: win, document: { createTextNode: (t) => ({ t }), body: { appendChild() {} } }, setTimeout, clearTimeout, requestAnimationFrame: () => {} });
+vm.runInNewContext(fs.readFileSync(process.argv[3], 'utf8'), { window: win, document: { createTextNode: (t) => ({ t }), getElementById: () => null } });
 const main = mk('main');
 const now = new Date().toISOString();
 const ctx = { $: (id) => (id === 'main' ? main : null), el: (t, c, x) => mk(t, c, x), ic: () => mk('i'), pri: () => mk('span'), paint() {}, openDecs: () => [], byWeight: () => 0,

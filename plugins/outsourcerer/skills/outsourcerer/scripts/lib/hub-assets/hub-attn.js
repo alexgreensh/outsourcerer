@@ -73,9 +73,12 @@
       g.beginPath(); g.arc(50, 14, 12, 0, 2 * Math.PI); g.fillStyle = '#e5484d'; g.fill(); g.lineWidth = 3; g.strokeStyle = '#ffffff'; g.stroke();
       icon.href = c.toDataURL('image/png');
     }
+    window.OSRC_HUB_ATTN.stuck = (p) => (p.lanes || []).filter((l) => tr.band(p, l) === 'you').length;   // Home and the sidebar badge count these too
     function refresh(projects) {
-      const r = tr.update(projects, openDecs);
-      doc.title = r.count ? '(' + r.count + ') Mission Control' : title0; favicon(r.count);
+      // The number Home says: open questions that are still fresh, plus agents that cannot go on without an answer.
+      const C = window.OSRC_HUB_CLEAN, fresh = (p) => openDecs(p).filter((d) => !(C && C.decOld && C.decOld(p, d)));
+      const r = tr.update(projects, fresh), n = r.count;
+      doc.title = n ? '(' + n + ') Mission Control' : title0; favicon(n);
       if (r.fresh.length && doc.hidden && store.get() && window.Notification && Notification.permission === 'granted') {
         try { new Notification('Mission Control', { body: noteText(r.fresh), tag: 'osrc-mc-waiting' }); } catch (e) {}
       }

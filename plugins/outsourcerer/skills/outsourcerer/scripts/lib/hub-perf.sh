@@ -117,6 +117,7 @@ _osrc_hub_memo_begin() {
     } ;; esac
   case " $_OSRC_HUB_MEMO_SAVED " in *" _session_registry_last_event "*)
     _session_registry_last_event() {
+      if [ ! -f "$_OSRC_HUB_MEMO/reg/.indexed" ] && [ -n "${_OSRC_HUB_REGIDX:-}" ] && _osrc_hub_slug_ok "$1"; then _osrc_hub_regidx_get "$1"; return 0; fi   # a detached worker: the memo is gone
       [ -f "$_OSRC_HUB_MEMO/reg/.indexed" ] && _osrc_hub_slug_ok "$1" || { _osrc_hub_raw_session_registry_last_event "$@"; return; }
       [ -f "$_OSRC_HUB_MEMO/reg/$1.json" ] && cat "$_OSRC_HUB_MEMO/reg/$1.json"
       return 0

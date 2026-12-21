@@ -76,12 +76,12 @@
   // Prompt-text titles (starting with '[', over 40 chars, or containing 'READ BEFORE') fall back to the folder name in sentence case.
   function cleanName(s, fallback) {
     if (typeof s !== 'string') return fallback;
-    const parts = s.split(' · ').filter((x) => x && !idlike(x));
+    const parts = s.split(' · ').map((x) => x.replace(/\s*\b20\d\d[ _-]\d\d[ _-]\d\d\b\s*/g, ' ').trim()).filter((x) => x && !idlike(x));   // a folder's date is not part of the name
     return parts.length ? parts.join(' · ') : fallback;
   }
   function cleanProject(p, nowMs) {
     const o = Object.assign({}, p);
-    o.name = cleanName(o.name, 'Orchestrator session');
+    o.name = cleanName(o.name, (o.folder && !idlike(o.folder) && sentenceCase(o.folder)) || 'Orchestrator session');
     if (isPromptTitle(o.name)) {
       const firstSeg = String(o.name).split(' · ').find((x) => x && !isPromptTitle(x) && !idlike(x));
       o.name = (o.folder && sentenceCase(o.folder)) || (firstSeg && sentenceCase(firstSeg)) || 'Orchestrator session';
@@ -92,9 +92,12 @@
   }
   // "Ships X" for a tile/hover: an eta value may already carry the verb ("Ship target 17:00 today")
   // or be a bare status word ("done"); never render "Ships Ship …" or "Ships done". "" hides the line.
+  // A board's "release" is often its title ("Billing migration"), so only words that read as a time get the verb.
+  const TIMELIKE = /\d{1,2}:\d{2}|\d\s*(m|min|mins|minutes?|h|hrs?|hours?|d|days?|w|weeks?|months?|am|pm)\b|\b(today|tonight|tomorrow|soon|now|morning|noon|evening|mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b|\b(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.? \d|\d (jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)|\d{4}-\d{2}-\d{2}|\b(this|next|end of|early|late) (week|month|year)|^(after|once|when|before|by|within) /i;
   function shipEta(eta) {
     const et = String(eta || '').replace(/^ships?\s+/i, '').trim();
-    return et && !/^(done|shipped|live|cancelled?)$/i.test(et) ? 'Ships ' + et : '';
+    if (!et || /^(done|shipped|live|cancelled?)$/i.test(et)) return '';
+return TIMELIKE.test(et) ? 'Ships ' + et : '';
   }
   // sessionStamp(p) -> ms epoch of when the project's SESSION last reported its content:
   // card reportedAt, else a parseable board.updated, else last real activity (updatedAt).
@@ -107,7 +110,15 @@
     }
     return null;
   }
-  window.OSRC_HUB_CLEAN = { idlike, renewText, limit: cleanLimit, project: cleanProject, name: cleanName, sentenceCase, isPromptTitle, cardStale: cardStaleInfo, decStale: decStaleInfo, shipEta, sessionStamp };
+  // One rule for "still waiting on you", shared by the headline, the sidebar, the tab title and the queue.
+  function decOld(p, d) { const x = decStaleInfo(p, d); return !!x && x.hours >= 48; }   // age decides, never the project's status: a shipped project can ask something new
+  // A leading emoji draws wider than the space it is given, so it sits in its own box.
+  function nameInto(n, text, el) {
+    const m = /^(\p{Extended_Pictographic}\S*)\s+(.+)$/u.exec(String(text || ''));
+    if (m) n.append(el('span', 'nemo', m[1]), document.createTextNode(m[2])); else n.textContent = String(text || '');
+    return n;
+  }
+  window.OSRC_HUB_CLEAN = { decOld, nameInto, timelike: (x) => TIMELIKE.test(String(x || '')), idlike, renewText, limit: cleanLimit, project: cleanProject, name: cleanName, sentenceCase, isPromptTitle, cardStale: cardStaleInfo, decStale: decStaleInfo, shipEta, sessionStamp };
 
   window.OSRC_HUB_HOME = function (ctx) {
     const { $, el, ic, pri, paint, openDecs, byWeight, stPill } = ctx;
@@ -291,7 +302,7 @@
       if (!p || p.status === 'shipped') return false;
       const hasLive = p.liveLanes == null ? liveLanes(p).length > 0 : p.liveLanes > 0;
       if (hasLive) return false;
-      if (openDecs(p).length > 0) return false;
+      if (openDecs(p).some((d) => !decOld(p, d))) return false;
       const limH = (typeof p.staleHours === 'number' && isFinite(p.staleHours)) ? p.staleHours : 24;
       const rep = Date.parse(p.reportedAt || '');
       if (!isNaN(rep) && (Date.now() - rep) < limH * 3600000) return false;
@@ -306,139 +317,48 @@
       (Array.isArray(p.alerts) ? p.alerts : []).filter((a) => LOUD.includes(a.kind)).slice(0, 3)
         .forEach((a) => { const n = el('p', 'pt-stale'); n.append(ic('triangle-alert'), document.createTextNode(' ' + a.text)); out.push(n); });
       const os = Array.isArray(p.orchestrators) ? p.orchestrators : [];
-      if (os.length > 1) out.push(el('p', 'pt-tag', 'Sessions: ' + os.map((o) => (o.state === 'working' ? 'working' : o.state === 'gone' ? 'gone' : 'idle ' + ageSpan(o.idleMin || 0)) + (o.lanes ? ' (' + o.lanes + (o.lanes === 1 ? ' lane)' : ' lanes)') : '')).join(' · ')));
+      if (os.filter((o) => o.state !== 'gone').length > 1) out.push(el('p', 'pt-tag', 'Sessions: ' + os.map((o) => (o.state === 'working' ? 'working' : o.state === 'gone' ? 'gone' : 'idle ' + ageSpan(o.idleMin || 0)) + (o.lanes ? ' (' + o.lanes + (o.lanes === 1 ? ' lane)' : ' lanes)') : '')).join(' · ')));
       const r = p.reported;
       if (p.source === 'live' && r && typeof r.ageMin === 'number') {
-        const said = [r.status, typeof r.pct === 'number' ? r.pct + '%' : '', r.next].filter(Boolean).join(', ');
+        const said = r.next && r.next === p.next ? '' : [r.status, typeof r.pct === 'number' ? r.pct + '%' : '', r.next].filter(Boolean).join(', ');
         if (said) out.push(el('p', 'pt-tag', 'Its session last said ' + ageSpan(Math.max(1, r.ageMin)) + ' ago: ' + said));
       }
       return out;
     }
-    function ptile(p) {
-      const go = ctx.go; const ds = openDecs(p);
-      const t = el('article', 'card ptile' + (p.status === 'paused' ? ' paused' : '') + (ds.length ? ' waits' : '')); t.id = 'tile-' + p.id;
-      const top = el('div', 'pt-top');
-      const nb = el('button', 'pt-name', p.name); nb.type = 'button'; nb.id = 'ptn-' + p.id; nb.addEventListener('click', (e) => { e.stopPropagation(); go(p.id); });
-      top.append(nb, stPill(p)); t.append(top);
-      if (p.tagline) t.append(el('p', 'pt-tag', p.tagline));
-      const cst = cardStaleInfo(p);
-      if (cst) t.append(el('p', 'pt-stale', cst.text));
-      else if (p.next) { const n = el('p', 'pt-next'); n.append(el('b', null, 'Next'), el('span', null, p.next)); t.append(n); }   // from hub report --next
-      truthLines(p).forEach((n) => t.append(n));
-      const pr = el('div', 'pt-prog' + (hasPct(p) ? '' : ' nopct')); t.append(pr);
-      if (hasPct(p)) {
-        const bar = el('div', 'bar'); const fill = el('span'); bar.appendChild(fill);
-        bar.setAttribute('role', 'progressbar'); bar.setAttribute('aria-valuenow', String(p.pct)); bar.setAttribute('aria-valuemin', '0'); bar.setAttribute('aria-valuemax', '100'); bar.setAttribute('aria-label', p.name + ' progress');
-        pr.append(bar, el('span', 'pct', p.pct + '%'));
-        if (grown.has(p.id)) { fill.style.transition = 'none'; fill.style.width = p.pct + '%'; } else { grown.add(p.id); requestAnimationFrame(() => { fill.style.width = p.pct + '%'; }); }
-      }
-      const meta = el('div', 'pt-meta');
-      const se = shipEta(p.eta); if (se) { const e = el('span'); e.append(ic('rocket'), document.createTextNode(se)); meta.append(e); }
-      const sEp = sessionStamp(p);
-      if (p.updated || sEp) {
-        const u = el('span', 'lst'); u.dataset.at = sEp ? new Date(sEp).toISOString() : (p.updatedAt || ''); u.dataset.live = (p.status === 'shipped' || p.status === 'paused') ? '' : '1';
-        u.dataset.words = '1'; u.dataset.rk = 'project:' + p.id; u.dataset.base = (p.status === 'paused' ? 'Paused since ' : 'Updated ') + (sEp ? localStamp(sEp) : shortStamp(p.updatedAt, p.updated));
-        u.append(ic(p.status === 'paused' ? 'pause' : 'clock'), el('span', 'lstx', u.dataset.base)); meta.append(u);
-      }
-      if (p.exportError) { const x = el('span', 'lst'); x.append(ic('triangle-alert'), document.createTextNode(String(p.exportError))); meta.append(x); }   // a project the export could not read
-      // Home tiles never show lane counts ("N lanes: x building, y done").
-      if (meta.children.length) pr.append(meta); else if (!hasPct(p)) pr.remove();
-      // A project tile shows the project and its decisions only. No lane or session lists,
-      // no lane history; only a stopped lane that needs a person surfaces, as a needs-you line.
-      const PF = window.OSRC_HUB_PROOF; if (PF) PF.tileLines(p, { el, ic }).filter((n) => n.classList.contains('stop')).forEach((n) => t.append(n));
-      const topN = ds.filter(isTop).length;
-      const rest = ds.filter((d) => !isTop(d)).sort((a, b) => cmpDec({ p, d: a }, { p, d: b }));
-      if (topN) t.append(el('p', 'pt-top5', topN + (topN === 1 ? ' decision waiting, shown above' : ' decisions waiting, shown above')));
-      if (rest.length) {
-        const ul = el('ul', 'pt-decs');
-        rest.slice(0, 2).forEach((d) => { const li = el('li'); const b = el('button', 'dbtn'); b.type = 'button'; b.id = 'ptd-' + (d.owner || p.id) + '-' + d.id; b.append(pri(d.weight), el('span', null, d.short || d.q)); b.title = d.q || ''; b.addEventListener('click', (e) => { e.stopPropagation(); go(p.id, (d.owner || p.id) + '-' + d.id); }); li.append(b); const dsi = decStaleInfo(p, d); if (dsi) li.append(el('span', 'dec-stale', dsi.text)); ul.append(li); });
-        t.append(ul);
-        if (rest.length > 2) { const m = el('button', 'pt-more', 'and ' + (rest.length - 2) + ' more'); m.type = 'button'; m.id = 'ptm-' + p.id; m.addEventListener('click', (e) => { e.stopPropagation(); go(p.id); }); t.append(m); }
-      } else if (!topN) { const n = el('p', 'pt-none'); n.append(ic('circle-check'), document.createTextNode('Nothing waiting on you.')); t.append(n); }
-      t.addEventListener('click', () => go(p.id));
-      return t;
+    // What a project row needs from here (hub-queue.js draws it).
+    const agents = (p) => (p.status === 'shipped' ? 0 : p.liveLanes == null ? liveLanes(p).length : p.liveLanes);
+    function barOf(p) {
+      const bar = el('div', 'bar'); const fill = el('span'); bar.appendChild(fill);
+      bar.setAttribute('role', 'progressbar'); bar.setAttribute('aria-valuenow', String(p.pct)); bar.setAttribute('aria-valuemin', '0'); bar.setAttribute('aria-valuemax', '100'); bar.setAttribute('aria-label', p.name + ' progress');
+      if (grown.has(p.id)) { fill.style.transition = 'none'; fill.style.width = p.pct + '%'; } else { grown.add(p.id); requestAnimationFrame(() => { fill.style.width = p.pct + '%'; }); }
+      return bar;
     }
-
-    // ---- Finished lanes: a lane that ended stays listed under its project for a while. -------------
-    function endedLanes(p) {
-      const ls = (p.lanes || []).filter((l) => l.ended || ENDED.includes(l.status)); if (!ls.length) return null;
-      const names = ls.map((l) => l.short || l.id), shown = names.slice(0, 3).join(', ');
-      const f = el('p', 'pt-ended'); f.append(ic('circle-check'), el('span', null, 'Finished: ' + shown + (names.length > 3 ? ' and ' + (names.length - 3) + ' more' : '')));
-      f.title = ls.map((l) => (l.short || l.id) + ' · ' + String(l.status || 'Done').toLowerCase()).join('\n');
-      return f;
+    function stampOf(p) {
+      const sEp = sessionStamp(p); if (!p.updated && !sEp) return null;
+      const u = el('span', 'lst'); u.dataset.at = sEp ? new Date(sEp).toISOString() : (p.updatedAt || ''); u.dataset.live = (p.status === 'shipped' || p.status === 'paused') ? '' : '1';
+      u.dataset.words = '1'; u.dataset.rk = 'project:' + p.id; u.dataset.base = (p.status === 'paused' ? 'Paused since ' : 'Updated ') + (sEp ? localStamp(sEp) : shortStamp(p.updatedAt, p.updated));
+      u.append(el('span', 'lstx', u.dataset.base)); return u;
     }
-
-    // ---- At a glance: what is running, what needs me, what is left on my plans. --------------------
-    // The "things need you" tile lists the decisions themselves, each one a link to its card; the tile
-    // body opens the most urgent one. Lane housekeeping (READY lanes nobody reviewed, a project with no
-    // watcher) is the orchestrator's job, so it shows as one short "Claude's to-do" line per project,
-    // never as a needs-you alarm per lane.
-    const span = (m) => (m < 60 ? m + ' min' : m < 2880 ? Math.round(m / 60) + ' h' : Math.round(m / 1440) + ' days');
-    function chores(running) {
-      const out = [];
-      running.forEach((p) => {
-        const al = Array.isArray(p.alerts) ? p.alerts : [];
-        const rev = al.filter((a) => a.kind === 'unreviewed').length, stuck = al.filter((a) => a.kind !== 'unreviewed' && !LOUD.includes(a.kind)).length;
-        const bits = [];
-        if (stuck) bits.push(stuck + (stuck === 1 ? ' stalled lane' : ' stalled lanes') + ' to unstick');
-        if (rev) bits.push(rev + (rev === 1 ? ' finished lane' : ' finished lanes') + ' to review');
-        if (p.watcher && p.watcher.missingMin != null) bits.push('no watcher for ' + span(p.watcher.missingMin));
-        if (bits.length) out.push({ p, text: bits.join(', ') });
-      });
+    function notesOf(p) {
+      const cst = cardStaleInfo(p), out = p.status === 'shipped' ? [] : truthLines(p);
+      if (cst) out.unshift(el('p', 'pt-stale', cst.text));
+      if (p.exportError) { const x = el('p', 'pt-stale'); x.append(ic('triangle-alert'), document.createTextNode(' ' + String(p.exportError))); out.push(x); }   // a project the export could not read
+      const PF = window.OSRC_HUB_PROOF; if (PF) PF.tileLines(p, { el, ic }).filter((n) => n.classList.contains('stop')).forEach((n) => out.push(n));
       return out;
     }
-    function needTile(li, need, all, askers, proofStops, running) {
-      const go = ctx.go, decs = all.slice().sort(cmpDec);
-      li.append(el('span', 'gv', String(need)), el('span', 'gl', need === 1 ? 'thing needs you' : 'things need you'));
-      if (!need) li.append(el('span', 'gs', 'Nothing waiting'));
-      const ul = el('div', 'gneed');
-      decs.slice(0, 4).forEach(({ p, d }) => {
-        const b = el('button', 'gnd'); b.type = 'button'; b.id = 'gn-' + (d.owner || p.id) + '-' + d.id; b.title = d.q || '';
-        b.append(pri(d.weight), el('span', 'gndt', d.short || d.q));
-        b.addEventListener('click', (e) => { e.stopPropagation(); go(p.id, (d.owner || p.id) + '-' + d.id); });
-        ul.append(b);
-      });
-      if (decs.length > 4) { ul.append(el('span', 'gs', 'and ' + (decs.length - 4) + ' more below')); }
-      askers.forEach(({ p, n }) => {
-        const b = el('button', 'gnd'); b.type = 'button'; b.append(el('span', 'gndt', n + (n === 1 ? ' lane is asking you' : ' lanes are asking you') + ' · ' + p.name));
-        b.addEventListener('click', (e) => { e.stopPropagation(); go(p.id); }); ul.append(b);
-      });
-      if (proofStops) { ul.append(el('span', 'gs', proofStops + (proofStops === 1 ? ' lane stopped on proof' : ' lanes stopped on proof'))); }
-      if (ul.children.length) li.append(ul);
-      const ch = [];   // Claude's chores (no watcher etc.) never show on Home; the stop guard enforces them
-      if (ch.length) {
-        const cl = el('div', 'gchore'); cl.append(el('span', 'gchh', "Claude's to-do, not yours"));
-        ch.forEach(({ p, text }) => { const b = el('button', 'gch'); b.type = 'button'; b.append(el('b', null, p.name), document.createTextNode(': ' + text)); b.addEventListener('click', (e) => { e.stopPropagation(); go(p.id); }); cl.append(b); });
-        li.append(cl);
-      }
-      const first = decs[0] || null, ask0 = askers[0] || null;
-      if (first || ask0) { li.classList.add('gclick'); li.addEventListener('click', () => (first ? go(first.p.id, (first.d.owner || first.p.id) + '-' + first.d.id) : go(ask0.p.id))); }
-    }
-    function glance(running, all) {
-      const waiting = all.length;
-      const items = [];
-      items.push({ v: String(running.length), l: running.length === 1 ? 'project running' : 'projects running',
-        s: running.length ? '' : 'Nothing started' });
-      const askers = running.map((p) => ({ p, n: liveLanes(p).filter((l) => ['approval', 'question'].includes(laneState(l))).length })).filter((x) => x.n);
-      const asks = askers.reduce((a, x) => a + x.n, 0);
-      const proofStops = window.OSRC_HUB_PROOF ? window.OSRC_HUB_PROOF.needs(running) : 0;
-      const need = waiting + proofStops;   // decisions only; a lane asking is its orchestrator's job
-      items.push({ need, hot: need > 0, askers: [], proofStops });
-      // Plans: the tightest real reading. No reading, no tile (never a placeholder number).
-      const pr = planReadings(ctx.limits);
-      if (pr.lim) items.push({ v: Math.round(pr.lim.n) + '%', l: 'left on ' + (pr.lim.l.name || pr.lim.l.id), plans: pr.lims, hot: pr.hot });
-      const ul = el('ul', 'glance'); ul.setAttribute('aria-label', 'At a glance'); if (ul.style && ul.style.setProperty) ul.style.setProperty('--cols', String(items.length));
+    const Q = typeof window.OSRC_HUB_QUEUE === 'function' ? window.OSRC_HUB_QUEUE(ctx, { decStale: decStaleInfo, decOld, nameInto, cmpDec, ageSpan, hasPct, shipEta, agents, bar: barOf, stamp: stampOf, notes: notesOf, render: () => renderHome() }) : null;
+
+    // One quiet line of readings under the headline. No reading, no entry (never a placeholder number).
+    function vitals(running) {
+      const items = [], n = running.reduce((a, p) => a + agents(p), 0), pr = planReadings(ctx.limits);
+      if (running.length) items.push({ t: running.length + (running.length === 1 ? ' project working' : ' projects working') }, { t: n + (n === 1 ? ' agent' : ' agents') });
+      if (pr.lim) items.push({ plans: pr.lims.filter((q) => isFinite(q.n)).slice(0, 3), hot: pr.hot });
+      const ul = el('ul', 'vitals'); ul.setAttribute('aria-label', 'At a glance');
       items.forEach((x) => {
-        const li = el('li', (x.hot ? 'hot' : '') + (x.plans ? ' gplans' : '') || null);
-        if (x.plans) {
-          li.append(el('span', 'gl', 'Left on your plans'));
-          x.plans.forEach((q) => { const r = el('span', 'gp'); r.append(el('span', 'gpn', q.l.name || q.l.id), el('span', isFinite(q.n) ? 'gpv' : 'gpv gpt', isFinite(q.n) ? Math.round(q.n) + '%' : q.t));
-            if (q.l.renews) r.append(el('span', 'gs gpr', 'Renews ' + q.l.renews)); li.append(r); });
-        } else if (x.askers) { li.classList.add('gneedt'); needTile(li, x.need, all, x.askers, x.proofStops, running); }
-        else { li.append(el('span', 'gv', x.v), el('span', 'gl', x.l)); if (x.s) li.append(el('span', 'gs', x.s)); }
-        ul.append(li);
+        if (!x.plans) { ul.append(el('li', null, x.t)); return; }
+        x.plans.forEach((q) => { const li = el('li', q.n <= 10 ? 'low' : null); li.append(document.createTextNode((q.l.name || q.l.id) + ' '), el('b', null, Math.round(q.n) + '% left')); if (q.l.renews) li.title = 'Renews ' + q.l.renews; ul.append(li); });
       });
-      return ul;
+      return ul.children.length ? ul : null;
     }
 
     // ---- Also running: other Claude Code sessions working now. Read-only, no actions. --------------
@@ -466,14 +386,16 @@
       const live = projects.filter((p) => p.status !== 'shipped');
       const running = live.filter((p) => p.liveLanes == null ? liveLanes(p).length > 0 : p.liveLanes > 0);
       const shipped = projects.filter((p) => p.status === 'shipped');
-      const all = []; live.forEach((p) => openDecs(p).forEach((d) => all.push({ p, d })));
+      const q = Q ? Q.split(projects) : { now: [], older: [] }, all = q.now;
       const ph = el('header', 'ph home');
-      const waitingOn = new Set(all.map((x) => x.p.id)).size;
+      const AT = window.OSRC_HUB_ATTN, held = projects.filter((p) => AT && AT.stuck && AT.stuck(p) > 0), nHeld = held.reduce((a, p) => a + AT.stuck(p), 0);
+      const waitingOn = new Set(all.map((x) => x.p.id).concat(held.map((p) => p.id))).size, nWait = all.length + nHeld;
+      const parts = [all.length ? all.length + (all.length === 1 ? ' decision' : ' decisions') : '', nHeld ? nHeld + (nHeld === 1 ? ' agent that needs an answer to go on' : ' agents that need an answer to go on') : ''].filter(Boolean).join(' and ');
       const err = ctx.pullErr, oldKey = /HTTP 40[13]/.test(err || '');   // a key from an older hub is not "hub down"
       const head = !projects.length ? (oldKey ? 'This tab is from an older Mission Control' : err ? 'Cannot reach the local hub' : db ? 'Nothing is running right now' : 'Sign in to see your projects')
-        : all.length ? all.length + (all.length === 1 ? ' decision waits on you' : ' decisions wait on you') : running.length ? 'Nothing is waiting on you' : 'Nothing is running right now';
+        : nHeld ? nWait + (nWait === 1 ? ' thing waits on you' : ' things wait on you') : all.length ? all.length + (all.length === 1 ? ' decision waits on you' : ' decisions wait on you') : running.length ? 'Nothing is waiting on you' : 'Nothing is running right now';
       const sub = !projects.length ? (oldKey ? 'Its key no longer opens the data. Press Reopen below, or run "outsourcerer mc".' : err ? 'Is hub serve running? (' + err + ')' : db ? 'This page fills in by itself the moment a Claude Code session hands work to Outsourcerer.' : 'Open this board on claude.ai while signed in.')
-        : all.length ? 'Across ' + waitingOn + (waitingOn === 1 ? ' project.' : ' projects.') : running.length ? 'Everything is moving.' : live.length ? 'No lanes are working.' : 'Everything you started has shipped.';
+        : nHeld ? parts.charAt(0).toUpperCase() + parts.slice(1) + ', across ' + waitingOn + (waitingOn === 1 ? ' project.' : ' projects.') : all.length ? 'Across ' + waitingOn + (waitingOn === 1 ? ' project.' : ' projects.') : running.length ? 'Everything is moving.' : live.length ? 'No lanes are working.' : 'Everything you started has shipped.';
       ph.append(el('h1', null, head), el('p', 'lede', sub));
       if (!projects.length && db && !err) {   // an empty page says how to start, never a blank
         const how = el('div', 'empty-how');
@@ -482,37 +404,14 @@
         how.append(a, b); ph.append(how);
       }
       main.append(ph);
-      if (db && !err) main.append(glance(running, all));
-      const top = all.filter((x) => isTop(x.d)).sort(cmpDec);
-      if (top.length) {
-        const sec = el('section', 'card toppri'); const h = el('h2'); h.id = 'tp-h'; h.append(ic('hand'), el('span', null, 'These are top-priority decisions for you right now.')); sec.setAttribute('aria-labelledby', 'tp-h');
-        const ul = el('ul', 'tplist');
-        top.forEach(({ p, d }) => {
-          const dsi = decStaleInfo(p, d);
-          const li = el('li', 'tprow' + (dsi ? ' stale' : '')); const q = el('div', 'tpq'); q.append(el('span', 'tpn', p.name), el('span', 'tpt', d.short || d.q));
-          if (dsi) q.append(el('span', 'tp-stale', dsi.text));
-          // Only the first Decide is filled; the rest are ghost buttons so the eye lands on one call to action.
-          const b = el('button', 'go' + (ul.children.length ? ' ghost' : '')); b.type = 'button'; b.id = 'tp-' + (d.owner || p.id) + '-' + d.id; b.append(document.createTextNode('Decide'), ic('arrow-right')); b.setAttribute('aria-label', 'Decide: ' + (d.short || d.q));
-          b.addEventListener('click', () => go(p.id, (d.owner || p.id) + '-' + d.id));
-          const chev = ic('chevron-right'); chev.setAttribute('class', 'chev');
-          li.append(pri(d.weight), q, b, chev); ul.append(li);
-          li.addEventListener('click', (e) => { if (window.innerWidth <= 520 && e.target !== b) go(p.id, (d.owner || p.id) + '-' + d.id); });
-        });
-        sec.append(h, ul); main.append(sec);
-      }
-      const active = live.filter((p) => !isQuiet(p));
-      const quiet = live.filter((p) => isQuiet(p));
-      const list = active.length ? active : (!live.length ? shipped : []);
-      if (list.length) {
-        const sec = el('section'); sec.append(el('h2', null, active.length ? 'Your projects' : 'Shipped'));
-        const grid = el('div', 'ptiles' + (list.length === 1 ? ' one' : '')); list.forEach((p) => grid.append(ptile(p)));
-        sec.append(grid); main.append(sec);
-      }
-      if (quiet.length) {
-        const det = el('details', 'quiet-fold'); det.id = 'quiet-fold';
-        det.append(el('summary', null, 'Quiet (' + quiet.length + ')'));
-        const qgrid = el('div', 'ptiles' + (quiet.length === 1 ? ' one' : '')); quiet.forEach((p) => qgrid.append(ptile(p)));
-        det.append(qgrid); main.append(det);
+      if (db && !err) { const v = vitals(running); if (v) ph.append(v); }
+      if (Q) {
+        const sec = Q.queue(q, all.some((x) => isTop(x.d)) ? 'These are top-priority decisions for you right now.' : 'Questions waiting for your answer'); if (sec) main.append(sec);
+        const active = live.filter((p) => !isQuiet(p)), quiet = live.filter((p) => isQuiet(p));
+        active.sort((a, b) => (agents(b) > 0) - (agents(a) > 0));   // working first; the export's order inside each group
+        const list = active.length ? active : (!live.length ? shipped : []);
+        if (list.length) { const s2 = el('section'); s2.append(el('h2', null, active.length ? 'Your projects' : 'Shipped'), Q.rows(list)); main.append(s2); }
+        if (quiet.length) main.append(Q.fold('quiet-fold', 'mc-quiet-open', quiet.length + (quiet.length === 1 ? ' quiet project' : ' quiet projects'), Q.rows(quiet), false));
       }
       // No session lists on Home ("Also running" removed); projects and decisions only.
       if (live.length && shipped.length) main.append(el('p', 'foot', shipped.length + ' shipped, listed under Shipped in the sidebar.'));

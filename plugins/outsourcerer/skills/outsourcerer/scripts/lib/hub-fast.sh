@@ -344,6 +344,56 @@ _osrc_hub_close_fds() {
   return 0
 }
 
+# _osrc_hub_worker_lock <dir> [max-silence-secs]: 0 when this process may be THE worker of its kind. A detached worker outlives
+# the export that started it, and exports come every 15-30 s, so without this they pile up and do the same
+# reads side by side. The holder touches <dir>/beat as it goes; a dead pid, or no beat for
+# the given limit (OSRC_HUB_SCR_LOCK_MAX, 120 s), is a killed or stuck worker and its lock is taken over.
+_osrc_hub_worker_lock() {
+  local d="$1" op="" b
+  if ! mkdir "$d" 2>/dev/null; then
+    IFS= read -r op 2>/dev/null < "$d/pid"
+    b="$(_osrc_hub_mt "$d/beat" "$d")"
+    case "$op" in ''|*[!0-9]*) op="" ;; esac
+    if { [ -n "$op" ] && ! kill -0 "$op" 2>/dev/null; } || [ $(( $(date +%s) - b )) -gt "${2:-$(_sv_num "${OSRC_HUB_SCR_LOCK_MAX:-}" 120)}" ]; then
+      rm -rf "$d" 2>/dev/null; mkdir "$d" 2>/dev/null || return 1
+    else return 1; fi
+  fi
+  sh -c 'echo "$PPID"' > "$d/pid" 2>/dev/null   # this worker's pid (bash 3.2 has no BASHPID)
+  _OSRC_HUB_WTOK="$$.${RANDOM}${RANDOM}"; printf '%s\n' "$_OSRC_HUB_WTOK" > "$d/owner" 2>/dev/null
+  : > "$d/beat" 2>/dev/null
+  return 0
+}
+# _osrc_hub_worker_beat <dir>: say this worker is alive. rc 1 = its lock was taken over, so it must stop.
+_osrc_hub_worker_beat() {
+  local o=""
+  IFS= read -r o 2>/dev/null < "$1/owner"
+  [ -n "$o" ] && [ "$o" = "${_OSRC_HUB_WTOK:-}" ] || return 1
+  : > "$1/beat"
+}
+# Only the holder removes its lock: one taken over belongs to someone else now.
+_osrc_hub_worker_unlock() { _osrc_hub_worker_beat "$1" 2>/dev/null && rm -rf "$1" 2>/dev/null; return 0; }
+
+# _osrc_hub_regidx_ensure: the last event of every session, one "<sid>\t<event>" line each, in a file that
+# outlives the export. The export's own index goes with its memo dir, so a detached worker used to re-parse
+# the whole registry once per lane it looked at. Keyed by the registry's mtime and size.
+_osrc_hub_regidx_ensure() {
+  local r="${OSRC_SESSION_REGISTRY:-}" c="$OSRC_HOME/hub/cache/regidx" key have_key=""
+  _OSRC_HUB_REGIDX=""
+  [ -f "$r" ] && [ ! -L "$r" ] && [ ! -L "$c" ] && have jq || return 1
+  key="#$(_osrc_hub_mt "$r").$(wc -c < "$r" 2>/dev/null | tr -d ' ')"
+  [ -f "$c" ] && IFS= read -r have_key 2>/dev/null < "$c"
+  if [ "$have_key" != "$key" ]; then
+    mkdir -p "$OSRC_HOME/hub/cache" 2>/dev/null
+    { printf '%s\n' "$key"
+      _state_jsonl_read "$r" 2>/dev/null | jq -rs '[.[] | select(type == "object" and (.session_id | type) == "string" and (.session_id | test("^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")))]
+        | group_by(.session_id)[] | "\(.[0].session_id)\t\(sort_by(.ts // "") | last | tojson)"' 2>/dev/null
+    } > "$c.$$.${RANDOM}" 2>/dev/null
+    for key in "$c.$$."*; do [ -f "$key" ] && mv -f "$key" "$c" 2>/dev/null; done
+  fi
+  [ -s "$c" ] && _OSRC_HUB_REGIDX="$c"
+}
+_osrc_hub_regidx_get() { awk -F '\t' -v id="$1" 'NR > 1 && $1 == id { print substr($0, length(id) + 2); exit }' "$_OSRC_HUB_REGIDX" 2>/dev/null; }
+
 # _osrc_hub_scr_flush_wanted: run once at export end (still inside the memo, so the raw reader is
 # defined). Re-reads every queued lane in ONE detached worker: the export never pays the pane reads
 # and the next export serves fresh screens.
@@ -351,8 +401,14 @@ _osrc_hub_scr_flush_wanted() {
   local wf="$OSRC_HOME/hub/cache/scr/.wanted.$$" dwf="$OSRC_HOME/hub/cache/scr/.dwant.$$"
   [ -s "$wf" ] || [ -s "$dwf" ] || return 0
   ( _osrc_hub_close_fds
-    local id act pf out dep
+    local id act pf out dep wl="$OSRC_HOME/hub/cache/scr/.wlock"
+    # Queues of killed workers: nothing reads them again.
+    find "$OSRC_HOME/hub/cache/scr" -maxdepth 1 -type f \( -name '.wanted.*' -o -name '.dwant.*' \) -mmin +10 -exec rm -f {} + 2>/dev/null
+    _osrc_hub_regidx_ensure
+    # A busy worker means skip: the next export queues the lanes that are still stale.
+    _osrc_hub_worker_lock "$wl" || { wl=""; : > "$wf"; }
     while read -r id act; do
+      _osrc_hub_worker_beat "$wl" || break
       [ -n "$id" ] || continue
       _osrc_hub_slug_ok "$id" || continue
       pf="$OSRC_HOME/hub/cache/scr/$id"
@@ -369,6 +425,7 @@ _osrc_hub_scr_flush_wanted() {
       fi
       rmdir "$pf.lock" 2>/dev/null
     done < "$wf" 2>/dev/null
+    [ -n "$wl" ] && _osrc_hub_worker_unlock "$wl"
     # Queued done-contract probes (lib/hub-perf.sh): the real reader spawns/refreshes each verdict cache.
     # One probe worker at a time (.dlock + its pid): with slow check: commands and exports every 25-30 s,
     # workers piled up and ran the same check side by side. A busy worker means skip: the next export

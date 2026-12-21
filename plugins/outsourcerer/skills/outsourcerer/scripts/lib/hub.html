@@ -343,7 +343,7 @@ a.pill svg { width: 13px; height: 13px; }
 @media (max-width: 700px) { .app:has(.ph.home) .main { --mi: 16px; } }
 @media (prefers-reduced-motion: no-preference) { .bar > span { transition: width .6s ease; } .star, .board-link { transition: transform .15s, box-shadow .15s; } }
 </style>
-<link rel="stylesheet" href="assets/hub-mc3.css">
+<link rel="stylesheet" href="assets/hub-mc3.css"><link rel="stylesheet" href="assets/hub-mc4.css">
 
 <div class="app">
   <aside class="rail" aria-label="Projects">
@@ -403,7 +403,7 @@ a.pill svg { width: 13px; height: 13px; }
 </div>
 <div class="hc" id="hc" role="tooltip" hidden></div>
 
-<script src="assets/hub-alive.js"></script><script src="assets/hub-home.js"></script><script src="assets/hub-history.js"></script><script src="assets/hub-plans.js"></script>
+<script src="assets/hub-alive.js"></script><script src="assets/hub-queue.js"></script><script src="assets/hub-home.js"></script><script src="assets/hub-history.js"></script><script src="assets/hub-plans.js"></script>
 <script src="assets/hub-decide.js"></script><script src="assets/hub-proof.js"></script><script src="assets/hub-attn.js"></script>
 <script>
 (function () {
@@ -428,7 +428,7 @@ a.pill svg { width: 13px; height: 13px; }
   const byWeight = (a, b) => ORDER.indexOf(a.weight) - ORDER.indexOf(b.weight);
   const pri = (w) => el('span', 'pri p-' + String(w || 'Medium').toLowerCase(), w || 'Medium');
   const STATUS_TXT = { building: 'Building', waiting: 'Waiting on you', review: 'In review', shipped: 'Shipped', paused: 'Paused', idle: 'Between lanes' };
-  const stPill = (p) => { const w = openDecs(p).length; return el('span', 'pill' + (w ? ' st-wait' : p.status === 'paused' || p.status === 'shipped' ? ' st-' + p.status : ''), w ? 'Waiting on you' : STATUS_TXT[p.status] || 'Building'); };   // tile and hover card share one pill
+  const stPill = (p) => { const w = openNow(p).length; return el('span', 'pill' + (w ? ' st-wait' : p.status === 'paused' || p.status === 'shipped' ? ' st-' + p.status : ''), w ? 'Waiting on you' : STATUS_TXT[p.status] || 'Building'); };   // tile and hover card share one pill
   let projects = [], answers = {}, limits = [], also = [], alsoSig = '', db = null, current = null, canWrite = null, firstPull = true, sigP = '', sigA = '', sigL = '', composing = false, pending = false, A = null;  // drafts: hub-decide.js; A: hub-attn.js
   // ---- data adapter: artifact db (window.claude) or local API (hub serve) ----
   let mode = 'none', pullErr = '', unsubs = [];
@@ -616,6 +616,8 @@ a.pill svg { width: 13px; height: 13px; }
     'arrow-right': '<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>',
     'circle-check': '<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>',
     'refresh-cw': '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>',
+    'triangle-alert': '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
+    'circle-dot': '<circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="1"/>',
     'send': '<path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z"/><path d="m21.854 2.147-10.94 10.939"/>',
   };
   const ic = (name) => { const i = document.createElement('i'); i.setAttribute('data-lucide', name); return i; };
@@ -678,7 +680,8 @@ a.pill svg { width: 13px; height: 13px; }
     nums.forEach((n) => { const a = el('a'); a.href = 'https://github.com/' + repo + '/issues/' + n.slice(1); a.target = '_blank'; a.rel = 'noopener'; a.title = 'Open ' + n + ' on GitHub'; a.append(ghSvg(), document.createTextNode(n)); a.addEventListener('click', (e) => e.stopPropagation()); box.appendChild(a); });
     return box;
   }
-  const openDecs = (p) => (p.decisions || []).filter((d) => d.status !== 'done' && !answers[(d.owner || p.id) + '--' + d.id]).sort(byWeight);
+  const openDecs = (p) => (p.decisions || []).filter((d) => d.status !== 'done' && d.status !== 'note' && (d.q || d.short) && !answers[(d.owner || p.id) + '--' + d.id]).sort(byWeight);
+  const openNow = (p) => { const C = window.OSRC_HUB_CLEAN; return openDecs(p).filter((d) => !(C && C.decOld && C.decOld(p, d))); };   // the same count everywhere
 
   const pctOk = (x) => typeof (x && x.pct) === 'number' && isFinite(x.pct);
   const loading = () => firstPull && !pullErr && mode === 'local';   // before the first projects answer nothing may say "empty"
@@ -689,17 +692,19 @@ a.pill svg { width: 13px; height: 13px; }
     const live = projects.filter((p) => p.status !== 'shipped'), done = projects.filter((p) => p.status === 'shipped');   // the export lists working sessions only
     $('pcount').textContent = String(live.length);
     const hb = $('homebtn'); hb.classList.toggle('on', !current); hb.setAttribute('aria-current', current ? 'false' : 'page');
-    const nOpen = live.reduce((a, p) => a + openDecs(p).length, 0); const hn = $('hcount'); hn.replaceChildren();
-    if (nOpen) { const top = live.some((p) => openDecs(p).some((d) => d.weight === 'Critical' || d.weight === 'High')); const t = el('span', 'pri ' + (top ? 'p-high' : 'p-medium'), String(nOpen)); t.title = nOpen + (nOpen === 1 ? ' decision waits' : ' decisions wait') + ' on you'; hn.append(t); }
+    const AT = window.OSRC_HUB_ATTN, nOpen = projects.reduce((a, p) => a + openNow(p).length + (AT && AT.stuck ? AT.stuck(p) : 0), 0); const hn = $('hcount'); hn.replaceChildren();
+    if (nOpen) { const top = projects.some((p) => openNow(p).some((d) => d.weight === 'Critical' || d.weight === 'High')); const t = el('span', 'pri ' + (top ? 'p-high' : 'p-medium'), String(nOpen)); t.title = nOpen + (nOpen === 1 ? ' thing waits' : ' things wait') + ' on you'; hn.append(t); }
     $('shipwrap').hidden = !done.length; $('scount').textContent = done.length ? String(done.length) : '';
-    const sopen = shipOpen() || done.some((p) => p.id === current); $('sfold').setAttribute('aria-expanded', String(sopen)); slist.hidden = !sopen;
+    if (current !== shipFor) { shipFor = current; if (done.some((p) => p.id === current)) FO.set('mc-shipped-open', true); }   // opens once on arrival, then the fold is the user's
+    const sopen = shipOpen(); $('sfold').setAttribute('aria-expanded', String(sopen)); slist.hidden = !sopen;
     if (projects.length && !live.length) list.appendChild(el('p', null, 'Nothing building right now.'));
     if (!projects.length) { list.appendChild(el('p', null, pullErr ? (/HTTP 40[13]/.test(pullErr) ? 'Not connected.' : 'Cannot reach the local hub — is `hub serve` running? (' + pullErr + ')') : (db ? 'Nothing running. A project appears here when a Claude Code session hands work to Outsourcerer.' : 'Sign in on claude.ai to see your projects.'))); return; }
     projects.forEach((p) => {
       const box = el('div', 'proj' + (current === p.id ? ' on' : ''));
       const b = el('button', 'pbtn'); b.type = 'button'; b.id = 'p-' + p.id;
       if (current === p.id) b.setAttribute('aria-current', 'true');
-      b.append(el('span', 'dot ' + (openDecs(p).length ? 'waiting' : (p.status || 'building'))), el('span', 'nm', p.name), el('span', 'mono', pctOk(p) ? p.pct + '%' : ''));
+      b.append(el('span', 'dot ' + (openNow(p).length ? 'waiting' : (p.status || 'building'))), (window.OSRC_HUB_CLEAN ? window.OSRC_HUB_CLEAN.nameInto(el('span', 'nm'), p.name, el) : el('span', 'nm', p.name)), openNow(p).length ? el('span', 'rq', String(openNow(p).length)) : el('span', 'mono', pctOk(p) && p.status !== 'shipped' ? p.pct + '%' : ''));   // questions live in Home's queue; the rail counts them
+      if (openNow(p).length) b.setAttribute('aria-label', p.name + ', ' + openNow(p).length + ' waiting on you');
       b.addEventListener('click', () => { hide(); go(p.id); });
       const line = el('div', 'prline'); line.appendChild(b);
       b.addEventListener('mouseenter', () => { if (!current) { const t = $('tile-' + p.id); if (t) t.classList.add('hl'); } });
@@ -707,18 +712,6 @@ a.pill svg { width: 13px; height: 13px; }
       hover(b, (c) => { c.append(el('div', 'ht', p.name)); const row = el('div', 'row'); row.append(stPill(p)); if (pctOk(p)) row.append(el('span', 'mono', p.pct + '%')); const se = window.OSRC_HUB_CLEAN && OSRC_HUB_CLEAN.shipEta ? OSRC_HUB_CLEAN.shipEta(p.eta) : ''; if (se) row.append(el('span', null, se)); c.append(row); const sl = H && H.sumLine(p); if (sl) c.append(sl); if (p.tagline) c.append(el('p', null, p.tagline));
         const k = H && H.doneBtn(p, null, hide); if (k) c.append(k); }, true);   // Mark done in the rail card and the page header
       box.appendChild(line);   // the rail shows projects and decisions only, never sessions or lanes
-      const ds = openDecs(p);  // the rail always lists each project's open decisions, Home included
-      if (ds.length) {
-        const ul = el('ul', 'dlist');
-        ds.forEach((d) => {
-          const li = el('li'); const db2 = el('button', 'dbtn'); db2.type = 'button'; db2.id = 'pd-' + p.id + '-' + d.id;
-          db2.append(pri(d.weight), el('span', null, d.short || d.q));
-          db2.addEventListener('click', () => { hide(); go(p.id, (d.owner || p.id) + '-' + d.id); });
-          hover(db2, (c) => { const row = el('div', 'row'); row.append(pri(d.weight)); if (d.when) row.append(el('span', 'mono', 'By ' + d.when)); c.append(row, el('div', 'ht', d.q)); if (d.rec) c.append(el('p', null, d.rec)); }, true);
-          li.appendChild(db2); ul.appendChild(li);
-        });
-        box.appendChild(ul);
-      }
       (p.status === 'shipped' ? slist : list).appendChild(box);
     });
     renderLimits(); paint(); refocus(keep); keepHover();
@@ -739,11 +732,13 @@ a.pill svg { width: 13px; height: 13px; }
     sv.setAttribute('aria-hidden', 'true'); w.appendChild(sv); return w;
   }
   // Folded by default: show only subscriptions with room; the choice is remembered per browser.
-  function limitsOpen() { try { return localStorage.getItem('mc-limits-open') === '1'; } catch (e) { return false; } }
-  function setLimitsOpen(v) { try { localStorage.setItem('mc-limits-open', v ? '1' : '0'); } catch (e) {} renderLimits(); paint(); }
-  { const b = $('lfold'); if (b) b.addEventListener('click', (e) => { e.stopPropagation(); setLimitsOpen(!limitsOpen()); }); }
-  function shipOpen() { try { return localStorage.getItem('mc-shipped-open') === '1'; } catch (e) { return false; } }
-  { const b = $('sfold'); if (b) b.addEventListener('click', (e) => { e.stopPropagation(); try { localStorage.setItem('mc-shipped-open', shipOpen() ? '0' : '1'); } catch (x) {} renderRail(); }); }
+  const FO = window.OSRC_HUB_FOLD; let shipFor = null;
+  function limitsOpen() { return FO.get('mc-limits-open'); }   // every plan, or only those with room
+  const plansShown = () => (FO ? FO.get('mc-plans-shown', true) : true);   // the header folds the whole list
+  function setLimitsOpen(v) { FO.set('mc-limits-open', v); renderLimits(); paint(); }
+  { const b = $('lfold'); if (b) b.addEventListener('click', (e) => { e.stopPropagation(); FO.set('mc-plans-shown', !plansShown()); renderLimits(); paint(); }); }
+  function shipOpen() { return FO.get('mc-shipped-open'); }
+  { const b = $('sfold'); if (b) b.addEventListener('click', (e) => { e.stopPropagation(); FO.set('mc-shipped-open', !shipOpen()); renderRail(); }); }
   function staleCheck() {
     document.querySelectorAll('.stamp-top, .lst').forEach((st) => {
       const t = Date.parse(st.dataset.at || ''); if (!st.dataset.live || isNaN(t)) return;
@@ -757,9 +752,11 @@ a.pill svg { width: 13px; height: 13px; }
   }
   setInterval(staleCheck, 60000);
   function renderLimits() {
+    // the number stays beside the name; what follows it (LOW, checked 3 h ago) gets its own line
+    const leftEl = (t) => { const i = t.indexOf(', '), f = el('span', 'lf'); if (i < 0) { f.textContent = t; return f; } f.append(el('span', 'lfn', t.slice(0, i)), el('span', 'lfc', ', '), el('span', 'lfd', t.slice(i + 2))); return f; };
     const box = $('llist'); if (!box) return; box.replaceChildren();
     if (!limits.length) { box.appendChild(el('p', 'lnone', db ? 'No limits reported yet. Orchestrators add each harness here.' : 'Sign in on claude.ai to see limits.')); $('lstamp').textContent = ''; return; }
-    const open = limitsOpen(); const fb = $('lfold'); if (fb) fb.setAttribute('aria-expanded', String(open));
+    const open = limitsOpen(); const fb = $('lfold'); if (fb) { const ps = typeof plansShown === 'function' ? plansShown() : true; fb.setAttribute('aria-expanded', String(ps)); box.hidden = !ps; }
     const working = limits.filter((l) => ['ok', 'low'].includes(l.state || 'ok'));
     const shown = open ? limits : working;
     const at = Math.max(plansChecked, ...limits.map((l) => Date.parse(l.updatedAt || '') || 0));
@@ -772,7 +769,8 @@ a.pill svg { width: 13px; height: 13px; }
       const r = el('button', 'lrow'); r.type = 'button'; r.id = 'lim-' + l.id;
       const nm = el('span', 'nm'); nm.append(hlogo(l), el('span', 'nmt', l.name || l.id)); const billing = l.billing || (l.paid ? 'metered' : 'subscription'); let tag = null; if ((billing === 'metered' && !/^pay per use$/i.test(l.left || '')) || (billing === 'unknown' && !l.plan_seen)) { tag = el('span', 'paidtag', billing === 'metered' ? 'pay per use' : 'plan not confirmed'); tag.title = billing === 'metered' ? 'Billed per use. Outsourcerer asks before every run.' : 'Outsourcerer could not confirm a plan login, so it asks before every run.'; }
       const PW = window.OSRC_HUB_PLANS; const wl = PW && PW.windows ? PW.windows(l, el, ic) : null;   // 5-hour and weekly lines, each with its renew time
-      r.append(el('span', 'dot ' + st), nm, el('span', 'lf', String(l.left || LSTATE[st] || '').split(' · ')[0]));   // the model-group detail is in the window lines below if (tag) { const tg = el('span', 'tags'); tg.append(tag); r.append(tg); }
+      r.append(el('span', 'dot ' + st), nm, leftEl(String(l.left || LSTATE[st] || '').split(' · ')[0]));   // engine notes after the number stay in the hover card
+      if (tag) { const tg = el('span', 'tags'); tg.append(tag); r.append(tg); }
       if (wl) r.append(wl); else if (l.renews) { const rn = el('span', 'rn'); rn.append(ic('rotate-ccw'), document.createTextNode((st === 'ok' || st === 'low' ? 'Renews ' : 'Back ') + l.renews)); r.append(rn); }
       r.setAttribute('aria-label', (l.name || l.id) + ': ' + (LSTATE[st] || st) + (l.left ? ', ' + l.left : '') + (l.renews ? ', renews ' + l.renews : ''));
       pop(r, (c) => {
@@ -804,7 +802,7 @@ a.pill svg { width: 13px; height: 13px; }
     const meta = el('div', 'meta');
     meta.append(el('span', 'pill', STATUS_TXT[p.status] || 'Building'));
     if (p.repo) { const a = el('a', 'pill'); a.href = 'https://github.com/' + p.repo; a.target = '_blank'; a.rel = 'noopener'; a.append(ghSvg(), document.createTextNode(p.repo)); meta.append(a); }
-    const h1 = el('h1', null, String(p.name));
+    const h1 = window.OSRC_HUB_CLEAN ? window.OSRC_HUB_CLEAN.nameInto(el('h1'), p.name, el) : el('h1', null, String(p.name));
     (p.extraLinks || []).forEach((x) => { if (!x.url || !/^https:\/\//i.test(String(x.url))) return; const k = el('a', 'board-link', x.t); k.href = x.url; k.target = '_blank'; k.rel = 'noopener'; meta.append(k); });
     { const k = H && H.doneBtn(p, 'hdone-' + p.id); if (k) meta.append(k); }   // reachable by touch and keyboard
     // Freshness stamp + stale hero line: hub-home.js projFresh ('Updated' = the session's last report, never export time).
@@ -819,13 +817,14 @@ a.pill svg { width: 13px; height: 13px; }
     const cards = [], card = (k, cls) => { const c = el('div', 'card stat' + (cls || '')); c.append(k); cards.push(c); return c; }, key = (icn, t) => { const k = el('span', 'k'); if (icn) k.append(ic(icn)); k.append(document.createTextNode(t)); return k; };
     if (pctOk(p)) { const bar = el('div', 'bar'), fill = el('span'); bar.appendChild(fill); const d0 = card(key(null, 'Done so far')); d0.append(el('span', 'big', p.pct + '%'), bar); if (p.boardTracks && p.pctSource !== 'report') d0.append(el('span', null, 'Average across ' + p.boardTracks + ' work tracks')); if (p.sessionsRun) d0.append(el('span', null, (p.sessionsNow ? p.sessionsNow + (p.sessionsNow === 1 ? ' session working now, ' : ' sessions working now, ') : 'No session working now, ') + p.sessionsRun + ' run so far'));
       if (grown.has(p.id)) { fill.style.transition = 'none'; fill.style.width = p.pct + '%'; } else { grown.add(p.id); requestAnimationFrame(() => { fill.style.width = p.pct + '%'; }); } }
-    if (p.eta || p.freeze) { const s2 = card(key('rocket', 'Release goes live')); if (p.eta) s2.append(el('span', 'mid', p.eta));
+    if (p.eta || p.freeze) { const s2 = card(!p.eta || !window.OSRC_HUB_CLEAN || window.OSRC_HUB_CLEAN.timelike(p.eta) ? key('rocket', 'Release goes live') : key('circle-dot', 'Working toward')); if (p.eta) s2.append(el('span', 'mid', p.eta));
       if (p.freeze) { const fz = el('span'); fz.append(ic('snowflake'), document.createTextNode(' Code freeze '), el('b', 'mono', p.freeze)); s2.append(fz); } if (p.etaNote && !p.boardTracks) s2.append(el('span', null, p.etaNote)); const ao = H && H.etaAsOf ? H.etaAsOf(p) : ''; if (ao) s2.append(el('span', 'eta-asof', ao)); }   // a board keeps its plan in the Live step's card; stale card dates the release text
     if (p.next && !p.boardTracks) card(key('arrow-right', 'Next step')).append(el('span', null, p.next));
     card(key('hand', 'Waiting on you'), ds.length ? ' wait' : '').append(el('span', 'big', String(ds.length)), el('span', null, ds.length === 0 ? 'Nothing needs you' : ds.length === 1 ? 'decision, see below' : 'decisions, see below'));
     if (stats.style && stats.style.setProperty) stats.style.setProperty('--cols', String(cards.length === 4 ? 2 : cards.length)); if (p.boardTracks && cards.length === 3) stats.classList.add('board3');
     cards.forEach((c) => stats.append(c)); main.appendChild(stats);
 
+    const foldAs = (k, t, body) => { const det = el('details', 'mc-fold decided'); det.id = k; det.open = FO ? FO.get(k) : false; const sm = el('summary'), ch = ic('chevron-right'); ch.setAttribute('class', 'chev'); sm.append(ch, el('span', null, t)); det.append(sm, body); det.addEventListener('toggle', () => { if (FO) FO.set(k, det.open); }); return det; };
     const decSec = () => {
     if (ds.length || (p.decisions || []).length) {
       const sec = el('section'); sec.append(el('h2', null, 'Decisions'));
@@ -834,11 +833,12 @@ a.pill svg { width: 13px; height: 13px; }
         ds.forEach((d) => grid.appendChild(D ? D.decCard(p, d) : el('div', 'card dec', d.q)));
         sec.appendChild(grid);
       }
+      const rules = (p.decisions || []).filter((d) => d.status === 'note' && d.q);   // stated on the board, nothing to answer
+      if (rules.length) { const ul = el('ul'); rules.forEach((d) => ul.appendChild(el('li', 'dli', d.q))); sec.append(foldAs('mc-rules-' + p.id, 'Ground rules (' + rules.length + ')', ul)); }
       const done = (p.decisions || []).filter((d) => d.status === 'done' || answers[(d.owner || p.id) + '--' + d.id]);
       if (done.length) {
-        const det = el('details', 'card decided'); det.appendChild(el('summary', null, 'Already decided (' + done.length + ')'));
-        const ul = el('ul'); done.forEach((d) => { const a = answers[(d.owner || p.id) + '--' + d.id]; const li = el('li', 'dli'); li.append(tags(d), el('span', null, (d.q || d.short) + (a ? ' Your answer: ' + (a.choice || a.note) : ''))); ul.appendChild(li); });
-        det.appendChild(ul); sec.appendChild(det);
+        const ul = el('ul'); done.forEach((d) => { const a = answers[(d.owner || p.id) + '--' + d.id]; const li = el('li', 'dli'); li.append(tags(d), el('span', null, (d.q || d.short) + (a ? ' You said: ' + (a.choice || a.note) : d.answer ? ' You said: ' + d.answer : ''))); ul.appendChild(li); });
+        sec.append(foldAs('mc-done-' + p.id, 'Already decided (' + done.length + ')', ul));
       }
       main.appendChild(sec);
     }
@@ -950,7 +950,7 @@ a.pill svg { width: 13px; height: 13px; }
 
   // Home, Mark done and Refresh live in assets/hub-home.js (keeps this file under 1,000 lines).
   const H = typeof window.OSRC_HUB_HOME === 'function' ? window.OSRC_HUB_HOME({
-    $, el, ic, pri, paint, openDecs, byWeight, STATUS_TXT, stPill, go, hide, renderRail, renderMain, staleCheck,
+    $, el, ic, pri, paint, openDecs, byWeight, STATUS_TXT, stPill, go, decCard: (p, d) => (D ? D.decCard(p, d) : null), hide, renderRail, renderMain, staleCheck,
     get projects() { return projects; }, get also() { return also; }, get limits() { return limits; }, LSTATE, hlogo, get db() { return db; }, get mode() { return mode; }, get pullErr() { return pullErr; },
     get canWrite() { return canWrite; }, set canWrite(v) { canWrite = v; },
   }) : null;
