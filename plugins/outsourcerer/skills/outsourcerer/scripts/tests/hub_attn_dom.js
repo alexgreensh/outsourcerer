@@ -138,7 +138,7 @@ ok(!/Approve me|Busy one/.test(sec2.textContent) && /1 approval held/.test(sec2.
 // The work, one row per track (hub-work.js) and what changed while you were away (hub-away.js)
 vm.runInContext(fs.readFileSync(path.join(dir, 'hub-work.js'), 'utf8'), sb);
 const G = win.OSRC_HUB_STAGE, st = (s, a) => G({ status: s, attention: a });
-ok(['done', 'Landed', 'Checked and merged', 'Merged, main green', 'shipped'].every((x) => st(x, 'working') === 'done'), 'finished in any spelling is finished');
+ok(['done', 'Landed', 'Checked and merged', 'Merged, main green', 'shipped', 'Closed', 'Canceled'].every((x) => st(x, 'working') === 'done'), 'finished in any spelling is finished');
 ok(['queued', 'Planned', 'waiting', 'parked', 'Blocked'].every((x) => st(x, 'working') === 'wait') && ['Review', 'Ready to merge', 'Fixing review', 'Handed in; merging after'].every((x) => st(x) === 'review'), 'queued work is not "working"; review is its own step');
 ok(['Building', 'Done writing, testing now', 'Round 7 passed my checks', ''].every((x) => st(x, 'working') === 'work'), 'a sentence that only starts like a finish is still work');
 const folds = [], W = win.OSRC_HUB_WORK({ el, chip: (s) => el('span', 'chip', s), refs: () => null, pctOk: (x) => typeof x.pct === 'number', openBtn: () => el('button', 'open', 'Open session'), detail() {},

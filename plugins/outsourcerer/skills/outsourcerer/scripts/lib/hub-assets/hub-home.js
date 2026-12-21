@@ -261,13 +261,13 @@ return TIMELIKE.test(et) ? 'Ships ' + et : '';
     // Export gives state (screen/job truth), startedAt and activeAt (epochs); old exports only had status.
     const LST = { working: 'working', approval: 'waiting for approval', question: 'asked a question', idle: 'idle',
       limit: 'hit a plan limit', failed: 'failed', unknown: 'state unknown' };
-    const ENDED = ['Done', 'Merged', 'Failed', 'Canceled', 'Shipped', 'Closed'];
+    const ended = (l) => { const g = window.OSRC_HUB_STAGE ? window.OSRC_HUB_STAGE({ status: l.status }) : ''; return g === 'done' || g === 'failed' || l.state === 'done'; };   // any spelling (hub-work.js)
     function laneState(l) {
       if (l.state && LST[l.state]) return l.state;
       const s = String(l.status || '').toLowerCase();
       return s === 'idle' ? 'idle' : s === 'blocked' ? 'approval' : s === 'building' || !s ? 'working' : 'unknown';
     }
-    const liveLanes = (p) => (p.lanes || []).filter((l) => !ENDED.includes(l.status) && l.state !== 'done');
+    const liveLanes = (p) => (p.lanes || []).filter((l) => !ended(l));
     function dur(sec) {
       if (!(sec >= 0)) return '';
       const m = Math.floor(sec / 60), h = Math.floor(m / 60), d = Math.floor(h / 24);

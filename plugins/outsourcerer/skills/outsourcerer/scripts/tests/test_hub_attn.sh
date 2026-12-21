@@ -31,6 +31,9 @@ in='{"lanes":[{"id":"1","status":"done"},{"id":"2","status":"Merged, main green"
 out="$(lib _osrc_hub_truth "$in" "$(date +%s)" | jq -r '[.lanes[].attention]|join(",")')"
 [ "$out" = "finished,finished,finished,waiting,waiting,waiting,ready,working,working,working" ] && ok "a board's own spelling counts: done is finished, queued is not working" || no "spellings: $out"
 
+out="$(lib _osrc_hub_truth '{"lanes":[{"id":"1","status":"landed"},{"id":"2","status":"Merged, main green"},{"id":"3","status":"done"},{"id":"4","status":"building"}]}' "$(date +%s)" | jq -r '[.lanes[].attentionState]|join(",")')"
+[ "$out" = "done-verified,done-verified,done-unchecked,working" ] && ok "a merge counts as checked in any spelling; a plain done does not" || no "attentionState spellings: $out"
+
 echo "=== export ==="
 mkdir -p "$OSRC_HOME/owners/s-at/" "$OSRC_JOBS/j1" "$OSRC_JOBS/j2"
 for j in j1:running j2:done; do : > "$OSRC_HOME/owners/s-at/${j%%:*}"; echo "${j#*:}" > "$OSRC_JOBS/${j%%:*}/status"; echo '{"provider":"codex"}' > "$OSRC_JOBS/${j%%:*}/meta.json"; done

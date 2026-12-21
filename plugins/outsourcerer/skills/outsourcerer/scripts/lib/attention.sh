@@ -17,7 +17,7 @@
 # jq defs. attn_verified reads a lane's .status/.proof (hub) or .verdict/.proof (fleet, via osrc_attn_fleet).
 _OSRC_ATTN_JQ='
 def attn_proof_ok: (.proof | type) == "object" and .proof.ok == true and ((.proof.method // "") | IN("none", "review") | not);
-def attn_verified: ((.status // "") | IN("Merged", "Shipped", "Approved")) or (.verdict // "") == "MERGE" or attn_proof_ok;
+def attn_verified: ((.status // "") | tostring | ascii_downcase | test("^(checked and merged|merged|landed|shipped|released|approved)(?=$|[,.;:])")) or (.verdict // "") == "MERGE" or attn_proof_ok;
 def attn_hub: (.attention // "working") as $a
   | if ($a | IN("approval", "question", "limit", "review")) then "needs-you"
     elif ($a | IN("proof", "stalled", "failed")) then "stuck"
