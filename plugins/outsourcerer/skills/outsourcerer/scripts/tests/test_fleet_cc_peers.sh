@@ -118,7 +118,7 @@ if (
   set --; . "$SRC" >/dev/null 2>&1
   tmux(){ return 1; }
   pane_pid="$(exec sh -c 'printf "%s\n" "$PPID"')"
-  command sleep 30 & peer_pid=$!
+  command sleep 300 & peer_pid=$!   # stopped by the trap; 30 s was too short on a loaded machine
   trap 'kill "$peer_pid" 2>/dev/null || true' EXIT
   peer_start="$(_pid_start_identity "$peer_pid")"
   physical_cwd="$(pwd -P)"
