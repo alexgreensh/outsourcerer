@@ -36,7 +36,7 @@ backend|N+1 query|one read per item where one read would do|Batch the reads and 
 reliability|liveness|accepted work always ends: done, failed or cancelled|Show that every accepted job reaches an end state in bounded time.|stuck,hang,never finish,frozen,idle,job,agent
 reliability|graceful degradation|the core keeps working when an optional part fails|Turn the dependency off and show that the main task still works.|offline,fail,down,outage,dependency
 reliability|circuit breaker|stop calling a failing service, then probe it|Fail fast after repeated errors and test the recovery.|api,provider,outage,retry,rate limit
-reliability|freshness SLO|a stated limit on how old shown data may be|Set a maximum age per source and mark anything older.|stale,update,out of date,refresh,sync,live
+reliability|freshness SLO|a stated limit on how old shown data may be|Set a maximum age per source and mark anything older.|stale,update,always update,update the card,not updating,out of date,refresh,sync,live
 reliability|observability|the system explains what it did from its own signals|Trace one item end to end and say where time and failures collect.|log,debug,monitor,why,trace
 reliability|invariant|a condition that stays true in every state|Write the invariant down and test it under concurrent changes.|always,never,must,consistent,balance
 testing|test oracle|an independent source of the right answer|Name what, other than the author, says the result is correct.|test,verify,correct,check,validate

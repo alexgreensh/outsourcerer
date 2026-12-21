@@ -2,6 +2,16 @@
 
 All notable changes to the Outsourcerer plugin are documented here.
 
+## Unreleased
+
+- **Mission Control shows the same number everywhere.** "Waiting on you" means one thing on Home, on the project page and in the sidebar: open questions from the last week plus agents that cannot go on. A plain board note or a question you already answered no longer counts. Older questions fold.
+- **The project page is a list you can read.** Tracks are rows, grouped by where they stand (waiting on you, failed, being built, in review, not moving yet, finished), and the last two fold. A track run as several pieces is one row. Statuses count in the board's own spelling, so "done" and "Checked and merged" are finished and "queued" is no longer "working".
+- **"While you were away".** After 30 minutes without you, Home says which projects moved and by how much, until you press Got it. The snapshot stays in your browser.
+- **Folds fold, and the sidebar stays put.** Sections keep the state you left them in, and the sidebar no longer scrolls sideways.
+- **One background export instead of a pile.** Slow exports used to stack up (dozens at once on a busy machine), which made cards go stale and the whole machine slow. One worker now runs at a time, and healthy state files cost one `jq` each.
+- **`boost`: expert words for a vague prompt.** `outsourcerer boost "<prompt>"` (or `/outsourcerer:boost`) lists the exact terms that fit what you described, each with an ask, and the agent rewrites the prompt in front of you. It runs locally, calls no model, and never rewrites silently. See `references/prompt-boost.md`.
+- **Locks hold on Ubuntu 26.04.** Its `mkdir` can report success for a folder that already exists, so two processes could both win a claim, including the cash cap's. Every claim now uses a helper that has one winner, and a test refuses a bare `mkdir` claim.
+
 ## 0.19.1
 
 - **`supervise` works on Linux again.** In 0.19.0 a lock helper read a variable before setting it, which bash 4 and newer refuse under `set -u`, so supervise stopped with an internal error on most Linux machines. macOS was not affected.
