@@ -253,8 +253,8 @@ _osrc_hub_decisions() {
   [ -f "$f" ] || { printf '[]'; return 0; }
   jq -c 'if type=="array" then . elif (.decisions|type)=="array" then .decisions else [] end
     | map(. + {id:(.id // ""), status:(.status // "wait"), weight:(.weight // "Medium"),
-               options:(.options // []), affects:(if (.affects | type) == "array" then .affects elif (.affects | type) == "string" then [.affects] else [] end), q:(.q // .short // ""),
-               short:(.short // .q // "")})
+               options:(.options // []), affects:(if (.affects | type) == "array" then .affects elif (.affects | type) == "string" then [.affects] else [] end), q:(.q // .question // .title // .short // ""),
+               short:(.short // .q // .question // .title // "")} | select(.q != ""))
     | to_entries | map((.value.id // "") as $i | .value + {id:(if $i == "" then "D\(.key + 1)" else $i end)})' \
     "$f" 2>/dev/null || printf '[]'
 }

@@ -45,16 +45,36 @@ _osrc_hub_apply_board() {
           + (if .plats then {plats} else {} end))) as $lanes
       | [$lanes[] | .pct | numbers] as $nums
       | if ($lanes | length) == 0 then . else
-        ((if ($b.decisions | type) == "array" then $b.decisions else [] end)
+        (if ($p.decisions | type) == "array" then $p.decisions else [] end) as $pdec
+        # A board lists open questions, settled ones and ground rules together. Only an open question waits on the
+        # user: an answered or settled one is done, a rule with no question is a note, and an entry that says
+        # nothing of its own takes the state of the same question in the session (asked with hub report --ask).
+        | (def dtext: [.q, .question, .title, .name, .short, .what, .text, .decision] | map(select(type == "string" and test("\\S"))) | first // "";
+           def norm: ascii_downcase | gsub("\\s+"; " ") | sub("^ "; "") | sub(" $"; "");
+           (if ($b.decisions | type) == "array" then $b.decisions else [] end)
           | to_entries | map(select(.value | type == "object") | .key as $k | .value
+              | dtext as $txt | select($txt != "")
+              | ([.a, .answer] | map(select(type == "string" and test("\\S"))) | first // "") as $ans
+              | ((.status // "") | tostring | ascii_downcase) as $st
               | ((.id // ("D" + (($k + 1) | tostring))) | tostring) as $did
-              | . + {id:$did, status:(if .status == "done" then "done" else "wait" end),
-                     q:((.q // .short // "") | tostring), short:((.short // .q // "") | tostring),
+              | ([$pdec[] | select((dtext | norm) == ($txt | norm))]) as $same
+              | (if ($st | test("^(done|decided|answered|closed|resolved|approved|settled|declined|dropped)$")) then "done"
+                 elif $st != "" then "wait"
+                 elif $ans != "" or ($same | any(.status == "done")) then "done"
+                 elif ((.q // .question // "") == "") and ((.options // []) | length) == 0 and ((.rec // "") == "") then "note"
+                 else "wait" end) as $state
+              # Same id, different question: the session keeps the id (answers are filed under it), the board one moves.
+              | (if ($pdec | any(.id == $did and ((dtext | norm) != ($txt | norm)))) then "B-" + $did else $did end) as $did
+              | . + {id:$did, status:$state, q:$txt, short:((if (.short | type) == "string" and .short != "" then .short else $txt end)),
                      weight:(if (.weight | type) == "string" and (.weight | test("^(Critical|High|Medium|Low)$")) then .weight else "High" end),
                      affects:(if (.affects | type) == "array" then .affects elif (.affects | type) == "string" then [.affects] else [] end),
-                     options:(if (.options | type) == "array" then .options else [] end)})) as $bd
-        | ($bd | map(.id)) as $bids
-        | (if ($p.decisions | type) == "array" then $p.decisions else [] end) as $pdec
+                     options:(if (.options | type) == "array" then .options else [] end)}
+              + (if $ans != "" then {answer:$ans} else {} end)
+              + ($same[0].askedAt as $at | if (.askedAt // "") == "" and $at != null then {askedAt:$at} else {} end))
+          | {bd: ., same: [.[] | (.q | norm)]}) as $bdx
+        | $bdx.bd as $bd | ($bd | map(.id)) as $bids
+        | ($pdec | map(select((.id as $i | $bids | index($i) | not)
+              and (([.q, .question, .title, .name, .short] | map(select(type == "string" and . != "")) | first // "" | ascii_downcase | gsub("\\s+"; " ") | sub("^ "; "") | sub(" $"; "")) as $t | $bdx.same | index([$t]) | not)))) as $pkeep
         | (if ($p.lanes | type) == "array" then $p.lanes else [] end) as $jobs
         | ($jobs | map(select(((.proof | type) == "object" and (.proof.stopped // false) == true) or (.reviewNeedsYou != null)))) as $stops
         | (if ($b.freeze | type) == "string" then $b.freeze else "" end) as $bfz
@@ -68,7 +88,7 @@ _osrc_hub_apply_board() {
                            | if .t == "Freeze" and ((.w // "") == "") then .w = $bfz
                              elif .t == "Live" then (if (.w // "") == "" then .w = $brel else . end) | .d = (((.d // "") | tostring) + (if $brn != "" then " " + $brn else "" end))
                              else . end)),
-               decisions:($bd + ($pdec | map(select(.id as $i | $bids | index($i) | not))))}
+               decisions:($bd + $pkeep)}
         + (if ($nums | length) > 0 then {pct:($nums | add / length | round), pctSource:"board"} else {pctSource:"report"} end)
         + (if ($stops | length) > 0 then {proofStops:$stops} else {} end)
         + (if ($b.themes | type) == "array" and ($b.themes | length) > 0 then {themes:$b.themes} else {} end)
