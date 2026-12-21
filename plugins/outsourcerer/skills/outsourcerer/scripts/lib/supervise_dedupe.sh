@@ -50,7 +50,7 @@ _sv_lock_me() { # sets _SV_ME to "<real pid> <nonce>" for this (sub)shell
   case "${_SV_ME:-}" in "${_SV_ME_AT#*:} "*) ;; *) _SV_ME="${_SV_ME_AT#*:} $RANDOM$RANDOM" ;; esac
 }
 _sv_lock_take() { # <lock-dir>: mkdir it and stamp this process as owner
-  mkdir "$1" 2>/dev/null || return 1
+  _osrc_atomic_mkdir "$1" || return 1
   printf '%s\n' "$_SV_ME" > "$1/owner" 2>/dev/null; _sv_held_add "$1"; return 0
 }
 _sv_lock_stale() { # <lock-dir> <stale-seconds>
@@ -67,7 +67,7 @@ _sv_lock_try() { # <lock-dir> <stale-seconds> -> 0 when this process now holds i
   _sv_lock_take "$l" && return 0
   [ -d "$l" ] || return 1
   _sv_lock_stale "$l" "$2" || return 1
-  if ! mkdir "$l.brk" 2>/dev/null; then
+  if ! _osrc_atomic_mkdir "$l.brk"; then
     _sv_lock_stale "$l.brk" 10 && rmdir "$l.brk" 2>/dev/null   # a breaker killed mid-break (milliseconds of work)
     return 1
   fi

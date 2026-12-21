@@ -302,7 +302,7 @@ _osrc_hub_single_flight() {
     if [ "$seen" = 1 ] && [ -f "$out" ]; then m="$(_osrc_hub_mt "$out")"
       if [ "$m" != "$m0" ] || { [ ! -d "$lk" ] && [ "$m" -ge "$start" ]; }; then cat "$out"; return 0; fi
     fi
-    if mkdir "$lk" 2>/dev/null; then
+    if _osrc_atomic_mkdir "$lk"; then
       printf '%s\n' "$me" > "$lk/pid" 2>/dev/null
       { while sleep $(( stale / 3 + 1 )) && [ "$(cat "$lk/pid" 2>/dev/null)" = "$me" ] && kill -0 "$me" 2>/dev/null; do
           touch "$lk" 2>/dev/null; done; } </dev/null >/dev/null 2>&1 & beat=$!

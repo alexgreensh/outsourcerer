@@ -61,7 +61,7 @@ _ws_run() {
   _ws_env
   mkdir -p "$(_ws_root)" 2>/dev/null || return 1
   l="$(_ws_root)/run.lock"
-  if ! mkdir "$l" 2>/dev/null; then
+  if ! _osrc_atomic_mkdir "$l"; then
     [ -n "$(_ws_daemon_pid)" ] && { echo "outsourcerer: watcher already running" >&2; return 0; }
     # a starter that has not published its pid yet keeps the lock for 10 s
     [ -f "$l/pid" ] || [ $(( $(_sv_now) - $(_sv_num "$(stat -c %Y "$l" 2>/dev/null || stat -f %m "$l" 2>/dev/null)" 0) )) -ge 10 ] || { echo "outsourcerer: watcher already starting" >&2; return 0; }

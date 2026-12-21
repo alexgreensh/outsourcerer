@@ -96,7 +96,7 @@ _osrc_hub_gh_data() {
     elif [ "$age" -ge "$ttl" ] || [ "$age" -lt 0 ]; then
       lk="$f.lock"
       [ -d "$lk" ] && type _osrc_hub_mt >/dev/null 2>&1 && [ $(( $(date +%s) - $(_osrc_hub_mt "$lk") )) -gt 300 ] && rmdir "$lk" 2>/dev/null
-      mkdir "$lk" 2>/dev/null && ( type _osrc_hub_close_fds >/dev/null 2>&1 && _osrc_hub_close_fds
+      _osrc_atomic_mkdir "$lk" && ( type _osrc_hub_close_fds >/dev/null 2>&1 && _osrc_hub_close_fds
         _osrc_hub_gh_fetch "$repo" "$f"; rmdir "$lk" 2>/dev/null ) </dev/null >/dev/null 2>&1 &
     fi
   else

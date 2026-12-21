@@ -132,7 +132,8 @@ rm -f "$OSRC_HOME/watchsvc/limits/K.sending"; S "SCRIPT_PATH='$TMP/bin/fake-osrc
 echo "=== pattern F4 / architecture F7 / live F14: one hub-liveness rule ==="
 fresh 6; mkdir -p "$OSRC_HOME/hub"; printf '0123456789abcdef0123456789abcdef\n' > "$OSRC_HOME/hub/token"
 printf '#!/bin/sh\necho "$1" >> "$OSRC_HOME/opened.log"\n' > "$TMP/bin/open-rec"; chmod +x "$TMP/bin/open-rec"
-desk() { OSRC_MC_AUTO_OPEN=1 OSRC_HUB_NO_OPEN=0 OSRC_MC_OPEN_CMD="$TMP/bin/open-rec" OSRC_MC_ASSUME_DESKTOP=1 "$@"; }
+# CI= : with CI set the product rightly sees no screen, so on a runner this block tested nothing.
+desk() { CI= OSRC_MC_AUTO_OPEN=1 OSRC_HUB_NO_OPEN=0 OSRC_MC_OPEN_CMD="$TMP/bin/open-rec" OSRC_MC_ASSUME_DESKTOP=1 "$@"; }
 sleep 300 & rp=$!; PIDS="$PIDS $rp"   # a recycled pid: alive, but not a hub
 printf '{"pid":%s,"port":8771}\n' "$rp" > "$OSRC_HOME/hub/serve.json"
 ! lib _osrc_mc_hub_live && ! lib _osrc_mc_url_live "http://127.0.0.1:8771/?t=x" && ok "a recycled pid in serve.json is no live hub (every opener)" || no "recycled pid counted as the hub"

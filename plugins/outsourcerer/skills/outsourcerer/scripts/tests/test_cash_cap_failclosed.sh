@@ -90,6 +90,14 @@ park p2
 for i in 1 2 3 4; do ( RESUME_LOG="$T/p2.log" SELF_SLEEP=1 OSRC_CASHCAP_SELF="$T/self.sh" osrc_cashcap_resume p2 --cash-cap 5 ) >/dev/null 2>&1 & done; wait
 n="$(wc -l < "$T/p2.log" 2>/dev/null | tr -d ' ')"
 [ "$n" = 1 ] && ok "H3 four racing resumes launch exactly one leg" || bad "H3 racing launches=$n"
+# Ubuntu 26.04's mkdir (uutils) can report success for a directory another process just made. With a
+# mkdir that always does, the claim must still elect one resume (CI run 48893907623 launched three).
+park p4
+mkdir() { command mkdir -p "$@"; }
+for i in 1 2 3 4; do ( RESUME_LOG="$T/p4.log" SELF_SLEEP=1 OSRC_CASHCAP_SELF="$T/self.sh" osrc_cashcap_resume p4 --cash-cap 5 ) >/dev/null 2>&1 & done; wait
+unset -f mkdir
+n="$(wc -l < "$T/p4.log" 2>/dev/null | tr -d ' ')"
+[ "$n" = 1 ] && ok "H3 racing resumes launch one leg even when mkdir accepts an existing directory" || bad "H3 racing launches with a lying mkdir=$n"
 park p3
 cat > "$T/selffail.sh" <<'EOF'
 #!/usr/bin/env bash

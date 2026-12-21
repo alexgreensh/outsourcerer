@@ -332,7 +332,7 @@ EOF
     lk="$OSRC_HOME/hub/limits-refresh.lock"
     # one refresher at a time; a lock older than 5 min is a crashed refresher
     [ -d "$lk" ] && [ $(( $(date +%s) - $(_osrc_hub_mt "$lk") )) -gt 300 ] && rmdir "$lk" 2>/dev/null
-    if mkdir "$lk" 2>/dev/null; then
+    if _osrc_atomic_mkdir "$lk"; then
       ( type _osrc_hub_close_fds >/dev/null 2>&1 && _osrc_hub_close_fds
         _osrc_hub_limits_write "$f" >/dev/null 2>&1; rmdir "$lk" 2>/dev/null ) </dev/null >/dev/null 2>&1 &
     fi

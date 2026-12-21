@@ -95,7 +95,7 @@ _osrc_limit_park() {
 _osrc_limit_claim() {
   local c o; c="$(_sv_lanes)/state/$1.limithop.d"
   mkdir -p "$(_sv_lanes)/state" 2>/dev/null
-  if mkdir "$c" 2>/dev/null; then printf '%s\n' "$2" > "$c/owner"; return 0; fi
+  if _osrc_atomic_mkdir "$c"; then printf '%s\n' "$2" > "$c/owner"; return 0; fi
   o="$(cat "$c/owner" 2>/dev/null)"; printf '%s' "${o:-hop}"
   [ "$2" = watcher ] && [ "$o" = watcher ]
 }

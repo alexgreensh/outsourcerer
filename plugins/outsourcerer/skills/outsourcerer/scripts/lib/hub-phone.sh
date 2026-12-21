@@ -32,9 +32,9 @@ _osrc_phone_say() { local u; u="$(_osrc_phone_url)" || return 0; printf 'Mission
 
 _osrc_phone_lock() { # take the per-user lock; a lock older than 120 s (a killed holder) is taken over
   local lk; lk="$(_osrc_phone_dir)/lock"
-  mkdir "$lk" 2>/dev/null && return 0
+  _osrc_atomic_mkdir "$lk" && return 0
   [ -n "$(find "$lk" -maxdepth 0 -mmin +2 2>/dev/null)" ] || return 1
-  rm -rf "$lk" 2>/dev/null; mkdir "$lk" 2>/dev/null
+  rm -rf "$lk" 2>/dev/null; _osrc_atomic_mkdir "$lk"
 }
 _osrc_phone_unlock() { rm -rf "$(_osrc_phone_dir)/lock" 2>/dev/null; }
 _osrc_phone_prep() { # make the hub/mc-sync folder, refusing symlinks on the way

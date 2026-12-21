@@ -182,7 +182,7 @@ _ALL_SUITES="$_ALL_SUITES test_session_effort_guard"
 _ALL_SUITES="$_ALL_SUITES test_cloudrun test_cloudrun_winpty test_lane_status test_watcher_cwd"
 _ALL_SUITES="$_ALL_SUITES test_heavy"
 _ALL_SUITES="$_ALL_SUITES test_accounts"
-_ALL_SUITES="$_ALL_SUITES test_hub test_hub_truth test_hub_attn test_hub_queue test_boost test_hub_home test_hub_plan_refresh test_hub_project_state test_hub_mc2 test_hub_mc3 test_hub_mc4 test_hub_csp test_plan_probe test_limits_staleness test_cleanup_manifest test_limit_gate test_spend_consent test_lane_billing test_lanemsg test_portable_mtime test_disk_policy test_disk_monitor_proc test_disk_gate_failsafe test_disk_r2 test_disk_r3 test_disk_settings_lint test_disk_gate_env test_disk_stop_race test_hub_speed test_plan_meters"
+_ALL_SUITES="$_ALL_SUITES test_hub test_hub_truth test_hub_attn test_hub_queue test_boost test_safe_claims test_hub_home test_hub_plan_refresh test_hub_project_state test_hub_mc2 test_hub_mc3 test_hub_mc4 test_hub_csp test_plan_probe test_limits_staleness test_cleanup_manifest test_limit_gate test_spend_consent test_lane_billing test_lanemsg test_portable_mtime test_disk_policy test_disk_monitor_proc test_disk_gate_failsafe test_disk_r2 test_disk_r3 test_disk_settings_lint test_disk_gate_env test_disk_stop_race test_hub_speed test_plan_meters"
 _ALL_SUITES="$_ALL_SUITES test_no_pipe_grep_q test_no_pipe_grep_q_fixtures test_tests_set_home test_no_real_browser test_no_gnu_timeout test_no_subst_ppid test_declare_f_roundtrip test_agy_headless test_agy_session_home"
 _ALL_SUITES="$_ALL_SUITES test_attention"   # one attention state per lane (lib/attention.sh)
 _ALL_SUITES="$_ALL_SUITES test_no_pipe_grep_q test_no_pipe_grep_q_fixtures test_tests_set_home test_no_real_browser test_no_gnu_timeout test_no_subst_ppid test_declare_f_roundtrip test_agy_headless"
@@ -543,9 +543,10 @@ else
     for _k in $(seq 0 $((_l - 1))); do
       # A worker that died without a result (killed from outside) is a failure, never a hang. The
       # result file is checked again AFTER ps: bash reaps finished jobs on its own, so a worker can
-      # write its result and vanish between the first check and ps.
+      # write its result and vanish between the first check and ps. An empty ps answer alone is not
+      # death (ps can fail on a loaded machine); the pid must be gone too.
       if [ -z "${_par_done[$_k]:-}" ] && [ ! -f "$_par_dir/${_par_order[$_k]}.meta" ] && [ "$_moved" = 0 ] \
-         && case "$(ps -o state= -p "${_par_pid[$_k]}" 2>/dev/null | tr -d '[:space:]')" in Z*|'') true ;; *) false ;; esac \
+         && case "$(ps -o state= -p "${_par_pid[$_k]}" 2>/dev/null | tr -d '[:space:]')" in Z*) true ;; '') ! kill -0 "${_par_pid[$_k]}" 2>/dev/null ;; *) false ;; esac \
          && [ ! -f "$_par_dir/${_par_order[$_k]}.meta" ]; then
         echo "FAIL: the worker running ${_par_order[$_k]} exited without a result" > "$_par_dir/${_par_order[$_k]}.out"
         echo "1 0 0" > "$_par_dir/${_par_order[$_k]}.meta"

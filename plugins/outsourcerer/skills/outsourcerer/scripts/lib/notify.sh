@@ -64,7 +64,7 @@ _osrc_notify_quiet() { # <epoch> -> 0 inside OSRC_NOTIFY_QUIET
 
 _osrc_notify_lock() { # <dir>: mkdir lock, a lock older than 30 s is from a killed run
   local l="$1/.lock" i=0 m
-  while ! mkdir "$l" 2>/dev/null; do
+  while ! _osrc_atomic_mkdir "$l"; do
     m="$(stat -c %Y "$l" 2>/dev/null || stat -f %m "$l" 2>/dev/null)"
     case "$m" in ''|*[!0-9]*) ;; *) [ $(( $(date +%s) - m )) -ge 30 ] && { rmdir "$l" 2>/dev/null; continue; } ;; esac
     i=$((i + 1)); [ "$i" -ge 20 ] && return 1

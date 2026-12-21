@@ -5,3 +5,5 @@ test_stale_lock_races
 test_devin_lock_race
 test_devin_grant_lock_share
 test_state_lock_stale_breaker
+test_cash_cap_failclosed
+test_safe_claims

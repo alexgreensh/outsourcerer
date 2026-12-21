@@ -15,6 +15,7 @@
 #   reader; a repointed fallback loop re-runs itself; other tmux servers are skipped whatever the channel.
 # Run: bash test_watchsvc.sh
 set -uo pipefail
+export OSRC_MC_SYNC=0   # the daily "publish the phone copy" event wakes whichever waiter runs then (test_hub_phone covers it)
 export OSRC_CARD_GUARD=0   # waiter logic only: a card-less owner is otherwise asked for its Mission Control card (lib/card_fresh.sh)
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"; SRC="$SCRIPT_DIR/../outsourcerer.sh"
 command -v jq >/dev/null || { echo "FAIL: jq required"; exit 1; }
@@ -271,7 +272,7 @@ fresh 13b; job R5 sessP
 ! kill -0 "$a" 2>/dev/null && ! kill -0 "$b" 2>/dev/null && kill -0 "$c" 2>/dev/null \
   && [ "$(grep -c superseded "$TMP/pa")" = 1 ] && [ "$(grep -c superseded "$TMP/pb")" = 1 ] && ! grep -q superseded "$TMP/pc" \
   && ok "two --loop arms and a plain supervise: each older one is superseded once and stays gone (no ping-pong)" \
-  || no "ping-pong: alive a=$(kill -0 "$a" 2>/dev/null && echo y) b=$(kill -0 "$b" 2>/dev/null && echo y) c=$(kill -0 "$c" 2>/dev/null && echo y); superseded a=$(grep -c superseded "$TMP/pa") b=$(grep -c superseded "$TMP/pb") c=$(grep -c superseded "$TMP/pc")"
+  || no "ping-pong: alive a=$(kill -0 "$a" 2>/dev/null && echo y) b=$(kill -0 "$b" 2>/dev/null && echo y) c=$(kill -0 "$c" 2>/dev/null && echo y); superseded a=$(grep -c superseded "$TMP/pa") b=$(grep -c superseded "$TMP/pb") c=$(grep -c superseded "$TMP/pc"); a said: $(head -3 "$TMP/pa" | cut -c1-200)"
 kill "$c" "$a" "$b" 2>/dev/null
 fresh 13c; job R6 sessR
 "$SRC" supervise --session sessR --loop > "$TMP/lf" 2>/dev/null & lf=$!; PIDS="$PIDS $lf"; sleep 1.5

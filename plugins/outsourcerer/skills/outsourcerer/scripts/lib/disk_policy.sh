@@ -739,7 +739,7 @@ _osrc_disk_lock_alive() { # [owner file]
 # first renamed aside (a rename that grabbed a live owner puts it back). The dir is never removed.
 _osrc_disk_lock_take() {
   local lk t; lk="$(_osrc_disk_dir)/monitor.lock"; t="$lk/owner.$_OSRC_DISK_ME"
-  if ! mkdir "$lk" 2>/dev/null; then
+  if ! _osrc_atomic_mkdir "$lk"; then
     _osrc_disk_lock_alive && return 1
     mv "$lk/owner" "$t" 2>/dev/null && [ -s "$t" ] && _osrc_disk_lock_alive "$t" && { mv "$t" "$lk/owner"; return 1; }   # empty = a claim whose write failed: dead
     rm -f "$t"

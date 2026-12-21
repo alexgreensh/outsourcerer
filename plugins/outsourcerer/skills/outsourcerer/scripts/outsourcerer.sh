@@ -6340,10 +6340,13 @@ _state_append() {
 }
 
 _state_jsonl_read() {
-  local file="$1" line complete rows=0
+  local file="$1" line complete rows=0 snap
   [ -e "$file" ] || return 0
   [ ! -L "$file" ] || { echo "ERROR: unsafe state path" >&2; return 1; }
   have jq || return 1
+  # Every line valid (the normal case): one jq for the whole file, not one per line. Else, line by line below.
+  snap="$(cat "$file" 2>/dev/null; printf x)"; snap="${snap%x}"
+  printf '%s' "$snap" | jq -Rne 'all(inputs; try (fromjson | . != null and . != false) catch false)' >/dev/null 2>&1 && { printf '%s' "$snap" | awk 1; return 0; }
   complete=$(wc -l < "$file" 2>/dev/null | tr -d ' ')
   case "$complete" in ''|*[!0-9]*) return 1 ;; esac
   while IFS= read -r line || [ -n "$line" ]; do
@@ -6351,12 +6354,8 @@ _state_jsonl_read() {
     if printf '%s' "$line" | jq -e . >/dev/null 2>&1; then
       printf '%s\n' "$line"
     elif [ "$rows" -gt "$complete" ]; then
-      echo "outsourcerer: ignored truncated final state record" >&2
-      return 0
-    else
-      echo "ERROR: invalid state record" >&2
-      return 1
-    fi
+      echo "outsourcerer: ignored truncated final state record" >&2; return 0
+    else echo "ERROR: invalid state record" >&2; return 1; fi
   done < "$file"
 }
 
@@ -16184,7 +16183,7 @@ _session_registry_append() { # <event> <provider> <model> <effort> <state> <rece
 # Print the last registry event for a session id (newest by ts), or nothing. Single jq pass.
 _session_registry_last_event() { # <session_id>
   local sid="$1"
-  [ -n "$sid" ] || return 1
+  [ -n "$sid" ] || return 1; ! _external_session_id_valid "$sid" || grep -qF -- "\"$sid\"" "$OSRC_SESSION_REGISTRY" 2>/dev/null || return 0   # never registered: no jq
   _state_jsonl_read "$OSRC_SESSION_REGISTRY" 2>/dev/null \
     | jq -cs --arg sid "$sid" '[.[] | select(.session_id == $sid)] | sort_by(.ts // "") | last // empty' 2>/dev/null
 }

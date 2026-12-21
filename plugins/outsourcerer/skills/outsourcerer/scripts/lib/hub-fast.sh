@@ -350,12 +350,12 @@ _osrc_hub_close_fds() {
 # the given limit (OSRC_HUB_SCR_LOCK_MAX, 120 s), is a killed or stuck worker and its lock is taken over.
 _osrc_hub_worker_lock() {
   local d="$1" op="" b
-  if ! mkdir "$d" 2>/dev/null; then
+  if ! _osrc_atomic_mkdir "$d"; then
     IFS= read -r op 2>/dev/null < "$d/pid"
     b="$(_osrc_hub_mt "$d/beat" "$d")"
     case "$op" in ''|*[!0-9]*) op="" ;; esac
     if { [ -n "$op" ] && ! kill -0 "$op" 2>/dev/null; } || [ $(( $(date +%s) - b )) -gt "${2:-$(_sv_num "${OSRC_HUB_SCR_LOCK_MAX:-}" 120)}" ]; then
-      rm -rf "$d" 2>/dev/null; mkdir "$d" 2>/dev/null || return 1
+      rm -rf "$d" 2>/dev/null; _osrc_atomic_mkdir "$d" || return 1
     else return 1; fi
   fi
   sh -c 'echo "$PPID"' > "$d/pid" 2>/dev/null   # this worker's pid (bash 3.2 has no BASHPID)
@@ -415,7 +415,7 @@ _osrc_hub_scr_flush_wanted() {
       # A lock older than any bounded screen read (OSRC_HUB_SCR_LOCK_MAX, 120 s) is a killed worker's: break
       # it. Two workers racing the break can both read this one screen, which is harmless (atomic write).
       [ -d "$pf.lock" ] && [ $(( $(date +%s) - $(_osrc_hub_mt "$pf.lock") )) -gt "$(_sv_num "${OSRC_HUB_SCR_LOCK_MAX:-}" 120)" ] && rmdir "$pf.lock" 2>/dev/null
-      mkdir "$pf.lock" 2>/dev/null || continue
+      _osrc_atomic_mkdir "$pf.lock" || continue
       out="$(_osrc_hub_raw_sv_target_screen "$id" 2>/dev/null)" || out=""
       if [ -n "$out" ]; then
         dep="$(_osrc_hub_scr_dep_epoch "$id")"; case "$dep" in ''|*[!0-9]*) dep=0 ;; esac
@@ -431,10 +431,10 @@ _osrc_hub_scr_flush_wanted() {
     # workers piled up and ran the same check side by side. A busy worker means skip: the next export
     # queues the ids again. A lock whose pid is gone is a killed worker's and is broken.
     local dl="$OSRC_HOME/hub/cache/scr/.dlock" op="" got=0
-    if mkdir "$dl" 2>/dev/null; then got=1
+    if _osrc_atomic_mkdir "$dl"; then got=1
     else
       IFS= read -r op 2>/dev/null < "$dl/pid"
-      case "$op" in ''|*[!0-9]*) ;; *) kill -0 "$op" 2>/dev/null || { rm -rf "$dl"; mkdir "$dl" 2>/dev/null && got=1; } ;; esac
+      case "$op" in ''|*[!0-9]*) ;; *) kill -0 "$op" 2>/dev/null || { rm -rf "$dl"; _osrc_atomic_mkdir "$dl" && got=1; } ;; esac
     fi
     if [ "$got" = 1 ]; then
       sh -c 'echo "$PPID"' > "$dl/pid" 2>/dev/null   # this worker's pid (bash 3.2 has no BASHPID)
