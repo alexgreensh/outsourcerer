@@ -403,7 +403,7 @@ a.pill svg { width: 13px; height: 13px; }
 </div>
 <div class="hc" id="hc" role="tooltip" hidden></div>
 
-<script src="assets/hub-alive.js"></script><script src="assets/hub-queue.js"></script><script src="assets/hub-home.js"></script><script src="assets/hub-history.js"></script><script src="assets/hub-plans.js"></script>
+<script src="assets/hub-alive.js"></script><script src="assets/hub-queue.js"></script><script src="assets/hub-work.js"></script><script src="assets/hub-away.js"></script><script src="assets/hub-home.js"></script><script src="assets/hub-history.js"></script><script src="assets/hub-plans.js"></script>
 <script src="assets/hub-decide.js"></script><script src="assets/hub-proof.js"></script><script src="assets/hub-attn.js"></script>
 <script>
 (function () {
@@ -681,6 +681,7 @@ a.pill svg { width: 13px; height: 13px; }
     return box;
   }
   const openDecs = (p) => (p.decisions || []).filter((d) => d.status !== 'done' && d.status !== 'note' && (d.q || d.short) && !answers[(d.owner || p.id) + '--' + d.id]).sort(byWeight);
+  const stuckIn = (p) => { const AT = window.OSRC_HUB_ATTN; return AT && AT.stuck ? AT.stuck(p) : 0; };
   const openNow = (p) => { const C = window.OSRC_HUB_CLEAN; return openDecs(p).filter((d) => !(C && C.decOld && C.decOld(p, d))); };   // the same count everywhere
 
   const pctOk = (x) => typeof (x && x.pct) === 'number' && isFinite(x.pct);
@@ -692,7 +693,7 @@ a.pill svg { width: 13px; height: 13px; }
     const live = projects.filter((p) => p.status !== 'shipped'), done = projects.filter((p) => p.status === 'shipped');   // the export lists working sessions only
     $('pcount').textContent = String(live.length);
     const hb = $('homebtn'); hb.classList.toggle('on', !current); hb.setAttribute('aria-current', current ? 'false' : 'page');
-    const AT = window.OSRC_HUB_ATTN, nOpen = projects.reduce((a, p) => a + openNow(p).length + (AT && AT.stuck ? AT.stuck(p) : 0), 0); const hn = $('hcount'); hn.replaceChildren();
+    const nOpen = projects.reduce((a, p) => a + openNow(p).length + stuckIn(p), 0); const hn = $('hcount'); hn.replaceChildren();
     if (nOpen) { const top = projects.some((p) => openNow(p).some((d) => d.weight === 'Critical' || d.weight === 'High')); const t = el('span', 'pri ' + (top ? 'p-high' : 'p-medium'), String(nOpen)); t.title = nOpen + (nOpen === 1 ? ' thing waits' : ' things wait') + ' on you'; hn.append(t); }
     $('shipwrap').hidden = !done.length; $('scount').textContent = done.length ? String(done.length) : '';
     if (current !== shipFor) { shipFor = current; if (done.some((p) => p.id === current)) FO.set('mc-shipped-open', true); }   // opens once on arrival, then the fold is the user's
@@ -703,8 +704,8 @@ a.pill svg { width: 13px; height: 13px; }
       const box = el('div', 'proj' + (current === p.id ? ' on' : ''));
       const b = el('button', 'pbtn'); b.type = 'button'; b.id = 'p-' + p.id;
       if (current === p.id) b.setAttribute('aria-current', 'true');
-      b.append(el('span', 'dot ' + (openNow(p).length ? 'waiting' : (p.status || 'building'))), (window.OSRC_HUB_CLEAN ? window.OSRC_HUB_CLEAN.nameInto(el('span', 'nm'), p.name, el) : el('span', 'nm', p.name)), openNow(p).length ? el('span', 'rq', String(openNow(p).length)) : el('span', 'mono', pctOk(p) && p.status !== 'shipped' ? p.pct + '%' : ''));   // questions live in Home's queue; the rail counts them
-      if (openNow(p).length) b.setAttribute('aria-label', p.name + ', ' + openNow(p).length + ' waiting on you');
+      const nw = openNow(p).length + stuckIn(p); b.append(el('span', 'dot ' + (nw ? 'waiting' : (p.status || 'building'))), (window.OSRC_HUB_CLEAN ? window.OSRC_HUB_CLEAN.nameInto(el('span', 'nm'), p.name, el) : el('span', 'nm', p.name)), nw ? el('span', 'rq', String(nw)) : el('span', 'mono', pctOk(p) && p.status !== 'shipped' ? p.pct + '%' : ''));   // questions live in Home's queue; the rail counts them
+      if (nw) b.setAttribute('aria-label', p.name + ', ' + nw + ' waiting on you');
       b.addEventListener('click', () => { hide(); go(p.id); });
       const line = el('div', 'prline'); line.appendChild(b);
       b.addEventListener('mouseenter', () => { if (!current) { const t = $('tile-' + p.id); if (t) t.classList.add('hl'); } });
@@ -820,18 +821,18 @@ a.pill svg { width: 13px; height: 13px; }
     if (p.eta || p.freeze) { const s2 = card(!p.eta || !window.OSRC_HUB_CLEAN || window.OSRC_HUB_CLEAN.timelike(p.eta) ? key('rocket', 'Release goes live') : key('circle-dot', 'Working toward')); if (p.eta) s2.append(el('span', 'mid', p.eta));
       if (p.freeze) { const fz = el('span'); fz.append(ic('snowflake'), document.createTextNode(' Code freeze '), el('b', 'mono', p.freeze)); s2.append(fz); } if (p.etaNote && !p.boardTracks) s2.append(el('span', null, p.etaNote)); const ao = H && H.etaAsOf ? H.etaAsOf(p) : ''; if (ao) s2.append(el('span', 'eta-asof', ao)); }   // a board keeps its plan in the Live step's card; stale card dates the release text
     if (p.next && !p.boardTracks) card(key('arrow-right', 'Next step')).append(el('span', null, p.next));
-    card(key('hand', 'Waiting on you'), ds.length ? ' wait' : '').append(el('span', 'big', String(ds.length)), el('span', null, ds.length === 0 ? 'Nothing needs you' : ds.length === 1 ? 'decision, see below' : 'decisions, see below'));
+    const nq = openNow(p).length, ns = stuckIn(p), nOld = ds.length - nq; card(key('hand', 'Waiting on you'), nq + ns ? ' wait' : '').append(el('span', 'big', String(nq + ns)), el('span', null, nq + ns ? [nq && nq + (nq === 1 ? ' decision' : ' decisions'), ns && ns + (ns === 1 ? ' stuck agent' : ' stuck agents')].filter(Boolean).join(', ') + ', see below' : nOld ? 'Only ' + nOld + (nOld === 1 ? ' older question' : ' older questions') : 'Nothing needs you'));
     if (stats.style && stats.style.setProperty) stats.style.setProperty('--cols', String(cards.length === 4 ? 2 : cards.length)); if (p.boardTracks && cards.length === 3) stats.classList.add('board3');
     cards.forEach((c) => stats.append(c)); main.appendChild(stats);
 
-    const foldAs = (k, t, body) => { const det = el('details', 'mc-fold decided'); det.id = k; det.open = FO ? FO.get(k) : false; const sm = el('summary'), ch = ic('chevron-right'); ch.setAttribute('class', 'chev'); sm.append(ch, el('span', null, t)); det.append(sm, body); det.addEventListener('toggle', () => { if (FO) FO.set(k, det.open); }); return det; };
+    const foldAs = (k, t, body, def) => { const det = el('details', 'mc-fold decided'); det.id = k; det.open = FO ? FO.get(k, def) : !!def; const sm = el('summary'), ch = ic('chevron-right'); ch.setAttribute('class', 'chev'); sm.append(ch, el('span', null, t)); det.append(sm, body); det.addEventListener('toggle', () => { if (FO) FO.set(k, det.open); }); return det; };
     const decSec = () => {
     if (ds.length || (p.decisions || []).length) {
       const sec = el('section'); sec.append(el('h2', null, 'Decisions'));
       if (ds.length) {
-        const grid = el('div', 'decs');
-        ds.forEach((d) => grid.appendChild(D ? D.decCard(p, d) : el('div', 'card dec', d.q)));
-        sec.appendChild(grid);
+        const now = openNow(p), grid = (xs) => { const g = el('div', 'decs'); xs.forEach((d) => g.appendChild(D ? D.decCard(p, d) : el('div', 'card dec', d.q))); return g; }, old = ds.filter((d) => !now.includes(d));
+        if (now.length) sec.appendChild(grid(now));
+        if (old.length) sec.append(foldAs('mc-old-' + p.id, old.length + (old.length === 1 ? ' older question, may be settled already' : ' older questions, may be settled already'), grid(old), false));
       }
       const rules = (p.decisions || []).filter((d) => d.status === 'note' && d.q);   // stated on the board, nothing to answer
       if (rules.length) { const ul = el('ul'); rules.forEach((d) => ul.appendChild(el('li', 'dli', d.q))); sec.append(foldAs('mc-rules-' + p.id, 'Ground rules (' + rules.length + ')', ul)); }
@@ -846,22 +847,11 @@ a.pill svg { width: 13px; height: 13px; }
     if (ds.length) decSec();
 
     const lanes = p.lanes || [];
-    const laneTile = (l) => {
-      const c = el('div', 'tile' + (l.session ? ' has-open' : '')); c.tabIndex = 0; c.id = 'lane-' + p.id + '-' + l.id; c.setAttribute('role', 'group');
-      const nm = el('span', 'nm'); const nt = el('span', null, l.short);
-      if (Array.isArray(l.plats) && l.plats.length) { const pl = el('span', 'plats'); l.plats.forEach((x) => pl.appendChild(logo(x))); nt.appendChild(pl); }
-      nm.append(nt); const rf = refs(l.repo || p.repo, [l.issues, l.prs].filter(Boolean).join(' ')); if (rf) nm.append(rf);
-      c.append(ring(l.pct), nm, chip(l.status));
-      if (l.session) {
-        const ob = el('button', 'open', 'Open session'); ob.type = 'button'; ob.id = 'open-' + p.id + '-' + l.id;
-        ob.title = 'Copies the command that shows this delegate in your terminal';
-        ob.addEventListener('click', (e) => { e.stopPropagation(); hide(); openSession(ob, l.session); });
-        c.append(ob);
-      }
-      c.setAttribute('aria-label', l.short + ', ' + (l.status || 'Building') + (pctOk(l) ? ', ' + l.pct + ' percent' : ''));
-      hover(c, (h) => { h.append(el('div', 'ht', l.short)); const row = el('div', 'row'); row.append(chip(l.status)); if (pctOk(l)) row.append(el('span', 'mono', l.pct + '%')); if (l.model) row.append(el('span', null, l.model)); h.append(row); if (l.lane) h.append(el('p', null, 'Lane: ' + l.lane)); if (l.reviewer) h.append(el('p', null, 'Reviewed by: ' + l.reviewer)); const iz = [l.issues, l.prs].filter(Boolean).join(' '); if (iz) { const rf = refs(l.repo || p.repo, iz); if (rf) h.append(rf); else h.append(el('p', null, 'Issues and PRs: ' + iz)); } if (l.note) h.append(el('p', null, l.note)); if (l.branch) h.append(el('p', 'where', 'Branch: ' + l.branch)); if (l.worktree) h.append(el('p', 'where', 'Worktree: ' + l.worktree)); });
-      return c;
+    const openBtn = (q, l) => {
+      const ob = el('button', 'open', 'Open session'); ob.type = 'button'; ob.id = 'open-' + q.id + '-' + l.id; ob.title = 'Copies the command that shows this delegate in your terminal';
+      ob.addEventListener('click', (e) => { e.stopPropagation(); hide(); openSession(ob, l.session); }); return ob;
     };
+    const detail = (c, l) => hover(c, (h) => { h.append(el('div', 'ht', l.short)); const row = el('div', 'row'); row.append(chip(l.status)); if (pctOk(l)) row.append(el('span', 'mono', l.pct + '%')); if (l.model) row.append(el('span', null, l.model)); h.append(row); if (l.lane) h.append(el('p', null, 'Lane: ' + l.lane)); if (l.reviewer) h.append(el('p', null, 'Reviewed by: ' + l.reviewer)); const iz = [l.issues, l.prs].filter(Boolean).join(' '); if (iz) { const rf = refs(l.repo || p.repo, iz); if (rf) h.append(rf); else h.append(el('p', null, 'Issues and PRs: ' + iz)); } if (l.note) h.append(el('p', null, l.note)); if (l.branch) h.append(el('p', 'where', 'Branch: ' + l.branch)); if (l.worktree) h.append(el('p', 'where', 'Worktree: ' + l.worktree)); });
     const norm = (s) => String(s || 'Building').toLowerCase();
     const flow = p.flow || [
       { t: 'Build', match: ['building', 'blocked'], w: 'Lanes write the change', d: 'Each lane works in its own branch and worktree.' },
@@ -870,46 +860,25 @@ a.pill svg { width: 13px; height: 13px; }
       { t: 'Live', match: ['shipped'], w: p.eta || 'Not set', d: 'Released to users.' }
     ];
     if (lanes.length && !p.boardTracks) {   // humans only. No board = no job names; plain counts and the next step
-      const FN = /^(done|merged|approved|shipped|canceled|cancelled|failed|stopped|idle)$/i, nf = lanes.filter((l) => FN.test(l.status || '')).length, nw = lanes.length - nf; const sec = el('section'), c = el('div', 'card'); sec.append(el('h2', null, 'What is happening')); c.append(el('p', null, (nw ? nw + (nw === 1 ? ' piece of work is running' : ' pieces of work are running') : 'Nothing is running right now') + (nf ? ', ' + nf + ' finished.' : '.'))); if (p.next) c.append(el('p', null, 'Next: ' + p.next)); c.append(el('p', 'sub', 'The orchestrator has not published its board yet, so the work is not named here.')); sec.append(c); main.appendChild(sec); if (A) main.appendChild(A.bands(p, lanes, laneTile, false));
+      const FN = /^(approved|failed|stopped|idle)$/i, nf = lanes.filter((l) => FN.test(l.status || '') || (window.OSRC_HUB_STAGE && window.OSRC_HUB_STAGE(l) === 'done')).length, nw = lanes.length - nf; const sec = el('section'), c = el('div', 'card'); sec.append(el('h2', null, 'What is happening')); c.append(el('p', null, (nw ? nw + (nw === 1 ? ' piece of work is running' : ' pieces of work are running') : 'Nothing is running right now') + (nf ? ', ' + nf + ' finished.' : '.'))); if (p.next) c.append(el('p', null, 'Next: ' + p.next)); c.append(el('p', 'sub', 'The orchestrator has not published its board yet, so the work is not named here.')); sec.append(c); main.appendChild(sec); if (A) main.appendChild(A.bands(p, lanes));
     } else if (lanes.length) {
       const sec = el('section'); sec.append(el('h2', null, 'How a fix gets to your users'), el('p', 'sub', 'Numbers show how many tracks sit at each step right now.'));
       const row = el('div', 'flow'); const sc = el('div', 'flow-scroll'); sc.appendChild(row);
       const sm = (s) => (Array.isArray(s && s.match) ? s.match : []);
-      const groups = flow.map((s) => lanes.filter((l) => sm(s).includes(norm(l.status))));
+      const groups = window.OSRC_HUB_WORK ? window.OSRC_HUB_WORK.steps(flow, lanes) : flow.map((s) => lanes.filter((l) => sm(s).includes(norm(l.status))));
       const nowIdx = groups.findIndex((g) => g.length);
       flow.forEach((s0, i) => {
         const s = (typeof s0 === 'string') ? { t: s0 } : (s0 || {});
         const g = groups[i];
         const b = el('button', 'node' + (i === nowIdx ? ' now' : '')); b.type = 'button'; b.id = 'flow-' + p.id + '-' + i;
         const tt = el('span', 't'); tt.append(ic(s.i || FLOW_ICON[String(s.t).toLowerCase()] || 'circle-dot'), document.createTextNode(s.t));
-        b.append(el('span', 'n', g.length ? String(g.length) : (sm(s).length ? '0' : '·')), tt, el('span', 'w', s.w || ''));
+        b.append(el('span', 'n', g.length ? String(g.length) : (sm(s).length ? '0' : '\u00a0')), tt, el('span', 'w', s.w && s.w !== p.eta ? s.w : ''));
         hover(b, (c) => { c.append(el('div', 'ht', s.t), el('p', null, s.d || '')); if (g.length) c.append(el('p', null, 'Here now: ' + g.map((l) => l.short).join(', ') + '.')); });
         row.appendChild(b);
       });
       sec.appendChild(sc); main.appendChild(sec);
 
-      const sec2 = el('section'); sec2.append(el('h2', null, 'The work, by theme'));
-      const FIN = /^(done|merged|approved|shipped|canceled|cancelled|failed|stopped|idle)$/i, themes = (p.themes && p.themes.length) ? p.themes : [{ k: '', t: 'Working now', f: (l) => !FIN.test(l.status || '') }, { k: '', t: 'Finished', f: (l) => FIN.test(l.status || ''), cap: 6 }], wrap = el('div', 'themes');   // never one wide 'All lanes' monolith; no board themes = working + finished cards side by side
-      themes.forEach((th) => {
-        const all0 = th.k ? lanes.filter((l) => l.theme === th.k) : (typeof th.f === 'function' ? lanes.filter(th.f) : lanes), list = th.cap ? all0.slice(0, th.cap) : all0;
-        if (!list.length) return;
-        const wp = list.filter(pctOk), avg = wp.length ? Math.round(wp.reduce((s, l) => s + l.pct, 0) / wp.length) + '%' : '';
-        const box = el('div', 'card theme'); const h = el('h3'); h.append(el('span', null, th.t + (th.cap ? ' (' + all0.length + ')' : '')), el('span', 'mono', avg));
-        const grid = el('div', 'lanes'); list.forEach((l) => grid.appendChild(laneTile(l)));
-        box.append(h, grid); if (all0.length > list.length) box.append(el('p', 'sub', 'and ' + (all0.length - list.length) + ' more finished')); wrap.appendChild(box);
-      });
-      const orphans = (p.themes && p.themes.length) ? lanes.filter((l) => !p.themes.some((th) => th.k === l.theme)) : [];
-      if (orphans.length) { const box = el('div', 'card theme'); box.append(el('h3', null, 'Other')); const grid = el('div', 'lanes'); orphans.forEach((l) => grid.appendChild(laneTile(l))); box.appendChild(grid); wrap.appendChild(box); }
-      // Balanced two-column packing: each card joins the shorter column, so a short theme never leaves a hole beside a tall one.
-      const cards = [...wrap.children];
-      if (cards.length > 1) {
-        const cols = [el('div', 'tcol'), el('div', 'tcol')], hgt = [0, 0];
-        cards.forEach((c) => {
-          const w = 1.2 + [...c.querySelectorAll('.tile')].reduce((a, t) => a + 1 + Math.floor(t.querySelectorAll('.refs > *').length / 4) * 0.4, 0);
-          const i = hgt[0] <= hgt[1] ? 0 : 1; cols[i].appendChild(c); hgt[i] += w;
-        });
-        wrap.replaceChildren(...cols.filter((c) => c.children.length)); }   // one card keeps its half width: never a full-width monolith
-      sec2.appendChild(wrap); main.appendChild(A && !(p.themes && p.themes.length) ? A.bands(p, lanes, laneTile, true) : sec2);   // no board themes: three bands
+      if (window.OSRC_HUB_WORK) main.appendChild(window.OSRC_HUB_WORK({ el, chip, refs, fold: foldAs, pctOk, openBtn, detail }).section(p, lanes, A ? A.band : () => ''));
     }
     if (!ds.length) decSec();
     /* No 'Every lane' or 'History' sections; the page is the board. */   main.appendChild(el('p', 'foot', 'Last updated ' + (H && H.freshText ? H.freshText(p) : (p.updated || 'not yet')) + '. Each orchestrator refreshes its own project here as tracks move.'));
@@ -952,7 +921,7 @@ a.pill svg { width: 13px; height: 13px; }
   const H = typeof window.OSRC_HUB_HOME === 'function' ? window.OSRC_HUB_HOME({
     $, el, ic, pri, paint, openDecs, byWeight, STATUS_TXT, stPill, go, decCard: (p, d) => (D ? D.decCard(p, d) : null), hide, renderRail, renderMain, staleCheck,
     get projects() { return projects; }, get also() { return also; }, get limits() { return limits; }, LSTATE, hlogo, get db() { return db; }, get mode() { return mode; }, get pullErr() { return pullErr; },
-    get canWrite() { return canWrite; }, set canWrite(v) { canWrite = v; },
+    get current() { return current; }, get canWrite() { return canWrite; }, set canWrite(v) { canWrite = v; },
   }) : null;
   const D = typeof window.OSRC_HUB_DECIDE === 'function' ? window.OSRC_HUB_DECIDE({ el, ic, tags, flush: (f) => flush(f), get db() { return db; } }) : null; A = typeof window.OSRC_HUB_ATTN === 'function' ? window.OSRC_HUB_ATTN({ el, openDecs }) : null;
 

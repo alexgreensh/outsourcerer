@@ -27,6 +27,10 @@ out="$(lib _osrc_hub_truth "$in" "$(date +%s)")"
 jq -e '[.lanes[] | "\(.id)=\(.attention)"] == ["w=working","r=ready","d=finished","l=limit","s=stalled","v=review","f=failed","q=question","a=approval","p=proof"] and (has("attention") | not)' >/dev/null <<<"$out" \
   && ok "each lane gets one attention; the project carries none" || no "lanes: $(jq -c '[.lanes[]|.id+"="+.attention], .attention' <<<"$out")"
 
+in='{"lanes":[{"id":"1","status":"done"},{"id":"2","status":"Merged, main green"},{"id":"3","status":"landed"},{"id":"4","status":"queued"},{"id":"5","status":"planned"},{"id":"6","status":"Blocked"},{"id":"7","status":"review"},{"id":"8","status":"Fixing review"},{"id":"9","status":"building"},{"id":"10"}]}'
+out="$(lib _osrc_hub_truth "$in" "$(date +%s)" | jq -r '[.lanes[].attention]|join(",")')"
+[ "$out" = "finished,finished,finished,waiting,waiting,waiting,ready,working,working,working" ] && ok "a board's own spelling counts: done is finished, queued is not working" || no "spellings: $out"
+
 echo "=== export ==="
 mkdir -p "$OSRC_HOME/owners/s-at/" "$OSRC_JOBS/j1" "$OSRC_JOBS/j2"
 for j in j1:running j2:done; do : > "$OSRC_HOME/owners/s-at/${j%%:*}"; echo "${j#*:}" > "$OSRC_JOBS/${j%%:*}/status"; echo '{"provider":"codex"}' > "$OSRC_JOBS/${j%%:*}/meta.json"; done

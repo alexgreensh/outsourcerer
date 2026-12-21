@@ -6,7 +6,7 @@ home_dir="$(mktemp -d)"
 trap 'rm -rf "$home_dir"' EXIT
 export HOME="$home_dir" OSRC_HOME="$home_dir/osrc" OSRC_HUB_FAST=1 OSRC_HUB_CHECK_PLANS=1
 mkdir -p "$OSRC_HOME/hub"
-. "$lib/hub-perf.sh"
+. "$lib/atomic-claim.sh"; . "$lib/hub-perf.sh"
 printf '[]' > "$OSRC_HOME/hub/limits-cache.json"
 _osrc_hub_limits() { printf '[{"id":"agy"}]'; }
 _osrc_hub_limits_cached | jq -e '.[0].id == "agy"' >/dev/null

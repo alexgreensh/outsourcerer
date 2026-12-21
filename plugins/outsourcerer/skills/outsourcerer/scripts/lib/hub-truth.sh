@@ -18,14 +18,18 @@
 # dcount: lanes -> counts and the lanes worth naming. A lane's category comes from its status
 # (review verdicts and done contracts are already folded in) and its live state.
 _OSRC_HUB_DERIVE_JQ='
-def dcat: if (.status // "") | IN("Merged", "Shipped") then "merged"
-  elif .status == "Failed" or .state == "failed" then "failed"
-  elif (.status // "") | IN("Canceled", "Closed") then "canceled"
-  elif (.status // "") | IN("Unverified", "Paused", "Can\u0027t check") then "blocked"
-  elif (.status // "") | IN("Review", "Approved") then "ready"
-  elif .status == "Done" or .state == "done" then "done"
-  elif .status == "Blocked" or ((.state // "") | IN("approval", "question", "limit")) then "blocked"
-  elif .status == "Idle" or .state == "idle" then "idle"
+# dword: the status word a board wrote, in any case, alone or before a comma ("Merged, main green").
+# lib/hub-assets/hub-work.js stage() is the same rule on the page.
+def dword: (.status // "" | tostring | ascii_downcase | ltrimstr(" ")
+  | [match("^(checked and merged|merged|done|landed|shipped|released|live|finished|completed?|cancell?ed|closed|failed|unverified|paused|can\u0027t check|in review|review|reviewed|approved|ready to merge|ready for review|ready|handed in|blocked|idle|queued|planned|to ?do|waiting|parked|not started|on hold)(?=$|[,.;:])").string][0]) // "";
+def dcat: dword as $w | if $w | IN("merged", "checked and merged", "landed", "shipped", "released", "live") then "merged"
+  elif $w == "failed" or .state == "failed" then "failed"
+  elif $w | IN("canceled", "cancelled", "closed") then "canceled"
+  elif $w | IN("unverified", "paused", "can\u0027t check") then "blocked"
+  elif $w | IN("in review", "review", "reviewed", "approved", "ready", "ready to merge", "ready for review", "handed in") then "ready"
+  elif ($w | IN("done", "finished", "complete", "completed")) or .state == "done" then "done"
+  elif $w == "blocked" or ((.state // "") | IN("approval", "question", "limit")) then "blocked"
+  elif $w == "idle" or .state == "idle" then "idle"
   else "working" end;
 # dwhy: why a blocked lane waits (a disk-paused or limit-parked lane is not an approval prompt).
 def dwhy: if .state == "question" then "question"
@@ -75,7 +79,8 @@ def lattn($stalled): if .state == "approval" then "approval" elif .state == "que
   elif (.proof.stopped? // false) == true then "proof" elif .reviewNeedsYou != null then "review"
   elif ((.id // "") | IN($stalled[])) then "stalled" elif .state == "limit" then "limit"
   else (dcat | if . == "ready" then "ready" elif . == "failed" then "failed"
-               elif IN("done","merged","canceled") then "finished" else "working" end) end;
+               elif IN("done","merged","canceled") then "finished" elif . == "blocked" then "waiting" else null end)
+        // (if dword | IN("queued", "planned", "todo", "to do", "waiting", "parked", "not started", "on hold") then "waiting" else "working" end) end;
 def iso_ep: if type == "string" and length > 0 then (sub("\\.[0-9]+"; "") | fromdateiso8601? // null) else null end;'
 
 # _osrc_hub_derive <lanes-json> <evidence-epoch> -> derived JSON {counts..., evidenceAt, status, summary, next}.

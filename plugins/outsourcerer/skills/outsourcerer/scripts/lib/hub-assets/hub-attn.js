@@ -1,12 +1,12 @@
 /* hub-attn.js: what waits on you. The export gives every lane an `attention` (references/hub.md,
-   "Attention"); this file puts lanes in three bands, counts what waits on you in the tab title and on the
+   "Attention"); this file puts lanes in bands, counts what waits on you in the tab title and on the
    favicon, sends an opt-in browser notification and handles the keys (n p 1-9 Enter ?). Served from
    /assets/hub-attn.js (script-src 'self'); hub.html calls window.OSRC_HUB_ATTN(ctx). No network. */
 (function () {
   'use strict';
   const YOU = ['approval', 'question', 'proof', 'review', 'stalled', 'limit'], BACK = ['ready', 'failed', 'finished'];
   const LABEL = { approval: 'approval held', question: 'question open', proof: 'proof stopped', review: 'review has no verdict',
-    stalled: 'stalled after a nudge', limit: 'limit hit', ready: 'ready for review', failed: 'failed', finished: 'finished', working: 'working' };
+    stalled: 'stalled after a nudge', limit: 'limit hit', ready: 'ready for review', failed: 'failed', finished: 'finished', working: 'working', waiting: 'not moving yet' };
   const bandOf = (a) => (YOU.includes(a) ? 'you' : BACK.includes(a) ? 'back' : 'work');
   const HEADLINE = 'something is waiting on you', STEADY_MS = 1000, NOTE_KEY = 'osrc-hub-notify';
 
@@ -85,31 +85,18 @@
       return r;
     }
 
-    // Three bands: waiting on you, back from work, working (one line). `named` false keeps a page with no
-    // board to plain counts (lane names are not shown without one).
-    function bands(p, lanes, laneTile, named) {
+    // A project with no board: plain counts of what waits and what came back, never a lane name.
+    // Named tracks are drawn by hub-work.js.
+    function bands(p, lanes) {
       const by = { you: [], back: [], work: [] }; lanes.forEach((l) => by[tr.band(p, l)].push(l));
       const sec = el('section', 'bands'); sec.append(el('h2', null, 'Lanes')); const wrap = el('div', 'themes');
       const kinds = (list) => Object.entries(list.reduce((a, l) => { const k = LABEL[l.attention] || 'working'; a[k] = (a[k] || 0) + 1; return a; }, {})).map(([k, n]) => n + ' ' + k).join(', ');
-      [['you', 'Waiting on you', 0], ['back', 'Back from work', 6]].forEach(([k, t, cap]) => {
-        const list = by[k]; if (!list.length) return;
-        const box = el('div', 'card theme band-' + k), h = el('h3'); h.append(el('span', null, t + ' (' + list.length + ')')); box.append(h);
-        if (!named) { box.append(el('p', 'sub', kinds(list))); wrap.appendChild(box); return; }
-        const grid = el('div', 'lanes');
-        (cap ? list.slice(0, cap) : list).forEach((l) => {
-          const c = laneTile(l); c.append(el('span', 'mono attn', LABEL[l.attention] || ''));
-          if (k === 'you') { c.dataset.wait = 'l:' + p.id + '--' + l.id; c.tabIndex = -1; }
-          grid.appendChild(c);
-        });
-        box.append(grid); if (cap && list.length > cap) box.append(el('p', 'sub', 'and ' + (list.length - cap) + ' more'));
-        wrap.appendChild(box);
+      [['you', 'Waiting on you'], ['back', 'Back from work']].forEach(([k, t]) => {
+        if (!by[k].length) return;
+        const box = el('div', 'card theme band-' + k), h = el('h3'); h.append(el('span', null, t + ' (' + by[k].length + ')')); box.append(h, el('p', 'sub', kinds(by[k]))); wrap.appendChild(box);
       });
       sec.appendChild(wrap);
-      if (by.work.length) {
-        const nm = by.work.slice(0, 5).map((l) => l.short || l.id);
-        sec.append(el('p', 'sub band-work', by.work.length + (by.work.length === 1 ? ' lane working' : ' lanes working')
-          + (named ? ': ' + nm.join(', ') + (by.work.length > 5 ? ' and ' + (by.work.length - 5) + ' more' : '') : '')));
-      }
+      if (by.work.length) sec.append(el('p', 'sub band-work', kinds(by.work).replace(/^(\d+) working/, (m, n) => n + (n === '1' ? ' lane working' : ' lanes working'))));
       return sec;
     }
 

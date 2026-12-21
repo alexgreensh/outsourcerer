@@ -58,7 +58,7 @@ have() { command -v "$1" >/dev/null 2>&1; }
 _sv_num() { case "${1:-}" in ''|*[!0-9]*) printf '%s' "$2" ;; *) printf '%s' "$1" ;; esac; }
 eval "$(sed -n '/^_osrc_hub_mt() {/,/^}/p' "$LIB/hub.sh")"
 _state_jsonl_read() { echo r >> "$OSRC_HOME/reads"; cat "$1"; }
-. "$LIB/hub-fast.sh"; . "$LIB/hub-history.sh"
+. "$LIB/atomic-claim.sh"; . "$LIB/hub-fast.sh"; . "$LIB/hub-history.sh"
 OSRC_HOME="$HOME/osrc"; C="$OSRC_HOME/hub/cache"; mkdir -p "$C/scr"
 OSRC_SESSION_REGISTRY="$OSRC_HOME/reg.jsonl"
 printf '%s\n' '{"session_id":"a","ts":"2026-01-01T00:00:00Z","cwd":"/old"}' '{"session_id":"a","ts":"2026-01-02T00:00:00Z","cwd":"/a b"}' '{"session_id":"b","ts":"2026-01-01T00:00:00Z","cwd":"/b"}' > "$OSRC_SESSION_REGISTRY"

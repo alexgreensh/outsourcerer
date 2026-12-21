@@ -76,6 +76,8 @@
       nm.addEventListener('click', (e) => { e.stopPropagation(); ctx.go(p.id); });
       const head = el('div', 'pr-head'); head.append(el('span', 'dot ' + (shipped ? 'shipped' : n ? 'ok' : '')), nm);
       if (ds) head.append(el('span', 'pr-q', ds + (ds === 1 ? ' question' : ' questions')));
+      const ns = shipped || !window.OSRC_HUB_ATTN || !window.OSRC_HUB_ATTN.stuck ? 0 : window.OSRC_HUB_ATTN.stuck(p);
+      if (ns) head.append(el('span', 'pr-q', ns + (ns === 1 ? ' stuck agent' : ' stuck agents')));
       main.append(head);
       if (p.tagline) main.append(el('p', 'pt-tag', p.tagline));
       if (p.next && !shipped) { const x = el('p', 'pt-next'); x.append(el('b', null, 'Next'), el('span', null, p.next)); main.append(x); }

@@ -187,15 +187,21 @@ questions itself). The order, most urgent first:
 7. `ready`: the lane handed in READY and nobody has reviewed it.
 8. `failed`: the lane failed.
 9. `working`: the lane is working.
-10. `finished`: done, merged or canceled.
+10. `waiting`: nobody is on it: queued, planned, parked, paused or blocked on something that is not you.
+11. `finished`: done, merged or canceled.
+
+Boards write statuses in their own words. Case never matters, and a word followed by a comma counts
+("Merged, main green"), so `done`, `Landed` and `Checked and merged` are all finished.
 
 Each lane also gets `attentionState`, the same five words `fleet ls` prints (lib/attention.sh):
-`needs-you` (1, 2, 4, 6), `stuck` (3, 5, 8), `working` (9), and for 7 and 10 `done-verified` when a
+`needs-you` (1, 2, 4, 6), `stuck` (3, 5, 8), `working` (9, 10), and for 7 and 11 `done-verified` when a
 passing proof ran real checks (method not none or review), the review said MERGE, or it merged, else
 `done-unchecked`. `attention` stays as the reason.
 
-The project page puts lanes in three bands: waiting on you (1-6), back from work (7, 8, 10), and working,
-folded to one line. A lane changes band only after its new state held for one more export. The tab title
+The project page lists the work as rows, grouped: waiting on you (1-6), failed, being built, in review, not
+moving yet (folded) and finished (folded). One track run as several pieces is one row. Home says what
+changed while you were away: after 30 minutes without you, the projects that moved, until you press Got it
+(kept in this browser only). A lane changes band only after its new state held for one more export. The tab title
 reads `(N) Mission Control` with N things waiting on you (those lanes plus open questions), and the
 favicon gets a dot. A browser notification is off until you turn it on in the keys help (`?`); it fires only
 when something new starts waiting while the tab is in the background, never on first load, as one

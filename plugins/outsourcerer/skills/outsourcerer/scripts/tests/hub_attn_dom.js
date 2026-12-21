@@ -131,11 +131,42 @@ key('?'); ok(body.querySelector('.kb-help') !== null, '? opens the keys help'); 
 // Bands
 const lanesB = [{ id: 'x', short: 'Approve me', attention: 'approval' }, { id: 'y', short: 'Done one', attention: 'finished' }, { id: 'z', short: 'Busy one', attention: 'working' }, { id: 'w', short: 'Busy two', attention: 'working' }];
 const pb = { id: 'pb', exported_at: 1, lanes: lanesB }; A.refresh([pb]);
-const sec = A.bands(pb, lanesB, (l) => new El('div', 'tile', l.short), true);
-const hs = sec.querySelectorAll('h3').map((h) => h.textContent), work = sec.querySelector('.band-work');
-ok(hs.join('|') === 'Waiting on you (1)|Back from work (1)' && work && work.textContent === '2 lanes working: Busy one, Busy two', 'bands: waiting on you, back from work, working folded to one line');
-const sec2 = A.bands(pb, lanesB, (l) => new El('div', 'tile', l.short), false);
+const sec2 = A.bands(pb, lanesB);
+ok(sec2.querySelectorAll('h3').map((h) => h.textContent).join('|') === 'Waiting on you (1)|Back from work (1)' && sec2.querySelector('.band-work').textContent === '2 lanes working', 'no board: waiting on you, back from work, working as one line');
 ok(!/Approve me|Busy one/.test(sec2.textContent) && /1 approval held/.test(sec2.textContent), 'without a board the bands show counts, not lane names');
+
+// The work, one row per track (hub-work.js) and what changed while you were away (hub-away.js)
+vm.runInContext(fs.readFileSync(path.join(dir, 'hub-work.js'), 'utf8'), sb);
+const G = win.OSRC_HUB_STAGE, st = (s, a) => G({ status: s, attention: a });
+ok(['done', 'Landed', 'Checked and merged', 'Merged, main green', 'shipped'].every((x) => st(x, 'working') === 'done'), 'finished in any spelling is finished');
+ok(['queued', 'Planned', 'waiting', 'parked', 'Blocked'].every((x) => st(x, 'working') === 'wait') && ['Review', 'Ready to merge', 'Fixing review', 'Handed in; merging after'].every((x) => st(x) === 'review'), 'queued work is not "working"; review is its own step');
+ok(['Building', 'Done writing, testing now', 'Round 7 passed my checks', ''].every((x) => st(x, 'working') === 'work'), 'a sentence that only starts like a finish is still work');
+const folds = [], W = win.OSRC_HUB_WORK({ el, chip: (s) => el('span', 'chip', s), refs: () => null, pctOk: (x) => typeof x.pct === 'number', openBtn: () => el('button', 'open', 'Open session'), detail() {},
+  fold: (k, t, b, d) => { const f = el('details', 'mc-fold'); f.append(el('summary', null, t), b); folds.push([k, t, !!d]); return f; } });
+const L = (id, short, status, x) => Object.assign({ id, short, status, attention: 'working' }, x), many = Array.from({ length: 11 }, (_, i) => L('b' + i, 'Track ' + i, 'building', { pct: 10 }));
+const ws = W.section({ id: 'p' }, many.concat(L('m1', 'Old one', 'merged', { pct: 95 }), L('q', 'Next one', 'queued'), L('a', 'Ask', 'Building', { attention: 'approval', session: 's' }), L('s1', 'Same', 'review', { theme: 'Speed' }), L('s2', 'Same', 'review', { theme: 'Plan' })), (p, l) => (l.attention === 'approval' ? 'you' : 'work'));
+ok(ws.querySelectorAll('h3').map((h) => h.textContent).join('|') === 'Waiting on you (1)|Being built (11)|In review (1)' && folds.map((f) => f[1]).join('|') === '3 more|Not moving yet (1)|Finished (1)' && folds.every((f) => !f[2]), 'the work: what needs you first, long groups capped, queued and finished folded');
+ok(ws.querySelectorAll('[data-wait]').length === 1 && /waiting for your approval/.test(ws.textContent), 'a stuck track says why and is reachable with n / p');
+ok(/2 pieces: Speed, Plan/.test(ws.textContent) && !/95%/.test(ws.textContent) && ws.querySelectorAll('.chip').length === 1, 'one track in two pieces is one row; no percent on finished work; no chip that repeats its group');
+
+const wt = W.section({ id: 'p', themes: [{ k: '', t: 'Everything' }, { t: 'No key' }] }, [L('t1', 'Plain', 'building'), L('t2', 'Odd', 'building', { theme: 'gone' })], () => 'work');
+ok(/Being built \(2\)/.test(wt.textContent) && /Plain/.test(wt.textContent) && /Odd/.test(wt.textContent), 'a theme with an empty or missing key loses no track');
+
+const fl = [{ t: 'Build', match: ['building', 'queued'] }, { t: 'Review', match: ['review', 'fixing review'] }, { t: 'Merged', match: ['merged'] }, { t: 'Freeze', match: [] }, 'Live'];
+const fs5 = win.OSRC_HUB_WORK.steps(fl, [L('1', 'A', 'building'), L('2', 'A', 'building'), L('3', 'B', 'parked'), L('4', 'C', 'Fixing review'), L('5', 'D', 'Checked and merged'), L('6', 'E', 'done')]).map((g) => g.length).join(',');
+ok(fs5 === '2,1,2,0,0', 'the flow strip counts each track once and drops none: ' + fs5);
+
+vm.runInContext(fs.readFileSync(path.join(dir, 'hub-away.js'), 'utf8'), sb);
+const pj = (s, pct, done) => ({ id: 'x', name: 'Garden app', status: s, pct, lanes: Array.from({ length: done }, (_, i) => L('d' + i, 'd', 'done')) });
+let rendered = 0; const AW = win.OSRC_HUB_AWAY({ el, nameInto: (n, t) => { n.append(t); return n; }, ageSpan: (m) => Math.round(m) + ' min', go() {}, render() { rendered++; } });
+const mv = () => (doc.listeners.pointermove || []).forEach((f) => f({}));
+doc.hidden = false; mv(); AW.tick([pj('building', 40, 1)]); ok(AW.view([pj('building', 60, 3)]) === null, 'nothing to say while you are here');
+clock += 3 * 3600000; AW.tick([pj('building', 55, 2)]); ok(AW.view([pj('building', 55, 2)]) === null, 'an open tab nobody touches does not count as seen');
+mv(); AW.tick([pj('building', 60, 3)]); const av = AW.view([pj('building', 60, 3)]);
+ok(rendered >= 1 && av && /40% to 60%, 2 tracks finished/.test(av.textContent) && /180 min/.test(av.textContent), 'back after 3 h: what moved, since when');
+ok(/40% to 60%/.test(win.OSRC_HUB_AWAY({ el, nameInto: (n) => n, ageSpan: String, go() {}, render() {} }).view([pj('building', 60, 3)]).textContent), 'a reload keeps it until you say got it');
+av.querySelector('.hcact').click(); ok(AW.view([pj('building', 60, 3)]) === null, 'got it clears it');
+const df = win.OSRC_HUB_AWAY.internals.diff; ok(df({ x: { s: 'building', p: 60, d: 3 } }, [pj('building', 50, 2)]).length === 0 && df({ x: { s: 'building', p: 60, d: 3 } }, [pj('shipped', 90, 3)])[0].text === 'shipped', 'a number that went down is not news; shipped says shipped');
 
 console.log('RESULTS: ' + pass + ' pass ' + fail + ' fail');
 process.exit(fail ? 1 : 0);

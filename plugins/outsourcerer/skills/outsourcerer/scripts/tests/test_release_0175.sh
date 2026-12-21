@@ -162,8 +162,8 @@ grep -q "stats.style.gridTemplateColumns = '1.4fr 1fr 1fr'" "$LIB/hub.html" \
   && bad "hub.html still sets inline gridTemplateColumns on .stats" || ok "hub.html uses board3 class instead of inline gridTemplateColumns"
 grep -q "stats.classList.add('board3')" "$LIB/hub.html" && grep -q '@media (min-width: 861px) { \.stats\.board3 { grid-template-columns: 1\.4fr 1fr 1fr; } }' "$LIB/hub-assets/hub-mc3.css" \
   && ok "board3 hero grid is gated to desktop (>= 861px) so mobile stacks to 1fr" || bad "board3 CSS wiring missing"
-grep -q "typeof th.f === 'function' ? lanes.filter(th.f) : lanes" "$LIB/hub.html" \
-  && ok "hub.html guards th.f when a theme has empty/missing k" || bad "hub.html still calls lanes.filter(th.f) unguarded"
+grep -q 'lanes\.filter(th\.f)' "$LIB/hub.html" "$LIB"/hub-assets/*.js \
+  && bad "the page filters lanes by theme again (a theme with an empty k loses tracks)" || ok "no track depends on its theme to be drawn (hub_attn_dom.js covers an empty k)"
 
 echo "=== 9. board preserves proofStops + _osrc_hub_visible keeps live board projects ==="
 _sec_arm

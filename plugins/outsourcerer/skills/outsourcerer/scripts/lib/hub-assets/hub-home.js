@@ -380,7 +380,9 @@ return TIMELIKE.test(et) ? 'Ships ' + et : '';
       sec.append(ul); return sec;
     }
 
+    const away = typeof window.OSRC_HUB_AWAY === 'function' ? window.OSRC_HUB_AWAY({ el, nameInto, ageSpan, go: (id) => ctx.go(id), render: () => { if (!ctx.current) renderHome(); } }) : null;
     function renderHome() {
+      let awaySec = null;
       const projects = ctx.projects, db = ctx.db, go = ctx.go;
       const main = $('main'); main.replaceChildren();   // no hide(): an open card re-anchors after the render (keepHover)
       const live = projects.filter((p) => p.status !== 'shipped');
@@ -404,9 +406,11 @@ return TIMELIKE.test(et) ? 'Ships ' + et : '';
         how.append(a, b); ph.append(how);
       }
       main.append(ph);
+      if (away && !err) { away.tick(projects); const w = away.view(projects); if (w) awaySec = w; }
       if (db && !err) { const v = vitals(running); if (v) ph.append(v); }
       if (Q) {
         const sec = Q.queue(q, all.some((x) => isTop(x.d)) ? 'These are top-priority decisions for you right now.' : 'Questions waiting for your answer'); if (sec) main.append(sec);
+        if (awaySec) main.append(awaySec);
         const active = live.filter((p) => !isQuiet(p)), quiet = live.filter((p) => isQuiet(p));
         active.sort((a, b) => (agents(b) > 0) - (agents(a) > 0));   // working first; the export's order inside each group
         const list = active.length ? active : (!live.length ? shipped : []);

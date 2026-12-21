@@ -95,3 +95,33 @@
 .lrow .lfn { font-family: var(--mono); font-size: .95rem; font-weight: 700; text-align: right; }
 .lrow .lfd { grid-column: 2 / 4; font-size: .82rem; font-weight: 600; line-height: 1.3; }
 .qt .tp-stale { font-size: .84rem; font-weight: 500; }
+
+/* ---- project page: the work, one row per track (hub-work.js) ---- */
+.work { display: flex; flex-direction: column; gap: 14px; }
+.wgroup h3 { margin: 6px 0 8px; font-size: 1.05rem; font-weight: 600; }
+.wlist { list-style: none; margin: 0; padding: 0; border: 1.5px solid var(--edge); border-radius: 16px; background: var(--card); overflow: hidden; }
+.wgroup .mc-fold { margin-top: 8px; }
+.wrow { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 20px; align-items: center; padding: 11px 18px; }
+.wrow + .wrow { border-top: 1.5px solid var(--edge); }
+.wrow:hover { background: color-mix(in srgb, var(--ink) 4%, transparent); }
+.wrow:focus-visible { outline-offset: -3px; }
+.wrow.g-you { background: var(--hi-soft); }
+.w-main { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.w-nm { font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
+.w-nm .refs { margin-inline-start: 8px; font-weight: 500; }
+.g-done .w-nm, .g-wait .w-nm { font-weight: 500; }
+.w-sub { font-size: .86rem; line-height: 1.4; overflow-wrap: anywhere; }
+.w-side { display: flex; align-items: center; gap: 12px; justify-content: flex-end; }
+.work .chip { background: var(--thumb); color: var(--ink); border-color: var(--edge); }
+.w-pct { font-weight: 700; font-size: .92rem; font-variant-numeric: tabular-nums; }
+@media (max-width: 700px) { .wrow { grid-template-columns: minmax(0, 1fr); padding: 12px 14px; } .w-side { justify-content: flex-start; flex-wrap: wrap; } }
+
+/* ---- Home: what moved while you were away (hub-away.js) ---- */
+.away { border: 1.5px solid var(--edge); border-radius: 16px; background: var(--card); padding: 14px 18px; display: flex; flex-direction: column; gap: 8px; }
+.away-h { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.away-h h2 { font-size: 1.05rem; margin: 0; } .away-t { font-size: .88rem; } .away-h .hcact { margin-inline-start: auto; }
+.away ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.away li { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline; } .away li .pt-name { font-size: 1rem; padding: 2px 0; }
+
+/* the flow strip: where the work is now is a fact, not a call to action, so it is not yellow */
+.node.now { background: var(--card); box-shadow: inset 0 -5px 0 var(--ink); }

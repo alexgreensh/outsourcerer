@@ -22,7 +22,7 @@ fresh() { export OSRC_HOME="$TMP/h$1" NOTIFY_OUT="$TMP/out$1"; mkdir -p "$OSRC_H
 # ev <kind> <target>...: log events through the real event sink, in one sourced shell.
 # Only the two modules the sink needs are sourced (the full script takes seconds on a loaded host);
 # the end-to-end case at the bottom drives the whole script.
-ev() { ( . "$SCRIPT_DIR/../lib/supervise.sh"; . "$SCRIPT_DIR/../lib/notify.sh"
+ev() { ( . "$SCRIPT_DIR/../lib/supervise.sh"; . "$SCRIPT_DIR/../lib/atomic-claim.sh"; . "$SCRIPT_DIR/../lib/notify.sh"
          while [ $# -ge 2 ]; do _sv_append "$1" "$2" "detail with \$(rm -rf /) and code" "next" test; shift 2; done ) }
 sent() { awk 'END { print NR }' "$NOTIFY_OUT" 2>/dev/null; }
 # 2026-12-11 12:00 local and 03:00 local, as epochs, for quiet-hour tests.
@@ -89,7 +89,7 @@ OSRC_NOTIFY_QUIET=junk OSRC_NOW="$noon" ev done Q3; [ "$(sent)" = 3 ] && ok "a m
 unset OSRC_NOTIFY_QUIET
 
 echo "=== channels ==="
-ch() { ( . "$SCRIPT_DIR/../lib/notify.sh"; _osrc_notify_channel ) }
+ch() { ( . "$SCRIPT_DIR/../lib/atomic-claim.sh"; . "$SCRIPT_DIR/../lib/notify.sh"; _osrc_notify_channel ) }
 mkdir -p "$TMP/mac" "$TMP/linux" "$TMP/bare"
 for d in mac linux bare; do
   for t in date stat awk grep cut tr cat rm mv mkdir rmdir sleep sh jq sed head wc dirname basename pwd ps tail sort env perl readlink find ls touch; do
