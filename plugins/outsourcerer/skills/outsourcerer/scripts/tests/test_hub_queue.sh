@@ -24,6 +24,10 @@ jq -e 'any(.[]; . == ["D1","wait","Real question?"]) and any(.[]; .[1] == "note"
 r="$(brd '[{"id":"X","q":"Same?"}]' '[{"id":"D1","q":"Same?","status":"wait"}]')"
 [ "$(jq length <<<"$r")" = 1 ] && ok "the same question in both places shows once" || bad "duplicate: $r"
 
+is "a title that is an open question in the session waits" "$(brd '[{"id":"X","title":"Pick the host"}]' '[{"id":"D1","q":"Pick the host","status":"wait"}]' | jq -c 'map(.[1])')" '["wait"]'
+is "and once answered there it is done" "$(brd '[{"id":"X","title":"Pick the host"}]' '[{"id":"D1","q":"Pick the host","status":"done"}]' | jq -c 'map(.[1])')" '["done"]'
+is "an answer on the board counts as one" "$(brd '[{"id":"X","title":"Pick the host","a":"east"}]' '[{"id":"D1","q":"Pick the host","status":"wait"}]' | jq -c '[.[] | select(.[0] == "X") | .[1]]')" '["done"]'
+
 echo "=== page rules ==="
 grep -qF "d.status !== 'done' && d.status !== 'note'" "$PAGE" && ok "a rule never counts as waiting" || bad "notes counted"
 for f in hub-queue.js; do grep -qF "assets/$f" "$PAGE" && ok "page loads $f" || bad "$f not loaded"; done

@@ -26,11 +26,11 @@ _OSRC_HUB_DERIVE_JQ='
 # dword: the status word a board wrote, in any case, alone or before a comma, bracket or dash
 # ("Merged, main green", "Done (PR 82)"), or "Merged to main".
 # lib/hub-assets/hub-work.js stage() is the same rule on the page.
-def dword: (.status // "" | tostring | ascii_downcase | gsub("^\\s+|\\s+$"; "") | sub("^round [0-9]+ "; "")
-  | [match("^((checked and merged|merged|done\\?|done|landed|shipped|released|live|finished|completed?|cancell?ed|closed|stopped|interrupted|failed|errored|error|timed out|timeout|wedged|crashed|killed|rejected|unverified|paused|can\u0027t check|in review|review|reviewed|approved|ready to merge|ready for review|ready|handed in|permission-blocked|blocked|idle|queued|planned|to ?do|waiting|parked|not started|on hold)(?=$|[,.;:!]| [(\u2013\u2014-])|(blocked|waiting|parked|paused|on hold)(?= (on|by|for|until) )|(checked and merged|merged|landed|shipped|released|done|finished|completed?|closed|failed|crashed)(?= (to|in) ))").string][0]) // "";
+def dword: (.status // "" | tostring | ascii_downcase | gsub("^\\s+|\\s+$"; "") | gsub("\u2019"; "\u0027") | sub("^round [0-9]+ "; "")
+  | [match("^((checked and merged|merged|done\\?|done|landed|shipped|released|live|finished|completed?|cancell?ed|closed|stopped|interrupted|aborted|skipped|failed|errored|error|timed out|timeout|wedged|crashed|killed|rejected|unverified|paused|can\u0027t check|in review|review|reviewed|approved|ready to merge|ready for review|ready|handed in|permission-blocked|blocked|idle|queued|planned|to ?do|waiting|parked|not started|on hold)(?=$|[,.;:!]| [(\u2013\u2014-])|(blocked|waiting|parked|paused|on hold)(?= (on|by|for|until) )|(checked and merged|merged|landed|shipped|released|done|finished|completed?|closed|failed|crashed)(?= (to|in) )|(checked and merged|merged|landed|shipped|released)(?= (#|v)[0-9])|failed(?= [0-9]))").string][0]) // "";
 def dcat: dword as $w | if $w | IN("merged", "checked and merged", "landed", "shipped", "released", "live") then "merged"
   elif ($w | IN("failed", "errored", "error", "timed out", "timeout", "wedged", "crashed", "killed", "rejected")) or .state == "failed" then "failed"
-  elif $w | IN("canceled", "cancelled", "closed", "stopped", "interrupted") then "canceled"
+  elif $w | IN("canceled", "cancelled", "closed", "stopped", "interrupted", "aborted", "skipped") then "canceled"
   elif $w | IN("paused", "can\u0027t check") then "blocked"
   elif $w | IN("unverified", "done?", "in review", "review", "reviewed", "approved", "ready", "ready to merge", "ready for review", "handed in") then "ready"
   elif ($w | IN("done", "finished", "complete", "completed")) or .state == "done" then "done"

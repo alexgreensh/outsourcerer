@@ -8,8 +8,9 @@
   'use strict';
   const END = '(?=$|[,.;:!]| [(\u2013\u2014-])', ON = /^(blocked|waiting|parked|paused|on hold) (on|by|for|until) .*/;   // "Blocked by CI" is blocked
   const TO = /^(checked and merged|merged|landed|shipped|released|done|finished|completed?|closed|failed|crashed) (to|in) .*/;   // "Merged to main"
+  const NUM = /^(checked and merged|merged|landed|shipped|released) (#|v)\d.*|^(failed) \d.*/;   // "Merged #12", "Failed 2 tests"; "Done 2 of 5" is not done
   const RULE = [
-    ['done', new RegExp('^(checked and merged|merged|done|landed|shipped|released|live|finished|completed?|cancell?ed|closed|stopped|interrupted)' + END)],
+    ['done', new RegExp('^(checked and merged|merged|done|landed|shipped|released|live|finished|completed?|cancell?ed|closed|stopped|interrupted|aborted|skipped)' + END)],
     ['failed', new RegExp('^(failed|errored|error|timed out|timeout|wedged|crashed|killed|rejected)' + END)],
     ['wait', new RegExp('^(idle|queued|planned|to ?do|waiting|parked|paused|permission-blocked|blocked|can.t check|not started|on hold)' + END)],
     ['review', new RegExp('^(fixing review|fixing|reviewing|in review|review|reviewed|approved|unverified|done\\?|ready|ready to merge|ready for review|handed in)' + END)],
@@ -17,7 +18,7 @@
   const SAYS = { finished: 'done', failed: 'failed', ready: 'review', waiting: 'wait' };
   // stage(lane) -> done | failed | wait | review | work.
   function stage(l) {
-    const s = String((l && l.status) || '').trim().toLowerCase().replace(/^round \d+ /, '').replace(ON, '$1').replace(TO, '$1');
+    const s = String((l && l.status) || '').trim().toLowerCase().replace(/^round \d+ /, '').replace(ON, '$1').replace(TO, '$1').replace(NUM, '$1$3');
     const says = SAYS[l && l.attention]; if (says) return says;
     for (const [k, r] of RULE) if (r.test(s)) return k;
     return 'work';

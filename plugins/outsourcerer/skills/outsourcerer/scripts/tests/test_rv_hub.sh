@@ -118,7 +118,10 @@ if on F38; then
   [ "$r3" = Done ] && ok "F38: an ended lane with done evidence still reads Done" || no "F38: Done ended reads $r3"
   r4="$(lib _osrc_hub_truth '{"lanes":[{"id":"c","status":"Closed","ended":true}]}' "$(date +%s)" | jq -c '{a: .lanes[0].attention, s: .derived.summary}')"
   case "$r4" in *'"a":"working"'*|*working*) no "F38: a Closed lane counts as working: $r4" ;; *) ok "F38: a Closed lane is not counted as working ($r4)" ;; esac
-  grep -q "OSRC_HUB_STAGE" "$LIB/hub-assets/hub-home.js" && grep -q "'done', new RegExp.*|closed|" "$LIB/hub-assets/hub-work.js" && ok "F38: the page lists Closed among ended lanes" || no "F38: Closed is not an ended status on the page"
+  if command -v node >/dev/null 2>&1; then
+    r5="$(node -e 'const w = {}; require("vm").runInNewContext(require("fs").readFileSync(process.argv[1], "utf8"), { window: w, document: {} }); console.log(w.OSRC_HUB_STAGE({ status: "Closed" }))' "$LIB/hub-assets/hub-work.js" 2>&1)"
+    [ "$r5" = done ] && ok "F38: the page lists Closed among ended lanes" || no "F38: on the page Closed reads $r5"
+  fi
 fi
 
 if on F39; then

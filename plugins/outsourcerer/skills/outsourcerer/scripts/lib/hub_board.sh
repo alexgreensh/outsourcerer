@@ -58,7 +58,8 @@ _osrc_hub_apply_board() {
               | qtext as $txt | select($txt != "") | qans as $ans
               | ((.id // ("D" + (($k + 1) | tostring))) | tostring) as $did
               | ([$pdec[] | objects | select((qtext | qnorm) == ($txt | qnorm))]) as $same
-              | (if (.status // "") == "" and ($same | any(.status == "done")) then "done" else qstate end) as $state
+              | (if (.status // "") != "" or $ans != "" then qstate
+                 elif ($same | any(.status == "wait")) then "wait" elif ($same | any(.status == "done")) then "done" else qstate end) as $state
               # Same id, different question: the session keeps the id (answers are filed under it), the board one moves.
               | (if ($pdec | any(.id == $did and ((qtext | qnorm) != ($txt | qnorm)))) then "B-" + $did else $did end) as $did
               | . + {id:$did, status:$state, q:$txt, short:((if (.short | type) == "string" and .short != "" then .short else $txt end)),
