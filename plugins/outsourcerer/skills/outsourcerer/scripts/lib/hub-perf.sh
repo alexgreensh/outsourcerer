@@ -170,7 +170,7 @@ _osrc_hub_memo_end() {
 }
 
 # _osrc_hub_lane_state <id> -> "<state> <startedAt> <activeAt>": what one owned lane is doing right now,
-# its state (working|approval|question|idle|limit|failed|done|unknown), when it started and when it
+# its state (working|queued|approval|question|idle|limit|failed|done|unknown), when it started and when it
 # last moved (epochs, 0 = unknown). The card turns these into "waiting for approval, 12 min".
 _osrc_hub_lane_state() {
   local id="$1" st='' row c=0 a=0 out
@@ -182,7 +182,7 @@ _osrc_hub_lane_state() {
   elif [ -d "$OSRC_JOBS/$id" ]; then
     if type _osrc_hub_job_state_fast >/dev/null 2>&1; then st="$(_osrc_hub_job_state_fast "$id")"; else st="$(_osrc_hub_job_state "$id")"; fi
     c="$(_osrc_hub_mt "$OSRC_JOBS/$id/meta.json")"; a="$(_osrc_hub_mt "$OSRC_JOBS/$id"/*)"
-    case "$st" in running|live|working|launching|stalled\?|exploring\?|no-progress-writes) st=working ;; waiting) st=approval ;;
+    case "$st" in running|live|working|launching|stalled\?|exploring\?|no-progress-writes) st=working ;; queued) ;; waiting) st=approval ;;
       done|'done?') st=done ;; blocked) st=question ;; permission-blocked) st=approval ;; failed|wedged|timeout) st=failed ;; canceled|interrupted) st=done ;; *) st=unknown ;; esac
   elif [ -f "$OSRC_HOME/remote/$id.json" ]; then
     c="$(jq -r '.created // .started // 0 | if type == "number" then floor else (try fromdateiso8601 catch 0) end' "$OSRC_HOME/remote/$id.json" 2>/dev/null)"

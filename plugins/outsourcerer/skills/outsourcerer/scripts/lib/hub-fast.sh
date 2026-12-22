@@ -355,13 +355,14 @@ _osrc_hub_close_fds() {
 # reads side by side. The holder touches <dir>/beat as it goes; a dead pid, or no beat for
 # the given limit (OSRC_HUB_SCR_LOCK_MAX, 120 s), is a killed or stuck worker and its lock is taken over.
 _osrc_hub_worker_lock() {
-  local d="$1" op="" b
+  local d="$1" op="" b max="${2:-}"
+  [ -n "$max" ] || max="$(_sv_num "${OSRC_HUB_SCR_LOCK_MAX:-}" 120)"
   if ! _osrc_atomic_mkdir "$d"; then
-    IFS= read -r op 2>/dev/null < "$d/pid"
+    { IFS= read -r op < "$d/pid"; } 2>/dev/null
     b="$(_osrc_hub_mt "$d/beat" "$d")"
-    case "$op" in ''|*[!0-9]*) op="" ;; esac
-    if { [ -n "$op" ] && ! kill -0 "$op" 2>/dev/null; } || [ $(( $(date +%s) - b )) -gt "${2:-$(_sv_num "${OSRC_HUB_SCR_LOCK_MAX:-}" 120)}" ]; then
-      rm -rf "$d" 2>/dev/null; _osrc_atomic_mkdir "$d" || return 1
+    # Dead, or silent for too long: one of the workers that saw it breaks it (lib/atomic-claim.sh).
+    if { [ -n "$op" ] && ! kill -0 "$op" 2>/dev/null; } || [ $(( $(date +%s) - b )) -gt "$max" ]; then
+      _osrc_lock_break "$d" "$op" "$max" && _osrc_atomic_mkdir "$d" || return 1
     else return 1; fi
   fi
   sh -c 'echo "$PPID"' > "$d/pid" 2>/dev/null   # this worker's pid (bash 3.2 has no BASHPID)
@@ -535,7 +536,7 @@ EOF
       case "$rc" in ''|*[!0-9]*) ;; *) continue ;; esac
     fi
     st="$(_osrc_hub_job_state_fast "$id")"
-    case "$st" in running|live|working|launching|stalled\?|exploring\?|no-progress-writes)
+    case "$st" in running|live|working|launching|queued|stalled\?|exploring\?|no-progress-writes)
       [ "$(_osrc_hub_done_state "$id")" = done ] && continue
       return 0 ;;
     esac

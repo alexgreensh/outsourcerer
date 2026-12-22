@@ -813,6 +813,7 @@ _watch_digest() {
   prog="$(tail -1 "$jd/progress" 2>/dev/null)"
   case "$prog" in
     *OSRC::*) prog="OSRC::$(printf '%s' "${prog##*OSRC::}" | tr -d '"\\')" ;;
+    'waiting for a free slot'*) ;;
     *) prog="(none yet)" ;;
   esac
   started="$(cat "$jd/started_at" 2>/dev/null)"

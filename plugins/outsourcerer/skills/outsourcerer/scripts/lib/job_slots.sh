@@ -6,7 +6,8 @@
 # taken. Nothing is refused or lost: the job stays `launching` and `cancel` works while it waits.
 #   OSRC_JOBS_MAX   how many run at once; 0 = no cap. Default: two thirds of the cores, 4 to 16.
 # A job started from inside another job never waits (its parent holds a slot and may be waiting for it).
-# A slot belongs to a live process: a killed job's slot is free again at the next look.
+# A slot belongs to a live process: a killed job's slot is free again at the next look. When only the job's
+# supervisor was killed, the slot stays taken for as long as the delegate it started keeps running.
 
 # _osrc_slots_max -> the cap (0 = off).
 _osrc_slots_max() {
@@ -21,8 +22,20 @@ _osrc_slots_max() {
 # another TZ read as dead, and its slot was given away.
 _osrc_slots_mark() { echo "$1"; TZ=UTC0 LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null; }
 
-# _osrc_slots_count <file...> -> sets _OSRC_SLOTS_N to how many of their processes still run; removes the files of
-# the dead. One ps for all of them: one each was 32 launches per look with 12 running and 20 waiting.
+# _osrc_slots_drop <file> -> its process is gone. A running job's slot goes to its delegate when that one is
+# still alive (pid and start time as the supervisor wrote them): rc 0. Anything else is removed: rc 1.
+_osrc_slots_drop() {
+  local f="$1" jd p=""
+  case "${f##*/}" in run.*)
+    jd="$OSRC_JOBS/${f##*/run.}"; { read -r p; } 2>/dev/null < "$jd/pid"
+    case "$p" in ''|*[!0-9]*) ;; *)
+      if kill -0 "$p" 2>/dev/null && _pid_start_file_match "$p" "$jd/pid_start"; then _osrc_slots_mark "$p" > "$f" && return 0; fi ;; esac ;;
+  esac
+  rm -f "$f"; return 1
+}
+
+# _osrc_slots_count <file...> -> sets _OSRC_SLOTS_N to how many of their processes still run; the files of the
+# dead go through _osrc_slots_drop. One ps for all of them: one each was 32 launches per look with 12 running and 20 waiting.
 _osrc_slots_count() {
   local f p s ids="" now=""
   _OSRC_SLOTS_N=0
@@ -32,9 +45,9 @@ _osrc_slots_count() {
     [ -f "$f" ] || continue
     p=""; s=""; { read -r p; read -r s; } 2>/dev/null < "$f"
     case "$p" in ''|*[!0-9]*) rm -f "$f"; continue ;; esac
-    kill -0 "$p" 2>/dev/null || { rm -f "$f"; continue; }
+    kill -0 "$p" 2>/dev/null || { _osrc_slots_drop "$f" && _OSRC_SLOTS_N=$((_OSRC_SLOTS_N + 1)); continue; }
     # No start time on either side (a ps without lstart): the pid alone decides.
-    case "${s:+${now:+ $now}}" in ''|*[[:space:]]"$p $s"*) _OSRC_SLOTS_N=$((_OSRC_SLOTS_N + 1)) ;; *) rm -f "$f" ;; esac
+    case "${s:+${now:+ $now}}" in ''|*[[:space:]]"$p $s"*) _OSRC_SLOTS_N=$((_OSRC_SLOTS_N + 1)) ;; *) _osrc_slots_drop "$f" && _OSRC_SLOTS_N=$((_OSRC_SLOTS_N + 1)) ;; esac
   done
 }
 
@@ -62,13 +75,14 @@ _osrc_slots_try() {
 }
 
 # _osrc_slots_wait <job-dir> -> 0 when the job may start, 1 when it was canceled while it waited.
-# A folder that cannot be used never holds a job back.
+# A folder that cannot be used never holds a job back; the job's own error output says the cap is off.
 _osrc_slots_wait() {
   local jd="$1" id="${1##*/}" d="$OSRC_HOME/job-slots" cap t said=0 _OSRC_SLOTS_N=0 _OSRC_SLOTS_BUSY="" _OSRC_SLOTS_MISS=0
   cap="$(_osrc_slots_max)"
   [ "$cap" -gt 0 ] || return 0
   case "${OUTSOURCERER_DEPTH:-0}" in 0|'') ;; *) return 0 ;; esac
-  [ ! -L "$d" ] && _mkdir_private "$d" 2>/dev/null && [ -d "$d" ] || return 0
+  [ ! -L "$d" ] && _mkdir_private "$d" 2>/dev/null && [ -d "$d" ] || {
+    printf '[outsourcerer] %s cannot be used, so this job starts without the machine-wide job cap\n' "$d" >&2; return 0; }
   _osrc_slots_count "$d/run.$id"; [ "$_OSRC_SLOTS_N" = 0 ] || return 0   # a second attempt of the same job
   # A process runs one job at a time, so a slot it still holds is from a job that ended. Kept, a process that
   # ran as many jobs as the cap waited for itself forever.
@@ -78,14 +92,24 @@ _osrc_slots_wait() {
   while ! _osrc_slots_try "$d" "$t" "$id" "$cap"; do
     # Our ticket was cleared: take the same place again. Only a folder that is gone lets the job go.
     [ -f "$t" ] || { [ -d "$d" ] && _osrc_slots_mark "$$" > "$t"; } 2>/dev/null || return 0
-    if _osrc_job_cancel_requested "$jd"; then rm -f "$t"; return 1; fi
+    if _osrc_job_cancel_requested "$jd"; then rm -f "$t"; [ "$said" = 0 ] || : > "$jd/progress"; return 1; fi
     # A fresh start time keeps a waiting job from being called stillborn, and lets a killed one be.
     date +%s > "$jd/started_at" 2>/dev/null
     if [ "$said" = 0 ] && [ -n "${_OSRC_SLOTS_BUSY:-}" ]; then said=1
-      printf 'waiting for a free slot: %s jobs run on this machine, the cap is %s (OSRC_JOBS_MAX)\n' "$_OSRC_SLOTS_BUSY" "$cap" > "$jd/progress" 2>/dev/null
+      printf 'waiting for a free slot: %s of %s jobs running (OSRC_JOBS_MAX)\n' "$_OSRC_SLOTS_BUSY" "$cap" > "$jd/progress" 2>/dev/null
     fi
     sleep "${OSRC_JOBS_POLL:-3}"
   done
   [ "$said" = 0 ] || : > "$jd/progress"
   return 0
+}
+
+# _osrc_slots_queued <id> -> 0 while the job stands in line for a slot. No process: a page asks for every job.
+_osrc_slots_queued() {
+  local f t
+  for f in "$OSRC_HOME"/job-slots/wait.*."$1"; do
+    [ -f "$f" ] || continue
+    t="${f##*/wait.}"; [ "${t#*.}" != "$1" ] || return 0
+  done
+  return 1
 }

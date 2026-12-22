@@ -104,6 +104,8 @@ _osrc_hub_job_state() {
       case "$rc" in 0) st='done?' ;; ''|*[!0-9]*) : ;; *) st=failed ;; esac
     fi ;;
   esac
+  # Still launching because every job slot is taken (lib/job_slots.sh): nothing is being built yet.
+  [ "$st" != launching ] || ! _osrc_slots_queued "$id" || st=queued
   printf '%s' "$st"
 }
 

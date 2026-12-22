@@ -82,13 +82,14 @@ _osrc_hub_lane_status() {
     live|working|running|launching|stalled\?|exploring\?|no-progress-writes|ready)
       [ "$rv" = "" ] && [ "$st" = "ready" ] && st="Review" || st="Building" ;;
     idle) st="Idle" ;; paused) st="Paused"; extra="${extra:+$extra; }paused: free disk is under the floor" ;;
+    queued) st="Queued"; extra="${extra:+$extra; }waiting for a free job slot (OSRC_JOBS_MAX)" ;;
     waiting) st="Blocked"; extra="${extra:+$extra; }waiting on the orchestrator (approval, question or limit)" ;;
     done) st="Done" ;; 'done?') st="Unverified"; extra="${extra:+$extra; }finished without its done marker: check the result" ;;
     blocked|permission-blocked) st="Blocked" ;;
     failed|wedged|timeout) st="Failed" ;;
     canceled|interrupted) st="Canceled" ;;
     gone) st="" ;;
-    Merged|Approved|Blocked|Done|Building|Review|Shipped|Idle|Failed|Canceled|Unverified|Paused|Closed) : ;;
+    Merged|Approved|Blocked|Done|Building|Review|Shipped|Idle|Failed|Canceled|Unverified|Paused|Closed|Queued) : ;;
     *) st="Building" ;;
   esac
   local pct=""
@@ -252,9 +253,11 @@ _osrc_hub_decisions() {
   local f="$OSRC_HOME/hub/decisions/$1.json"
   [ -f "$f" ] || { printf '[]'; return 0; }
   # One unreadable entry is skipped, never the whole list; an id made from the position keeps its position.
-  jq -c 'if type=="array" then . elif type=="object" and (.decisions|type)=="array" then .decisions else [] end
+  # "answered", "decided", "Closed" are all done (qstate, lib/card_fresh.sh): no longer a question to count.
+  jq -c "$_OSRC_QUESTION_JQ"'if type=="array" then . elif type=="object" and (.decisions|type)=="array" then .decisions else [] end
     | to_entries | map((.key + 1) as $n | .value | objects
-      | . + {id:((.id // "") | tostring | if . == "" then "D\($n)" else . end), status:(.status // "wait" | tostring), weight:(.weight // "Medium"),
+      | (qstate == "done") as $over
+      | . + {id:((.id // "") | tostring | if . == "" then "D\($n)" else . end), status:(if $over then "done" else (.status // "wait" | tostring) end), weight:(.weight // "Medium"),
                options:(if (.options | type) == "array" then .options else [] end), affects:(if (.affects | type) == "array" then .affects elif (.affects | type) == "string" then [.affects] else [] end), q:(.q // .question // .title // .short // ""),
                short:(.short // .q // .question // .title // "")} | select(.q != ""))' \
     "$f" 2>/dev/null || printf '[]'
@@ -510,7 +513,7 @@ _osrc_hub_lane_activity() {
   b="$(_osrc_hub_mt "$OSRC_JOBS/$id"/* "$OSRC_HOME/remote/$id.json" "$OSRC_HOME/review/items/$id"-*.json "$OSRC_HOME/autodetach/$id.log" "$OSRC_HOME/autodetach/$id.rc")"
   if [ -d "$OSRC_JOBS/$id" ]; then
     st="$(_osrc_hub_job_state "$id")"
-    case "$st" in running|live|working|launching|exploring\?) live=1 ;; esac   # stalled?, no-progress-writes: not activity
+    case "$st" in running|live|working|launching|queued|exploring\?) live=1 ;; esac   # stalled?, no-progress-writes: not activity
   elif [ -f "$OSRC_HOME/remote/$id.json" ]; then
     type osrc_remote_state >/dev/null 2>&1 && [ "$(osrc_remote_state "$id" 2>/dev/null)" = live ] && live=1
   elif have tmux 2>/dev/null && ta="$(_osrc_hub_tmux_row "$id")" && [ -n "$ta" ]; then
@@ -813,13 +816,14 @@ _osrc_hub_export_run() {
     jq -e 'type == "object"' >/dev/null 2>&1 <<<"$pj" || pj="$(_osrc_hub_stub_project "$slug" "$now" "$upd" "this project could not be read in this export; its lanes are not shown")"
     # Full listing: working orchestrator sessions only. --project still answers for any slug.
     [ -n "$proj" ] || _osrc_hub_visible "$slug" "$pj" || continue
+    # Every step below keeps the project as it was when its jq fails: one bad file never drops a card.
     if [ -z "$(jq -r '.name // ""' "$OSRC_HOME/hub/projects/$slug.json" 2>/dev/null)" ]; then
-      pj="$(jq -c --arg d "$(_osrc_hub_session_detail "$slug")" '. + {_base: (.name // ""), _detail: $d}' <<<"$pj")"
+      pj="$(jq -c --arg d "$(_osrc_hub_session_detail "$slug")" '. + {_base: (.name // ""), _detail: $d}' <<<"$pj" 2>/dev/null || printf '%s' "$pj")"
     fi
     type _osrc_hub_prof >/dev/null 2>&1 && _osrc_hub_prof "proj.$slug.detail"
     ! type _osrc_hub_history >/dev/null 2>&1 || pj="$({ printf '%s\n' "$pj"; _osrc_hub_history "$slug" "$pj" 2>/dev/null || echo null; } | jq -cs '.[0] + {history:.[1]}' 2>/dev/null || printf '%s' "$pj")"   # project history
     type _osrc_hub_with_orch >/dev/null 2>&1 && pj="$(_osrc_hub_with_orch "$pj" "$slug" "$now")"   # orchestrator liveness
-    [ -f "$OSRC_HOME/hub/status/$slug.json" ] && pj="$(jq -c '. + {_hasStatus:true}' <<<"$pj")"
+    [ -f "$OSRC_HOME/hub/status/$slug.json" ] && pj="$(jq -c '. + {_hasStatus:true}' <<<"$pj" 2>/dev/null || printf '%s' "$pj")"
     type _osrc_hub_prof >/dev/null 2>&1 && _osrc_hub_prof "proj.$slug.end"
     [ -n "$pj" ] && { plines="$plines$pj
 "; [ "$slug" = "$proj" ] && found=1; }
@@ -864,7 +868,7 @@ _osrc_hub_visible() {
   local slug="$1" pj="$2" m="${OSRC_HUB_ACTIVE_MIN:-30}" days="${OSRC_HUB_SHIPPED_DAYS:-7}" t f lanes=0
   case "$m" in ''|*[!0-9]*) m=30 ;; esac
   case "$days" in ''|*[!0-9]*) days=7 ;; esac
-  jq -e '(.liveLanes // 0) > 0 or ([.lanes[]? | select((.ended // false) | not) | select(.session != null or ((.state // "") | IN("working", "approval", "question", "limit")))] | length > 0)
+  jq -e '(.liveLanes // 0) > 0 or ([.lanes[]? | select((.ended // false) | not) | select(.session != null or ((.state // "") | IN("working", "queued", "approval", "question", "limit")))] | length > 0)
          or ([.decisions[]? | select((.status // "wait") | IN("done", "note") | not)] | length > 0)' >/dev/null 2>&1 <<<"$pj" && return 0
   if jq -e '.status == "shipped"' >/dev/null 2>&1 <<<"$pj"; then
     for f in "$OSRC_HOME/hub/projects/$slug.json" "$OSRC_HOME/hub/status/$slug.json"; do

@@ -4,8 +4,9 @@
 # real _supervise run in its own process, as `bg` starts it.
 #   cap      eight jobs from different owners, cap 2: never more than two at once, and all eight finish;
 #   order    the job that waited longest goes first;
-#   wait     a waiting job reads as launching, says why, is not called stillborn, and `cancel` stops it;
-#   crash    a killed job's slot is free again;  nested: a job started inside a job never waits;
+#   wait     a waiting job reads as launching, says why (status, watch, Mission Control), is not called
+#            stillborn, and `cancel` stops it and takes the note away;
+#   crash    a killed job's slot is free again, but not while the delegate it started still runs;  nested: a job started inside a job never waits;
 #   zone     a job started under another TZ keeps its slot;  cost: one ps per look, however many wait;
 #   break    a left-behind lock is removed once, and never the live lock that took its place;
 #   off      OSRC_JOBS_MAX=0, and a folder that cannot be used, never hold a job back.
@@ -44,15 +45,24 @@ job a 90; A=$JP; await '[ -e "$OSRC_HOME/on.a" ]' || no "first job never started
 job b 1; B=$JP; await 'ls "$OSRC_HOME"/job-slots/wait.*.b >/dev/null 2>&1'; sleep 1.2
 job c 1; C=$JP; await 'ls "$OSRC_HOME"/job-slots/wait.*.c >/dev/null 2>&1'
 await 'grep -q "waiting for a free slot" "$J/b/progress" 2>/dev/null' && ok "a waiting job says why: $(cat "$J/b/progress")" || no "no reason written"
+case "$(cat "$J/b/progress")" in "waiting for a free slot: 1 of 1 jobs running"*) ok "with the numbers first, before a narrow table cuts the line" ;; *) no "note: $(cat "$J/b/progress")" ;; esac
+case "$(lib _watch_digest b 60 - launching)" in *"last: waiting for a free slot: 1 of 1"*) ok "watch shows the reason too" ;; *) no "watch: $(lib _watch_digest b 60 - launching | tr '\n' ' ')" ;; esac
+q="$(lib _osrc_hub_job_state b)/$(lib _osrc_hub_job_state a)"
+[ "$q" = queued/running ] && ok "Mission Control tells the queued job from the running one" || no "hub states: $q"
+case "$(lib _osrc_hub_lane_status queued '')|$(lib _osrc_hub_lane_state b)" in "Queued||waiting for a free job slot"*"|queued "*) ok "and shows it as Queued, with the reason" ;; *) no "hub: $(lib _osrc_hub_lane_status queued '') $(lib _osrc_hub_lane_state b)" ;; esac
+[ "$(lib _osrc_hub_lane_activity b | awk '{ print $NF }')" = 1 ] && ok "a project whose only job is queued still counts as live" || no "activity: $(lib _osrc_hub_lane_activity b)"
 sleep 4
 [ "$(OSRC_LAUNCH_GRACE=3 lib _reconcile_status b)" = launching ] && ok "past its launch grace it still reads launching, not stillborn" || no "waiting job reads $(cat "$J/b/status")"
-job d 1; D=$JP; await 'ls "$OSRC_HOME"/job-slots/wait.*.d >/dev/null 2>&1'
+job d 1; D=$JP; await 'grep -q "waiting for a free slot" "$J/d/progress" 2>/dev/null'
 lib cmd_cancel d > "$TMP/cancel" 2>&1; wait "$D"
 [ "$(cat "$J/d/status")" = canceled ] && ! grep -qx d "$OSRC_HOME/order" && [ -z "$(ls "$OSRC_HOME/job-slots" | grep '\.d$')" ] \
-  && ok "cancel stops a waiting job and it never runs" || no "cancel: $(cat "$J/d/status") $(cat "$TMP/cancel")"
+  && [ ! -s "$J/d/progress" ] && ok "cancel stops a waiting job, it never runs, and its waiting note is gone" || no "cancel: $(cat "$J/d/status") $(cat "$TMP/cancel")"
 OUTSOURCERER_DEPTH=1; export OUTSOURCERER_DEPTH; job n 1; N=$JP; unset OUTSOURCERER_DEPTH
 wait "$N"; grep -qx n "$OSRC_HOME/order" && ok "a job started inside another job does not wait" || no "nested job waited"
-kill -9 "$A" 2>/dev/null; wait "$A" 2>/dev/null
+dp="$(cat "$J/a/pid")"; kill -9 "$A" 2>/dev/null; wait "$A" 2>/dev/null
+await '[ "$(head -1 "$OSRC_HOME/job-slots/run.a" 2>/dev/null)" = "$dp" ]' && kill -0 "$dp" 2>/dev/null && ! grep -qxE 'b|c' "$OSRC_HOME/order" \
+  && ok "supervisor killed, delegate still running: the slot stays taken" || no "orphan: slot $(head -1 "$OSRC_HOME/job-slots/run.a" 2>/dev/null), delegate $dp, order $(tr '\n' ' ' < "$OSRC_HOME/order")"
+kill -9 "$dp" 2>/dev/null
 wait "$B" "$C"
 [ "$(grep -xE 'b|c' "$OSRC_HOME/order" | tr -d '\n')" = bc ] && ok "a killed job's slot is freed, and the longest waiter goes first" || no "order: $(tr '\n' ' ' < "$OSRC_HOME/order")"
 [ -z "$(cat "$J/b/progress" 2>/dev/null)" ] && ok "the waiting note is gone once it runs" || no "note left: $(cat "$J/b/progress")"
@@ -83,6 +93,7 @@ wait "$RP" 2>/dev/null
 home off; export OSRC_JOBS_MAX=0; job x 1; wait "$JP"
 [ -e "$OSRC_HOME/order" ] && [ ! -e "$OSRC_HOME/job-slots" ] && ok "OSRC_JOBS_MAX=0 turns the cap off" || no "off"
 home bad; export OSRC_JOBS_MAX=1; : > "$OSRC_HOME/job-slots"; job y 1; wait "$JP"
+case "$(lib _osrc_slots_wait "$J/y" 2>&1)" in *"cannot be used"*"without the machine-wide job cap"*) ok "and says the cap is off" ;; *) no "silent about the cap" ;; esac
 [ -e "$OSRC_HOME/order" ] && ok "a slot folder that cannot be used never holds a job back" || no "bad folder"
 unset OSRC_JOBS_MAX
 got="$(bash -c '. "$0" >/dev/null 2>&1; for n in 2 8 18 64 ""; do eval "_osrc_fp_ncpu() { printf %s \"$n\"; }"; printf "%s " "$(_osrc_slots_max)"; done; OSRC_JOBS_MAX=08 _osrc_slots_max' "$SRC")"
