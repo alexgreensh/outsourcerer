@@ -212,7 +212,7 @@ CLAUDE_CODE_SESSION_ID=sess-brd bash "$SRC" hub report --board "$T/board.json" >
   && jq -e '.board.tasks[0].short == "Ship fix cleanly"' "$OSRC_HOME/hub/projects/sess-brd.json" >/dev/null 2>&1 \
   && ok "hub report --board <valid.json> saves .board" || bad "valid --board failed"
 
-echo "=== 12. mc restarts a stale hub (old version or other script path), never a foreign pid ==="
+echo "=== 12. mc replaces an older hub, reuses one of the same version, never kills a foreign pid ==="
 _sec_arm
 dead_pid() { local s; s="$(ps -p "$1" -o stat= 2>/dev/null | tr -d ' ')"; case "$s" in ''|*Z*|*z*) return 0 ;; *) return 1 ;; esac; }
 wait_dead() { local i; for i in $(seq 1 40); do dead_pid "$1" && return 0; sleep 0.25; done; return 1; }
@@ -259,9 +259,10 @@ if [ -n "${HUBPORT:-}" ]; then
     && case "$out2" in *"127.0.0.1:"*) true ;; *) false ;; esac \
     && ok "mc kills and respawns a hub whose recorded version is older (0.17.2)" \
     || bad "version-stale hub survived: pid1=$pid1 pid2=$pid2 out=$out2"
-  wait "$HP1" 2>/dev/null || true
+  kill "$pid1" 2>/dev/null; wait "$HP1" 2>/dev/null || true
 
-  # Script path differs: a copied tree's server serves this OSRC_HOME; same version, other path.
+  # Script path differs: a copied tree's server serves this OSRC_HOME. With the same version it stays, so two
+  # installs do not stop each other's hub; with an older one it makes way.
   # The old-tree server binds the same strict port: wait (bounded) until the hub holding it is dead.
   pid2="$(jq -r .pid "$OSRC_HOME/hub/serve.json")"; kill "$pid2" 2>/dev/null; wait_dead "$pid2" || bad "hub $pid2 did not stop on TERM"
   rm -f "$OSRC_HOME/hub/serve.json"
@@ -273,12 +274,17 @@ if [ -n "${HUBPORT:-}" ]; then
   jq -e --arg e "$eng_rp" '.engine != $e' "$OSRC_HOME/hub/serve.json" >/dev/null \
     && ok "old-tree server records its own engine path in serve.json" || bad "oldtree engine recorded wrong"
   out3="$(mcurl)"
+  [ "$(jq -r .pid "$OSRC_HOME/hub/serve.json" 2>/dev/null)" = "$pid3" ] && kill -0 "$pid3" 2>/dev/null \
+    && case "$out3" in *"127.0.0.1:$HUBPORT/"*) true ;; *) false ;; esac \
+    && ok "mc reuses a hub of the same version launched from a different script path" || bad "same-version hub replaced: pid3=$pid3 out=$out3"
+  jq '.ver = "0.17.2"' "$OSRC_HOME/hub/serve.json" > "$T/sj.tmp" && mv "$T/sj.tmp" "$OSRC_HOME/hub/serve.json"
+  out3="$(mcurl)"
   pid4="$(jq -r .pid "$OSRC_HOME/hub/serve.json" 2>/dev/null)"
   wait_dead "$pid3" && [ "$pid4" != "$pid3" ] && kill -0 "$pid4" 2>/dev/null \
     && jq -e --arg e "$eng_rp" '.engine == $e' "$OSRC_HOME/hub/serve.json" >/dev/null \
-    && ok "mc restarts a hub launched from a different script path (same version)" \
-    || bad "path-stale hub survived: pid3=$pid3 pid4=$pid4 out=$out3"
-  wait "$HP2" 2>/dev/null || true
+    && ok "mc replaces an older hub launched from a different script path" \
+    || bad "older hub on another path survived: pid3=$pid3 pid4=$pid4 out=$out3"
+  kill "$pid3" 2>/dev/null; wait "$HP2" 2>/dev/null || true
   PIDS="$PIDS $pid4"
 
   # A foreign pid named in serve.json is never killed; lsof finds the real hub, which is current.
