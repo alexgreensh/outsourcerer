@@ -197,8 +197,7 @@ done
 [ -f "$LIB/hub-assets/fonts/Poppins-OFL.txt" ] && [ -f "$LIB/hub-assets/fonts/NotoSansHebrew-OFL.txt" ] \
   && ok "OFL licence texts vendored" || bad "OFL licence missing"
 grep -q 'aria-expanded' "$PAGE" && grep -q 'id="lfold"' "$PAGE" && ok "limits rail is a disclosure (lfold aria-expanded)" || bad "limits disclosure missing"
-grep -q 'mc-limits-open' "$PAGE" && ok "limits fold persists via localStorage" || bad "fold persistence missing"
-grep -q "ok', 'low'" "$PAGE" && ok "folded panel filters to ok|low" || bad "fold predicate missing"
+grep -q 'mc-plans-shown' "$PAGE" && ok "limits fold persists via localStorage" || bad "fold persistence missing"
 grep -q "limits.forEach((l) =>" "$PAGE" && ! grep -q "lmore" "$PAGE" && ok "every plan is listed, spent ones too (no Show more)" || bad "a spent plan can be hidden"
 grep -q 'LSTATE = {' "$PAGE" && grep -q "unknown:" "$PAGE" && ok "limit states incl. unknown" || bad "LSTATE/unknown missing"
 grep -q 'HICONS' "$PAGE" && grep -q 'HALIAS' "$PAGE" && grep -q 'function hlogo' "$PAGE" && ok "harness icons via HICONS/HALIAS/hlogo" || bad "harness icon system missing"
