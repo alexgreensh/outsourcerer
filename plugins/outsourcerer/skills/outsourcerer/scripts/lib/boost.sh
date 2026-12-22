@@ -6,13 +6,13 @@
 _OSRC_BOOST_WORDS="${_OSRC_BOOST_WORDS:-$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)/boost-words.txt}"
 
 # _boost_pick <max> <fields-csv> : prompt on stdin -> "field|term|meaning|ask" lines, best first.
+# tr makes the prompt one line of lowercase words first: awk joining 80,000 lines itself took 50 seconds.
 # A trigger counts at the start of a word ("animat" finds "animation"); up to 3 letters, only as a whole word ("ci", not "city"). A word needs a trigger of its own, or its field
 # asked for by name; ties keep the file's order, and one field gives at most three words, so a UI prompt still
 # hears about tests.
 _boost_pick() {
-  LC_ALL=C awk -F '|' -v max="$1" -v want="$2" '
-    FNR == NR { t = t " " $0; next }
-    FNR == 1 { t = tolower(t); gsub(/[^a-z0-9]+/, " ", t); t = " " t " "; want = "," tolower(want) "," }
+  { LC_ALL=C tr -cs 'a-zA-Z0-9' ' ' | LC_ALL=C tr 'A-Z' 'a-z'; echo; } | LC_ALL=C awk -F '|' -v max="$1" -v want="$2" '
+    FNR == NR { t = " " $0 " "; want = "," want ","; next }
     /^#/ || NF < 5 { next }
     { named = index(want, "," $1 ","); if (want != ",," && !named) next
       if ($1 == "game" && !named && t !~ / (game|platformer|player)/) next   # "make the button jump out" is no game
@@ -29,8 +29,9 @@ cmd_boost() {
   [ -r "$_OSRC_BOOST_WORDS" ] || die "boost: the word list is missing ($_OSRC_BOOST_WORDS); reinstall the plugin"
   while [ $# -gt 0 ]; do a="$1"; shift
     case "$a" in
-      --max) max="${1:-}"; [ $# -gt 0 ] && shift; case "$max" in ''|*[!0-9]*|0) die "boost: --max needs a number above 0" ;; esac ;;
-      --field|--fields) fields="${1:-}"; [ $# -gt 0 ] && shift; case "$fields" in *[a-zA-Z]*) ;; *) false ;; esac || die "boost: --field needs a name (see: boost --list)" ;;
+      --max) max="${1:-}"; [ $# -gt 0 ] && shift; case "$max" in *[!0-9]*) false ;; *[1-9]*) ;; *) false ;; esac || die "boost: --max needs a number above 0" ;;
+      --field|--fields) fields="$(printf '%s' "${1:-}" | LC_ALL=C tr 'A-Z' 'a-z' | tr -d '[:space:]')"; [ $# -gt 0 ] && shift   # "UI, testing"
+        case "$fields" in *[!a-z0-9,_-]*) false ;; *[a-z]*) ;; *) false ;; esac || die "boost: --field needs a name (see: boost --list)" ;;
       --json) json=1 ;;
       -h|--help) printf '%s\n' 'boost: expert words that fit a prompt, plus the rules for rewriting it. Runs locally, calls no model.' \
           '  boost "make the dashboard look better"   boost - < brief.md   (use the file form for text you did not write)' \
@@ -38,6 +39,7 @@ cmd_boost() {
       --list) awk -F '|' '!/^#/ && NF >= 5 { if (!($1 in s)) o[++n] = $1; s[$1] = s[$1] (s[$1] == "" ? "" : ", ") $2 } END { for (i = 1; i <= n; i++) print o[i] ": " s[o[i]] }' "$_OSRC_BOOST_WORDS"; return 0 ;;
       -) text="$(cat)" ;;
       --) text="$text${text:+ }$*"; break ;;
+      -[[:space:]]*) text="$text${text:+ }$a" ;;   # a prompt that opens with a list
       -*) die "boost: unknown flag '$a' (use --field, --max, --json, --list, or - to read stdin)" ;;
       *) text="$text${text:+ }$a" ;;
     esac

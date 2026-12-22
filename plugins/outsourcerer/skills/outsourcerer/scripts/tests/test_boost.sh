@@ -23,6 +23,13 @@ has "a field named by the caller answers without a trigger" "$(cmd_boost --field
 [ "$(printf 'fix the slow page\nand the bug' | cmd_boost - --max 2 | grep -c '^- ')" = 2 ] && ok "stdin, many lines, --max" || bad "stdin or --max"
 r="$(cmd_boost 'slow $(touch /nonexistent/x) `id` "; rm -rf | %s \n')"; has "shell characters are plain text" "$r" "- perceived latency:"
 r="$(cmd_boost "לשפר את ה-dashboard שלי")"; has "words inside a Hebrew prompt are still found" "$r" "- visual hierarchy:"
+has "a prompt that opens with a list" "$(cmd_boost "- the dashboard looks amateurish")" "- visual hierarchy:"
+r="$(cmd_boost --field "UI, Motion" --max 40 "zzz")"; has "fields in capitals, with a space: the first" "$r" "- visual hierarchy:"; has "and the second" "$r" "- reduced motion:"
+big="$(i=0; while [ $i -lt 14 ]; do [ $i = 0 ] && b='fix the slow page and the bug in it' || b="$b
+$b"; i=$((i+1)); done; printf '%s' "$b")"; s=$SECONDS
+has "a prompt of 8,000 lines" "$(printf '%s\n' "$big" | cmd_boost -)" "- regression test:"
+[ $((SECONDS - s)) -le 20 ] && ok "in $((SECONDS - s)) s" || bad "8,000 lines took $((SECONDS - s)) s"
+for a in "--max 00 x" "--field * x" ; do ( set -f; cmd_boost $a ) >/dev/null 2>&1 && bad "accepted: '$a'" || ok "refused: '$a'"; done
 for a in "" "--field nope x" "--field , x" "--max 0 x" "--bogus x"; do ( cmd_boost $a ) >/dev/null 2>&1 && bad "accepted: '$a'" || ok "refused: '$a'"; done
 have jq && { [ "$(cmd_boost --json "a bug in the queue" | jq 'length > 0 and all(.[]; .term != "" and .ask != "")')" = true ] && ok "--json" || bad "--json"; }
 b="$(awk -F '|' '!/^#/ && (NF != 5 || $2 == "" || $3 == "" || $4 == "" || $5 == "")' "$W")"; [ -z "$b" ] && ok "every word has a meaning, an ask and triggers" || bad "bad rows: $b"

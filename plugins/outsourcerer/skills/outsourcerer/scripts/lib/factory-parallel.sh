@@ -39,7 +39,8 @@ _osrc_fp_profile() {
     file="$root/.outsourcerer.toml"
   fi
   [ -f "$file" ] || return 0
-  awk '
+  # Bytes, not characters: under a UTF-8 locale one Latin-1 byte in a comment stopped awk and lost the profile.
+  LC_ALL=C awk '
     function lt(s) { sub(/^[[:space:]]+/, "", s); return s }
     # trimmed, with one pair of surrounding "..." or '"'"'...'"'"' removed
     function unq(s, c) {
@@ -63,7 +64,7 @@ _osrc_fp_profile() {
       else { q = index(v, "#"); if (q) v = substr(v, 1, q - 1) }
       k = unq(k); v = unq(v)
       if (k != "") printf "%s\t%s\t%s\n", sec, k, v
-    }' "$file"
+    }' < "$file"   # by redirect: awk reads a path with "=" in it as an assignment
 }
 
 # _osrc_fp_get <section> <key> -> the value, else nothing.
