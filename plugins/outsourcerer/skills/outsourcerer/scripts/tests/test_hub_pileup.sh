@@ -11,6 +11,7 @@
 #   herd     waiters that all find a dead leader's lock start one export, not one each;
 #   leader   a long-lived caller (the supervise loop) survives the limit and can export again;
 #   reuse    a supervise tick takes a recent result instead of making another; a normal export does not;
+#   page     the server keeps its last good page while another export has the turn, and says so only after 15 min;
 #   tick     a tick behind a slow export steps aside without an error and asks again sooner.
 # OSRC_TEST_SRC=<outsourcerer.sh> runs it against another copy.
 set -uo pipefail
@@ -100,5 +101,42 @@ OSRC_HUB_EXPORT_WAIT=2 OSRC_SUPERVISE_TICK_SECS=600 caller "$H" '_sv_tick "$OSRC
 [ "$(cat "$H/rc")" = 0 ] && [ "$(runs "$H")" = 1 ] && [ "$(cat "$H/sv/tick.time" 2>/dev/null)" = 9520 ] && [ -z "$(ls "$H/sv" | grep -v tick.time)" ] \
   && ok "a tick behind a slow export steps aside and asks again in 2 min, not 10" || no "tick: rc=$(cat "$H/rc") runs=$(runs "$H") next=$(cat "$H/sv/tick.time" 2>/dev/null) left=$(ls "$H/sv" | tr '\n' ' ')"
 wait "$L"
+
+mkdir -p "$TMP/page"
+cat > "$TMP/engine" <<'EOS'
+#!/usr/bin/env bash
+echo "wait=${OSRC_HUB_EXPORT_WAIT:-}" >> "$TMP/page/waits"
+case "$(cat "$TMP/page/mode")" in busy) echo "another export is still running" >&2; exit 75 ;; bad) echo "broken state" >&2; exit 1 ;; esac
+echo '{"generated_at":1,"projects":[{"id":"p"}],"limits":[]}'
+EOS
+chmod +x "$TMP/engine"
+if command -v python3 >/dev/null; then
+  page="$(PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="${SRC%/*}/lib" python3 - 2>/dev/null <<'EOS'
+import os, time
+import hub_server as h
+T = os.environ["TMP"]
+def mode(m): open(T + "/page/mode", "w").write(m)
+def look():
+    hub.last_state_mtime = -1.0
+    d, err = hub._projects_snapshot()
+    return "%d:%s" % (len(d["projects"]), err)
+hub = h.Hub(T + "/page", T + "/engine", T + "/page/hub.html", "t"); hub.first_export.set()
+mode("busy"); print("cold", look())
+mode("ok"); print("ok", look())
+mode("busy"); print("busy", look(), hub.export_error_at)
+hub.busy_since = time.time() - 901; print("long", look())
+mode("ok"); print("again", look(), hub.busy_since)
+mode("bad"); print("bad", look())
+EOS
+)"
+  want='cold 0:another export is still running
+ok 1:
+busy 1: 0
+long 1:another export is still running
+again 1: 0
+bad 1:broken state'
+  [ "$page" = "$want" ] && ok "the page keeps its last good copy while another export runs, and names a real failure at once" || no "page: $page"
+  [ "$(sort -u "$TMP/page/waits" | tr '\n' ' ')" = "wait=5 wait=60 " ] && ok "a background refresh steps aside after a fifth of its time" || no "page waits: $(sort -u "$TMP/page/waits" | tr '\n' ' ')"
+fi
 echo "RESULTS: $pass pass $fail fail"
 [ "$fail" -eq 0 ]

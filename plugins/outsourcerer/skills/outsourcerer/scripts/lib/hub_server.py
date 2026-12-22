@@ -45,6 +45,7 @@ SNAP_EXPORT_SECS = int(os.environ.get("OSRC_HUB_SNAP_SECS") or 25)
 # so the page (15 s fetch abort) keeps "Loading" and asks again instead of failing.
 STARTING_WAIT = float(os.environ.get("OSRC_HUB_STARTING_WAIT") or 10)
 IDLE_SECS = int(os.environ.get("OSRC_HUB_IDLE_SECS") or 300)
+BUSY_SECS = 900   # another export may hold the machine-wide turn this long before the page calls it a failure
 LIMITS_SECS = max(5, int(os.environ.get("OSRC_HUB_LIMITS_SECS") or 15))
 ANSWER_MAX = 16384
 # Directories whose mtimes count as "state changed" for the refresh loop.
@@ -73,6 +74,10 @@ def _write_small(path, text):
         pass
 
 
+class ExportBusy(RuntimeError):
+    """Another export has the turn (exit code 75). The served copy stays good."""
+
+
 class Hub:
     def __init__(self, osrc_home, engine, page_path, token):
         self.osrc_home = osrc_home
@@ -94,6 +99,7 @@ class Hub:
         self.cache_ts = 0.0
         self.export_error = ""
         self.export_error_at = 0   # when exports started failing (the page says "export failing since")
+        self.busy_since = 0
         self.lock = threading.Lock()
         self.export_lock = threading.Lock()
         self.last_poll = time.time()
@@ -309,6 +315,21 @@ class Hub:
                if len(p.get("members") or []) < 2} if cached else set()
         return slug if slug in ids else None
 
+    def _engine_export(self, args, timeout, env, patient=False):
+        # A background refresh steps aside early for another export: the time left is for its own run.
+        if not patient:
+            env.setdefault("OSRC_HUB_EXPORT_WAIT", str(max(3, int(timeout // 5))))
+        proc = subprocess.run(
+            [self.engine, "hub", "export"] + args,
+            capture_output=True, encoding="utf-8", errors="replace", timeout=timeout, env=env,
+        )
+        if proc.returncode != 0:
+            msg = (proc.stderr or proc.stdout or "export failed").strip()[:300]
+            raise (ExportBusy if proc.returncode == 75 else RuntimeError)(msg)
+        with self.lock:
+            self.busy_since = 0
+        return proc.stdout
+
     def _merge_project_export(self, slug, timeout):
         # Rebuild just this project and splice it into the served snapshot. The periodic
         # refresh loop still runs full exports, so a merged doc self-corrects (e.g. a
@@ -316,13 +337,7 @@ class Hub:
         env = dict(os.environ)
         env["OSRC_HOME"] = self.osrc_home
         env.setdefault("OSRC_HUB_FAST", "1")
-        proc = subprocess.run(
-            [self.engine, "hub", "export", "--project", slug],
-            capture_output=True, encoding="utf-8", errors="replace", timeout=timeout, env=env,
-        )
-        if proc.returncode != 0:
-            raise RuntimeError((proc.stderr or proc.stdout or "export failed").strip()[:300])
-        doc = json.loads(proc.stdout)
+        doc = json.loads(self._engine_export(["--project", slug], timeout, env))
         if not isinstance(doc, dict) or not isinstance(doc.get("projects"), list):
             raise RuntimeError("export output is not a SCHEMA document")
         pj = doc["projects"][0] if doc["projects"] else None
@@ -380,13 +395,7 @@ class Hub:
             env.update(OSRC_HUB_CHECK_PLANS="1", OSRC_PROBE_SYNC="1", OSRC_PROBE_TTL="0",
                        OSRC_PROBE_TTL_CODEX="0", OSRC_PROBE_TTL_AGY="0",
                        OSRC_PROBE_TTL_DEVIN="0", OSRC_PROBE_TTL_DROID="0")
-        proc = subprocess.run(
-            [self.engine, "hub", "export"],
-            capture_output=True, encoding="utf-8", errors="replace", timeout=timeout, env=env,
-        )
-        if proc.returncode != 0:
-            raise RuntimeError((proc.stderr or proc.stdout or "export failed").strip()[:300])
-        data = json.loads(proc.stdout)
+        data = json.loads(self._engine_export([], timeout, env, patient=check_plans))
         if not isinstance(data, dict) or "projects" not in data:
             raise RuntimeError("export output is not a SCHEMA document")
         data["exported_at"] = int(time.time())
@@ -442,12 +451,18 @@ class Hub:
                 pass   # the full export still carries the plans; this loop only makes them sooner
 
     def note_error(self, e):
+        """Record a failed export; returns what the page should say about it ("" for nothing)."""
         with self.lock:
             msg, seen = str(e)[:300], self.export_error
+            if isinstance(e, ExportBusy) and self.cache is not None:
+                self.busy_since = self.busy_since or time.time()
+                if time.time() - self.busy_since < BUSY_SECS:
+                    return seen
             self.export_error = msg
             self.export_error_at = self.export_error_at or int(time.time())
         if msg != seen:   # once per reason, not once per try
             print("hub: export failing: " + msg, file=sys.stderr, flush=True)
+        return msg
 
     def load_saved(self):
         """Warm start: serve the last export.json this hub wrote while the first export runs, so a
@@ -511,19 +526,19 @@ class Hub:
                         return self._merge_project_export(slug, timeout=SNAP_EXPORT_SECS), ""
                     return self.run_export(timeout=SNAP_EXPORT_SECS), ""
                 except Exception as e:
-                    self.note_error(e)
+                    said = self.note_error(e)
                     with self.lock:
                         if self.cache is not None:
-                            return self.cache, str(e)[:300]
+                            return self.cache, said
                     return {"generated_at": int(time.time()), "projects": []}, str(e)[:300]
             return cached, self.export_error
         try:
             return self.run_export(), ""
         except Exception as e:
-            self.note_error(e)
+            said = self.note_error(e)
             with self.lock:
                 if self.cache is not None:
-                    return self.cache, str(e)[:300]
+                    return self.cache, said
             return {"generated_at": int(time.time()), "projects": []}, str(e)[:300]
 
     def answers(self):
