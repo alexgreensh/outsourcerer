@@ -82,6 +82,15 @@ fresh 3c
 OSRC_NOTIFY_TIMEOUT=1 OSRC_NOTIFY_CMD='sleep 30' ev question R4
 [ ! -f "$OSRC_HOME/notify/lanes/R4" ] && ok "a timed-out send is not marked sent" || no "timeout marked sent"
 
+tick() { ( . "$L/atomic-claim.sh"; . "$L/notify.sh"; OSRC_NOW=$(( $(date +%s) + $1 )) _osrc_notify_drain tick ); }
+t0="$(date +%s)"; OSRC_NOTIFY_TIMEOUT=25 OSRC_NOTIFY_CMD='sleep 60' ev question R5 question R6 question R7
+[ $(( $(date +%s) - t0 )) -lt 25 ] && ok "after a send that hung, events wait for the retry" || no "a hung notifier held three events for $(( $(date +%s) - t0 ))s"
+tick 70; grep -q 'Needs you: R4, R5, R6, R7' "$NOTIFY_OUT" && ok "and the retry tells all of them" || no "after the hang: [$(cat "$NOTIFY_OUT")]"
+fresh 3d; export OSRC_NOTIFY_MAX=1; ev question S1 done S1 question S1; export OSRC_NOTIFY_MAX=50
+[ "$(sent)" = 1 ] || no "cap 1, but $(sent) sent"
+tick 70; [ "$(grep -c '^S1: needs a decision' "$NOTIFY_OUT")" = 2 ] && ok "asked, finished while the cap held it, asked again: the new question is told" || no "a new question under the cap is lost: [$(cat "$NOTIFY_OUT")]"
+ev question S1; [ "$(sent)" = 2 ] && ok "and only once" || no "told again: $(sent)"
+
 echo "=== M10: events during a send, and a notifier that will not stop ==="
 slow='printf "%s|%s|%s|%s\n" "$2" "$OSRC_NOTIFY_LANE" "$OSRC_NOTIFY_STATE" "$OSRC_NOTIFY_KIND" >> "$NOTIFY_OUT"; case "$2" in *approval*) sleep 4 ;; esac'
 during() { # <lane>: an approval whose send takes 4 s, then the later kinds while it is still going out

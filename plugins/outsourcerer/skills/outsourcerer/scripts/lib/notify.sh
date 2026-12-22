@@ -168,8 +168,9 @@ osrc_notify_event() {
   if [ -n "$ttl" ] && [ -f "$f" ]; then
     t="$(_osrc_notify_mtime "$f")"; [ $(( $(date +%s) - $(_osrc_notify_n "$t" 0) )) -lt "$ttl" ] || rm -f "$f"
   fi
-  if [ "$(cat "$f" 2>/dev/null)" = "$mark" ]; then
-    rm -f "$q" 2>/dev/null; [ "$locked" = 0 ] || _osrc_notify_unlock "$d"; return 0
+  # Told already. Not when other news waits: then the lane moved on since, and this is a new ask.
+  if [ ! -f "$q" ] && [ "$(cat "$f" 2>/dev/null)" = "$mark" ]; then
+    [ "$locked" = 0 ] || _osrc_notify_unlock "$d"; return 0
   fi
   { IFS=' ' read -r had t < "$q"; } 2>/dev/null
   # The same news already waits (maybe being sent right now): leave its row alone.
@@ -184,16 +185,17 @@ _osrc_notify_more() { [ "$1" -le 5 ] || printf ' and %s more' "$(($1 - 5))"; }
 
 # _osrc_notify_drain <event|tick> [<lane> <state>]: send what waits in notify/pending. One sender at a time
 # (notify/sending); news that arrives meanwhile goes out in its next round. A tick (supervise poll, beacon)
-# waits out notify/retry; an event does not. Free when nothing waits.
+# waits out notify/retry; an event only when the last send was cut off by its timeout (a notifier that hangs
+# held supervise for that long at every event). Free when nothing waits.
 _osrc_notify_drain() {
-  local how="$1" elane="${2:-}" estate="${3:-}" d="${OSRC_HOME:-}/notify" ch now next=0 fails=0 i=0 f rc held
+  local how="$1" elane="${2:-}" estate="${3:-}" d="${OSRC_HOME:-}/notify" ch now next=0 fails=0 hung="" i=0 f rc held
   local lane mark tok ts kind m state sent win max snap lanes n need nn warn wn fin fn title body st me
   set -- "$d"/pending/*; [ -f "$1" ] || return 0
   ch="$(_osrc_notify_channel)"; [ "$ch" != none ] || return 0
   now="$(_osrc_notify_now)"
-  { IFS=' ' read -r next fails < "$d/retry"; } 2>/dev/null
+  { IFS=' ' read -r next fails hung < "$d/retry"; } 2>/dev/null
   next="$(_osrc_notify_n "$next" 0)"; fails="$(_osrc_notify_n "$fails" 0)"
-  [ "$how" = event ] || [ "$now" -ge "$next" ] || return 0
+  { [ "$how" = event ] && [ -z "$hung" ]; } || [ "$now" -ge "$next" ] || return 0
   while [ "$i" -lt 3 ]; do
     i=$((i + 1))
     _osrc_notify_lock "$d" || return 0
@@ -222,7 +224,7 @@ _osrc_notify_drain() {
     elif [ "$(awk -v c=$((now - win)) '$1 > c { n++ } END { print n + 0 }' "$d/sent" 2>/dev/null || echo 0)" -ge "$max" ]; then held=cap; fi
     if [ -n "$held" ]; then
       [ "$how" != event ] || printf '%s held-%s %s %s\n' "$now" "$held" "$elane" "$estate" >> "$d/log"
-      printf '%s %s\n' "$((now + 60))" "$fails" > "$d/retry"; _osrc_notify_unlock "$d"; return 0
+      printf '%s %s %s\n' "$((now + 60))" "$fails" "$hung" > "$d/retry"; _osrc_notify_unlock "$d"; return 0
     fi
     if [ "$n" = 1 ]; then body="$title"
     else
@@ -238,7 +240,7 @@ _osrc_notify_drain() {
     if [ "$rc" != 0 ]; then
       fails=$((fails + 1)); next=$((60 * (1 << (fails > 5 ? 5 : fails - 1)))); [ "$next" -le 1200 ] || next=1200
       printf '%s failed %s via %s rc=%s (try %s, again in %s s)\n' "$now" "$lanes" "$ch" "$rc" "$fails" "$next" >> "$d/log"
-      printf '%s %s\n' "$((now + next))" "$fails" > "$d/retry"; _osrc_notify_unlock "$d"; return 0
+      [ "$rc" -le 128 ] || hung=hung; printf '%s %s %s\n' "$((now + next))" "$fails" "$hung" > "$d/retry"; _osrc_notify_unlock "$d"; return 0
     fi
     fails=0; rm -f "$d/retry"
     sent="$(awk -v c=$((now - win)) '$1 > c' "$d/sent" 2>/dev/null)"
