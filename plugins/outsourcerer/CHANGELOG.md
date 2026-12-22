@@ -2,7 +2,7 @@
 
 All notable changes to the Outsourcerer plugin are documented here.
 
-## Unreleased
+## 0.20.0
 
 - **Mission Control shows the same number everywhere.** "Waiting on you" means one thing on Home, on the project page and in the sidebar: open questions from the last week plus agents that cannot go on. A plain board note or a question you already answered no longer counts. Older questions fold.
 - **The project page is a list you can read.** Tracks are rows, grouped by where they stand (waiting on you, failed, being built, in review, not moving yet, finished), and the last two fold. A track run as several pieces is one row. Statuses count in the board's own spelling, so "done" and "Checked and merged" are finished and "queued" is no longer "working".
