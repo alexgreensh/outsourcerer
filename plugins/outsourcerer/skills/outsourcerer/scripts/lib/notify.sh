@@ -14,15 +14,18 @@
 # The text is the lane id plus that headline, never lane output (no code or messages leave the box).
 #
 # Rules, all fail-quiet (a notifier can never break supervise):
-#   Dedupe   one notification per lane+state. A kind that means the lane moved on (approved, idle,
-#            stalled...: _osrc_notify_rearms) re-arms it, so the lane's next needs-you or done is
-#            told again; informational rows (drift, unreviewed, mc-sync...) leave it alone.
-#   Retry    a lane is marked sent only after the channel returns 0; a failed or timed-out send is
-#            logged `failed` and the next reminder sends it again.
+#   Dedupe   one notification per lane+state (`failed` counts apart from a held approval). A kind that
+#            means the lane moved on (approved, idle, stalled...: _osrc_notify_rearms) re-arms it, so the
+#            lane's next needs-you or done is told again; informational rows (drift, unreviewed,
+#            mc-sync...) leave it alone.
+#   Queue    what is not told yet waits in notify/pending/<lane>, one file per lane, newest state wins.
+#            It leaves the queue only after the channel returns 0, so a failed, timed-out, capped or
+#            quiet-hour message is not lost when the lane itself is gone from the registry. Every event,
+#            supervise poll and beacon tick sends what is due (_osrc_notify_drain); a failing notifier
+#            is tried again after 1 to 20 min; after 24 h the row is dropped.
+#   One      several waiting lanes share one notification ("Needs you: a, b. Finished: c").
 #   Cap      at most OSRC_NOTIFY_MAX (default 5) per OSRC_NOTIFY_WINDOW seconds (default 600).
 #   Quiet    OSRC_NOTIFY_QUIET="22-7" (local hours, start-end, may wrap midnight) sends nothing.
-#            Capped or quiet events are HELD, not marked sent: supervise re-logs an unresolved
-#            event every 5-20 min, and that reminder notifies once the window or the quiet ends.
 # Channel, first that exists: OSRC_NOTIFY_CMD (yours: gets title as $1, body as $2, and
 # OSRC_NOTIFY_LANE / _STATE / _KIND in the environment; a phone push plugs in here), macOS
 # `osascript display notification`, Linux `notify-send`. None -> off. OSRC_NOTIFY=0 turns it off.
@@ -49,7 +52,7 @@ _osrc_notify_map() { # <kind> -> "state<TAB>headline", rc 1 when the kind is not
 # Kinds that mean the lane moved on from what it was told about: they re-arm the dedupe. Every
 # other unmapped kind (drift, unreviewed, mc-sync, card, watcher-lost...) is neutral, so a
 # reminder cycle with an informational row in between never tells the person twice.
-_osrc_notify_rearms() { case "$1" in approved|idle|stalled|nudged|working|resumed|unblocked) return 0 ;; esac; return 1; }
+_osrc_notify_rearms() { case "$1" in approved|idle|stalled|nudged|limit-resumed) return 0 ;; esac; return 1; }
 
 # _osrc_notify_kind <kind> <src> <detail> -> the kind to notify for an _osrc_event row (lib/spend.sh).
 # The cash cap's two rows share kind `limit`; the person hears the 80% warning and the park apart.
@@ -83,47 +86,35 @@ _osrc_notify_quiet() { # <epoch> -> 0 inside OSRC_NOTIFY_QUIET
   else [ "$h" -ge "$s" ] || [ "$h" -lt "$e" ]; fi
 }
 
-# The notify lock: a mkdir dir holding "<pid> <token>" in owner. A lock is stale only when its
-# owner is dead, or it has no owner file and is older than 30 s (killed between mkdir and write).
-# Breaking goes through a second mkdir (<lock>.break) and re-checks staleness under it, so two
-# contenders that both saw a stale lock never both take it, and a fresh lock is never broken.
+# The notify lock: a folder holding `pid` (line 1 the holder, line 2 its token). It is held for well under a
+# second, so a dead holder or 60 s means it was left behind (a pid can be reused). Not named .lock: versions
+# before 0.20 clear that name with rmdir and spin on one that holds a file.
 _osrc_notify_mtime() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null; }
-_osrc_notify_stale() { # <lockdir> -> 0 when it exists and its holder is gone
-  local o p m
-  [ -d "$1" ] || return 1
-  o="$(cat "$1/owner" 2>/dev/null)"; p="${o%% *}"
-  case "$p" in
-    ''|*[!0-9]*) m="$(_osrc_notify_mtime "$1")"
-                 case "$m" in ''|*[!0-9]*) return 1 ;; esac
-                 [ -z "$o" ] && [ $(( $(date +%s) - m )) -ge 30 ] ;;
-    *) ! kill -0 "$p" 2>/dev/null ;;
-  esac
-}
 _osrc_notify_lock() { # <dir>: sets _OSRC_NOTIFY_TOK for _osrc_notify_unlock
-  local l="$1/.lock" i=0 m
+  local l="$1/.turn" i=0 p m
   # this (sub)shell's own pid: $$ names the parent script, which outlives a killed subshell holder
   _OSRC_NOTIFY_TOK="$(exec sh -c 'echo $PPID') $RANDOM$RANDOM"
   while :; do
-    if _osrc_atomic_mkdir "$l"; then printf '%s\n' "$_OSRC_NOTIFY_TOK" > "$l/owner"; return 0; fi
-    if _osrc_notify_stale "$l"; then
-      if _osrc_atomic_mkdir "$l.break"; then
-        _osrc_notify_stale "$l" && rm -rf "$l" 2>/dev/null
-        rmdir "$l.break" 2>/dev/null; continue
-      fi
-      m="$(_osrc_notify_mtime "$l.break")"   # a breaker holds it for microseconds: 10 s means killed
-      case "$m" in ''|*[!0-9]*) ;; *) [ $(( $(date +%s) - m )) -ge 10 ] && rmdir "$l.break" 2>/dev/null ;; esac
-    fi
-    i=$((i + 1)); [ "$i" -ge 20 ] && return 1
+    # Never over another holder's record: one that lost the lock between the two steps tries again.
+    if _osrc_atomic_mkdir "$l" && ( set -C; printf '%s\n%s\n' "${_OSRC_NOTIFY_TOK%% *}" "$_OSRC_NOTIFY_TOK" > "$l/pid" ) 2>/dev/null; then return 0; fi
+    p=""; { IFS= read -r p < "$l/pid"; } 2>/dev/null
+    m="$(_osrc_notify_mtime "$l")"
+    case "$m" in ''|*[!0-9]*) ;; *)
+      if [ -z "$p" ]; then [ $(( $(date +%s) - m )) -le 10 ] || _osrc_lock_break "$l" "" 10
+      elif ! kill -0 "$p" 2>/dev/null || [ $(( $(date +%s) - m )) -gt 60 ]; then _osrc_lock_break "$l" "$p" 60; fi ;;
+    esac
+    i=$((i + 1)); [ "$i" -ge 30 ] && return 1
     sleep 0.1
   done
 }
 _osrc_notify_unlock() { # <dir>: removes the lock only while it is still ours
-  local l="$1/.lock"
-  [ -n "${_OSRC_NOTIFY_TOK:-}" ] && [ "$(cat "$l/owner" 2>/dev/null)" = "$_OSRC_NOTIFY_TOK" ] && rm -rf "$l" 2>/dev/null
+  local l="$1/.turn" p="" t=""
+  { IFS= read -r p; IFS= read -r t; } 2>/dev/null < "$l/pid"
+  [ -n "${_OSRC_NOTIFY_TOK:-}" ] && [ "$t" = "$_OSRC_NOTIFY_TOK" ] && rm -rf "$l" 2>/dev/null
   return 0
 }
 
-_osrc_notify_stale_send() { # <lane>.sending -> 0 when its sender is gone or overran its timeout
+_osrc_notify_stale_send() { # <file> -> 0 when its sender is gone or overran its timeout
   local o p t
   o="$(cat "$1" 2>/dev/null)"; p="${o%% *}"; t="${o##* }"
   case "$p" in ''|*[!0-9]*) return 0 ;; esac
@@ -141,59 +132,127 @@ _osrc_notify_send() { # <channel> <title> <body> <lane> <state> <kind>
     *) return 1 ;;
   esac </dev/null >/dev/null 2>&1 &
   np=$!
-  ( sleep "$(_osrc_notify_n "${OSRC_NOTIFY_TIMEOUT:-}" 5)"; kill "$np" 2>/dev/null ) >/dev/null 2>&1 &
+  # The whole tree, and KILL for a notifier that ignores TERM: the caller waits for it.
+  ( sleep "$(_osrc_notify_n "${OSRC_NOTIFY_TIMEOUT:-}" 5)"
+    kids=""; ! type _descendants >/dev/null 2>&1 || kids="$(_descendants "$np")"
+    kill $np $kids; sleep 1; kill -KILL $np $kids ) >/dev/null 2>&1 &
   kp=$!
   wait "$np" 2>/dev/null; rc=$?
   kill "$kp" 2>/dev/null; wait "$kp" 2>/dev/null
   return "$rc"   # non-zero: the channel failed or was cut off by the timeout
 }
 
-# osrc_notify_event <kind> <target>: called for every logged event row. Always returns 0.
-# The lane is marked sent (and counted against the cap) only after the channel returns 0; a send in
-# flight holds <lane>.sending (owned like the lock) so a concurrent reminder does not send it twice.
-# A failed or timed-out send is logged and left unmarked: the next reminder retries it.
+# osrc_notify_event <kind> <target> [again-after-secs]: called for every logged event row. Always returns 0.
+# It queues the lane's news, then sends what is due. With a third argument (a target that is no lane, so
+# nothing ever re-arms it: a refused paid lane) the same news is told again after that long.
 osrc_notify_event() {
-  local kind="${1:-}" tgt="${2:-}" d lane f m state head ch now win max sent n rc
+  local kind="${1:-}" tgt="${2:-}" ttl="${3:-}" d lane f q m state mark now locked=1 had="" t
   [ -n "${OSRC_HOME:-}" ] && [ -n "$tgt" ] || return 0
   case "$tgt" in all|supervise|card) return 0 ;; esac       # fleet-level rows, not a lane
   d="$(_osrc_notify_dir)"
-  lane="$(printf '%s' "$tgt" | tr -cd '[:alnum:]._:-' | cut -c1-60)"; [ -n "$lane" ] || return 0
-  f="$d/lanes/$lane"
+  lane="$(printf '%s' "$tgt" | tr -cd '[:alnum:]._:-' | cut -c1-60)"; case "$lane" in ''|.|..) return 0 ;; esac
+  f="$d/lanes/$lane"; q="$d/pending/$lane"
   if ! m="$(_osrc_notify_map "$kind")"; then
-    _osrc_notify_rearms "$kind" && [ -f "$f" ] && rm -f "$f" 2>/dev/null   # the lane moved on: re-arm
+    _osrc_notify_rearms "$kind" && { [ -f "$f" ] || [ -f "$q" ]; } || return 0
+    _osrc_notify_lock "$d" || locked=0
+    rm -f "$f" "$q" 2>/dev/null   # the lane moved on: re-arm, and what was not told yet is out of date
+    [ "$locked" = 0 ] || _osrc_notify_unlock "$d"
     return 0
   fi
-  state="${m%%	*}"; head="${m#*	}"
-  ch="$(_osrc_notify_channel)"; [ "$ch" = none ] && return 0
-  mkdir -p "$d/lanes" 2>/dev/null || return 0
-  _osrc_notify_lock "$d" || return 0
+  state="${m%%	*}"; mark="$state"; [ "$kind" != failed ] || mark=failed
+  [ "$(_osrc_notify_channel)" != none ] || return 0
+  mkdir -p "$d/lanes" "$d/pending" 2>/dev/null || return 0
   now="$(_osrc_notify_now)"
-  if [ "$(cat "$f" 2>/dev/null)" = "$state" ]; then _osrc_notify_unlock "$d"; return 0; fi
-  if [ -f "$f.sending" ] && ! _osrc_notify_stale_send "$f.sending"; then _osrc_notify_unlock "$d"; return 0; fi
-  if _osrc_notify_quiet "$now"; then
-    printf '%s held-quiet %s %s\n' "$now" "$lane" "$state" >> "$d/log"; _osrc_notify_unlock "$d"; return 0
+  # Not free for 3 s: queue it anyway, a tick sends it.
+  _osrc_notify_lock "$d" || { locked=0; printf '%s lock-busy %s %s\n' "$now" "$lane" "$state" >> "$d/log"; }
+  if [ -n "$ttl" ] && [ -f "$f" ]; then
+    t="$(_osrc_notify_mtime "$f")"; [ $(( $(date +%s) - $(_osrc_notify_n "$t" 0) )) -lt "$ttl" ] || rm -f "$f"
   fi
-  win="$(_osrc_notify_n "${OSRC_NOTIFY_WINDOW:-}" 600)"; max="$(_osrc_notify_n "${OSRC_NOTIFY_MAX:-}" 5)"
-  sent="$(awk -v c=$((now - win)) '$1 > c' "$d/sent" 2>/dev/null)"
-  n="$(printf '%s' "$sent" | grep -c .)"
-  if [ "$n" -ge "$max" ]; then
-    printf '%s held-cap %s %s\n' "$now" "$lane" "$state" >> "$d/log"; _osrc_notify_unlock "$d"; return 0
+  if [ "$(cat "$f" 2>/dev/null)" = "$mark" ]; then
+    rm -f "$q" 2>/dev/null; [ "$locked" = 0 ] || _osrc_notify_unlock "$d"; return 0
   fi
-  printf '%s %s\n' "$_OSRC_NOTIFY_TOK" "$(date +%s)" > "$f.sending"
+  { IFS=' ' read -r had t < "$q"; } 2>/dev/null
+  # The same news already waits (maybe being sent right now): leave its row alone.
+  [ "$had" = "$mark" ] || { printf '%s %s %s %s\n' "$mark" "$RANDOM$RANDOM" "$now" "$kind" > "$d/new.$lane" && mv -f "$d/new.$lane" "$q"; } 2>/dev/null
+  [ "$locked" = 1 ] || return 0
   _osrc_notify_unlock "$d"
-  rc=0
-  if [ "$state" = "done" ]; then _osrc_notify_send "$ch" "Outsourcerer" "$lane: $head" "$lane" "$state" "$kind" || rc=$?
-  else _osrc_notify_send "$ch" "Outsourcerer: needs you" "$lane: $head" "$lane" "$state" "$kind" || rc=$?; fi
-  _osrc_notify_lock "$d" || { rm -f "$f.sending" 2>/dev/null; return 0; }
-  if [ "$rc" = 0 ]; then
+  _osrc_notify_drain event "$lane" "$state"
+  return 0
+}
+
+_osrc_notify_more() { [ "$1" -le 5 ] || printf ' and %s more' "$(($1 - 5))"; }
+
+# _osrc_notify_drain <event|tick> [<lane> <state>]: send what waits in notify/pending. One sender at a time
+# (notify/sending); news that arrives meanwhile goes out in its next round. A tick (supervise poll, beacon)
+# waits out notify/retry; an event does not. Free when nothing waits.
+_osrc_notify_drain() {
+  local how="$1" elane="${2:-}" estate="${3:-}" d="${OSRC_HOME:-}/notify" ch now next=0 fails=0 i=0 f rc held
+  local lane mark tok ts kind m state sent win max snap lanes n need nn warn wn fin fn title body st me
+  set -- "$d"/pending/*; [ -f "$1" ] || return 0
+  ch="$(_osrc_notify_channel)"; [ "$ch" != none ] || return 0
+  now="$(_osrc_notify_now)"
+  { IFS=' ' read -r next fails < "$d/retry"; } 2>/dev/null
+  next="$(_osrc_notify_n "$next" 0)"; fails="$(_osrc_notify_n "$fails" 0)"
+  [ "$how" = event ] || [ "$now" -ge "$next" ] || return 0
+  while [ "$i" -lt 3 ]; do
+    i=$((i + 1))
+    _osrc_notify_lock "$d" || return 0
+    if [ -f "$d/sending" ] && ! _osrc_notify_stale_send "$d/sending"; then _osrc_notify_unlock "$d"; return 0; fi
+    snap=""; lanes=""; n=0; need=""; nn=0; warn=""; wn=0; fin=""; fn=0
+    for f in "$d"/pending/*; do
+      [ -f "$f" ] || continue
+      mark=""; tok=""; ts=""; kind=""; { IFS=' ' read -r mark tok ts kind < "$f"; } 2>/dev/null
+      m="$(_osrc_notify_map "$kind")" || { rm -f "$f"; continue; }
+      if [ $((now - $(_osrc_notify_n "$ts" 0))) -gt 86400 ]; then
+        printf '%s dropped-old %s %s\n' "$now" "${f##*/}" "$kind" >> "$d/log"; rm -f "$f"; continue
+      fi
+      lane="${f##*/}"; state="${m%%	*}"; n=$((n + 1)); lanes="${lanes:+$lanes }$lane"
+      title="$lane: ${m#*	}"; st="$state $kind"   # what a single one says
+      snap="$snap$lane $tok $mark $state $kind
+"
+      case "$state" in
+        needs-you) nn=$((nn + 1)); [ "$nn" -gt 5 ] || need="${need:+$need, }$lane" ;;
+        warning)   wn=$((wn + 1)); [ "$wn" -gt 5 ] || warn="${warn:+$warn, }$lane" ;;
+        *)         fn=$((fn + 1)); [ "$fn" -gt 5 ] || fin="${fin:+$fin, }$lane" ;;
+      esac
+    done
+    [ "$n" -gt 0 ] || { rm -f "$d/retry"; _osrc_notify_unlock "$d"; return 0; }
+    held=""; win="$(_osrc_notify_n "${OSRC_NOTIFY_WINDOW:-}" 600)"; max="$(_osrc_notify_n "${OSRC_NOTIFY_MAX:-}" 5)"
+    if _osrc_notify_quiet "$now"; then held=quiet
+    elif [ "$(awk -v c=$((now - win)) '$1 > c { n++ } END { print n + 0 }' "$d/sent" 2>/dev/null || echo 0)" -ge "$max" ]; then held=cap; fi
+    if [ -n "$held" ]; then
+      [ "$how" != event ] || printf '%s held-%s %s %s\n' "$now" "$held" "$elane" "$estate" >> "$d/log"
+      printf '%s %s\n' "$((now + 60))" "$fails" > "$d/retry"; _osrc_notify_unlock "$d"; return 0
+    fi
+    if [ "$n" = 1 ]; then body="$title"
+    else
+      body="${need:+Needs you: $need$(_osrc_notify_more "$nn"). }${warn:+Cash cap 80% spent: $warn$(_osrc_notify_more "$wn"). }${fin:+Finished: $fin$(_osrc_notify_more "$fn").}"
+      body="${body% }"; st="done digest"; [ "$wn" = 0 ] || st="warning digest"; [ "$nn" = 0 ] || st="needs-you digest"
+    fi
+    title="Outsourcerer: needs you"; [ "${st%% *}" != "done" ] || title="Outsourcerer"
+    me="$_OSRC_NOTIFY_TOK $(date +%s)"; printf '%s\n' "$me" > "$d/sending"
+    _osrc_notify_unlock "$d"
+    rc=0; _osrc_notify_send "$ch" "$title" "$body" "$lanes" "${st%% *}" "${st#* }" || rc=$?
+    _osrc_notify_lock "$d" || printf '%s lock-busy %s after the send\n' "$now" "$lanes" >> "$d/log"   # record the result anyway
+    [ "$(cat "$d/sending" 2>/dev/null)" != "$me" ] || rm -f "$d/sending"
+    if [ "$rc" != 0 ]; then
+      fails=$((fails + 1)); next=$((60 * (1 << (fails > 5 ? 5 : fails - 1)))); [ "$next" -le 1200 ] || next=1200
+      printf '%s failed %s via %s rc=%s (try %s, again in %s s)\n' "$now" "$lanes" "$ch" "$rc" "$fails" "$next" >> "$d/log"
+      printf '%s %s\n' "$((now + next))" "$fails" > "$d/retry"; _osrc_notify_unlock "$d"; return 0
+    fi
+    fails=0; rm -f "$d/retry"
     sent="$(awk -v c=$((now - win)) '$1 > c' "$d/sent" 2>/dev/null)"
     { [ -n "$sent" ] && printf '%s\n' "$sent"; printf '%s\n' "$now"; } > "$d/sent.tmp" && mv -f "$d/sent.tmp" "$d/sent"
-    printf '%s\n' "$state" > "$f"
-    printf '%s sent %s %s %s via %s\n' "$now" "$lane" "$state" "$kind" "$ch" >> "$d/log"
-  else
-    printf '%s failed %s %s %s via %s rc=%s (retried by the next reminder)\n' "$now" "$lane" "$state" "$kind" "$ch" "$rc" >> "$d/log"
-  fi
-  rm -f "$f.sending" 2>/dev/null
-  _osrc_notify_unlock "$d"
+    while IFS=' ' read -r lane tok mark state kind; do
+      [ -n "$lane" ] || continue
+      m=""; { IFS=' ' read -r m ts st < "$d/pending/$lane"; } 2>/dev/null
+      # Its row changed while the message went out: the lane moved on, or has newer news. Not told yet.
+      [ "$ts" = "$tok" ] && [ -n "$m" ] || continue
+      printf '%s\n' "$mark" > "$d/lanes/$lane"; rm -f "$d/pending/$lane"
+      printf '%s sent %s %s %s via %s\n' "$now" "$lane" "$state" "$kind" "$ch" >> "$d/log"
+    done <<<"$snap"
+    [ "$({ wc -c < "$d/log" || echo 0; } 2>/dev/null)" -lt 262144 ] || { tail -n 1000 "$d/log" > "$d/log.tmp" && mv -f "$d/log.tmp" "$d/log"; }
+    _osrc_notify_unlock "$d"
+  done
   return 0
 }

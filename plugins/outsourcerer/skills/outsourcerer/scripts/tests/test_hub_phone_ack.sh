@@ -6,7 +6,9 @@
 #      ACKED baseline (`hub link synced`), so the next payload carries all unpublished changes and
 #      removed ids; an unchanged unacked payload is not re-announced; the ack promotes the pending
 #      baseline and drops the payload; a stale ack (an older payload id) is refused.
-#   2. M10: a base.json that does not parse is moved aside and the tick does a full sync that says so,
+#      What an unacked payload carried is sent again even when it changed back or left the page: it may
+#      have been published without the ack.
+#   2. M10: an acked.json that does not parse is moved aside and the tick does a full sync that says so,
 #      never a silent stop.
 #   3. M9: the lock holds an owner (pid + token). A live holder older than 2 min keeps it; a dead
 #      holder's lock is taken over at once; a contender that judged an OLD owner stale cannot steal
@@ -34,7 +36,7 @@ echo "=== 1. the baseline moves only on the ack ==="
 mk a1 b1; _osrc_phone_sync_tick "$SD" 1000
 [ "$(nev)" = 1 ] && jq -e '.full == true' "$PAY" >/dev/null && ok "first sync is full" || bad "first: $(nev) $(ids)"
 last_ev="$(tail -1 "$EVS")"; grep -q 'hub link synced' <<<"$last_ev" && ok "the mc-sync NEXT tells the orchestrator to ack with hub link synced" || bad "NEXT: $(tail -1 "$EVS")"
-cmd_hub link synced >/dev/null 2>&1 && [ ! -e "$PAY" ] && [ -f "$D/base.json" ] && ok "hub link synced promotes the baseline and drops the published payload" || bad "ack: $(ls "$D")"
+cmd_hub link synced >/dev/null 2>&1 && [ ! -e "$PAY" ] && [ -f "$D/acked.json" ] && ok "hub link synced promotes the baseline and drops the published payload" || bad "ack: $(ls "$D")"
 # The orchestrator never publishes payload 2: A changes, then 5 min later B changes.
 mk a2 b1; _osrc_phone_sync_tick "$SD" 1400
 [ "$(ids)" = '["A:a2"]' ] && ok "A's change is sent" || bad "p2: $(ids)"
@@ -60,14 +62,44 @@ o="$(cmd_hub link synced 2>&1)"; rc=$?; o2="$(cmd_hub link synced 2>&1)"; rc2=$?
 [ "$rc" = 0 ] && [ "$rc2" = 0 ] && case "$o2" in *"othing"*) true ;; *) false ;; esac && ok "a second ack with nothing pending is a harmless no-op" || bad "double ack: $rc $o / $rc2 $o2"
 [ ! -d "$LK" ] && ok "every ack releases the lock" || bad "lock left"
 
+cmd_hub link synced >/dev/null 2>&1
+
+echo "=== 1b. published but not acked, then changed back ==="
+mk c1 d1; _osrc_phone_sync_tick "$SD" 3710; [ "$(ids)" = '["A:c1","B:d1"]' ] || bad "1b start: $(ids)"
+cmd_hub link synced >/dev/null 2>&1
+mk c2 d1; _osrc_phone_sync_tick "$SD" 4020; n0="$(nev)"; pub="$(ids)"
+[ "$pub" = '["A:c2"]' ] || bad "1b: expected A:c2 to be sent, got $pub"
+mk c1 d1; _osrc_phone_sync_tick "$SD" 4330
+[ "$(nev)" -gt "$n0" ] && [ "$(ids)" = '["A:c1"]' ] && ok "a sent change that is taken back is sent again as it now is" || bad "H5: the phone keeps the old state: $(nev) vs $n0 $(ids)"
+printf '{"generated_at":"x","projects":[{"id":"A","name":"A","status":"c1"},{"id":"B","name":"B","status":"d1"},{"id":"N","name":"N","status":"n1"}],"limits":[]}' > "$SD/hub.json"
+_osrc_phone_sync_tick "$SD" 4640; mk c1 d1; _osrc_phone_sync_tick "$SD" 4950
+jq -e '.removed == ["N"] and ([.projects[].id] == ["A"])' "$PAY" >/dev/null && ok "a project that came and went between two acks is removed from the phone" || bad "H5 came and went: $(jq -c . "$PAY" 2>/dev/null)"
+cmd_hub link synced >/dev/null 2>&1; n0="$(nev)"; _osrc_phone_sync_tick "$SD" 5260
+[ "$(nev)" = "$n0" ] && [ ! -e "$PAY" ] && ok "after the ack nothing is left over" || bad "leftover: $(nev) vs $n0 $(ls "$D")"
+
+echo "=== 1c. big pages, and a session on an older version ==="
+jq -n '{generated_at:"x", limits:[], projects:[range(0;30) | {id:"p\(.)", name:"n", status:"s", note:("y" * 45000)}]}' > "$SD/hub.json"
+_osrc_phone_sync_tick "$SD" 5600; cmd_hub link synced >/dev/null 2>&1
+[ "$(wc -c < "$D/acked.json")" -gt 1200000 ] || bad "1c: the baseline is only $(wc -c < "$D/acked.json") bytes"
+jq -c '.projects[3].status = "moved"' "$SD/hub.json" > "$TMP/h" && mv "$TMP/h" "$SD/hub.json"; _osrc_phone_sync_tick "$SD" 5910
+[ "$(ids)" = '["p3:moved"]' ] && ok "a baseline over 1 MB still gives the changed doc" || bad "H1: a big baseline stops the sync: $(ids)"
+sid="$(jq -r '.sync // empty' "$PAY")"; printf '{"full":false,"projects":[]}' > "$PAY"; printf '{"p":{},"l":"[]"}' > "$D/base.json"
+cmd_hub link synced "$sid" >/dev/null 2>&1 && bad "acked a payload that another version had replaced" || ok "an ack is refused when payload.json is no longer the one it names"
+n0="$(nev)"; _osrc_phone_sync_tick "$SD" 6220
+[ "$(nev)" = $((n0 + 1)) ] && [ "$(ids)" = '["p3:moved"]' ] && ok "and the next tick sends it again, whatever base.json says" || bad "older version: $(nev) vs $n0 $(ids)"
+cmd_hub link synced >/dev/null 2>&1; echo '{bad' > "$SD/hub.json"
+e="$(_osrc_phone_sync_tick "$SD" 6600 2>&1)"; case "$e" in *"could not build the payload"*) ok "a payload that cannot be built says so" ;; *) bad "silent failure: [$e]" ;; esac
+[ ! -d "$LK" ] || bad "a failed payload left the lock"
+mk a5 b5; _osrc_phone_sync_tick "$SD" 7000; cmd_hub link synced >/dev/null 2>&1
+
 echo "=== 2. a corrupt baseline never stops sync ==="
-printf '{bad' > "$D/base.json"; n0="$(nev)"
-mk a5 b5; _osrc_phone_sync_tick "$SD" 3800
+printf '{bad' > "$D/acked.json"; n0="$(nev)"
+mk a5 b5; _osrc_phone_sync_tick "$SD" 7400
 [ "$(nev)" = $((n0 + 1)) ] && jq -e '.full == true' "$PAY" >/dev/null && [ "$(ids)" = '["A:a5","B:b5"]' ] \
-  && ok "an unreadable base.json gives a full sync" || bad "M10 corrupt base: $(nev) vs $n0, $(ids)"
-[ -f "$D/base.json.corrupt" ] && ok "the bad baseline is moved aside to base.json.corrupt" || bad "no base.json.corrupt: $(ls "$D")"
+  && ok "an unreadable acked.json gives a full sync" || bad "M10 corrupt base: $(nev) vs $n0, $(ids)"
+[ -f "$D/acked.json.corrupt" ] && ok "the bad baseline is moved aside to acked.json.corrupt" || bad "no acked.json.corrupt: $(ls "$D")"
 last_ev="$(tail -1 "$EVS")"; grep -qi 'baseline' <<<"$last_ev" && ok "the event detail says the baseline was unreadable" || bad "detail: $(tail -1 "$EVS")"
-cmd_hub link synced >/dev/null 2>&1; mk a6 b5; _osrc_phone_sync_tick "$SD" 4200
+cmd_hub link synced >/dev/null 2>&1; mk a6 b5; _osrc_phone_sync_tick "$SD" 7800
 [ "$(ids)" = '["A:a6"]' ] && ok "after the ack, diffs resume against the new baseline" || bad "resume: $(ids)"
 cmd_hub link synced >/dev/null 2>&1
 

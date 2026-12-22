@@ -7,7 +7,8 @@
 # than OSRC_MC_SYNC_MIN (5) minutes, it writes a capped payload (changed docs only) and appends ONE
 # `mc-sync` wake event for the session whose tick won the per-user lock. The orchestrator then
 # publishes the payload with if_version writes (the page and the data tool live on its side), then
-# acks with `hub link synced <id>`; only the ack moves the baseline (base.pending.json -> base.json).
+# acks with `hub link synced <id>`; only the ack moves the baseline (base.pending.json -> acked.json).
+# Versions before 0.20 move their base.json without an ack, so that file is never read here.
 # Sourced by outsourcerer.sh's lib loader; bash 3.2 safe.
 
 _osrc_phone_dir() { printf '%s/hub/mc-sync' "$OSRC_HOME"; }
@@ -113,7 +114,7 @@ cmd_hub_link() {
   [ ! -L "$f" ] || { echo "hub link: $f is a symlink, refusing" >&2; return 1; }
   case "$u" in
     --clear) _osrc_phone_lock || { echo "hub link: another session holds the lock, try again" >&2; return 1; }
-             rm -f "$f" "$(_osrc_phone_dir)"/base*.json "$(_osrc_phone_dir)/payload.json"; _osrc_phone_unlock; echo "Phone artifact unpinned."; return 0 ;;
+             rm -f "$f" "$(_osrc_phone_dir)"/base*.json "$(_osrc_phone_dir)"/{acked,payload}.json; _osrc_phone_unlock; echo "Phone artifact unpinned."; return 0 ;;
     synced) _osrc_phone_ack "${2:-}"; return $? ;;
     off|on) [ "$u" = off ] && : > "$(_osrc_phone_dir)/off" || rm -f "$(_osrc_phone_dir)/off"
             echo "Mission Control phone sync is $u."; return 0 ;;
@@ -128,7 +129,7 @@ cmd_hub_link() {
   fi
   if [ "$cur" = "$u" ]; then _osrc_phone_unlock; printf 'Already pinned: %s\n' "$u"; return 0; fi
   tmp="$f.tmp.$$"; ( umask 077; printf '%s\n' "$u" > "$tmp" ) && mv -f "$tmp" "$f" || { rm -f "$tmp"; _osrc_phone_unlock; echo "hub link: could not write $f" >&2; return 1; }
-  rm -f "$(_osrc_phone_dir)"/base*.json "$(_osrc_phone_dir)/payload.json" "$(_osrc_phone_dir)/off"   # a new artifact starts empty: the next sync sends every doc
+  rm -f "$(_osrc_phone_dir)"/base*.json "$(_osrc_phone_dir)"/{acked,payload}.json "$(_osrc_phone_dir)/off"   # a new artifact starts empty: the next sync sends every doc
   _osrc_phone_unlock
   printf 'Pinned. %s\n' "$(_osrc_phone_say)"
 }
@@ -148,20 +149,29 @@ _osrc_phone_ack() {
     printf 'hub link synced: payload %s was superseded by %s; publish %s, then hub link synced %s\n' "$1" "${cur:-?}" "$d/payload.json" "${cur:-}" >&2
     return 1
   fi
-  mv -f "$pend" "$d/base.json" && rm -f "$d/payload.json"; _osrc_phone_unlock
+  if [ "$(jq -r '.sync // empty' "$d/payload.json" 2>/dev/null)" != "$cur" ]; then   # a session on an older version wrote over it
+    _osrc_phone_unlock; echo "hub link synced: $d/payload.json is no longer payload ${cur:-?}; the next mc-sync event sends it again" >&2; return 1
+  fi
+  jq -c '{id, p, l}' "$pend" > "$d/acked.json.tmp.$$" && mv -f "$d/acked.json.tmp.$$" "$d/acked.json" && rm -f "$pend" "$d/payload.json" \
+    || { rm -f "$d/acked.json.tmp.$$"; _osrc_phone_unlock; echo "hub link synced: could not write $d/acked.json" >&2; return 1; }
+  _osrc_phone_unlock
   echo "Phone sync confirmed (payload ${cur:-?}); the next payload diffs from here."
 }
 
-# _osrc_phone_payload <export.json> <base.json|-> <out> <full 0|1>: the capped sync payload.
+# _osrc_phone_payload <export.json> <acked.json|-> <out> <full 0|1> [<base.pending.json>]: the capped sync payload.
+# Whatever an unacked payload carried is sent again (its `t` ids, `tl` for limits), changed back or not:
+# it may have been published without the ack, and then the phone shows it. Both files go in by name; as an
+# argument a baseline over 128 KB (Linux) or 1 MB (macOS) would stop jq from starting.
 # Change detection ignores clocks (keys ending At/_at, ages, "updated" stamps), so a tick that only
 # moved time sends nothing. Caps: OSRC_MC_SYNC_MAX_DOCS (40) projects, OSRC_MC_SYNC_DOC_MAX (48000)
 # bytes per doc (history then lanes then board trimmed, then a stub), limits only when they changed.
 # Shipped projects older than the export's 7 days are already gone from it, so they land in `removed`.
 _osrc_phone_payload() {
-  local maxd maxb base='{}'
+  local maxd maxb base=/dev/null pend=/dev/null
   maxd="$(_osrc_phone_num "${OSRC_MC_SYNC_MAX_DOCS:-}" 40)"; maxb="$(_osrc_phone_num "${OSRC_MC_SYNC_DOC_MAX:-}" 48000)"
-  [ "$4" = 0 ] && [ -f "$2" ] && base="$(cat "$2")"
-  jq -c --argjson base "$base" --argjson maxd "$maxd" --argjson maxb "$maxb" --arg full "$4" '
+  [ "$4" = 0 ] && [ -f "$2" ] && base="$2"
+  [ -n "${5:-}" ] && [ -f "$5" ] && pend="$5"
+  jq -c --slurpfile bf "$base" --slurpfile pf "$pend" --argjson maxd "$maxd" --argjson maxb "$maxb" --arg full "$4" '
     def calm: walk(if type == "object" then with_entries(select(.key | test("(At|_at|_s|Min|MinAgo|^updated|^age|^exported|^generated|^checked)$|^(updated|age|idle)") | not)) else . end);
     def h: calm | tojson;
     def fit: if (tojson | length) <= $maxb then . else
@@ -169,16 +179,19 @@ _osrc_phone_payload() {
         ($a + {lanes: ((.lanes // [])[:20])}) as $b | if ($b | tojson | length) <= $maxb then $b else
         ($b | del(.boardTracks, .flow, .themes, .members)) as $c | if ($c | tojson | length) <= $maxb then $c else
         {id, name, status, pct, next, summary: ((.summary // "") | tostring | .[:400]), truncated:true} end end end end;
-    . as $e
+    . as $e | ($bf[0] // {}) as $base | ($pf[0].t // []) as $t | ($pf[0].tl // false) as $tl
     | ([$e.projects[]? | select(type == "object" and (.id | type) == "string")][:$maxd]) as $ps
     | ($ps | map({key:.id, value:h}) | from_entries) as $hp
     | (($e.limits // []) | h) as $hl
+    | [$ps[] | select($base.p[.id] != $hp[.id] or (.id as $i | $t | index([$i]) != null)) | .id] as $send
+    | ((($base.p // {}) | keys) + $t | unique | map(select($hp[.] == null))) as $gone
+    | ($base.l != $hl or $tl) as $sl
     | {generated_at: $e.generated_at, full: ($full == "1"),
-       projects: [$ps[] | select($base.p[.id] != $hp[.id]) | fit],
-       removed: [($base.p // {}) | keys[] | select($hp[.] == null)],
-       limits: (if $base.l == $hl then null else ($e.limits // []) end),
+       projects: [$ps[] | select(.id as $i | $send | index([$i]) != null) | fit],
+       removed: $gone,
+       limits: (if $sl then ($e.limits // []) else null end),
        skipped: (([$e.projects[]?] | length) - ($ps | length)),
-       _base: {p:$hp, l:$hl}}' "$1" > "$3.tmp.$$" 2>/dev/null && mv -f "$3.tmp.$$" "$3" || { rm -f "$3.tmp.$$"; return 1; }
+       _base: {p:$hp, l:$hl, t: ($send + $gone | unique), tl: $sl}}' "$1" > "$3.tmp.$$" 2>/dev/null && mv -f "$3.tmp.$$" "$3" || { rm -f "$3.tmp.$$"; return 1; }
 }
 
 # _osrc_phone_sync_tick <owner state dir> <now>: after the tick's export (lib/supervise.sh _sv_tick).
@@ -205,21 +218,26 @@ _osrc_phone_sync_tick() {
     _osrc_phone_unlock; return 0
   fi
   [ "$last" -eq 0 ] || [ $(( now - last )) -ge $(( mins * 60 )) ] || { _osrc_phone_unlock; return 0; }
-  pay="$d/payload.json"; local base="$d/base.json" pend="$d/base.pending.json" nxt="$d/payload.next.json" full=0 note='' renag
+  pay="$d/payload.json"; local base="$d/acked.json" pend="$d/base.pending.json" nxt="$d/payload.next.json" full=0 note='' renag
   if [ -f "$base" ] && ! jq -e 'type == "object"' "$base" >/dev/null 2>&1; then
     mv -f "$base" "$base.corrupt" 2>/dev/null || rm -f "$base"
-    note='; the last baseline was unreadable (moved to base.json.corrupt), so this is a full sync'
+    note='; the last baseline was unreadable (moved to acked.json.corrupt), so this is a full sync'
   fi
-  [ -f "$base" ] || full=1
-  _osrc_phone_payload "$dir/hub.json" "$base" "$nxt" "$full" || { rm -f "$nxt"; _osrc_phone_unlock; return 0; }
+  # A pin newer than the baseline: another version of this tool pinned a different, empty artifact.
+  if [ ! -f "$base" ] || [ "$(_osrc_phone_url_file)" -nt "$base" ]; then full=1; fi
+  if [ -f "$pend" ] && ! jq -e 'type == "object"' "$pend" >/dev/null 2>&1; then rm -f "$pend"; full=1; fi
+  if ! _osrc_phone_payload "$dir/hub.json" "$base" "$nxt" "$full" "$pend"; then
+    printf '[outsourcerer] phone sync: could not build the payload from %s; the phone keeps its last state\n' "$dir/hub.json" >&2
+    rm -f "$nxt"; _osrc_phone_unlock; return 0
+  fi
   n="$(jq '.projects | length' "$nxt")"; r="$(jq '.removed | length' "$nxt")"; l="$(jq '.limits != null' "$nxt")"
-  # Back to the acked baseline: nothing to publish, and an unpublished payload is moot.
+  # Nothing differs from what the phone was confirmed to show, and nothing unconfirmed is out there.
   if [ "$n" = 0 ] && [ "$r" = 0 ] && [ "$l" = false ]; then rm -f "$nxt" "$pay" "$pend"; _osrc_phone_unlock; return 0; fi
   # The same changes as the unacked payload already announced: no repeat wake inside
   # OSRC_MC_SYNC_RENAG_MIN (30), then one reminder in case that wake was lost.
   renag="$(_osrc_phone_num "${OSRC_MC_SYNC_RENAG_MIN:-}" 30)"
   if [ -f "$pay" ] && [ -f "$pend" ] && [ $(( now - last )) -lt $(( renag * 60 )) ] \
-     && jq -n -e --slurpfile a "$pend" --slurpfile b "$nxt" '($a[0] | {p, l}) == $b[0]._base' >/dev/null 2>&1; then
+     && jq -n -e --slurpfile a "$pend" --slurpfile b "$nxt" --slurpfile c "$pay" '($a[0] | {p, l}) == ($b[0]._base | {p, l}) and $a[0].id == $c[0].sync' >/dev/null 2>&1; then
     rm -f "$nxt"; _osrc_phone_unlock; return 0
   fi
   jq -c --argjson id "$now" '._base + {id: $id}' "$nxt" > "$pend.tmp.$$" && mv -f "$pend.tmp.$$" "$pend"

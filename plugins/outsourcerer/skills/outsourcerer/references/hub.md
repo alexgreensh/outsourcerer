@@ -142,10 +142,12 @@ orchestrator in every session writes to that one and never makes a second.
   (or `--clear`) is `full`. Each payload carries a `sync` id. The baseline moves only when the
   orchestrator confirms it published, with `hub link synced <id>`: until then the tick writes the
   new baseline to `base.pending.json` and every later payload is diffed against the last confirmed
-  one, so it carries every unpublished change and `removed` id. An unconfirmed payload with nothing
+  one (`acked.json`), so it carries every unpublished change and `removed` id. A doc that an
+  unconfirmed payload carried is sent again even when it changed back, because that payload may have
+  been published without the confirmation. An unconfirmed payload with nothing
   new is not re-announced for `OSRC_MC_SYNC_RENAG_MIN` (30) minutes, then is announced once more.
-  An ack naming an older id (a newer payload superseded it) is refused. A `base.json` that does not
-  parse is moved to `base.json.corrupt` and that tick sends a full sync that says so.
+  An ack naming an older id (a newer payload superseded it) is refused. An `acked.json` that does not
+  parse is moved to `acked.json.corrupt` and that tick sends a full sync that says so.
 - **The lock.** One `hub/mc-sync/lock` directory per user, born with an `owner` file (pid and a
   unique token). It is taken over only when its owner pid is dead, it has no owner and is older than
   2 minutes, or it is older than `OSRC_MC_LOCK_MAX_MIN` (30); the takeover renames it aside and

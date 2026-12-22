@@ -706,8 +706,10 @@ _osrc_event() {  # <kind> <target> <detail> <next> [src]
     printf '{"ts":%s,"kind":"%s","target":"%s","detail":"%s","next":"%s","src":"%s"}\n' \
       "$ts" "$kind" "$target" "$d1" "$n1" "$src" >> "$f" 2>/dev/null || true
   fi
-  # Tell the person, like _sv_append does (cash cap 80%/park, caps, spend refusals; lib/notify.sh).
-  declare -F osrc_notify_event >/dev/null && osrc_notify_event "$(_osrc_notify_kind "$kind" "$src" "$detail")" "$target" >/dev/null 2>&1
+  # Tell the person, like _sv_append does (cash cap 80%/park, caps, spend refusals; lib/notify.sh). A refusal
+  # names a provider lane, which never "moves on": the same one is told again after an hour.
+  local again=3600; [ "$src" != cashcap ] || again=""
+  declare -F osrc_notify_event >/dev/null && osrc_notify_event "$(_osrc_notify_kind "$kind" "$src" "$detail")" "$target" "$again" >/dev/null 2>&1
   printf 'EVENT %s %s %s %s\n' "$kind" "$target" "$ts" "$detail"
   printf 'NEXT %s\n' "$next"
 }

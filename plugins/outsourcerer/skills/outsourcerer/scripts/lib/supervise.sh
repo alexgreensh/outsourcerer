@@ -495,6 +495,7 @@ _sv_observe_all() { # [src]
     done
   done
   _sv_remote_poll "${1:-beacon}"
+  ! type _osrc_notify_drain >/dev/null 2>&1 || _osrc_notify_drain tick >/dev/null 2>&1   # what was held or failed to send
 }
 
 # Remote lanes print EVENT/NEXT pairs; distinguish done events for new branch heads.
@@ -841,6 +842,7 @@ _sv_main() { # <sid> <once> [ids...]
       fi
     done
     _sv_remote_poll supervise
+    ! type _osrc_notify_drain >/dev/null 2>&1 || _osrc_notify_drain tick >/dev/null 2>&1   # what was held or failed to send
     [ -z "$sid" ] || [ "${_sv_all:-0}" = 1 ] || _sv_underused "$sid" "$now"   # EVENT underused (lib/underused.sh)
     seen="$(printf '%s\n' $seen $targets | sort -u | tr '\n' ' ')"   # a target dropped mid-settle still has its event in this batch
     tj="$(_sv_target_set $seen)"

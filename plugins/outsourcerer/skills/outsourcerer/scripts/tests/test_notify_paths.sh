@@ -7,8 +7,10 @@
 #   M7  composer-blocked (the D21 freeze) notifies as needs-you; neutral rows (drift, mc-sync,
 #       unreviewed...) between two reminders do not re-arm the dedupe.
 #   M8  a send that fails is not marked sent: the next reminder retries it.
-#   M9  the notify lock has an owner: a stale lock is broken only when its owner is dead, two
-#       contenders never both hold it, and a release never removes another holder's lock.
+#   M9  the notify lock has a holder: it is broken when that holder is dead or 60 s old (a pid can be
+#       reused), two contenders never both hold it, a release never removes another holder's lock,
+#       and its name is one that versions before 0.20 do not use.
+#   M10 what happens while a send runs is not lost, and a notifier that ignores TERM is killed.
 #   M6  approval rows stay live while the pane shows menu-unsent (menu still open).
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"; L="$HERE/../lib"; FXS="$HERE/fixtures/screen"
@@ -80,33 +82,63 @@ fresh 3c
 OSRC_NOTIFY_TIMEOUT=1 OSRC_NOTIFY_CMD='sleep 30' ev question R4
 [ ! -f "$OSRC_HOME/notify/lanes/R4" ] && ok "a timed-out send is not marked sent" || no "timeout marked sent"
 
-echo "=== M9: the notify lock has an owner ==="
+echo "=== M10: events during a send, and a notifier that will not stop ==="
+slow='printf "%s|%s|%s|%s\n" "$2" "$OSRC_NOTIFY_LANE" "$OSRC_NOTIFY_STATE" "$OSRC_NOTIFY_KIND" >> "$NOTIFY_OUT"; case "$2" in *approval*) sleep 4 ;; esac'
+during() { # <lane>: an approval whose send takes 4 s, then the later kinds while it is still going out
+  local l="$1" n=0; shift
+  OSRC_NOTIFY_TIMEOUT=20 OSRC_NOTIFY_CMD="$slow" ev approval "$l" & local p=$!
+  while [ "$(sent)" = 0 ] && [ "$n" -lt 200 ]; do sleep 0.1; n=$((n + 1)); done
+  while [ $# -gt 0 ]; do ev "$1" "$l"; shift; done; wait "$p"; }
+fresh 5; during E1 approved; ev approval E1
+[ "$(grep -c '^E1: approval held' "$NOTIFY_OUT")" = 2 ] && ok "approved while its notification went out: the next approval is told" || no "approved during a send: [$(cat "$NOTIFY_OUT")]"
+fresh 5b; during E2 done
+grep -q '^E2: finished|' "$NOTIFY_OUT" && ok "finished while the approval went out: told too" || no "done during a send lost: [$(cat "$NOTIFY_OUT")]"
+fresh 5c; ev approval F1 failed F1; grep -q '^F1: failed|' "$NOTIFY_OUT" && ok "a lane that fails after its approval was told: told" || no "failed after approval: [$(cat "$NOTIFY_OUT")]"
+ev limit F2 limit-resumed F2 approval F2
+[ "$(grep -c '|F2|' "$NOTIFY_OUT")" = 2 ] && ok "limit, resumed, then an approval: both told" || no "limit-resumed does not re-arm: [$(cat "$NOTIFY_OUT")]"
+fresh 5d
+spend _osrc_event approval paidlane "paid lane" "rerun" spend; spend _osrc_event approval paidlane "paid lane" "rerun" spend
+[ "$(sent)" = 1 ] && ok "the same refused paid lane twice in a row: once" || no "refusal dup: $(sent)"
+touch -t 202001010000 "$OSRC_HOME/notify/lanes/paidlane"; spend _osrc_event approval paidlane "paid lane" "rerun" spend
+[ "$(sent)" = 2 ] && ok "and again an hour later" || no "a refused lane is silent for ever: $(sent)"
+fresh 5e; t0="$(date +%s)"
+( OSRC_NOTIFY_TIMEOUT=1 OSRC_NOTIFY_CMD='trap "" TERM; while :; do sleep 1; done' ev approval G1 ) & p=$!
+( sleep 40; kill -KILL "$p" 2>/dev/null; pkill -KILL -P "$p" 2>/dev/null ) & k=$!
+wait "$p"; r=$?; kill "$k" 2>/dev/null; wait "$k" 2>/dev/null
+[ "$r" = 0 ] && [ $(( $(date +%s) - t0 )) -lt 35 ] && ok "a notifier that ignores TERM is killed ($(( $(date +%s) - t0 ))s)" || no "the notifier blocked its caller (rc $r)"
+
+echo "=== M9: the notify lock has a holder ==="
 fresh 4; d="$OSRC_HOME/notify"; mkdir -p "$d"
 # stat answers slowly, so every contender sees the same stale lock before any breaks it
 for t in stat; do r="$(command -v $t)"; printf '#!/bin/sh\nsleep 0.4\nexec %s "$@"\n' "$r" > "$TMP/bin/$t"; chmod +x "$TMP/bin/$t"; done
-# an ownerless lock left 2020 by a killed run (the old format): six contenders break it at once
-mkdir "$d/.lock"; touch -t 202001010000 "$d/.lock"
+# a lock without a holder, left 2020 by a run killed while taking it: six contenders break it at once
+mkdir "$d/.turn"; touch -t 202001010000 "$d/.turn"
 dead="$(osrc_test_dead_pid)"
 : > "$TMP/holders"
 for i in 1 2 3 4 5 6; do
   ( PATH="$TMP/bin:$PATH"; . "$L/atomic-claim.sh"; . "$L/notify.sh"
-    if _osrc_notify_lock "$d"; then   # direct: the holder must own it (old code cannot spin here, the lock is empty)
+    if _osrc_notify_lock "$d"; then
       echo "in $i" >> "$TMP/holders"; mkdir "$TMP/cs" 2>/dev/null || echo "OVERLAP $i" >> "$TMP/holders"
       sleep 0.6; rmdir "$TMP/cs" 2>/dev/null; _osrc_notify_unlock "$d"
     fi ) &
 done; wait
 grep -q OVERLAP "$TMP/holders" && no "two holders at once: $(tr '\n' ' ' < "$TMP/holders")" || ok "a stale lock broken by six contenders: never two holders"
 grep -q '^in ' "$TMP/holders" && ok "the stale lock (dead owner) was taken over" || no "nobody got the lock: $(cat "$TMP/holders")"
-# a dead owner's lock is taken over (the old code spun forever on a lock with a file in it)
-rm -rf "$d/.lock"; mkdir "$d/.lock"; printf '%s x\n' "$dead" > "$d/.lock/owner"; touch -t 202001010000 "$d/.lock"
+# a dead holder's lock is taken over at once
+rm -rf "$d/.turn"; mkdir "$d/.turn"; printf '%s\n%s x\n' "$dead" "$dead" > "$d/.turn/pid"
 ( . "$L/atomic-claim.sh"; . "$L/notify.sh"; bounded _osrc_notify_lock "$d" ) && ok "a lock whose owner is dead is taken over" || no "dead owner's lock not taken over (or hung)"
-# a live owner's lock is never broken, however old
-rm -rf "$d/.lock"; mkdir "$d/.lock"; printf '%s x\n' "$$" > "$d/.lock/owner"; touch -t 202001010000 "$d/.lock"
-( . "$L/atomic-claim.sh"; . "$L/notify.sh"; bounded _osrc_notify_lock "$d" ) && no "broke a live owner's old lock" || ok "an old lock with a live owner is not broken"
+# a live holder's lock is respected, but not for ever: after 60 s that pid belongs to something else
+rm -rf "$d/.turn"; mkdir "$d/.turn"; printf '%s\n%s x\n' "$$" "$$" > "$d/.turn/pid"
+( . "$L/atomic-claim.sh"; . "$L/notify.sh"; bounded _osrc_notify_lock "$d" ) && no "broke a live holder's lock" || ok "a lock with a live holder is not broken"
 # a release removes only its own lock
 ( . "$L/atomic-claim.sh"; . "$L/notify.sh"; _osrc_notify_unlock "$d" )
-[ -d "$d/.lock" ] && ok "unlock by a non-owner leaves the holder's lock" || no "unlock removed another holder's lock"
-rm -rf "$d/.lock"
+[ -d "$d/.turn" ] && ok "unlock by a non-owner leaves the holder's lock" || no "unlock removed another holder's lock"
+OSRC_NOTIFY_CMD="${OSRC_NOTIFY_CMD}" ev done U1
+[ "$(sent)" = 0 ] && [ -f "$d/pending/U1" ] && grep -q 'lock-busy U1' "$d/log" && ok "news that finds the lock taken is queued and logged" || no "lock busy: sent $(sent), $(ls "$d/pending" 2>/dev/null), $(cat "$d/log" 2>/dev/null)"
+touch -t 202001010000 "$d/.turn"
+( . "$L/atomic-claim.sh"; . "$L/notify.sh"; bounded _osrc_notify_lock "$d" ) && ok "an old lock whose pid was reused is taken over" || no "a reused pid silences notifications for ever"
+rm -rf "$d/.turn"
+[ ! -e "$d/.lock" ] && ok "the lock name of earlier versions is left alone" || no "made $d/.lock, which 0.19 spins on"
 
 echo "=== M6: approval rows stay live while the menu is open under unsent text ==="
 printf '#!/bin/sh\nexit 0\n' > "$TMP/bin/tmux"; chmod +x "$TMP/bin/tmux"

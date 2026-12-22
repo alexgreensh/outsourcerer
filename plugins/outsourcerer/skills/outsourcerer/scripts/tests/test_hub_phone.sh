@@ -113,18 +113,18 @@ cmd_hub link off >/dev/null; _osrc_phone_sync_tick "$SV" $((NOW + 210000))
 [ "$(nev)" = 2 ] && [ "$(cmd_hub link 2>/dev/null)" = "$A" ] && ok "hub link off with a pin stops syncing and keeps the one pinned URL" || bad "off with pin: $(nev) $(cmd_hub link 2>&1)"
 cmd_hub link on >/dev/null; _osrc_phone_sync_tick "$SV" $((NOW + 220000))
 [ "$(nev)" = 3 ] && ok "hub link on resumes syncing to the same artifact" || bad "on: $(nev)"
-rm -f "$OSRC_HOME/hub/mc-sync/last" "$OSRC_HOME/hub/mc-sync/base.json"
+rm -f "$OSRC_HOME/hub/mc-sync/last" "$OSRC_HOME/hub/mc-sync/acked.json"
 OSRC_MC_SYNC=0 _osrc_phone_sync_tick "$SV" $((NOW + 300000)); [ "$(nev)" = 3 ] && ok "OSRC_MC_SYNC=0 stops syncing" || bad "env off: $(nev)"
 
 echo "=== 6. two sessions at once ==="
-rm -f "$EV" "$OSRC_HOME/hub/mc-sync/last" "$OSRC_HOME/hub/mc-sync/base.json"
+rm -f "$EV" "$OSRC_HOME/hub/mc-sync/last" "$OSRC_HOME/hub/mc-sync/acked.json"
 SV2="$TMP/sv/sess-b"; mkdir -p "$SV2"; cp "$SV/hub.json" "$SV2/hub.json"
 _osrc_phone_sync_tick "$SV" "$NOW" & _osrc_phone_sync_tick "$SV2" "$NOW" & wait
 [ "$(nev)" = 1 ] && ok "two ticks at once: exactly one session syncs" || bad "concurrent: $(nev) $(evs)"
 [ ! -d "$OSRC_HOME/hub/mc-sync/lock" ] && ok "the lock is released" || bad "lock left behind"
 
 echo "=== 6b. an empty session is never woken for the phone ==="
-rm -f "$OSRC_HOME/hub/mc-sync/last" "$OSRC_HOME/hub/mc-sync/base.json"; n0="$(nev)"
+rm -f "$OSRC_HOME/hub/mc-sync/last" "$OSRC_HOME/hub/mc-sync/acked.json"; n0="$(nev)"
 SV3="$TMP/sv/sess-empty"; mkdir -p "$SV3"; cp "$SV/hub.json" "$SV3/hub.json"
 _osrc_phone_sync_tick "$SV3" "$NOW"
 [ "$(nev)" = "$n0" ] && ok "a session with no lanes and no card gets no mc-sync (its supervise still says done all)" || bad "empty session woken: $(evs)"
