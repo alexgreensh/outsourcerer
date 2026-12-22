@@ -201,6 +201,8 @@ Today it covers your Claude Code sessions and the jobs Outsourcerer runs. Seeing
 
 Mission Control shows your projects, running work, decisions, and lane limits on one page. Say "open Mission Control", or run `/outsourcerer:mission-control` in Claude Code.
 
+**Many orchestrators, one machine.** However many sessions you run, they share one cap on background jobs, so five of them cannot start 30 jobs on your laptop. The rest wait their turn, oldest first, and say so.
+
 ---
 
 ## You decide how much you drive
@@ -224,6 +226,8 @@ You're already smart about this. Even inside Claude Code you hand the small stuf
 You shouldn't have to memorize which model is best at what, or keep up with a leaderboard that shuffles every week. Ask Outsourcerer to pick, and it does the homework for you: it reads what the task really is (code? reasoning? a quick errand?), pulls **live benchmark scores** for every model you can reach, weighs them against what each one costs you, and recommends one.
 
 It shows you the score and the reason it chose what it chose, and you can always overrule it. When it can't reach the live boards, it falls back to a built-in capability map. Whether a routed pick beats sending everything to one strong model has not been measured yet. A side-by-side bench is on the roadmap, and this README makes no quality promise for the pick until it reports.
+
+**Vague prompt? Boost it first.** `outsourcerer boost "make the dashboard look better"` (or `/outsourcerer:boost`) lists the expert words that fit, and your agent rewrites the prompt with them in front of you. It runs on your machine and calls no model.
 
 This is the same brain your **copilot** uses to choose. In autopilot it scores the models, takes the top score, and proceeds (telling you which and why). In ask-first or hybrid it scores them the same way, then shows you the pick and waits for your nod. The benchmarks drive the choice in every mode; the mode only decides whether it asks first.
 

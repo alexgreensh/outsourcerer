@@ -412,7 +412,8 @@ fleet-less plan runs. Hub layout/visuals are L9's — this doc specifies only th
 
 ## Exports on a busy machine
 
-One export runs at a time per state home and version; a second caller waits and prints the same result.
+One export of each kind (the whole page, or one project) runs at a time per state home and version; a second
+caller waits and prints the same result.
 
 | Setting | Default | What it does |
 |---|---|---|
@@ -420,5 +421,15 @@ One export runs at a time per state home and version; a second caller waits and 
 | `OSRC_HUB_EXPORT_MAX` | 600 s | An export over this is ended with all its child processes. |
 | `OSRC_HUB_EXPORT_REUSE` | off (supervise tick: a fifth of its interval) | Accept a finished export up to this many seconds old. |
 
-A killed caller's export ends within seconds. Other `hub export` lines in `ps` can be its short detached
-workers (screen reads, plan limits); each kind runs one at a time.
+A killed caller's export ends within seconds, and so does the export of a killed server. Other `hub export`
+lines in `ps` can be its short detached workers (screen reads, plan limits, project history); each kind runs one
+at a time. The server rests twice as long as an export took before the next one (10 min at most), a page request
+starts one only when it can finish inside the request, and a page that finds the turn taken keeps its last good
+copy. It reports a failure when an export fails, or after 15 min without a turn.
+
+**Two installed versions share one server.** Only a strictly newer version replaces a running server; an equal or
+newer one is reused (`lib/mc_alive.sh`). The server is started with `--state-home`, which 0.19 does not know, so
+an older session finds the server through its token and never stops it.
+
+**Runs nobody owns** share one card: all that run or wait on a person, plus the newest `OSRC_HUB_UNOWNED_ENDED`
+(20) that ended in the last day. The rest are a number in its tagline.
