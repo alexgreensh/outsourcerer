@@ -44,6 +44,11 @@ _osrc_job_group_left() {
   ps -axo pgid=,stat= 2>/dev/null | awk -v g="$(tr -d '[:space:]' < "$1/pgid" 2>/dev/null)" '$1 == g && $2 !~ /^Z/ { f = 1 } END { exit !f }'
 }
 
+# _osrc_start_utc <pid> <start-file>: the same start time in UTC, as <start-file>.utc. ps prints it in the caller's
+# zone, so a job started under another TZ read as a stranger and cancel left it running. <start-file> itself stays
+# in the local zone for versions before 0.20. Write this one first: readers go by <start-file> being there.
+_osrc_start_utc() { ( export TZ=UTC0; _pid_start_identity "$1" 2>/dev/null ) > "$2.utc" 2>/dev/null || :; }
+
 # _osrc_job_pid_alive <job-dir> <pid> -> 0 while the job's own process still runs: not a zombie, and not
 # another program that was given the same pid later.
 _osrc_job_pid_alive() {

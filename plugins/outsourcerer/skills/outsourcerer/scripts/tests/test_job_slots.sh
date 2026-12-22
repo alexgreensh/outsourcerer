@@ -9,6 +9,8 @@
 #   crash    a killed job's slot is free again, but not while the delegate it started still runs;  nested: a job started inside a job never waits;
 #   zone     a job started under another TZ keeps its slot;  cost: one ps per look, however many wait;
 #   break    a left-behind lock is removed once, and never the live lock that took its place;
+#   zombie   a job that ended gives its slot back even where nobody collects ended processes (containers);
+#   nostart  a ps without lstart keeps the cap;
 #   off      OSRC_JOBS_MAX=0, and a folder that cannot be used, never hold a job back.
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"; SRC="$HERE/../outsourcerer.sh"
@@ -27,13 +29,15 @@ lib() { bash -c '. "$0" >/dev/null 2>&1; OSRC_JOBS="$OSRC_HOME/jobs"; "$@"' "$SR
 cat > "$TMP/work.sh" <<'EOS'
 echo "$1" >> "$OSRC_HOME/order"; : > "$OSRC_HOME/on.$1"; ls "$OSRC_HOME" | grep -c '^on\.' >> "$OSRC_HOME/peak"
 n=0; while [ "$n" -lt "$2" ] && [ ! -e "$TMP/stop" ] && [ ! -e "$OSRC_HOME/go" ]; do sleep 1; n=$((n+1)); done
+# In a pair home: also until two ran at once, 60 s at most. Two short jobs may miss each other on a slow machine.
+n=0; while [ -e "$OSRC_HOME/pair" ] && [ "$n" -lt 60 ] && ! grep -qx 2 "$OSRC_HOME/peak"; do sleep 1; n=$((n+1)); done
 rm -f "$OSRC_HOME/on.$1"; echo "This is the finished answer of the job"
 EOS
 job() { mkdir -p "$J/$1"; echo launching > "$J/$1/status"; date +%s > "$J/$1/started_at"
   bash -c '. "$0" >/dev/null 2>&1; OSRC_JOBS="$OSRC_HOME/jobs"; _supervise "$1" 60 120 300 -- bash "$TMP/work.sh" "${1##*/}" "$2"' "$SRC" "$J/$1" "$2" >/dev/null 2>&1 & JP=$!; }
 await() { local n=0; while ! eval "$1"; do n=$((n+1)); [ "$n" -lt "${2:-150}" ] || return 1; sleep 0.2; done; }
 
-home cap; export OSRC_JOBS_MAX=2; PS=""
+home cap; export OSRC_JOBS_MAX=2; PS=""; : > "$OSRC_HOME/pair"
 for i in 1 2 3 4 5 6 7 8; do job "c$i" 2; PS="$PS $JP"; done
 wait $PS
 peak="$(sort -n "$OSRC_HOME/peak" | tail -1)"
@@ -73,12 +77,36 @@ TZ=UTC job z1 6; Z=$JP; await '[ -e "$OSRC_HOME/on.z1" ]' || no "zone: first job
 TZ=Asia/Tokyo job z2 1; wait "$Z" "$JP"
 [ "$(sort -n "$OSRC_HOME/peak" | tail -1)" = 1 ] && ok "a job started under another TZ keeps its slot" || no "zone: $(sort -n "$OSRC_HOME/peak" | tail -1) ran at once, cap 1"
 
+# Started under a shell that turns into a sleep: nobody collects the supervisor, so it stays a zombie once it ends.
+home zombie; export OSRC_JOBS_MAX=1
+( job e1 1; echo "$JP" > "$OSRC_HOME/sup"; exec sleep 90 ) & ZP=$!
+await 'case "$(cat "$J/e1/status" 2>/dev/null)" in done*) ;; *) false ;; esac' && await '[ ! -e "$OSRC_HOME/job-slots/run.e1" ]' 25 \
+  && ok "a job that ended gives its slot back itself" || no "slot after the end: $(cat "$J/e1/status") $(ls "$OSRC_HOME/job-slots" | tr '\n' ' ')"
+( job k1 90; echo "$JP" > "$OSRC_HOME/sup"; exec sleep 90 ) & ZQ=$!
+await '[ -e "$OSRC_HOME/on.k1" ] && [ -s "$J/k1/pid_start" ]' || no "zombie: k1 never started"
+s1="$(cat "$OSRC_HOME/sup")"; kill -9 "$s1" "$(cat "$J/k1/pid")" 2>/dev/null
+await 'case "$(ps -o stat= -p "$s1")" in Z*) ;; *) false ;; esac' && kill -0 "$s1" 2>/dev/null || no "zombie: the killed supervisor is not one: $(ps -o stat= -p "$s1")"
+rm -f "$OSRC_HOME/on.k1"; job k2 1; K=$JP
+await 'grep -qx k2 "$OSRC_HOME/order"' 60 && ok "a zombie holds no slot" || { no "a killed job nobody collected keeps its slot: $(cat "$J/k2/progress" 2>/dev/null)"; kill "$K" 2>/dev/null; }
+kill "$ZP" "$ZQ" 2>/dev/null; wait "$K" "$ZP" "$ZQ" 2>/dev/null
+
+home nostart; mkdir -p "$TMP/old"
+printf '#!/bin/sh\ncase "$*" in *lstart*) echo "ps: lstart: keyword not found" >&2; exit 1 ;; esac\nPATH="${PATH#*:}" exec ps "$@"\n' > "$TMP/old/ps"; chmod +x "$TMP/old/ps"
+PS=""; for i in 1 2 3; do PATH="$TMP/old:$PATH" job "o$i" 2; PS="$PS $JP"; done; wait $PS
+[ "$(sort -n "$OSRC_HOME/peak" | tail -1)" = 1 ] && [ "$(grep -c . "$OSRC_HOME/order")" = 3 ] && ok "a ps without lstart keeps the cap" || no "nostart: $(sort -n "$OSRC_HOME/peak" | tail -1) at once, cap 1, $(grep -c . "$OSRC_HOME/order") of 3 ran"
+
 home cost; mkdir -p "$OSRC_HOME/job-slots" "$TMP/bin"
 printf '#!/bin/sh\necho x >> "$TMP/ps.n"\nPATH="${PATH#*:}" exec ps "$@"\n' > "$TMP/bin/ps"; chmod +x "$TMP/bin/ps"
 PATH="$TMP/bin:$PATH" bash -c '. "$0" >/dev/null 2>&1; S="$OSRC_HOME/job-slots"
   for i in 1 2 3 4 5 6 7 8; do { echo $$; LC_ALL=C command ps -o lstart= -p $$; } > "$S/wait.10$i.w$i"; done; echo $$ > "$S/wait.2000.me"
-  : > "$TMP/ps.n"; _osrc_slots_try "$S" "$S/wait.2000.me" me 4' "$SRC"
-n="$(grep -c x "$TMP/ps.n")"; [ "$n" -le 2 ] && ok "one look behind eight waiters launches ps $n time(s)" || no "cost: $n ps launches for one look"
+  : > "$TMP/ps.n"; mkdir "$S/lock"; echo $$ > "$S/lock/pid"; for i in 1 2 3 4 5 6 7 8 9; do _osrc_slots_try "$S" "$S/wait.2000.me" me 4; done
+  cp "$TMP/ps.n" "$TMP/ps.9"; rm -rf "$S/lock"; _osrc_slots_try "$S" "$S/wait.2000.me" me 4' "$SRC"
+n="$(grep -c x "$TMP/ps.n")"; [ ! -s "$TMP/ps.9" ] && ok "nine looks behind eight waiters launch nothing" || no "cost: $(grep -c x "$TMP/ps.9") ps launches at the back of the line"
+[ "$n" -gt 0 ] && [ "$n" -le 2 ] && ok "the tenth checks who is still alive, with ps launched $n time(s)" || no "cost: $n ps launches for one look"
+rm -f "$OSRC_HOME"/job-slots/*; for i in 1 2 3 4 5 6 7 8; do echo 99998 > "$OSRC_HOME/job-slots/wait.10$i.w$i"; done
+OSRC_JOBS_POLL=0.1 OSRC_JOBS_MAX=1 bash -c '. "$0" >/dev/null 2>&1; mkdir -p "$OSRC_HOME/jobs/last"; _osrc_slots_wait "$OSRC_HOME/jobs/last"' "$SRC" & LP=$!
+await '[ -e "$OSRC_HOME/job-slots/run.last" ]' && ok "behind eight dead waiters it still gets its turn" || { no "stuck behind dead waiters: $(ls "$OSRC_HOME/job-slots" | tr '\n' ' ')"; kill "$LP" 2>/dev/null; }
+wait "$LP" 2>/dev/null
 
 home break; L="$OSRC_HOME/lock"; mkdir -p "$L"; echo 99998 > "$L/pid"; PS=""
 for i in 1 2 3 4 5; do ( lib _osrc_lock_break "$L" 99998 60 && echo x >> "$OSRC_HOME/broke" ) & PS="$PS $!"; done; wait $PS

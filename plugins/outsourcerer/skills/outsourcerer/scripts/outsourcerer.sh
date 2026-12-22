@@ -7639,13 +7639,13 @@ _pid_start_projection() {
 # than the reader's env), so identity is decided on the locale-independent projection first and
 # the raw either-rendering comparison is kept as the fallback for records the projection cannot
 # parse. rc 2 covers absent/empty/garbled records and hosts whose `ps` cannot report lstart at
-# all: callers must keep counting the pid as alive (identity cannot disprove). Compare with
-# _pid_start_identity, whose callers store and compare their OWN C-locale values in memory; this
-# helper is only for the two on-disk job files.
+# all: callers must keep counting the pid as alive (identity cannot disprove). Only for the two on-disk
+# job files. Their .utc copy (_osrc_start_utc) settles it whatever TZ the job and the reader run under.
 _pid_start_file_match() {
   local pid="$1" file="$2" rec live_c live_plain prec lc pl
   local norm='s/^[[:space:]]*//;s/[[:space:]]*$//;s/[[:space:]][[:space:]]*/ /g'
   [ -n "$pid" ] && [ -f "$file" ] || return 2
+  [ ! -s "$file.utc" ] || { live_c="$(export TZ=UTC0; _pid_start_identity "$pid" 2>/dev/null)" || return 2; [ "$live_c" = "$(cat "$file.utc" 2>/dev/null)" ]; return; }
   rec="$(sed "$norm" "$file" 2>/dev/null)"
   [ -n "$rec" ] || return 2
   live_c="$(LC_ALL=C ps -o lstart= -p "$pid" 2>/dev/null | sed "$norm")"
