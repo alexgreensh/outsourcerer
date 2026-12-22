@@ -185,6 +185,7 @@ _ALL_SUITES="$_ALL_SUITES test_accounts"
 _ALL_SUITES="$_ALL_SUITES test_hub test_hub_truth test_hub_export_truth test_hub_attn test_hub_queue test_boost test_safe_claims test_hub_home test_hub_plan_refresh test_hub_project_state test_hub_mc2 test_hub_mc3 test_hub_mc4 test_hub_tanks test_hub_states test_hub_csp test_plan_probe test_limits_staleness test_cleanup_manifest test_limit_gate test_spend_consent test_lane_billing test_lanemsg test_portable_mtime test_disk_policy test_disk_monitor_proc test_disk_gate_failsafe test_disk_r2 test_disk_r3 test_disk_settings_lint test_disk_gate_env test_disk_stop_race test_hub_speed test_plan_meters"
 _ALL_SUITES="$_ALL_SUITES test_no_pipe_grep_q test_no_pipe_grep_q_fixtures test_tests_set_home test_no_real_browser test_no_gnu_timeout test_no_subst_ppid test_declare_f_roundtrip test_agy_headless test_agy_session_home"
 _ALL_SUITES="$_ALL_SUITES test_attention"   # one attention state per lane (lib/attention.sh)
+_ALL_SUITES="$_ALL_SUITES test_hub_pileup test_job_slots"   # exports never pile up; one job cap per machine
 _ALL_SUITES="$_ALL_SUITES test_job_state"   # one meaning per job state, and the cancel transition (lib/job_state.sh)
 _ALL_SUITES="$_ALL_SUITES test_no_pipe_grep_q test_no_pipe_grep_q_fixtures test_tests_set_home test_no_real_browser test_no_gnu_timeout test_no_subst_ppid test_declare_f_roundtrip test_agy_headless"
 _ALL_SUITES="$_ALL_SUITES test_no_dead_pid_scan"

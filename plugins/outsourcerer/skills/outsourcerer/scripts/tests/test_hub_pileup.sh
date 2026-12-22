@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+. "$(dirname "${BASH_SOURCE[0]}")/lib_scratch.sh" || exit 1
+# test_hub_pileup.sh -- exports never pile up (lib/hub-truth.sh). One Mac had 35 `hub export` processes at
+# once and load 400: every caller that had waited 180 s behind a slow export started its own full one, and
+# a killed export left its children running.
+#   crowd    six callers behind one slow export: one export runs, the others say so and stop (rc 75);
+#   limit    an export over OSRC_HUB_EXPORT_MAX is ended with its children, and its lock is released;
+#   orphan   a killed caller takes its export's children with it;
+#   leader   a long-lived caller (the supervise loop) survives the limit and can export again;
+#   reuse    a supervise tick takes a recent result instead of making another; a normal export does not;
+#   tick     a tick behind a slow export steps aside without an error and asks again sooner.
+# OSRC_TEST_SRC=<outsourcerer.sh> runs it against another copy.
+set -uo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"; SRC="${OSRC_TEST_SRC:-$HERE/../outsourcerer.sh}"
+command -v jq >/dev/null || { echo "SKIP: jq required"; exit 0; }
+TMP="$(mktemp -d "${TMPDIR%/}/.test-hub-pileup.XXXXXX")" || { echo "FAIL: no scratch dir" >&2; exit 1; }
+trap 'touch "$TMP/stop"; rm -rf "$TMP"' EXIT
+pass=0; fail=0
+ok(){ echo "PASS: $1"; pass=$((pass+1)); }
+no(){ echo "FAIL: $1"; fail=$((fail+1)); }
+export OSRC_SOURCED=1 TMP
+# caller <home> <shell code>: a process of its own, like a real caller. The fake export logs its start, then
+# has a grandchild that writes a heartbeat file until it is killed, for $SECS seconds at most.
+cat > "$TMP/pre.sh" <<'EOS'
+_osrc_hub_export_run() {
+  echo x >> "$OSRC_HOME/runs"
+  bash -c 'n=0; while [ "$n" -lt "$1" ] && [ ! -e "$TMP/stop" ]; do date +%s > "$OSRC_HOME/alive"; sleep 1; n=$((n+1)); done' _ "${SECS:-4}"
+  printf '{"projects":[],"limits":[],"run":%s}\n' "$(grep -c x "$OSRC_HOME/runs")"
+}
+EOS
+caller() { local h="$1"; mkdir -p "$h"; OSRC_HOME="$h" bash -c '. "$0" >/dev/null 2>&1; . "$TMP/pre.sh"; eval "$1"' "$SRC" "$2"; }
+runs() { grep -c x "$1/runs" 2>/dev/null || true; }
+await() { local n=0; while ! eval "$1"; do n=$((n+1)); [ "$n" -lt "${2:-100}" ] || return 1; sleep 0.2; done; }
+still() { local a b; a="$(cat "$1/alive" 2>/dev/null)"; sleep 3; b="$(cat "$1/alive" 2>/dev/null)"; [ "$a" != "$b" ]; }   # the grandchild still beats
+
+H="$TMP/crowd"
+SECS=14 caller "$H" cmd_hub_export > "$TMP/lead" 2>/dev/null & L=$!
+await '[ "$(runs "$H")" = 1 ]' || no "crowd: the first export never started"
+PS=""
+for i in 1 2 3 4 5 6; do ( SECS=14 OSRC_HUB_EXPORT_WAIT=3 caller "$H" cmd_hub_export > "$TMP/f$i" 2> "$TMP/e$i"; echo $? > "$TMP/rc$i" ) & PS="$PS $!"; done
+wait $PS; n="$(runs "$H")"
+[ "$n" = 1 ] && ok "six callers behind one slow export: still one export" || no "crowd: $n exports ran at once"
+[ "$(cat "$TMP"/rc[1-6] | sort -u)" = 75 ] && [ ! -s "$TMP/f1" ] && grep -q 'another export is still running' "$TMP/e1" \
+  && ok "each of them says why and ends with rc 75, printing no data" || no "crowd rc: $(cat "$TMP"/rc[1-6] | tr '\n' ' ') $(head -c 200 "$TMP/e1")"
+wait "$L"; [ "$(jq -r .run "$TMP/lead" 2>/dev/null)" = 1 ] && ok "the slow export still delivers its own result" || no "leader output: $(head -c 200 "$TMP/lead")"
+
+H="$TMP/limit"
+SECS=60 OSRC_HUB_EXPORT_MAX=3 caller "$H" 'cmd_hub_export > "$OSRC_HOME/o"; echo $? > "$OSRC_HOME/rc"; [ ! -d "$(_osrc_hub_flight_dir)/all.f00.lock" ] && echo free > "$OSRC_HOME/lk"
+  SECS=1 cmd_hub_export > "$OSRC_HOME/o2"; echo $? > "$OSRC_HOME/rc2"' 2> "$TMP/lim.err" & P=$!
+await '! kill -0 "$P" 2>/dev/null' 150 || { no "limit: the export ran past its limit"; kill -9 "$P" 2>/dev/null; }
+wait "$P" 2>/dev/null
+[ "$(cat "$H/rc" 2>/dev/null)" -gt 128 ] 2>/dev/null && [ ! -s "$H/o" ] && grep -q OSRC_HUB_EXPORT_MAX "$TMP/lim.err" && ok "an export over its limit is ended, says so, and prints nothing" || no "limit: rc=$(cat "$H/rc" 2>/dev/null) $(head -c 200 "$TMP/lim.err")"
+[ "$(cat "$H/lk" 2>/dev/null)" = free ] && ok "its lock is released" || no "limit: lock left"
+[ "$(cat "$H/rc2" 2>/dev/null)" = 0 ] && [ "$(jq -r .run "$H/o2" 2>/dev/null)" = 2 ] && ok "its caller survives and the next export works" || no "leader: rc2=$(cat "$H/rc2" 2>/dev/null)"
+still "$H" && no "limit: a child of the ended export is still running" || ok "none of its children is left"
+
+for sig in TERM KILL; do
+  H="$TMP/orphan$sig"; mkdir -p "$H"
+  SECS=60 OSRC_HOME="$H" bash -c '. "$0" >/dev/null 2>&1; . "$TMP/pre.sh"; cmd_hub_export' "$SRC" >/dev/null 2>&1 & P=$!
+  await '[ -s "$H/alive" ]' || no "orphan: the export never started"
+  kill -"$sig" "$P" 2>/dev/null
+  sleep 7; still "$H" && no "$sig: the killed caller's export is still running" || ok "a caller killed with $sig takes its export's children with it"
+  wait "$P" 2>/dev/null
+done
+
+H="$TMP/reuse"
+caller "$H" 'SECS=1; cmd_hub_export >/dev/null; OSRC_HUB_EXPORT_REUSE=120 cmd_hub_export > "$OSRC_HOME/o"' 2>/dev/null
+[ "$(runs "$H")" = 1 ] && [ "$(jq -r .run "$H/o" 2>/dev/null)" = 1 ] && ok "a caller that accepts a recent result gets it without an export" || no "reuse: $(runs "$H") runs"
+caller "$H" 'SECS=1; cmd_hub_export > "$OSRC_HOME/o"' 2>/dev/null
+[ "$(runs "$H")" = 2 ] && ok "a normal export is always fresh" || no "fresh: $(runs "$H") runs"
+
+H="$TMP/tick"
+SECS=12 OSRC_HUB_FAST=1 caller "$H" cmd_hub_export >/dev/null 2>&1 & L=$!
+await '[ "$(runs "$H")" = 1 ]'; mkdir -p "$H/sv"
+OSRC_HUB_EXPORT_WAIT=2 OSRC_SUPERVISE_TICK_SECS=600 caller "$H" '_sv_tick "$OSRC_HOME/sv" 10000; echo $? > "$OSRC_HOME/rc"' >/dev/null 2> "$TMP/tick.err"
+[ "$(cat "$H/rc")" = 0 ] && [ "$(runs "$H")" = 1 ] && [ "$(cat "$H/sv/tick.time" 2>/dev/null)" = 9520 ] && [ -z "$(ls "$H/sv" | grep -v tick.time)" ] \
+  && ok "a tick behind a slow export steps aside and asks again in 2 min, not 10" || no "tick: rc=$(cat "$H/rc") runs=$(runs "$H") next=$(cat "$H/sv/tick.time" 2>/dev/null) left=$(ls "$H/sv" | tr '\n' ' ')"
+wait "$L"
+echo "RESULTS: $pass pass $fail fail"
+[ "$fail" -eq 0 ]

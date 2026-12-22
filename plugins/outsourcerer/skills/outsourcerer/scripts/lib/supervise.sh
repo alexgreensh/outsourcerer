@@ -570,7 +570,12 @@ _sv_tick() { # <owner state dir> <epoch>: refresh both project rows and limits a
   tmp="$dir/hub.json.tmp.$$"
   # The page's cached path (lib/hub-perf.sh): limits and settled lanes from their caches, refreshed off
   # this clock, instead of recomputing the plan meters inline every tick.
-  if ! OSRC_HUB_FAST=1 cmd_hub_export > "$tmp" || ! jq -e '(.projects | type) == "array" and (.limits | type) == "array"' "$tmp" >/dev/null 2>&1; then
+  # Every session's waiter ticks: one export made in the last fifth of the interval (2 min) serves them all, and a waiter
+  # stands behind a running one for 20 s at most (its events come first), then asks again after that fifth.
+  local rc=0 fifth=$((interval / 5)); OSRC_HUB_FAST=1 OSRC_HUB_EXPORT_REUSE="$fifth" OSRC_HUB_EXPORT_WAIT="${OSRC_HUB_EXPORT_WAIT:-20}" cmd_hub_export > "$tmp" 2> "$tmp.err" || rc=$?
+  [ "$rc" = 0 ] || [ "$rc" = 75 ] || cat "$tmp.err" >&2; rm -f "$tmp.err"
+  if [ "$rc" = 75 ]; then rm -f "$tmp"; printf '%s\n' $((now - interval + fifth)) > "$dir/tick.time"; return 0; fi
+  if [ "$rc" != 0 ] || ! jq -e '(.projects | type) == "array" and (.limits | type) == "array"' "$tmp" >/dev/null 2>&1; then
     rm -f "$tmp"; return 1
   fi
   mv -f "$tmp" "$dir/hub.json" || return 1

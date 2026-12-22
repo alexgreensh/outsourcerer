@@ -396,3 +396,16 @@ local _team; _team="$(type _osrc_team_export_json >/dev/null 2>&1 && _osrc_team_
 
 `type` guard keeps hub working when lanemsg.sh is absent; the `|| plan:` fallthrough covers
 fleet-less plan runs. Hub layout/visuals are L9's — this doc specifies only the data field.
+
+## Exports on a busy machine
+
+One export runs at a time per state home and version; a second caller waits and prints the same result.
+
+| Setting | Default | What it does |
+|---|---|---|
+| `OSRC_HUB_EXPORT_WAIT` | 180 s (supervise tick: 20 s) | How long a caller waits. Then it exits 75 with no data and never starts a second export. Try again later. |
+| `OSRC_HUB_EXPORT_MAX` | 600 s | An export over this is ended with all its child processes. |
+| `OSRC_HUB_EXPORT_REUSE` | off (supervise tick: a fifth of its interval) | Accept a finished export up to this many seconds old. |
+
+A killed caller's export ends within seconds. Other `hub export` lines in `ps` can be its short detached
+workers (screen reads, plan limits); each kind runs one at a time.

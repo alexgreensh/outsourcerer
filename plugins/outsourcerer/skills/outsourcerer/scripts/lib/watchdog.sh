@@ -99,6 +99,8 @@ _supervise() {
   # directory mode: a filesystem without permission bits cannot be made to express one.
   _mkdir_private "$jd"
   : > "$jd/out.log"; chmod 600 "$jd/out.log" 2>/dev/null || true
+  # One cap for the whole machine (lib/job_slots.sh): may wait here, before the clock of this job starts.
+  ! type _osrc_slots_wait >/dev/null 2>&1 || _osrc_slots_wait "$jd" || true
   if _osrc_job_cancel_requested "$jd"; then _osrc_job_mark_canceled "$jd"; echo 130 > "$jd/exit"; return 130; fi
   echo running > "$jd/status"
   # Launch the delegate as its OWN process-group leader so a wedged descendant that

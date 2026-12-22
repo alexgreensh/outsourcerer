@@ -343,7 +343,9 @@ EOF
     [ -d "$lk" ] && [ $(( $(date +%s) - $(_osrc_hub_mt "$lk") )) -gt 300 ] && rmdir "$lk" 2>/dev/null
     if _osrc_atomic_mkdir "$lk"; then
       ( type _osrc_hub_close_fds >/dev/null 2>&1 && _osrc_hub_close_fds
-        _osrc_hub_limits_write "$f" >/dev/null 2>&1; rmdir "$lk" 2>/dev/null ) </dev/null >/dev/null 2>&1 &
+        # Ends before the 5 minutes after which its lock counts as left behind, so two never run.
+        ( _osrc_hub_limits_write "$f" ) & lw=$!; ! type _osrc_hub_guard >/dev/null 2>&1 || _osrc_hub_guard "$lw" "$(exec sh -c 'echo $PPID')" 240
+        wait "$lw"; rmdir "$lk" 2>/dev/null ) </dev/null >/dev/null 2>&1 &
     fi
   fi
   jq -c . "$f" 2>/dev/null || printf '[]'

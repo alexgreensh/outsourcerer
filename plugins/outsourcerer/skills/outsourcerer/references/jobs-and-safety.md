@@ -43,6 +43,12 @@ do NOT silently re-run the same model on a half-mutated tree; report the last pr
 escalate one tier up or do it yourself. Stall/kill/timeout windows: budget 90/240/900s,
 mid 150/420/1800s, frontier 300/900/3600s (override with `OSRC_STALL_WARN`/`OSRC_STALL_KILL`/`OSRC_TIMEOUT`).
 
+**One cap per machine.** Background jobs from every orchestrator share one set of slots (`lib/job_slots.sh`):
+two thirds of the cores, 4 to 16, or `OSRC_JOBS_MAX` (0 = no cap). A job over the cap stays `launching`, its
+progress line says `waiting for a free slot`, and it starts by itself, oldest first. Do not relaunch it;
+`cancel` works while it waits. A job started from inside another job never waits. This is separate from the
+caps of one `fanout` (`OSRC_FANOUT_MAX`) or one plan (`--max-parallel`).
+
 **Job states** you'll see in `status`/`watch`: `launching` (detached, worker coming up) → `running` →
 a terminal state. Non-terminal flags while alive: `stalled?` (output silence past the stall warn),
 `exploring?` (mutating verb, zero writes past `OSRC_NOWRITE_WARN`, default 180s), and

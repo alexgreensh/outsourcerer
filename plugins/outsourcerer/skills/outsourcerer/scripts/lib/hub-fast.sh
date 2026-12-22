@@ -409,9 +409,9 @@ _osrc_hub_scr_flush_wanted() {
     local id act pf out dep wl="$OSRC_HOME/hub/cache/scr/.wlock"
     # Queues of killed workers: nothing reads them again.
     find "$OSRC_HOME/hub/cache/scr" -maxdepth 1 -type f \( -name '.wanted.*' -o -name '.dwant.*' \) -mmin +10 -exec rm -f {} + 2>/dev/null
-    _osrc_hub_regidx_ensure
-    # A busy worker means skip: the next export queues the lanes that are still stale.
-    _osrc_hub_worker_lock "$wl" || { wl=""; : > "$wf"; }
+    # A busy worker means skip: the next export queues the lanes that are still stale. The index comes after
+    # the lock: built first, every skipped worker paid for it too.
+    if _osrc_hub_worker_lock "$wl"; then _osrc_hub_regidx_ensure; else wl=""; : > "$wf"; fi
     while read -r id act; do
       _osrc_hub_worker_beat "$wl" || break
       [ -n "$id" ] || continue
