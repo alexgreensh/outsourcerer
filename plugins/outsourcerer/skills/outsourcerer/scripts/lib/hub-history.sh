@@ -292,13 +292,15 @@ _osrc_hub_history_queue() {
   [ -f "$q/$1" ] || { printf '%s\n' "${2:-}" > "$q/.$1.$$" && mv -f "$q/.$1.$$" "$q/$1"; } 2>/dev/null
   ( _osrc_hub_close_fds
     _osrc_hub_worker_lock "$lk" 300 || exit 0   # one build may take minutes on a loaded machine
-    local f s pj
+    # The lock gets a beat between builds only, so a build ends before the lock counts as left behind.
+    local f s pj max="${OSRC_HUB_EXPORT_MAX:-240}"
+    case "$max" in ''|*[!0-9]*|0) max=240 ;; esac; [ "$max" -le 240 ] || max=240
     _osrc_hub_regidx_ensure
     while :; do
       s="$(ls -tr "$q" 2>/dev/null | head -n 1)"; f="$q/$s"
       [ -n "$s" ] && [ -f "$f" ] || break
       _osrc_hub_worker_beat "$lk" || break; pj="$(cat "$f" 2>/dev/null)"; rm -f "$f" 2>/dev/null; [ ! -e "$f" ] || break
-      _OSRC_HUB_MEMO="" _osrc_hub_history_build "$s" "$pj" "$OSRC_HOME/hub/cache/history-$s.json" >/dev/null 2>&1
+      OSRC_HUB_EXPORT_MAX="$max" _OSRC_HUB_MEMO="" _osrc_hub_guarded "" _osrc_hub_history_build "$s" "$pj" "$OSRC_HOME/hub/cache/history-$s.json" >/dev/null 2>&1
     done
     _osrc_hub_worker_unlock "$lk" ) </dev/null >/dev/null 2>&1 &
 }

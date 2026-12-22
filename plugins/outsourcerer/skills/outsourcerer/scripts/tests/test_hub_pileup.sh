@@ -50,6 +50,8 @@ wait $PS; n="$(runs "$H")"
   && ok "each of them says why and ends with rc 75, printing no data" || no "crowd rc: $(cat "$TMP"/rc[1-6] | tr '\n' ' ') $(head -c 200 "$TMP/e1")"
 wait "$L"; rc=$?; [ "$(jq -r .run "$TMP/lead" 2>/dev/null)" = 1 ] && ok "the slow export still delivers its own result" || no "leader output (rc $rc): $(head -c 200 "$TMP/lead") $(tail -c 200 "$TMP/lead.err")"
 
+[ ! -s "$TMP/lead.err" ] && ok "a normal export prints nothing else" || no "leader stderr: $(head -c 300 "$TMP/lead.err")"
+
 H="$TMP/limit"
 SECS=60 OSRC_HUB_EXPORT_MAX=3 caller "$H" 'cmd_hub_export > "$OSRC_HOME/o"; echo $? > "$OSRC_HOME/rc"; [ ! -d "$(_osrc_hub_flight_dir)/all.f00.lock" ] && echo free > "$OSRC_HOME/lk"
   SECS=1 cmd_hub_export > "$OSRC_HOME/o2"; echo $? > "$OSRC_HOME/rc2"' 2> "$TMP/lim.err" & P=$!
@@ -65,14 +67,28 @@ for sig in TERM KILL; do
   SECS=60 OSRC_HOME="$H" bash -c '. "$0" >/dev/null 2>&1; . "$TMP/pre.sh"; cmd_hub_export' "$SRC" >/dev/null 2>&1 & P=$!
   await '[ -s "$H/alive" ]' || no "orphan: the export never started"
   kill -"$sig" "$P" 2>/dev/null
-  sleep 7; still "$H" && no "$sig: the killed caller's export is still running" || ok "a caller killed with $sig takes its export's children with it"
+  sleep 7; await '! still "$H"' 9 && ok "a caller killed with $sig takes its export's children with it" || no "$sig: the killed caller's export is still running"
   wait "$P" 2>/dev/null
 done
+
+# The caller is killed after it started its export and before it started that export's guard.
+H="$TMP/gap"; mkdir -p "$H"
+SECS=60 OSRC_HOME="$H" bash -c '. "$0" >/dev/null 2>&1; . "$TMP/pre.sh"; set -T
+  trap "case \"\$BASH_COMMAND\" in \"_osrc_hub_guard \"*) kill -KILL $$ ;; esac" DEBUG; cmd_hub_export' "$SRC" >/dev/null 2>&1 & P=$!
+await '[ -s "$H/alive" ]' || no "gap: the export never started"
+await '! kill -0 "$P" 2>/dev/null' || { no "gap: the caller was not killed"; kill -9 "$P" 2>/dev/null; }
+sleep 7; await '! still "$H"' 9 && ok "a caller killed before its export has a guard leaves nothing running" || no "gap: an export without a guard is still running"
 
 H="$TMP/immune"; mkdir -p "$H"
 OSRC_HUB_EXPORT_MAX=2 caller "$H" '_osrc_hub_export_run() { bash -c "trap \"\" TERM; while [ ! -e \"$TMP/stop\" ]; do date +%s > \"$OSRC_HOME/alive\"; sleep 1; done"; }; cmd_hub_export' >/dev/null 2>&1
 [ -s "$H/alive" ] || no "immune: the child never started"
 sleep 3; still "$H" && no "immune: a child that ignores TERM outlives the limit" || ok "a child that ignores TERM is ended with the export"
+
+H="$TMP/blind"; mkdir -p "$H"   # a list of all processes that does not come back in time
+SECS=60 OSRC_HUB_EXPORT_MAX=3 caller "$H" 'pgrep() { sleep 60; }; ps() { case "$*" in *-p*) command ps "$@" ;; *) sleep 60 ;; esac; }; cmd_hub_export' >/dev/null 2>&1 & P=$!
+await '! kill -0 "$P" 2>/dev/null' 150 || { no "blind: the export ran past its limit"; kill -9 "$P" 2>/dev/null; }
+wait "$P" 2>/dev/null
+[ -s "$H/alive" ] && ! still "$H" && ok "an export over its limit is ended without a list of all processes" || no "blind: a child of the ended export is still running"
 
 H="$TMP/adopted"; mkdir -p "$H"
 caller "$H" 'bash -c "while [ ! -e \"$TMP/stop\" ]; do date +%s > \"$OSRC_HOME/alive\"; sleep 1; done" & w=$!; (exit 0) & gone=$!; wait "$gone"
@@ -144,7 +160,7 @@ long 1:another export is still running
 again 1: 0
 bad 1:broken state'
   [ "$page" = "$want" ] && ok "the page keeps its last good copy while another export runs, and names a real failure at once" || no "page: $page"
-  [ "$(sort -u "$TMP/page/waits" | tr '\n' ' ')" = "wait=5 wait=60 " ] && ok "a background refresh steps aside after a fifth of its time" || no "page waits: $(sort -u "$TMP/page/waits" | tr '\n' ' ')"
+  [ "$(sort -u "$TMP/page/waits" | tr '\n' ' ')" = "wait=3 wait=60 " ] && ok "a background refresh steps aside after a fifth of its time" || no "page waits: $(sort -u "$TMP/page/waits" | tr '\n' ' ')"
 fi
 echo "RESULTS: $pass pass $fail fail"
 [ "$fail" -eq 0 ]

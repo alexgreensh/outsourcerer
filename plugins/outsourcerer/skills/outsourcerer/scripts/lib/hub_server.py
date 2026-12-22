@@ -40,7 +40,7 @@ class HubHTTPServer(ThreadingHTTPServer):
         self.server_port = port
 
 REFRESH_SECS = int(os.environ.get("OSRC_HUB_REFRESH_SECS") or 30)
-SNAP_EXPORT_SECS = int(os.environ.get("OSRC_HUB_SNAP_SECS") or 25)
+SNAP_EXPORT_SECS = int(os.environ.get("OSRC_HUB_SNAP_SECS") or 12)   # inside a poll, which the page drops after 15 s
 # A first GET /api/projects waits this long for the startup export, then answers {"starting": true}
 # so the page (15 s fetch abort) keeps "Loading" and asks again instead of failing.
 STARTING_WAIT = float(os.environ.get("OSRC_HUB_STARTING_WAIT") or 10)
@@ -365,21 +365,16 @@ class Hub:
     def run_export(self, timeout=EXPORT_SECS, force=False, check_plans=False):
         requested = time.monotonic()
         deadline = requested + timeout
-        if check_plans:
-            if not self.fresh_export.wait(timeout):
-                raise TimeoutError("plans check timed out waiting for startup")
-            if not self.export_lock.acquire(timeout=max(0, deadline - time.monotonic())):
-                raise TimeoutError("plans check timed out waiting for export")
-        else:
-            if not self.export_lock.acquire(timeout=max(0, deadline - time.monotonic())):
-                raise TimeoutError("export timed out waiting for the lock")
+        if check_plans and not self.fresh_export.wait(timeout):
+            raise ExportBusy("the first export is still running")
+        if not self.export_lock.acquire(timeout=max(0, deadline - time.monotonic())):
+            raise ExportBusy("another export is still running")
         try:
             if check_plans and self.plans_finished >= requested:
                 return self.cache
-            if check_plans:
-                timeout = deadline - time.monotonic()
-                if timeout <= 0:
-                    raise TimeoutError("plans check deadline expired")
+            timeout = deadline - time.monotonic()   # one limit for the wait and the export
+            if timeout <= 0:
+                raise ExportBusy("another export took all the time there was")
             began = time.monotonic()
             try:
                 data = self._export(timeout, force, check_plans)
@@ -872,11 +867,15 @@ def make_handler(hub):
             raw = self.rfile.read(n) if n > 0 else b""
             if u.path == "/api/refresh":
                 # Refresh carries no payload; the page POSTs it empty.
-                if u.query != "plans":
-                    hub.fresh_export.wait()
+                end = time.monotonic() + EXPORT_SECS   # the page waits 645 s
                 try:
-                    data = hub.run_export(300, check_plans=True) if u.query == "plans" else hub.run_export()
-                except (ExportBusy, TimeoutError) as e:   # not a failure: the last good copy, marked
+                    if u.query == "plans":
+                        data = hub.run_export(300, check_plans=True)
+                    elif hub.fresh_export.wait(EXPORT_SECS):
+                        data = hub.run_export(end - time.monotonic())
+                    else:
+                        raise ExportBusy("the first export is still running")
+                except ExportBusy as e:   # not a failure: the last good copy, marked
                     if hub.cache is None:
                         return self._send_json({"error": str(e)[:300]}, 503)
                     return self._send_json(dict(hub._with_status(hub.cache), busy=True))

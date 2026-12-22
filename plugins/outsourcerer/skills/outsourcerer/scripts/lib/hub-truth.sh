@@ -334,7 +334,20 @@ _osrc_hub_flight_dir() {
 # (_osrc_hub_guard), so it ends after OSRC_HUB_EXPORT_MAX (600) s, and within seconds of its caller's death.
 # OSRC_HUB_EXPORT_REUSE=<s>: a finished result no older than that will do (the supervise tick).
 _osrc_hub_born() { LC_ALL=C ps -o pid=,lstart= -p "$(printf '%s,' "$@" | sed 's/,$//')" 2>/dev/null | awk '{ $1 = $1; print }'; }   # "<pid> <start time>" each
-_osrc_hub_end_tree() { # <pid>: TERM the tree, then KILL what is left, also a child whose parent went first
+_osrc_hub_end_tree() { # <pid> <its start time>: end its tree and its process group
+  local n=0 walk now
+  kill -0 -- "-$1" 2>/dev/null || { _osrc_hub_end_walk "$1"; return; }
+  # The walk also finds children in a group of their own, but it lists all processes, and on an overloaded
+  # machine that can stall for minutes. So it gets 5 s; ending the group needs no list.
+  _osrc_hub_end_walk "$1" & walk=$!
+  while kill -0 "$walk" 2>/dev/null && [ "$n" -lt 5 ]; do sleep 1; n=$((n + 1)); done
+  kill -KILL "$walk" 2>/dev/null; wait "$walk" 2>/dev/null
+  now="$(LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null)"
+  [ -z "$now" ] || [ -z "${2:-}" ] || [ "$now" = "$2" ] || return 0   # the pid belongs to another program now
+  kill -TERM -- "-$1" 2>/dev/null || return 0
+  sleep 2; kill -KILL -- "-$1" 2>/dev/null
+}
+_osrc_hub_end_walk() { # <pid>: TERM the tree, then KILL what is left, also a child whose parent went first
   local all p rev="" was now; all="$1 $(_descendants "$1")"
   for p in $all; do rev="$p $rev"; done
   was="$(_osrc_hub_born $all)"
@@ -360,7 +373,7 @@ _osrc_hub_guard() {
       # Not a reused pid. By start time: an orphan's new parent is not always 1 (systemd --user, containers).
       # No answer from ps (a full process table, Git Bash) is no proof of reuse: the worker is still ended.
       now="$(LC_ALL=C ps -o lstart= -p "$w" 2>/dev/null)"
-      if [ -z "$ws" ] || [ -z "$now" ] || [ "$now" = "$ws" ]; then _osrc_hub_end_tree "$w"; fi
+      if [ -z "$ws" ] || [ -z "$now" ] || [ "$now" = "$ws" ]; then _osrc_hub_end_tree "$w" "$ws"; fi
       return 0
     fi
     if [ -n "$lk" ]; then { IFS= read -r p < "$lk/pid"; } 2>/dev/null; [ "$p" != "$me" ] || touch "$lk" 2>/dev/null; fi
@@ -380,12 +393,18 @@ _osrc_hub_guarded() { # <lock-dir or ""> <cmd...>: the command in its own proces
   local lk="$1" max="${OSRC_HUB_EXPORT_MAX:-600}" me w beat rc; shift
   case "$max" in ''|*[!0-9]*|0) max=600 ;; esac
   me="$(exec sh -c 'echo $PPID')"
-  ( "$@" ) & w=$!
-  _osrc_hub_guard "$w" "$me" "$max" "$lk" </dev/null >/dev/null 2>&1 & beat=$!
+  # Both start from a shell of their own: a caller killed between the two leaves no command without a guard.
+  # Each gets its own process group (set -m), so the guard can end the command's group and is not in it.
+  ( set -m
+    ( "$@" ) </dev/null & w=$!
+    _osrc_hub_guard "$w" "$me" "$max" "$lk" </dev/null >/dev/null 2>&1 & beat=$!
+    set +m
+    wait "$w" 2>/dev/null; rc=$?
+    [ "$rc" -le 128 ] || echo "hub export: stopped before it finished (it may run for ${max} s, OSRC_HUB_EXPORT_MAX)" >&2
+    # An ended export: its guard is still busy with the children, so let it finish (2 s).
+    [ "$rc" -gt 128 ] || kill "$beat" 2>/dev/null; wait "$beat" 2>/dev/null   # reap it, or bash 3.2 prints "Terminated" into the export
+    exit "$rc" ) & w=$!
   while :; do wait "$w" 2>/dev/null; rc=$?; kill -0 "$w" 2>/dev/null || break; done   # a trapped signal ends `wait` early
-  [ "$rc" -le 128 ] || echo "hub export: stopped before it finished (it may run for ${max} s, OSRC_HUB_EXPORT_MAX)" >&2
-  # An ended export: its guard is still busy with the children, so let it finish (2 s).
-  [ "$rc" -gt 128 ] || kill "$beat" 2>/dev/null; wait "$beat" 2>/dev/null   # reap it, or bash 3.2 prints "Terminated" into the export
   return "$rc"
 }
 _osrc_hub_single_flight() {

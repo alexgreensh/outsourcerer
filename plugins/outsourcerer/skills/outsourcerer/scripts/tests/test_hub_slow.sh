@@ -74,6 +74,12 @@ echo '{}' > "$H/hub/projects/p1.json"
 get /api/projects >/dev/null; a="$(runs)"; echo '{"x":1}' > "$H/hub/projects/p1.json"; get /api/projects >/dev/null; get /api/projects >/dev/null
 [ "$a" = 2 ] && [ "$(runs)" = 2 ] && ok "a one-project export that ran out of time is not tried again on every poll" || no "repeat inline: first $a then $(runs)"
 
+s="$(sed -n 's/^SNAP_EXPORT_SECS = .* or \([0-9]*\)).*/\1/p' "$LIB/hub_server.py")"; p="$(sed -n "s/.*? 645000 : \([0-9]*\)).*/\1/p" "$LIB/hub.html")"
+[ "${s:-99}" -gt 0 ] && [ "${s:-99}" -lt "$((${p:-0} / 1000))" ] && ok "an export inside a poll ends ($s s) before the page gives up ($((p / 1000)) s)" || no "a poll may outlast the page: server '$s' s, page '$p' ms"
+srv '[ "$n" = 1 ] || sleep 6; '"$DOC" OSRC_HUB_REFRESH_SECS=600 OSRC_HUB_EXPORT_MAX=1 && started   # 31 s in all
+( post /api/refresh > "$TMP/r1" ) & R1=$!; until_runs 2; r="$(post /api/refresh)"; wait "$R1"
+[ "${r##*$'\n'}" = 200 ] && jq -e '.busy == null and .projects[0].id == "p3"' >/dev/null <<<"${r%$'\n'*}" && ok "a refresh behind another one waits its turn and brings its own export" || no "second refresh: $r"
+
 echo "=== rest: slow exports do not run back to back ==="
 srv 'sleep 3; '"$DOC" OSRC_HUB_REFRESH_SECS=1 OSRC_HUB_SNAP_SECS=1 && started
 e0="$(date +%s)"; for i in $(seq 1 16); do echo "$i" > "$H/rate-limits.json"; get /api/answers >/dev/null; [ "$(runs)" -ge 2 ] && break; sleep 0.5; done

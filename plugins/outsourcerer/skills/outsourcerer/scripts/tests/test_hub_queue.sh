@@ -70,8 +70,9 @@ echo "=== background workers: one of a kind, one registry read ==="
 have() { command -v "$1" >/dev/null 2>&1; }
 _sv_num() { case "${1:-}" in ''|*[!0-9]*) printf '%s' "$2" ;; *) printf '%s' "$1" ;; esac; }
 eval "$(sed -n '/^_osrc_hub_mt() {/,/^}/p' "$LIB/hub.sh")"
+eval "$(sed -n '/^_descendants() {/,/^}/p' "$LIB/../outsourcerer.sh")"
 _state_jsonl_read() { echo r >> "$OSRC_HOME/reads"; cat "$1"; }
-. "$LIB/atomic-claim.sh"; . "$LIB/hub-fast.sh"; . "$LIB/hub-history.sh"
+. "$LIB/atomic-claim.sh"; . "$LIB/hub-fast.sh"; . "$LIB/hub-history.sh"; . "$LIB/hub-truth.sh"
 OSRC_HOME="$HOME/osrc"; C="$OSRC_HOME/hub/cache"; mkdir -p "$C/scr"
 OSRC_SESSION_REGISTRY="$OSRC_HOME/reg.jsonl"
 printf '%s\n' '{"session_id":"a","ts":"2026-01-01T00:00:00Z","cwd":"/old"}' '{"session_id":"a","ts":"2026-01-02T00:00:00Z","cwd":"/a b"}' '{"session_id":"b","ts":"2026-01-01T00:00:00Z","cwd":"/b"}' > "$OSRC_SESSION_REGISTRY"
@@ -88,6 +89,9 @@ _osrc_hub_history_build() { echo "+ $1" >> "$OSRC_HOME/b"; sleep 0.3; echo "- $1
 for i in 1 2 3 4 5; do _osrc_hub_history_queue "p$i" '{}'; done; wait
 is "five stale projects: five builds, never two at once" "$(grep -c '^+' "$OSRC_HOME/b") $(awk '/^\+/{n++; if (n>m) m=n} /^-/{n--} END{print m}' "$OSRC_HOME/b") $(ls -A "$C/history-q" | wc -l | tr -d ' ')" "5 1 0"
 [ ! -d "$C/history.wlock" ] && ok "the history worker leaves no lock" || bad "history lock left"
+_osrc_hub_history_build() { if [ "$1" = slow ]; then sleep 60 || return 1; fi; echo "$1" >> "$OSRC_HOME/b2"; }
+s0="$(date +%s)"; export OSRC_HUB_EXPORT_MAX=2; _osrc_hub_history_queue slow '{}'; sleep 1; _osrc_hub_history_queue quick '{}'; wait; unset OSRC_HUB_EXPORT_MAX
+is "a history build that hangs is ended, and the next one runs" "$(cat "$OSRC_HOME/b2") $([ $(( $(date +%s) - s0 )) -lt 40 ] && echo in time) $(ls -d "$C/history.wlock" 2>/dev/null)" "quick in time "
 _osrc_hub_slug_ok() { return 0; }; _osrc_hub_scr_dep_epoch() { echo 0; }
 _osrc_hub_raw_sv_target_screen() { echo "+" >> "$OSRC_HOME/s"; sleep 0.2; echo "-" >> "$OSRC_HOME/s"; echo working; }
 echo "x 1" > "$C/scr/.wanted.1"; touch -t 202001010000 "$C/scr/.wanted.1"
