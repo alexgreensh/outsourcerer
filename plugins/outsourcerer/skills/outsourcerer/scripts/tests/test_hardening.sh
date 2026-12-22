@@ -113,6 +113,9 @@ if grep -q 'stat -f [^|]*|| *stat -c' <<<"$_noc"; then
 else
   ok "stat calls try GNU first, so the BSD fallback is actually reachable on both"
 fi
+# The same order in every library and test: a check that reads garbage on Linux waits for nothing there.
+_bsd="$(grep -nE 'stat -f [^|]*\|\| *stat -c' "$(dirname "$SRC")"/lib/*.sh "$(dirname "$SRC")"/tests/*.sh | grep -vE '^[^:]*:[0-9]+:[[:space:]]*#')"
+[ -z "$_bsd" ] && ok "libraries and tests try GNU stat first too" || bad "BSD-first stat ordering: $(cut -c1-300 <<<"$_bsd")"
 # And the real behaviour, not just the spelling: an mtime must be a plain integer here.
 _m="$(_mtime "$SRC" 2>/dev/null)"
 case "$_m" in ''|*[!0-9]*) bad "_mtime returned a non-integer ('$(printf '%s' "$_m" | cut -c1-40)')" ;;

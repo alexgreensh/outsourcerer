@@ -10,7 +10,7 @@ _osrc_hub_stub_project() {
   [ -f "$OSRC_HOME/hub/projects/$1.json" ] && name="$(jq -r '.name // "" | strings' "$OSRC_HOME/hub/projects/$1.json" 2>/dev/null)"
   [ -n "$name" ] || ! type _osrc_hub_derived_name >/dev/null 2>&1 || name="$(_osrc_hub_derived_name "$1" 2>/dev/null)"
   jq -cn --arg id "$1" --arg name "${name:-$1}" --argjson now "$2" --arg upd "$3" --arg why "$4" \
-    '{id:$id, name:$name, order:99, updated:$upd, exported_at:$now, lanes:[], decisions:[], liveLanes:0, exportError:$why}'
+    '{id:$id, name:$name, order:99, updated:$upd, exported_at:$now, lanes:[], decisions:[], liveLanes:0, quiet:false, exportError:$why}'
 }
 
 # _osrc_hub_truth_safe <project-json> <now-epoch> -> _osrc_hub_truth's doc, else the project as built,
@@ -18,7 +18,7 @@ _osrc_hub_stub_project() {
 _osrc_hub_truth_safe() {
   local out; out="$(_osrc_hub_truth "$1" "$2" 2>/dev/null)"
   if jq -e 'type == "object"' >/dev/null 2>&1 <<<"$out"; then printf '%s\n' "$out"
-  else jq -c '. + {exportError: "Mission Control could not check this project against its lanes in this export; showing it as built"}' <<<"$1"; fi
+  else jq -c '. + {quiet: false, exportError: "Mission Control could not check this project against its lanes in this export; showing it as built"}' <<<"$1"; fi
 }
 
 # _osrc_hub_mc_find <token> -> the port of this OSRC_HOME's live hub, rc 1 when none answers. Ports: the

@@ -105,6 +105,11 @@ if on F37; then
   [ "$s1" = 'done?' ] && [ "$s2" = Unverified ] && ok "F37: exit 0 before reconcile reads Unverified, never Done first" || no "F37: state $s1, status $s2"
   mkjob f37b running '' 3
   [ "$(lib _osrc_hub_job_state f37b)" = failed ] && ok "F37: a non-zero exit still reads failed" || no "F37: rc 3 reads $(lib _osrc_hub_job_state f37b)"
+  # A job folder without any recorded state: working only while something of it lives or it is minutes old.
+  for j in f37c f37d f37e; do mkdir -p "$OSRC_HOME/jobs/$j"; echo 999999 > "$OSRC_HOME/jobs/$j/pid"; echo 999999 > "$OSRC_HOME/jobs/$j/supervisor_pid"; done
+  echo $$ > "$OSRC_HOME/jobs/f37e/supervisor_pid"; touch -t 202601010000 "$OSRC_HOME/jobs/f37c" "$OSRC_HOME/jobs/f37e"
+  s1="$(lib _osrc_hub_job_state f37c)/$(lib _osrc_hub_job_state f37d)/$(lib _osrc_hub_job_state f37e)"
+  [ "$s1" = 'interrupted//' ] && ok "F37: an old job folder with no state and no process is interrupted; a new one or a live one is not" || no "F37: folders with no state read $s1"
 fi
 
 if on F38; then
@@ -118,7 +123,10 @@ if on F38; then
   [ "$r3" = Done ] && ok "F38: an ended lane with done evidence still reads Done" || no "F38: Done ended reads $r3"
   r4="$(lib _osrc_hub_truth '{"lanes":[{"id":"c","status":"Closed","ended":true}]}' "$(date +%s)" | jq -c '{a: .lanes[0].attention, s: .derived.summary}')"
   case "$r4" in *'"a":"working"'*|*working*) no "F38: a Closed lane counts as working: $r4" ;; *) ok "F38: a Closed lane is not counted as working ($r4)" ;; esac
-  grep -q "'Closed'" "$LIB/hub-assets/hub-home.js" && ok "F38: the page lists Closed among ended lanes" || no "F38: hub-home.js ENDED lacks Closed"
+  if command -v node >/dev/null 2>&1; then
+    r5="$(node -e 'const w = {}; require("vm").runInNewContext(require("fs").readFileSync(process.argv[1], "utf8"), { window: w, document: {} }); console.log(w.OSRC_HUB_STAGE({ status: "Closed" }))' "$LIB/hub-assets/hub-work.js" 2>&1)"
+    [ "$r5" = done ] && ok "F38: the page lists Closed among ended lanes" || no "F38: on the page Closed reads $r5"
+  fi
 fi
 
 if on F39; then
@@ -236,11 +244,8 @@ fi
 
 if on F48; then
   # Two sessions' D1 on one merged card: the Home buttons carry the owning session, as the decision cards do.
-  H="$LIB/hub-assets/hub-home.js"
-  for k in gn tp; do
-    grep -Fq "b.id = '$k-' + p.id + '-' + d.id" "$H" && no "F48: $k- button ids use the card id, not the decision owner" \
-      || { grep -Fq "b.id = '$k-' + (d.owner || p.id) + '-' + d.id" "$H" && ok "F48: $k- button ids carry the decision owner" || no "F48: no $k- button id found"; }
-  done
+  Q="$LIB/hub-assets/hub-queue.js"
+  grep -Fq "b.id = 'tp-' + k" "$Q" && grep -Eq "keyOf = .*d\.owner \|\| (x\.)?p\.id" "$Q" && ok "F48: question button ids carry the decision owner" || no "F48: question buttons are not keyed by owner"
 fi
 
 if on F49; then

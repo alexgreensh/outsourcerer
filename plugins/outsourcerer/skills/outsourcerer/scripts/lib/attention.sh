@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
-# lib/attention.sh -- one attention state per lane, the same five words everywhere:
+# lib/attention.sh -- one attention state per lane, the same words everywhere:
 #   needs-you       a person has to act: an approval or question is open, a limit was hit, a review
 #                   came back unreadable
 #   stuck           it cannot move on its own: stalled after a nudge, stopped after its failed proof
 #                   rounds, failed, or a lane of ours whose state nobody can read (a process
 #                   `fleet` only observes from outside reads working: seen alive, nothing more known)
 #   working         it is doing its job
+#   waiting         nobody is on it yet and nothing is asked of you: queued, planned, parked, paused or
+#                   blocked by other work (board tracks and hub lanes; a fleet process is never waiting)
 #   done-unchecked  it finished (READY, done, idle at the prompt, ended) and nothing has proved it
 #   done-verified   it finished and something did prove it: a passing proof.json that ran real checks
 #                   (method not none or review), a MERGE review verdict, or a merge
@@ -17,10 +19,11 @@
 # jq defs. attn_verified reads a lane's .status/.proof (hub) or .verdict/.proof (fleet, via osrc_attn_fleet).
 _OSRC_ATTN_JQ='
 def attn_proof_ok: (.proof | type) == "object" and .proof.ok == true and ((.proof.method // "") | IN("none", "review") | not);
-def attn_verified: ((.status // "") | IN("Merged", "Shipped", "Approved")) or (.verdict // "") == "MERGE" or attn_proof_ok;
+def attn_verified: ((.status // "") | tostring | ascii_downcase | test("^\\s*(round [0-9]+ )?((checked and merged|merged|landed|shipped|released|live|approved)(?=\\s*$|[,.;:!]| [(\u2013\u2014-])|(checked and merged|merged|landed|shipped|released)(?= (to|in) | (#|v)[0-9]))")) or (.verdict // "") == "MERGE" or attn_proof_ok;
 def attn_hub: (.attention // "working") as $a
   | if ($a | IN("approval", "question", "limit", "review")) then "needs-you"
     elif ($a | IN("proof", "stalled", "failed")) then "stuck"
+    elif $a == "waiting" then "waiting"
     elif ($a | IN("ready", "finished")) then (if attn_verified then "done-verified" else "done-unchecked" end)
     else "working" end;
 def attn_fleet: (.state // "unknown") as $s | ((.state_evidence // "") | ascii_downcase) as $ev
@@ -50,11 +53,11 @@ osrc_attn_fleet() {
   local pm rm='{}'
   pm="$(osrc_attn_proof_map)"; [ -n "$pm" ] || pm='{}'
   type _osrc_hub_review_map >/dev/null 2>&1 && rm="$(_osrc_hub_review_map 2>/dev/null)"; [ -n "$rm" ] || rm='{}'
-  jq -c --argjson pm "$pm" --argjson rm "$rm" "$_OSRC_ATTN_JQ"'
-    .items |= map((.job_id // .session_id // "") as $k
+  printf '%s\n' "$1" "$pm" "$rm" | jq -cs "$_OSRC_ATTN_JQ"'
+    .[1] as $pm | .[2] as $rm | .[0] | .items |= map((.job_id // .session_id // "") as $k
       | (if $k != "" and $pm[$k] then {proof: $pm[$k]} else {} end) as $p
       | (if $k != "" and $rm[$k] then {verdict: $rm[$k]} else {} end) as $v
-      | . + {attention: (. + $p + $v | attn_fleet)})' <<<"$1" 2>/dev/null || printf '%s' "$1"
+      | . + {attention: (. + $p + $v | attn_fleet)})' 2>/dev/null || printf '%s' "$1"
 }
 
 # _fleet_ls_group <snapshot-json> <owner> <heading>: one fleet table. The ATTENTION column is the item's

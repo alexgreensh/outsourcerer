@@ -162,8 +162,8 @@ grep -q "stats.style.gridTemplateColumns = '1.4fr 1fr 1fr'" "$LIB/hub.html" \
   && bad "hub.html still sets inline gridTemplateColumns on .stats" || ok "hub.html uses board3 class instead of inline gridTemplateColumns"
 grep -q "stats.classList.add('board3')" "$LIB/hub.html" && grep -q '@media (min-width: 861px) { \.stats\.board3 { grid-template-columns: 1\.4fr 1fr 1fr; } }' "$LIB/hub-assets/hub-mc3.css" \
   && ok "board3 hero grid is gated to desktop (>= 861px) so mobile stacks to 1fr" || bad "board3 CSS wiring missing"
-grep -q "typeof th.f === 'function' ? lanes.filter(th.f) : lanes" "$LIB/hub.html" \
-  && ok "hub.html guards th.f when a theme has empty/missing k" || bad "hub.html still calls lanes.filter(th.f) unguarded"
+grep -q 'lanes\.filter(th\.f)' "$LIB/hub.html" "$LIB"/hub-assets/*.js \
+  && bad "the page filters lanes by theme again (a theme with an empty k loses tracks)" || ok "no track depends on its theme to be drawn (hub_attn_dom.js covers an empty k)"
 
 echo "=== 9. board preserves proofStops + _osrc_hub_visible keeps live board projects ==="
 _sec_arm
@@ -212,7 +212,7 @@ CLAUDE_CODE_SESSION_ID=sess-brd bash "$SRC" hub report --board "$T/board.json" >
   && jq -e '.board.tasks[0].short == "Ship fix cleanly"' "$OSRC_HOME/hub/projects/sess-brd.json" >/dev/null 2>&1 \
   && ok "hub report --board <valid.json> saves .board" || bad "valid --board failed"
 
-echo "=== 12. mc restarts a stale hub (old version or other script path), never a foreign pid ==="
+echo "=== 12. mc replaces an older hub, reuses one of the same version, never kills a foreign pid ==="
 _sec_arm
 dead_pid() { local s; s="$(ps -p "$1" -o stat= 2>/dev/null | tr -d ' ')"; case "$s" in ''|*Z*|*z*) return 0 ;; *) return 1 ;; esac; }
 wait_dead() { local i; for i in $(seq 1 40); do dead_pid "$1" && return 0; sleep 0.25; done; return 1; }
@@ -259,9 +259,10 @@ if [ -n "${HUBPORT:-}" ]; then
     && case "$out2" in *"127.0.0.1:"*) true ;; *) false ;; esac \
     && ok "mc kills and respawns a hub whose recorded version is older (0.17.2)" \
     || bad "version-stale hub survived: pid1=$pid1 pid2=$pid2 out=$out2"
-  wait "$HP1" 2>/dev/null || true
+  kill "$pid1" 2>/dev/null; wait "$HP1" 2>/dev/null || true
 
-  # Script path differs: a copied tree's server serves this OSRC_HOME; same version, other path.
+  # Script path differs: a copied tree's server serves this OSRC_HOME. With the same version it stays, so two
+  # installs do not stop each other's hub; with an older one it makes way.
   # The old-tree server binds the same strict port: wait (bounded) until the hub holding it is dead.
   pid2="$(jq -r .pid "$OSRC_HOME/hub/serve.json")"; kill "$pid2" 2>/dev/null; wait_dead "$pid2" || bad "hub $pid2 did not stop on TERM"
   rm -f "$OSRC_HOME/hub/serve.json"
@@ -273,12 +274,17 @@ if [ -n "${HUBPORT:-}" ]; then
   jq -e --arg e "$eng_rp" '.engine != $e' "$OSRC_HOME/hub/serve.json" >/dev/null \
     && ok "old-tree server records its own engine path in serve.json" || bad "oldtree engine recorded wrong"
   out3="$(mcurl)"
+  [ "$(jq -r .pid "$OSRC_HOME/hub/serve.json" 2>/dev/null)" = "$pid3" ] && kill -0 "$pid3" 2>/dev/null \
+    && case "$out3" in *"127.0.0.1:$HUBPORT/"*) true ;; *) false ;; esac \
+    && ok "mc reuses a hub of the same version launched from a different script path" || bad "same-version hub replaced: pid3=$pid3 out=$out3"
+  jq '.ver = "0.17.2"' "$OSRC_HOME/hub/serve.json" > "$T/sj.tmp" && mv "$T/sj.tmp" "$OSRC_HOME/hub/serve.json"
+  out3="$(mcurl)"
   pid4="$(jq -r .pid "$OSRC_HOME/hub/serve.json" 2>/dev/null)"
   wait_dead "$pid3" && [ "$pid4" != "$pid3" ] && kill -0 "$pid4" 2>/dev/null \
     && jq -e --arg e "$eng_rp" '.engine == $e' "$OSRC_HOME/hub/serve.json" >/dev/null \
-    && ok "mc restarts a hub launched from a different script path (same version)" \
-    || bad "path-stale hub survived: pid3=$pid3 pid4=$pid4 out=$out3"
-  wait "$HP2" 2>/dev/null || true
+    && ok "mc replaces an older hub launched from a different script path" \
+    || bad "older hub on another path survived: pid3=$pid3 pid4=$pid4 out=$out3"
+  kill "$pid3" 2>/dev/null; wait "$HP2" 2>/dev/null || true
   PIDS="$PIDS $pid4"
 
   # A foreign pid named in serve.json is never killed; lsof finds the real hub, which is current.
@@ -562,7 +568,7 @@ jq -e '.projects[] | select(.id == "s-stale") | (.decisions[] | select(.id == "D
   && ok "decision affects normalize string->array and keep arrays (code-word filtering stays render-side)" || bad "affects normalize: $(jq -c '.projects[]|select(.id=="s-stale")|.decisions' <<<"$ex16")"
 
 if command -v node >/dev/null 2>&1; then
-  n3r="$(node - "$LIB/hub-assets/hub-home.js" "$LIB/hub-assets/hub-decide.js" "$ex16" <<'EOF' 2>&1
+  n3r="$(node - "$LIB/hub-assets/hub-home.js" "$LIB/hub-assets/hub-decide.js" "$ex16" "$LIB/hub-assets/hub-queue.js" <<'EOF' 2>&1
 const fs = require('fs'), vm = require('vm');
 function mk(tag, cls, txt) {
   return { tag, className: cls || '', text: txt == null ? '' : String(txt), children: [], dataset: {}, style: {}, id: '', title: '', attrs: {},
@@ -574,6 +580,7 @@ const win = {};
 const ctxEnv = { window: win, document: { createTextNode: (t) => ({ tag: '#text', text: String(t), children: [] }), createElement: (t) => mk(t), body: { appendChild() {} } }, setTimeout, clearTimeout, requestAnimationFrame: () => {} };
 vm.runInNewContext(fs.readFileSync(process.argv[2], 'utf8'), ctxEnv);
 vm.runInNewContext(fs.readFileSync(process.argv[3], 'utf8'), ctxEnv);
+vm.runInNewContext(fs.readFileSync(process.argv[5], 'utf8'), ctxEnv);
 const data = JSON.parse(process.argv[4]);
 const projects = data.projects.map((p) => win.OSRC_HUB_CLEAN.project(p));
 const ORDER = ['Critical', 'High', 'Medium', 'Low'];
@@ -587,13 +594,13 @@ const walk = (n, fn) => { if (!n || typeof n !== 'object') return; fn(n); (n.chi
 const textOf = (n) => { const s = []; walk(n, (x) => { if (x.text) s.push(x.text); }); return s.join(' '); };
 const byCls = (root, cls) => { const r = []; walk(root, (x) => { if ((x.className || '').split(' ').includes(cls)) r.push(x); }); return r; };
 const byId = (root, id) => { let r = null; walk(root, (x) => { if (x.id === id) r = x; }); return r; };
-const tpRows = byCls(main, 'tprow');
+const tpRows = byCls(main, 'qitem');
 const staleTile = byId(main, 'tile-s-stale');
 const freshTile = byId(main, 'tile-s-fresh');
 const qFold = byId(main, 'quiet-fold');
-const qTiles = qFold ? byCls(qFold, 'ptile').map((x) => x.id).sort() : [];
+const qTiles = qFold ? byCls(qFold, 'prow').map((x) => x.id).sort() : [];
 const mainSections = main.children.filter((x) => x.tag === 'section' && !x.className.includes('toppri'));
-const activeTiles = mainSections.length ? byCls(mainSections[0], 'ptile').map((x) => x.id).sort() : [];
+const activeTiles = mainSections.length ? byCls(mainSections[0], 'prow').map((x) => x.id).sort() : [];
 // Also check hub-decide.js renders stale note on D1 and not on D2
 const D = win.OSRC_HUB_DECIDE({ el: (t, c, x) => mk(t, c, x), ic: () => mk('i'), tags: () => mk('div'), flush() {}, db: {} });
 const sp = projects.find((p) => p.id === 's-stale');
@@ -606,7 +613,7 @@ const fp = projects.find((p) => p.id === 's-fresh');
 const host = mk('header', 'ph'); H.projFresh(sp, host);
 const stEl = byCls(host, 'stamp-top')[0] || null, staleEl = byCls(host, 'pt-stale')[0] || null;
 console.log(JSON.stringify({
-  tpOrder: tpRows.map((r) => byCls(r, 'tpt')[0].text),
+  tpOrder: tpRows.map((r) => byCls(r, 'qq')[0].text),
   tpStaleLines: tpRows.map((r) => (byCls(r, 'tp-stale')[0] || {}).text || ''),
   staleTileStaleLine: (byCls(staleTile, 'pt-stale')[0] || {}).text || '',
   staleTileHasNext: byCls(staleTile, 'pt-next').length,
@@ -616,7 +623,7 @@ console.log(JSON.stringify({
   freshTileHasStale: byCls(freshTile, 'pt-stale').length,
   activeTiles,
   qFoldCollapsed: qFold ? !qFold.open : false,
-  qFoldSummary: qFold ? (qFold.children[0] || {}).text : '',
+  qFoldSummary: qFold ? textOf(qFold.children[0]).trim() : '',
   qTiles,
   dc1Stale: (byCls(dc1, 'dec-stale')[0] || {}).text || '',
   dc2Stale: (byCls(dc2, 'dec-stale')[0] || {}).text || '',
@@ -636,16 +643,16 @@ console.log(JSON.stringify({
 }));
 EOF
 )"
-  jq -e '.tpOrder == ["Fresh question","Old question"]
+  jq -e '.tpOrder == ["Fresh re-confirmed question?","Code-word affects as a string?","Mixed affects array?","Old question from 13h ago?"]
     and .tpStaleLines[0] == ""
-    and (.tpStaleLines[1] | test("^Not re-confirmed for 1[23] h, may be out of date$"))' >/dev/null 2>&1 <<<"$n3r" \
+    and (.tpStaleLines[3] | test("^Not re-confirmed for 1[23] h, may be out of date$"))' >/dev/null 2>&1 <<<"$n3r" \
     && ok "Home top-priority: fresh High decision sorts above stale Critical; stale shows 'Not re-confirmed for 13 h, may be out of date'" || bad "top-priority order/stale: $n3r"
   jq -e '(.staleTileStaleLine | test("^Last update from its session: 10 h ago$"))
     and .staleTileHasNext == 0 and .staleTileHasPsum == 0 and .staleTileTextHas90Lanes == false
     and .freshTileHasNext == 1 and .freshTileHasStale == 0' >/dev/null 2>&1 <<<"$n3r" \
     && ok "Home tile: stale card shows 'Last update from its session: 10 h ago', hides Next, and removes '90 lanes...' count; fresh card keeps Next" || bad "stale/fresh tile: $n3r"
-  jq -e '.activeTiles == ["tile-s-fresh","tile-s-stale"] and .qFoldCollapsed == true and .qFoldSummary == "Quiet (3)" and .qTiles == ["tile-s-long","tile-s-prompt","tile-s-quiet"]' >/dev/null 2>&1 <<<"$n3r" \
-    && ok "Home hides quiet projects in a collapsed 'Quiet (3)' fold (not deleted)" || bad "quiet fold: $n3r"
+  jq -e '.activeTiles == ["tile-s-fresh","tile-s-stale"] and .qFoldCollapsed == true and .qFoldSummary == "3 quiet projects" and .qTiles == ["tile-s-long","tile-s-prompt","tile-s-quiet"]' >/dev/null 2>&1 <<<"$n3r" \
+    && ok "Home hides quiet projects in a collapsed '3 quiet projects' fold (not deleted)" || bad "quiet fold: $n3r"
   jq -e '(.dc1Stale | test("^Not re-confirmed for 1[23] h, may be out of date$")) and .dc2Stale == "" and .rawCleanName == "My repo" and .rawCleanHasNext == false' >/dev/null 2>&1 <<<"$n3r" \
     && ok "hub-decide.js shows stale note on old decision only; OSRC_HUB_CLEAN cleans prompt title & strips stale Next" || bad "decide/clean: $n3r"
   jq -e '.shipEta == ["Ships target 17:00 today","Ships Friday","","","Ships target 18:00"]' >/dev/null 2>&1 <<<"$n3r" \

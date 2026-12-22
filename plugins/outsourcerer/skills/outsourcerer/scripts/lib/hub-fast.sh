@@ -25,18 +25,19 @@ _osrc_hub_fast_memo_init() {
           mkdir -p "$OSRC_HOME/hub" 2>/dev/null && : > "$sw_f" 2>/dev/null || true
         fi
       fi
+      _osrc_hub_review_items > "$d/review_items"
       jq -cs '[.[] | select(.state=="verdict" and (.stale|not))]
               | group_by(.lane) | map(max_by(.verdict_ts // 0))
               | map({key:(.lane|tostring), value:(.verdict|tostring)}) | from_entries' \
-        "${rfiles[@]}" > "$d/review_map.json" 2>/dev/null || printf '{}' > "$d/review_map.json"
+        "$d/review_items" > "$d/review_map.json" 2>/dev/null || printf '{}' > "$d/review_map.json"
       jq -rs '[.[] | select(.state == "needs-you" and (.lane | type) == "string")]
               | group_by(.lane) | .[] | .[0]
               | "\(.lane)\t\({item:.id, why:("unusable verdict twice: " + (.invalid_why // .invalid_first_line // ""))} | tojson)"' \
-        "${rfiles[@]}" 2>/dev/null | while IFS="$(printf '\t')" read -r rl rj; do
+        "$d/review_items" 2>/dev/null | while IFS="$(printf '\t')" read -r rl rj; do
           _osrc_hub_slug_ok "$rl" && printf '%s\n' "$rj" > "$d/rneeds/$rl.json"
         done
       jq -rs '.[] | select(.state == "queued" and .acked != true and (.lane | type) == "string") | "\(.lane)\t\(.enq_ts // 0)"' \
-        "${rfiles[@]}" > "$d/review_queued.tsv" 2>/dev/null || : > "$d/review_queued.tsv"
+        "$d/review_items" > "$d/review_queued.tsv" 2>/dev/null || : > "$d/review_queued.tsv"
     else
       printf '{}' > "$d/review_map.json"
       : > "$d/review_queued.tsv"
@@ -195,28 +196,34 @@ _osrc_hub_history_cands_fast() {
   jq -e 'arrays' >/dev/null 2>&1 <<<"$reg" || reg='[]'
   # Batch all job metas in ONE jq pass; attach status and exit mtime via a single TSV join.
   local -a mfiles=()
-  local jd id st exmt st_lines=""
+  local jd id st ends st_lines=""
   for jd in "$OSRC_JOBS"/*/; do
     [ -f "$jd/meta.json" ] || continue
     mfiles+=("$jd/meta.json")
     id="${jd%/}"; id="${id##*/}"
     st=""; [ -f "$jd/status" ] && IFS= read -r st 2>/dev/null < "$jd/status" || true
-    exmt=""; [ -f "$jd/exit" ] && exmt="$(_osrc_hub_mt "$jd/exit")"
-    st_lines="${st_lines}${id}	${st}	${exmt}
+    st_lines="${st_lines}${id}	${st}
 "
   done
+  # When each job ended, one stat for all of them: "<epoch> <id>/exit" per line.
+  ends="$(cd "$OSRC_JOBS" 2>/dev/null && { stat -c '%Y %n' */exit 2>/dev/null || stat -f '%m %N' */exit 2>/dev/null; })"
   if [ "${#mfiles[@]}" -gt 0 ]; then
-    local st_map
-    st_map="$(printf '%s' "$st_lines" | jq -Rsc 'split("\n") | map(select(length>0) | split("\t") | {key:.[0], value:{st:(.[1]//""), end:(.[2]//"")}}) | from_entries' 2>/dev/null)" || st_map='{}'
-    jobs="$(jq -sc --argjson sm "$st_map" '[.[] | select(type=="object") | (.id // "") as $id | ($sm[$id] // {}) as $s | {
+    local st_map raw
+    st_map="$(printf '%s%s\n' "$st_lines" "$ends" | jq -Rsc 'split("\n")
+      | ([.[] | select(contains("\t") | not) | capture("^(?<t>[0-9]+) (?<id>[^/]+)/exit$")? | {key: .id, value: .t}] | from_entries) as $end
+      | map(select(contains("\t")) | split("\t") | {key: .[0], value: {st: (.[1] // ""), end: ($end[.[0]] // "")}}) | from_entries' 2>/dev/null)" || st_map='{}'
+    # One unreadable record stops jq for every file after it, so then each file is read alone.
+    raw="$(jq -c '{id, started, model, worktree, cwd}' "${mfiles[@]}" 2>/dev/null)" \
+      || raw="$(for jd in "${mfiles[@]}"; do jq -c 'objects | {id, started, model, worktree, cwd}' "$jd" 2>/dev/null; done)"
+    jobs="$(printf '%s\n' "$st_map" "$raw" | jq -sc '.[0] as $sm | [.[1:][] | select(type=="object") | (.id // "") as $id | ($sm[$id] // {}) as $s | {
       id: $id, src: "job",
       start: ((.started // "0") | tostring | if test("^[0-9]+$") then tonumber else 0 end),
       end: (($s.end // "") | if test("^[0-9]+$") then tonumber else null end),
-      status: ($s.st // ""), model: (.model // ""), cwd: (.worktree // .cwd // "")}]' "${mfiles[@]}" 2>/dev/null)" || jobs='[]'
+      status: ($s.st // ""), model: (.model // ""), cwd: (.worktree // .cwd // "")}]' 2>/dev/null)" || jobs='[]'
   fi
   jq -e 'arrays' >/dev/null 2>&1 <<<"$jobs" || jobs='[]'
   local tsv
-  tsv="$(jq -rn --argjson r "$reg" --argjson j "$jobs" '($r + $j) | map(select(.id != "")) | .[]
+  tsv="$(printf '%s\n' "$reg" "$jobs" | jq -rs 'add | map(select(.id != "")) | .[]
     | [.id, .src, (.start // 0 | tostring), (.end // "" | tostring), (.receipt // ""), (.status // ""), (.model // ""), (.cwd // "")]
     | map(gsub("[|\t\n]"; " ")) | join("|")' 2>/dev/null)"
   if [ -n "${_OSRC_HUB_MEMO:-}" ] && [ -d "$_OSRC_HUB_MEMO" ]; then
@@ -344,6 +351,59 @@ _osrc_hub_close_fds() {
   return 0
 }
 
+# _osrc_hub_worker_lock <dir> [max-silence-secs]: 0 when this process may be THE worker of its kind. A detached worker outlives
+# the export that started it, and exports come every 15-30 s, so without this they pile up and do the same
+# reads side by side. The holder touches <dir>/beat as it goes; a dead pid, or no beat for
+# the given limit (OSRC_HUB_SCR_LOCK_MAX, 120 s), is a killed or stuck worker and its lock is taken over.
+_osrc_hub_worker_lock() {
+  local d="$1" op="" b max="${2:-}"
+  [ -n "$max" ] || max="$(_sv_num "${OSRC_HUB_SCR_LOCK_MAX:-}" 120)"
+  if ! _osrc_atomic_mkdir "$d"; then
+    { IFS= read -r op < "$d/pid"; } 2>/dev/null
+    b="$(_osrc_hub_mt "$d/beat" "$d")"
+    # Dead, or silent for too long: one of the workers that saw it breaks it (lib/atomic-claim.sh).
+    if { [ -n "$op" ] && ! kill -0 "$op" 2>/dev/null; } || [ $(( $(date +%s) - b )) -gt "$max" ]; then
+      _osrc_lock_break "$d" "$op" "$max" && _osrc_atomic_mkdir "$d" || return 1
+    else return 1; fi
+  fi
+  sh -c 'echo "$PPID"' > "$d/pid" 2>/dev/null   # this worker's pid (bash 3.2 has no BASHPID)
+  _OSRC_HUB_WTOK="$$.${RANDOM}${RANDOM}"; printf '%s\n' "$_OSRC_HUB_WTOK" > "$d/owner" 2>/dev/null
+  : > "$d/beat" 2>/dev/null
+  return 0
+}
+# _osrc_hub_worker_beat <dir>: say this worker is alive. rc 1 = its lock was taken over, so it must stop.
+_osrc_hub_worker_beat() {
+  local o=""
+  IFS= read -r o 2>/dev/null < "$1/owner"
+  [ -n "$o" ] && [ "$o" = "${_OSRC_HUB_WTOK:-}" ] || return 1
+  : > "$1/beat"
+}
+# Only the holder removes its lock: one taken over belongs to someone else now.
+_osrc_hub_worker_unlock() { _osrc_hub_worker_beat "$1" 2>/dev/null && rm -rf "$1" 2>/dev/null; return 0; }
+
+# _osrc_hub_regidx_ensure: the last event of every session, one "<sid>\t<event>" line each, in a file that
+# outlives the export. The export's own index goes with its memo dir, so a detached worker used to re-parse
+# the whole registry once per lane it looked at. Keyed by the registry's mtime and size.
+_osrc_hub_regidx_ensure() {
+  local r="${OSRC_SESSION_REGISTRY:-}" c="$OSRC_HOME/hub/cache/regidx" key have_key="" tmp rows
+  _OSRC_HUB_REGIDX=""
+  [ -f "$r" ] && [ ! -L "$r" ] && [ ! -L "$c" ] && have jq || return 1
+  key="#$(_osrc_hub_mt "$r").$(wc -c < "$r" 2>/dev/null | tr -d ' ')"
+  [ -f "$c" ] && IFS= read -r have_key 2>/dev/null < "$c"
+  if [ "$have_key" != "$key" ]; then
+    mkdir -p "$OSRC_HOME/hub/cache" 2>/dev/null
+    # Own temp file, and published only when the read and the jq both worked: a half-written or empty index
+    # has a valid key and would stand until the registry changes.
+    tmp="$c.$$.${RANDOM}${RANDOM}"
+    if rows="$(set -o pipefail; _state_jsonl_read "$r" 2>/dev/null | jq -rs '[.[] | select(type == "object" and (.session_id | type) == "string" and (.session_id | test("^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")))]
+        | group_by(.session_id)[] | "\(.[0].session_id)\t\(sort_by(.ts // "") | last | tojson)"' 2>/dev/null)"
+    then { printf '%s\n' "$key"; [ -z "$rows" ] || printf '%s\n' "$rows"; } > "$tmp" 2>/dev/null && mv -f "$tmp" "$c" 2>/dev/null; rm -f "$tmp" 2>/dev/null
+    else return 1; fi
+  fi
+  [ -s "$c" ] && _OSRC_HUB_REGIDX="$c"
+}
+_osrc_hub_regidx_get() { awk -F '\t' -v id="$1" 'NR > 1 && $1 == id { print substr($0, length(id) + 2); exit }' "$_OSRC_HUB_REGIDX" 2>/dev/null; }
+
 # _osrc_hub_scr_flush_wanted: run once at export end (still inside the memo, so the raw reader is
 # defined). Re-reads every queued lane in ONE detached worker: the export never pays the pane reads
 # and the next export serves fresh screens.
@@ -351,15 +411,21 @@ _osrc_hub_scr_flush_wanted() {
   local wf="$OSRC_HOME/hub/cache/scr/.wanted.$$" dwf="$OSRC_HOME/hub/cache/scr/.dwant.$$"
   [ -s "$wf" ] || [ -s "$dwf" ] || return 0
   ( _osrc_hub_close_fds
-    local id act pf out dep
+    local id act pf out dep wl="$OSRC_HOME/hub/cache/scr/.wlock"
+    # Queues of killed workers: nothing reads them again.
+    find "$OSRC_HOME/hub/cache/scr" -maxdepth 1 -type f \( -name '.wanted.*' -o -name '.dwant.*' \) -mmin +10 -exec rm -f {} + 2>/dev/null
+    # A busy worker means skip: the next export queues the lanes that are still stale. The index comes after
+    # the lock: built first, every skipped worker paid for it too.
+    if _osrc_hub_worker_lock "$wl"; then _osrc_hub_regidx_ensure; else wl=""; : > "$wf"; fi
     while read -r id act; do
+      _osrc_hub_worker_beat "$wl" || break
       [ -n "$id" ] || continue
       _osrc_hub_slug_ok "$id" || continue
       pf="$OSRC_HOME/hub/cache/scr/$id"
       # A lock older than any bounded screen read (OSRC_HUB_SCR_LOCK_MAX, 120 s) is a killed worker's: break
       # it. Two workers racing the break can both read this one screen, which is harmless (atomic write).
       [ -d "$pf.lock" ] && [ $(( $(date +%s) - $(_osrc_hub_mt "$pf.lock") )) -gt "$(_sv_num "${OSRC_HUB_SCR_LOCK_MAX:-}" 120)" ] && rmdir "$pf.lock" 2>/dev/null
-      mkdir "$pf.lock" 2>/dev/null || continue
+      _osrc_atomic_mkdir "$pf.lock" || continue
       out="$(_osrc_hub_raw_sv_target_screen "$id" 2>/dev/null)" || out=""
       if [ -n "$out" ]; then
         dep="$(_osrc_hub_scr_dep_epoch "$id")"; case "$dep" in ''|*[!0-9]*) dep=0 ;; esac
@@ -369,22 +435,19 @@ _osrc_hub_scr_flush_wanted() {
       fi
       rmdir "$pf.lock" 2>/dev/null
     done < "$wf" 2>/dev/null
+    [ -n "$wl" ] && _osrc_hub_worker_unlock "$wl"
     # Queued done-contract probes (lib/hub-perf.sh): the real reader spawns/refreshes each verdict cache.
     # One probe worker at a time (.dlock + its pid): with slow check: commands and exports every 25-30 s,
     # workers piled up and ran the same check side by side. A busy worker means skip: the next export
-    # queues the ids again. A lock whose pid is gone is a killed worker's and is broken.
-    local dl="$OSRC_HOME/hub/cache/scr/.dlock" op="" got=0
-    if mkdir "$dl" 2>/dev/null; then got=1
-    else
-      IFS= read -r op 2>/dev/null < "$dl/pid"
-      case "$op" in ''|*[!0-9]*) ;; *) kill -0 "$op" 2>/dev/null || { rm -rf "$dl"; mkdir "$dl" 2>/dev/null && got=1; } ;; esac
-    fi
-    if [ "$got" = 1 ]; then
-      sh -c 'echo "$PPID"' > "$dl/pid" 2>/dev/null   # this worker's pid (bash 3.2 has no BASHPID)
+    # queues the ids again. A dead worker's lock is taken over, and so is one with no beat for 30 min (a
+    # check: may be slow): a lock left without a pid, or whose pid was reused, stopped every later probe.
+    local dl="$OSRC_HOME/hub/cache/scr/.dlock"
+    if _osrc_hub_worker_lock "$dl" 1800; then
       while read -r id; do
+        _osrc_hub_worker_beat "$dl" || break
         [ -n "$id" ] && _osrc_hub_rawosrc_done_state "$id" >/dev/null 2>&1
       done < "$dwf" 2>/dev/null
-      rm -rf "$dl" 2>/dev/null
+      _osrc_hub_worker_unlock "$dl"
     fi
     rm -f "$wf" "$dwf" 2>/dev/null
   ) </dev/null >/dev/null 2>&1 &
@@ -433,8 +496,14 @@ _osrc_hub_unowned_has_live() {
     [ -d "$d" ] || continue
     for f in "$d"/*; do [ -f "$f" ] && claimed="${claimed}${f##*/}${_nl}"; done
   done
+  # What waits on a person keeps the card as much as a running job does (the same rule as _osrc_hub_unowned_jobs).
+  local waits; waits="$_nl$(_osrc_hub_person_lanes)$_nl"
   local -a rfs=()
-  for f in "$OSRC_HOME"/remote/*.json; do [ -f "$f" ] && rfs+=("$f"); done
+  for f in "$OSRC_HOME"/remote/*.json; do
+    [ -f "$f" ] || continue
+    rfs+=("$f"); id="${f##*/}"; id="${id%.json}"
+    case "$waits" in *"$_nl$id$_nl"*) case "$_nl$claimed" in *"$_nl$id$_nl"*) ;; *) return 0 ;; esac ;; esac
+  done
   if [ "${#rfs[@]}" -gt 0 ]; then
     type osrc_remote_state >/dev/null 2>&1 || return 0   # no state fn -> cannot prove settled
     local rtsv
@@ -464,13 +533,15 @@ EOF
     id="${jd%/}"; id="${id##*/}"
     case "$_nl$claimed" in *"$_nl$id$_nl"*) continue ;; esac
     st=""; [ -f "$jd/status" ] && IFS= read -r st 2>/dev/null < "$jd/status" || true
-    case "$st" in done|'done?'|failed|blocked|timeout|wedged|canceled|permission-blocked|interrupted) continue ;; esac
+    case "$st" in *blocked) return 0 ;; esac
+    case "$waits" in *"$_nl$id$_nl"*) return 0 ;; esac
+    _osrc_job_ended "$st" && continue
     if [ -s "$jd/exit" ]; then
       IFS= read -r rc 2>/dev/null < "$jd/exit" || rc=""
       case "$rc" in ''|*[!0-9]*) ;; *) continue ;; esac
     fi
     st="$(_osrc_hub_job_state_fast "$id")"
-    case "$st" in running|live|working|launching|stalled\?|exploring\?|no-progress-writes)
+    case "$st" in running|live|working|launching|queued|stalled\?|exploring\?|no-progress-writes)
       [ "$(_osrc_hub_done_state "$id")" = done ] && continue
       return 0 ;;
     esac

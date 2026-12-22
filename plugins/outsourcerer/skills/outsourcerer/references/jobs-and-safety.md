@@ -43,6 +43,14 @@ do NOT silently re-run the same model on a half-mutated tree; report the last pr
 escalate one tier up or do it yourself. Stall/kill/timeout windows: budget 90/240/900s,
 mid 150/420/1800s, frontier 300/900/3600s (override with `OSRC_STALL_WARN`/`OSRC_STALL_KILL`/`OSRC_TIMEOUT`).
 
+**One cap per machine.** Background jobs from every orchestrator share one set of slots (`lib/job_slots.sh`):
+two thirds of the cores, 4 to 16, or `OSRC_JOBS_MAX` (0 = no cap). It covers `bg`, `fanout`, crews, plan tasks
+and `resume`. Interactive sessions, runs moved to tmux, loop checks and cloud runs take no slot, and a job
+started from inside another job never waits. A job over the cap stays `launching`, its progress line says
+`waiting for a free slot: 12 of 12 jobs running (OSRC_JOBS_MAX)`, Mission Control shows it as Queued, and it
+starts by itself, oldest first. Do not relaunch it; `cancel` works while it waits. This is separate from the
+caps of one `fanout` (`OSRC_FANOUT_MAX`) or one plan (`--max-parallel`).
+
 **Job states** you'll see in `status`/`watch`: `launching` (detached, worker coming up) → `running` →
 a terminal state. Non-terminal flags while alive: `stalled?` (output silence past the stall warn),
 `exploring?` (mutating verb, zero writes past `OSRC_NOWRITE_WARN`, default 180s), and
@@ -574,12 +582,17 @@ pruned (the guard logs a finished run's event before it removes the marker). Pol
 
 **You get told too** (lib/notify.sh). When a lane's event is `approval`, `question`, `limit` or `failed`
 (needs you) or `done` (finished), one notification goes to you: the lane id plus a fixed headline,
-never lane output. One per lane and state; any other event for that lane re-arms it. At most
-`OSRC_NOTIFY_MAX`=5 per `OSRC_NOTIFY_WINDOW`=600 s, and nothing during `OSRC_NOTIFY_QUIET` (for example
-`22-7`, local hours); a capped or quiet one is held and sent by that event's next reminder. Channel:
-`OSRC_NOTIFY_CMD` (gets title `$1`, body `$2`, and `OSRC_NOTIFY_LANE`/`_STATE`/`_KIND`; point it at a phone
-push service and the text leaves this machine), else macOS Notification Center, else Linux
-`notify-send`, else off. `OSRC_NOTIFY=0` turns it off. Sends are logged in `$OSRC_HOME/notify/log`.
+never lane output. So do a blocked message box, a cash cap at 80%, a job parked by its cash cap, and a
+launch refused for want of spend consent or by a plan cap (hourly per lane at most). One per lane and state; an event that means the lane moved on
+(`approved`, `idle`, `stalled`, `nudged`, `limit-resumed`) re-arms it. At most `OSRC_NOTIFY_MAX`=5 per
+`OSRC_NOTIFY_WINDOW`=600 s, and nothing during `OSRC_NOTIFY_QUIET` (for example `22-7`, local hours). What is
+capped, quiet or failed waits in `$OSRC_HOME/notify/pending` and goes out with a later event or tick; a failing
+notifier is tried again after 1 to 20 min, and news older than a day is dropped. Several waiting lanes share
+one message. Channel: `OSRC_NOTIFY_CMD` (gets title `$1`, body `$2`, and `OSRC_NOTIFY_LANE`/`_STATE`/`_KIND`;
+for a shared message `_LANE` holds every lane id, separated by spaces, and `_KIND` is `digest`; exit non-zero
+to have it sent again; point it at a phone push service and the text leaves this machine), else macOS
+Notification Center, else Linux `notify-send`, else off. `OSRC_NOTIFY=0` turns it off. Sends are logged in
+`$OSRC_HOME/notify/log`.
 
 `wait <id>` keeps its contract for one run: it returns when that run ends and prints its output, exit 0
 on success, 1 on failure, 3 when it is waiting on you (now also when its screen stays unrecognised). On

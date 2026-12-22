@@ -118,7 +118,7 @@ _osrc_probe_refresh_bg() {
   local id="$1" lk
   lk="$(_osrc_probe_dir)/$id.lock"
   [ -d "$lk" ] && [ $(( $(date +%s) - $(_osrc_probe_mt "$lk") )) -gt 120 ] && rmdir "$lk" 2>/dev/null
-  mkdir "$lk" 2>/dev/null || return 0
+  _osrc_atomic_mkdir "$lk" || return 0
   ( _osrc_probe_store "$id"; rmdir "$lk" 2>/dev/null ) </dev/null >/dev/null 2>&1 &
   return 0
 }

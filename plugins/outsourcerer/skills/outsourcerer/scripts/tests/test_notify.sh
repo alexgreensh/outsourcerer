@@ -20,9 +20,11 @@ ok(){ echo "PASS: $1"; pass=$((pass+1)); }
 no(){ echo "FAIL: $1"; fail=$((fail+1)); }
 fresh() { export OSRC_HOME="$TMP/h$1" NOTIFY_OUT="$TMP/out$1"; mkdir -p "$OSRC_HOME"; : > "$NOTIFY_OUT"; }
 # ev <kind> <target>...: log events through the real event sink, in one sourced shell.
+# tick: what every supervise poll and beacon tick does with news that is still waiting.
+tick() { ( . "$SCRIPT_DIR/../lib/atomic-claim.sh"; . "$SCRIPT_DIR/../lib/notify.sh"; _osrc_notify_drain tick ) }
 # Only the two modules the sink needs are sourced (the full script takes seconds on a loaded host);
 # the end-to-end case at the bottom drives the whole script.
-ev() { ( . "$SCRIPT_DIR/../lib/supervise.sh"; . "$SCRIPT_DIR/../lib/notify.sh"
+ev() { ( . "$SCRIPT_DIR/../lib/supervise.sh"; . "$SCRIPT_DIR/../lib/atomic-claim.sh"; . "$SCRIPT_DIR/../lib/notify.sh"
          while [ $# -ge 2 ]; do _sv_append "$1" "$2" "detail with \$(rm -rf /) and code" "next" test; shift 2; done ) }
 sent() { awk 'END { print NR }' "$NOTIFY_OUT" 2>/dev/null; }
 # 2026-12-11 12:00 local and 03:00 local, as epochs, for quiet-hour tests.
@@ -71,8 +73,8 @@ ev approval C1 approval C2 approval C3 approval C4
 grep -q 'held-cap C3 needs-you' "$OSRC_HOME/notify/log" && ok "capped event is logged as held" || no "no held-cap log"
 OSRC_NOW=$((noon + 300)) ev approval C3; [ "$(sent)" = 2 ] && ok "a reminder inside the window is still capped" || no "cap leak: $(sent)"
 OSRC_NOW=$((noon + 601)) ev approval C3 approval C4
-[ "$(sent)" = 4 ] && ok "after the window, reminders deliver the held lanes" || no "held never delivered: $(sent)"
-OSRC_NOW=$((noon + 700)) ev approval C3; [ "$(sent)" = 4 ] && ok "and they are deduped from then on" || no "dup after cap: $(sent)"
+[ "$(sent)" = 3 ] && grep -qx 'Outsourcerer: needs you|Needs you: C3, C4.|C3 C4|needs-you|digest' "$NOTIFY_OUT" && ok "after the window, one notification names every held lane" || no "held never delivered: $(cat "$NOTIFY_OUT")"
+OSRC_NOW=$((noon + 700)) ev approval C3; [ "$(sent)" = 3 ] && ok "and they are deduped from then on" || no "dup after cap: $(sent)"
 unset OSRC_NOTIFY_MAX OSRC_NOTIFY_WINDOW
 
 echo "=== quiet hours: held, sent by the first reminder after quiet ends ==="
@@ -88,8 +90,30 @@ OSRC_NOTIFY_QUIET=13-17 OSRC_NOW="$noon" ev done Q2; [ "$(sent)" = 2 ] && ok "12
 OSRC_NOTIFY_QUIET=junk OSRC_NOW="$noon" ev done Q3; [ "$(sent)" = 3 ] && ok "a malformed quiet setting never silences" || no "junk quiet: $(sent)"
 unset OSRC_NOTIFY_QUIET
 
+echo "=== news waits until it is told: no reminder and no lane record needed ==="
+fresh 5b
+OSRC_NOTIFY_CMD='exit 7' ev done W1
+[ "$(sent)" = 0 ] && [ -f "$OSRC_HOME/notify/pending/W1" ] && ok "a finished lane whose notification failed stays queued" || no "failed done not queued: $(ls -R "$OSRC_HOME/notify")"
+OSRC_NOW=$((noon + 20)) tick; [ "$(sent)" = 0 ] && ok "a tick waits out the pause after a failure" || no "tick ignored the pause"
+OSRC_NOW=$((noon + 61)) tick
+grep -qx 'Outsourcerer|W1: finished|W1|done|done' "$NOTIFY_OUT" && ok "the next tick tells it, same words" || no "never resent: [$(cat "$NOTIFY_OUT")]"
+OSRC_NOW=$((noon + 200)) tick; [ "$(sent)" = 1 ] && [ ! -f "$OSRC_HOME/notify/pending/W1" ] && ok "once" || no "told again: $(sent)"
+OSRC_NOTIFY_CMD='exit 7' ev done W2
+for i in 1 2 3 4 5 6 7; do OSRC_NOW=$((noon + 4000 * i)) OSRC_NOTIFY_CMD='exit 7' tick; done
+grep -q 'failed W2 .*(try 2, again in 120 s)' "$OSRC_HOME/notify/log" && grep -q 'again in 1200 s' "$OSRC_HOME/notify/log" && ! grep -qE 'again in (1[3-9]|[2-9][0-9])[0-9][0-9] s' "$OSRC_HOME/notify/log" && ok "the pause grows to 20 min and no further" || no "backoff: $(cat "$OSRC_HOME/notify/log")"
+OSRC_NOW=$((noon + 90000)) tick; [ "$(sent)" = 1 ] && grep -q 'dropped-old W2' "$OSRC_HOME/notify/log" && ok "after a day it is dropped, and the log says so" || no "old news: $(cat "$OSRC_HOME/notify/log")"
+fresh 5c
+OSRC_NOTIFY_QUIET=22-7 OSRC_NOW="$night" ev done N1 approval N2 done N3 cash-cap-warn N4
+OSRC_NOTIFY_QUIET=22-7 OSRC_NOW=$((night + 600)) tick; [ "$(sent)" = 0 ] && ok "a tick inside quiet hours sends nothing" || no "quiet tick leak"
+OSRC_NOTIFY_QUIET=22-7 OSRC_NOW="$noon" tick
+[ "$(sent)" = 1 ] && grep -qx 'Outsourcerer: needs you|Needs you: N2. Cash cap 80% spent: N4. Finished: N1, N3.|N1 N2 N3 N4|needs-you|digest' "$NOTIFY_OUT" && ok "after quiet hours one notification says all of it" || no "digest: [$(cat "$NOTIFY_OUT")]"
+fresh 5d; OSRC_NOTIFY_QUIET=22-7 OSRC_NOW="$night" ev done a1 done a2 done a3 done a4 done a5 done a6 done a7
+OSRC_NOW="$noon" tick; grep -qx 'Outsourcerer|Finished: a1, a2, a3, a4, a5 and 2 more.|.*' "$NOTIFY_OUT" && ok "a long list is cut with a count" || no "long digest: [$(cat "$NOTIFY_OUT")]"
+fresh 5e; OSRC_NOTIFY_QUIET=22-7 OSRC_NOW="$night" ev approval b1 approved b1
+OSRC_NOW="$noon" tick; [ "$(sent)" = 0 ] && ok "news that stopped being true while it waited is not told" || no "stale news: [$(cat "$NOTIFY_OUT")]"
+
 echo "=== channels ==="
-ch() { ( . "$SCRIPT_DIR/../lib/notify.sh"; _osrc_notify_channel ) }
+ch() { ( . "$SCRIPT_DIR/../lib/atomic-claim.sh"; . "$SCRIPT_DIR/../lib/notify.sh"; _osrc_notify_channel ) }
 mkdir -p "$TMP/mac" "$TMP/linux" "$TMP/bare"
 for d in mac linux bare; do
   for t in date stat awk grep cut tr cat rm mv mkdir rmdir sleep sh jq sed head wc dirname basename pwd ps tail sort env perl readlink find ls touch; do
@@ -133,6 +157,9 @@ grep -q '^EVENT approval a1 ' <<<"$out" && ok "supervise prints EVENT approval a
 grep -qx 'Outsourcerer: needs you|a1: approval held|a1|needs-you|approval' "$NOTIFY_OUT" && [ "$(sent)" = 1 ] && ok "and the person got exactly one notification" || no "e2e notify: $(cat "$NOTIFY_OUT")"
 out="$(PATH="$TMP/e2ebin:$PATH" OSRC_SUPERVISE_REMIND=0 OSRC_SUPERVISE_MAX_SECS=3 perl -e 'alarm shift; exec @ARGV' 60 "$SRC" supervise --session S 2>"$TMP/err")"
 [ "$(sent)" = 1 ] && ok "the same approval seen again by the next supervise: still one" || no "e2e dup: $(cat "$NOTIFY_OUT")"
+mkdir -p "$OSRC_HOME/notify/pending"; printf 'done 77 %s done\n' "$(date +%s)" > "$OSRC_HOME/notify/pending/gone1"
+out="$(PATH="$TMP/e2ebin:$PATH" OSRC_SUPERVISE_REMIND=0 OSRC_SUPERVISE_MAX_SECS=3 perl -e 'alarm shift; exec @ARGV' 60 "$SRC" supervise --session S 2>"$TMP/err")"
+grep -qx 'Outsourcerer|gone1: finished|gone1|done|done' "$NOTIFY_OUT" && ok "a real supervise tells news about a lane that is no longer in its registry" || no "supervise does not drain: $(cat "$NOTIFY_OUT")"
 
 echo "=== $pass passed, $fail failed ==="
 [ "$fail" -eq 0 ]

@@ -62,8 +62,8 @@
 #   lease claim|release|list <path>  File leases between lanes. Both are DATA, never permission. references/lanes.md.
 #   team score|record|budget       One team score per plan/fleet: tests passed on handed-in
 #                                  shas minus a token-cost penalty. `fleet status` prints it.
-#   hub export|serve [--port N]    Mission Control: SCHEMA project docs as JSON (export), or the
-#                                  same page served on 127.0.0.1 behind a token (serve). See references/hub.md.
+#   hub export|limits|serve        Mission Control: project docs or plan limits as JSON, or the page on 127.0.0.1 (serve [--port N]). references/hub.md
+#   boost "<prompt>" | -           Expert words that fit a vague prompt, for you or an agent to rewrite it with. Local, no model. references/prompt-boost.md
 #   cleanup [<id> [--force]]       Manifest dry run over $OSRC_HOME/created.jsonl (SAFE/ASK verdicts);
 #                                  --apply deletes SAFE only, --ack acknowledges ASK; <id> removes a
 #                                  job/fanout git worktree (conservative, unchanged).
@@ -177,7 +177,7 @@ set -uo pipefail
 export PATH="$HOME/.local/bin:$PATH"
 # Version identifier. Single source of truth; bump the rightmost
 # number for patch releases. `doctor` and `--version` both read this.
-OSRC_VERSION="0.19.1"
+OSRC_VERSION="0.20.0"
 # Script-level fallback only: lanes with a descriptor default_model use theirs, and dv
 # picks its implicit model at RUN TIME from the live catalog's Free set (_devin_default_
 # free_model in lib/spend.sh) — this constant never reaches a dv dispatch.
@@ -6340,10 +6340,14 @@ _state_append() {
 }
 
 _state_jsonl_read() {
-  local file="$1" line complete rows=0
+  local file="$1" line complete rows=0 snap
   [ -e "$file" ] || return 0
   [ ! -L "$file" ] || { echo "ERROR: unsafe state path" >&2; return 1; }
   have jq || return 1
+  # Every line valid (the normal case): one jq for the whole file, not one per line. Else, line by line below.
+  # A file that cannot be read is an error, never an empty one: compaction rewrites the registry from this.
+  snap="$(cat "$file" 2>/dev/null && printf x)" || { echo "ERROR: state file cannot be read" >&2; return 1; }; snap="${snap%x}"
+  printf '%s' "$snap" | jq -Rne 'all(inputs; try (fromjson | . != null and . != false) catch false)' >/dev/null 2>&1 && { printf '%s' "$snap" | awk 1; return 0; }
   complete=$(wc -l < "$file" 2>/dev/null | tr -d ' ')
   case "$complete" in ''|*[!0-9]*) return 1 ;; esac
   while IFS= read -r line || [ -n "$line" ]; do
@@ -6351,12 +6355,8 @@ _state_jsonl_read() {
     if printf '%s' "$line" | jq -e . >/dev/null 2>&1; then
       printf '%s\n' "$line"
     elif [ "$rows" -gt "$complete" ]; then
-      echo "outsourcerer: ignored truncated final state record" >&2
-      return 0
-    else
-      echo "ERROR: invalid state record" >&2
-      return 1
-    fi
+      echo "outsourcerer: ignored truncated final state record" >&2; return 0
+    else echo "ERROR: invalid state record" >&2; return 1; fi
   done < "$file"
 }
 
@@ -7639,13 +7639,13 @@ _pid_start_projection() {
 # than the reader's env), so identity is decided on the locale-independent projection first and
 # the raw either-rendering comparison is kept as the fallback for records the projection cannot
 # parse. rc 2 covers absent/empty/garbled records and hosts whose `ps` cannot report lstart at
-# all: callers must keep counting the pid as alive (identity cannot disprove). Compare with
-# _pid_start_identity, whose callers store and compare their OWN C-locale values in memory; this
-# helper is only for the two on-disk job files.
+# all: callers must keep counting the pid as alive (identity cannot disprove). Only for the two on-disk
+# job files. Their .utc copy (_osrc_start_utc) settles it whatever TZ the job and the reader run under.
 _pid_start_file_match() {
   local pid="$1" file="$2" rec live_c live_plain prec lc pl
   local norm='s/^[[:space:]]*//;s/[[:space:]]*$//;s/[[:space:]][[:space:]]*/ /g'
   [ -n "$pid" ] && [ -f "$file" ] || return 2
+  [ ! -s "$file.utc" ] || { live_c="$(export TZ=UTC0; _pid_start_identity "$pid" 2>/dev/null)" || return 2; [ "$live_c" = "$(cat "$file.utc" 2>/dev/null)" ]; return; }
   rec="$(sed "$norm" "$file" 2>/dev/null)"
   [ -n "$rec" ] || return 2
   live_c="$(LC_ALL=C ps -o lstart= -p "$pid" 2>/dev/null | sed "$norm")"
@@ -9753,6 +9753,8 @@ _kill_process_group() { # <pgid> <root-pid>
 _kill_job() {
   local jd="${1:-}" pid="${2:-}" pgid="" _live_pgid=""
   case "$pid" in ''|*[!0-9]*) return 0 ;; esac
+  # The job's recorded pid now belongs to another program (pid reuse): nothing of ours is left to kill.
+  if [ -n "$jd" ] && [ -f "$jd/pid_start" ] && [ "$(cat "$jd/pid" 2>/dev/null)" = "$pid" ]; then _pid_start_file_match "$pid" "$jd/pid_start" || [ $? -ne 1 ] || return 0; fi
   [ -n "$jd" ] && [ -f "$jd/pgid" ] && pgid="$(cat "$jd/pgid" 2>/dev/null | tr -d '[:space:]')"
   case "$pgid" in ''|*[!0-9]*) pgid="" ;; esac
   if [ -n "$pgid" ]; then
@@ -9761,12 +9763,9 @@ _kill_job() {
     # long-finished job (cmd_cleanup can be called days later) may hold a PGID that the
     # OS has since recycled into an unrelated group — killing `-PGID` then hits an
     # innocent process group. Verify the live process's PGID matches the record; if the
-    # PID is dead, has a different PGID, or ps is unavailable, fall back to the tree
-    # walk (which is harmless on a dead PID). This collapses the recycling risk to
-    # "both the PID and its PGID were recycled together", which requires the group
-    # leader to be reborn in the same group.
+    # PID is dead, has a different PGID, or ps is unavailable: fall back to the tree walk.
     _live_pgid="$(ps -o pgid= -p "$pid" 2>/dev/null | tr -d ' ')"
-    case "$_live_pgid" in ''|*[!0-9]*) pgid="" ;; *[!0-9]*) pgid="" ;; esac
+    case "$_live_pgid" in ''|*[!0-9]*) pgid="" ;; esac
     [ -n "$pgid" ] && [ "$_live_pgid" = "$pgid" ] || pgid=""
   fi
   if [ -n "$pgid" ]; then
@@ -10755,7 +10754,7 @@ run_job() {
     rm -f "$jd/setup" 2>/dev/null || true
     printf 'worktree-required-unavailable\n' > "$jd/reason" 2>/dev/null || true
     echo 1 > "$jd/exit" 2>/dev/null || true
-    echo failed > "$jd/status"
+    if _osrc_job_cancel_requested "$jd"; then _osrc_job_mark_canceled "$jd"; else echo failed > "$jd/status"; fi
     return 1
   fi
   rm -f "$jd/setup" 2>/dev/null || true   # setup finished; normal launch-grace applies from here
@@ -10772,7 +10771,7 @@ run_job() {
       printf "[outsourcerer] job %s did not start: you excluded '%s' (exclude list entry: %s). Pick another model with -m, or allow it again with: %s exclude rm %s\n" "$id" "$_jm" "$EXCL_HIT" "$0" "$EXCL_HIT" | tee -a "$jd/out.log" >&2
       printf 'excluded-model:%s\n' "$_jm" > "$jd/reason" 2>/dev/null || true
       echo 1 > "$jd/exit" 2>/dev/null || true
-      echo failed > "$jd/status"
+      if _osrc_job_cancel_requested "$jd"; then _osrc_job_mark_canceled "$jd"; else echo failed > "$jd/status"; fi
       return 1
     fi
   fi
@@ -11120,12 +11119,12 @@ _job_json() {
   fi
   last="$(grep -aoE 'OSRC::(PROGRESS|PLAN|BLOCKED|NEED_INPUT|DONE)' "$L" 2>/dev/null | tail -1)"
   [ -s "$jd/last.txt" ] && rp="$jd/last.txt"
-  jq -n --slurpfile m "$jd/meta.json" \
+  jq -n --rawfile m "$jd/meta.json" --arg id "$id" \
     --arg status "$st" --argjson exit "${exitc:-null}" \
     --argjson reads "${r:-0}" --argjson writes "${w:-0}" --argjson bash "${b:-0}" \
     --arg last "$last" --arg lbl "$lbl" --arg result_path "$rp" --arg log_path "$L" \
-    '($m[0] // {}) as $me | {
-       schema_version:"1", job_id:($me.id // null),
+    '(($m | fromjson? | objects) // {}) as $me | {
+       schema_version:"1", job_id:($me.id // $id),
        label:(if $lbl=="" then ($me.label // null) else $lbl end),
        provider:($me.provider // null), verb:($me.verb // null), shape:($me.shape // null),
        model:($me.model // null), tier:($me.tier // null), effort:($me.effort // null),
@@ -11733,21 +11732,7 @@ cmd_logs() {
   return "$rc"
 }
 
-cmd_cancel() {
-  local id="${1:-}"; [ -n "$id" ] || die "cancel needs a job id"
-  local jd="$OSRC_JOBS/$id"; [ -d "$jd" ] || die "no such job: $id"
-  local pid; pid="$(cat "$jd/pid" 2>/dev/null)"
-  [ -n "$pid" ] && _kill_job "$jd" "$pid"
-  echo canceled > "$jd/status"; printf 'canceled:operator\n' > "$jd/reason" 2>/dev/null || true; echo "canceled $id"
-  _osrc_disk_resume_rec "$jd/disk-paused" 2>/dev/null   # disk-paused: SIGCONT so the TERM lands and the supervisor reaps
-  # DISCLOSED limitation: Cline's hub/spoke topology can detach spokes outside this job's tree, which
-  # _kill_tree may not reach; warn so the operator can check for survivors.
-  local _clane; _clane="$(jq -r '.lane // .provider // ""' "$jd/meta.json" 2>/dev/null)"
-  case "$_clane" in
-    cline) echo "  warning: Cline uses detached hub/spoke processes — a spoke may survive this cancel. Check with: pgrep -fl cline" >&2 ;;
-  esac
-}
-
+# cmd_cancel: lib/job_state.sh.
 # cleanup <job-id|fanout-gid> [--force] -> remove a job's git worktree(s); bare
 # `cleanup` is the manifest dry run, --apply deletes SAFE items, --ack acknowledges ASK.
 # cmd_cleanup/cmd_gc live in lib/cleanup.sh (loaded below); the target-removal path is
@@ -12057,7 +12042,7 @@ _fanout_running() {
     st="$(_reconcile_status "$jid" 2>/dev/null || echo interrupted)"
     # `interrupted` is terminal. Reconciliation flips dead jobs to it, so omitting it here means a
     # killed member is counted as live forever and `fanout wait` never returns.
-    case "$st" in done|done\?|failed|blocked|timeout|wedged|canceled|permission-blocked|interrupted) ;; *) n=$((n+1)) ;; esac
+    _osrc_job_ended "$st" || n=$((n+1))
   done < "$gd/members.tsv"
   printf '%s' "$n"
 }
@@ -16184,7 +16169,7 @@ _session_registry_append() { # <event> <provider> <model> <effort> <state> <rece
 # Print the last registry event for a session id (newest by ts), or nothing. Single jq pass.
 _session_registry_last_event() { # <session_id>
   local sid="$1"
-  [ -n "$sid" ] || return 1
+  [ -n "$sid" ] || return 1; ! _external_session_id_valid "$sid" || grep -qF -- "\"$sid\"" "$OSRC_SESSION_REGISTRY" 2>/dev/null || return 0   # never registered: no jq
   _state_jsonl_read "$OSRC_SESSION_REGISTRY" 2>/dev/null \
     | jq -cs --arg sid "$sid" '[.[] | select(.session_id == $sid)] | sort_by(.ts // "") | last // empty' 2>/dev/null
 }
@@ -18503,7 +18488,7 @@ $feedback"
 # is the caller), so resolve BASH_SOURCE with symlinks followed and fall back to $SCRIPT_DIR.
 _OSRC_FACTORY_DIR="$(_osrc_realpath "${BASH_SOURCE[0]:-$0}" 2>/dev/null)" && _OSRC_FACTORY_DIR="$(dirname "$_OSRC_FACTORY_DIR")" || _OSRC_FACTORY_DIR="$SCRIPT_DIR"
 for _f in factory-tasks factory-land factory-flow; do [ -f "$_OSRC_FACTORY_DIR/$_f.sh" ] && . "$_OSRC_FACTORY_DIR/$_f.sh"; done; unset _f
-[ "$_OSRC_FACTORY_DIR" = "$SCRIPT_DIR" ] || { unset _OSRC_LIBEND_SPEND _OSRC_LIBEND_SPENDPATHS _OSRC_LIBEND_DEVINFREE _OSRC_LIBEND_CAPS; for _osrc_lib in "$_OSRC_FACTORY_DIR"/lib/*.sh; do [ -r "$_osrc_lib" ] && . "$_osrc_lib"; done; _osrc_spend_failclosed; _OSRC_LT_KEY=stale; _lane_table; }; unset _osrc_lib   # libs loaded late: rebuild the lane table so lib-defined lanes (opencode) are in it
+[ "$_OSRC_FACTORY_DIR" = "$SCRIPT_DIR" ] || { unset _OSRC_LIBEND_SPEND _OSRC_LIBEND_SPENDPATHS _OSRC_LIBEND_JOBSTATE _OSRC_LIBEND_DEVINFREE _OSRC_LIBEND_CAPS; for _osrc_lib in "$_OSRC_FACTORY_DIR"/lib/*.sh; do [ -r "$_osrc_lib" ] && . "$_osrc_lib"; done; _osrc_spend_failclosed; _OSRC_LT_KEY=stale; _lane_table; }; unset _osrc_lib   # libs loaded late: rebuild the lane table so lib-defined lanes (opencode) are in it
 
 main() {
   # Mint this run's marker id once, and export it so the prompt the delegate receives and every
@@ -18638,7 +18623,7 @@ main() {
     stop-guard)  cmd_stop_guard "$@" ;;                  # Claude Code Stop hook: block a turn end while owned runs have no waiter (#48)
     adopt)       cmd_adopt "$@" ;;                        # session handover: move another session's owned targets here (adopt --list | adopt <old-sid>)
     handover)    cmd_handover "$@" ;;                     # write the markdown brief a fresh session picks this fleet up with [--out FILE]
-    lane) cmd_lane "$@" ;; review) cmd_review "$@" ;; guards) cmd_guards "$@" ;; proof) cmd_proof "$@" ;;   # remote lanes, reviewer queue, diff guards, proof files (lib/remote.sh, review.sh, guards.sh, proof.sh)
+    boost) cmd_boost "$@" ;; lane) cmd_lane "$@" ;; review) cmd_review "$@" ;; guards) cmd_guards "$@" ;; proof) cmd_proof "$@" ;;   # remote lanes, reviewer queue, diff guards, proof files (lib/remote.sh, review.sh, guards.sh, proof.sh)
     team)        osrc_team "$@" ;; lease) osrc_lease "$@" ;; resume) osrc_cashcap_resume "$@" ;;   # team score (tests passed - token-cost penalty); file leases (lib/lease.sh)
     wait)        cmd_wait "$@" ;;                          # BLOCK until a job is terminal; honest exit code (0 done|done?, 3 blocked|permission-blocked, 1 other failure, 124 --for elapsed while live)
     result)      cmd_result "$@" ;;                        # print a job's final message (last.txt)

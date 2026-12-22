@@ -60,7 +60,7 @@ ls "$TMP"/board.json.osrc-chk.* >/dev/null 2>&1 && bad "check copy left next to 
 if command -v node >/dev/null 2>&1; then
   cat > "$TMP/card.js" <<'EOF'
 const fs = require('fs'); const html = fs.readFileSync(process.argv[2], 'utf8');
-const a = html.indexOf('const laneTile = (l) => {'); const b = html.indexOf('\n    };\n', a);
+const K = 'const detail = '; const a = html.indexOf(K + '(c, l) => hover('); const b = html.indexOf(';\n', html.indexOf('\n', a) - 3);
 if (a < 0 || b < 0) { console.log('NOCODE'); process.exit(0); }
 const mk = (cls, text) => ({ cls, text: text || '', kids: [], append(...k) { this.kids.push(...k); }, appendChild(k) { this.kids.push(k); },
   setAttribute() {}, addEventListener() {} });
@@ -69,8 +69,8 @@ const hover = (c, fn) => { hv = fn; }; const ring = () => mk(); const chip = (s)
 const pctOk = (x) => typeof x.pct === 'number'; const hide = () => {}; const openSession = () => {};
 const refs = (repo, s) => { const n = String(s || '').match(/#\d+/g); return n && repo ? mk('refs', n.join(' ')) : null; };
 const document = { createTextNode: (t) => mk(null, t) }; const p = { id: 'p1', repo: 'o/r' };
-const laneTile = eval('(' + html.slice(a + 'const laneTile = '.length, b) + '\n})');
-laneTile({ id: 'T1', short: 'Watchdog', status: 'merged', pct: 100, model: 'Opus 5.5', lane: 'Claude cloud', reviewer: 'Fable', issues: '#84', prs: '#80 #82' });
+const detail = eval('(' + html.slice(a + K.length, b) + ')');
+detail(mk(), { id: 'T1', short: 'Watchdog', status: 'merged', pct: 100, model: 'Opus 5.5', lane: 'Claude cloud', reviewer: 'Fable', issues: '#84', prs: '#80 #82' });
 const h = mk(); hv(h); const out = []; const walk = (n) => { if (n.text) out.push(n.text); n.kids.forEach(walk); }; walk(h);
 console.log(out.join(' | '));
 EOF

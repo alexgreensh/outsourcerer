@@ -36,6 +36,7 @@
 # every later numeric comparison. GNU's `-c` is simply invalid on BSD and exits non-zero, so trying
 # GNU FIRST is the only ordering where the fallback actually happens on both.
 # The active plan probes live in lib/plan-probe.sh; suites that source this file alone still get them.
+type _osrc_atomic_mkdir >/dev/null 2>&1 || . "$(dirname "${BASH_SOURCE[0]}")/atomic-claim.sh"
 type _osrc_plan_overlay >/dev/null 2>&1 || { _osrc_lim_d="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; [ -r "$_osrc_lim_d/plan-probe.sh" ] && . "$_osrc_lim_d/plan-probe.sh"; unset _osrc_lim_d; }
 
 _mtime() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null || printf ''; }

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # lib/hub-history.sh -- Mission Control History: one timeline per project, newest first.
 #   * Lanes: every lane that ran for the orchestrator (registry start/end, jobs meta, remote lanes), with a
-#     human name (lib/hub-lanename.sh, never an id) and an outcome: running | finished | stopped | failed.
+#     human name (lib/hub-lanename.sh, never an id) and an outcome: running | finished | unverified | stopped | failed.
 #   * Releases, merged/closed PRs and closed issues of the project's GitHub repo, READ-ONLY through `gh`
 #     list commands only, cached in $OSRC_HOME/hub/cache for OSRC_HUB_GH_TTL (600 s) so the page never
 #     hammers the API. No gh / offline: local `git tag` and one neutral "GitHub not reachable" flag.
@@ -40,17 +40,16 @@ _osrc_hub_orch_transcript() {
   done
 }
 
-# _osrc_hub_lane_owned_elsewhere <lane-id> <sid> -> rc 0 when another orchestrator claims the lane.
-_osrc_hub_lane_owned_elsewhere() {
+# _osrc_hub_lanes_of_others <sid> -> every lane id another orchestrator claims, one per line.
+_osrc_hub_lanes_of_others() {
   local f
-  for f in "$OSRC_HOME"/owners/*/"$1" "$OSRC_HOME"/hub/seen/*/"$1"; do
-    [ -e "$f" ] || continue
-    case "$f" in */"$2"/"$1") ;; *) return 0 ;; esac
+  for f in "$OSRC_HOME"/owners/*/* "$OSRC_HOME"/hub/seen/*/*; do
+    case "$f" in */"$1"/*) continue ;; esac
+    [ ! -e "$f" ] || printf '%s\n' "${f##*/}"
   done
-  grep -lxF "$1" "$OSRC_HOME"/hub/history/*.lanes 2>/dev/null | grep -vF "/$2.lanes" | grep -q . && return 0
-  case "$1" in *--[0-9]*-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f])
-    [ "${1##*-}" = "$(printf '%s' "$2" | cut -c1-8)" ] || return 0 ;; esac
-  return 1
+  for f in "$OSRC_HOME"/hub/history/*.lanes; do
+    [ ! -f "$f" ] || [ "${f##*/}" = "$1.lanes" ] || cat "$f" 2>/dev/null
+  done
 }
 
 # _osrc_hub_gh_data <owner/name> -> cached {fetchedAt, ok, releases, prs, issues}. Fresh for OSRC_HUB_GH_TTL
@@ -96,7 +95,7 @@ _osrc_hub_gh_data() {
     elif [ "$age" -ge "$ttl" ] || [ "$age" -lt 0 ]; then
       lk="$f.lock"
       [ -d "$lk" ] && type _osrc_hub_mt >/dev/null 2>&1 && [ $(( $(date +%s) - $(_osrc_hub_mt "$lk") )) -gt 300 ] && rmdir "$lk" 2>/dev/null
-      mkdir "$lk" 2>/dev/null && ( type _osrc_hub_close_fds >/dev/null 2>&1 && _osrc_hub_close_fds
+      _osrc_atomic_mkdir "$lk" && ( type _osrc_hub_close_fds >/dev/null 2>&1 && _osrc_hub_close_fds
         _osrc_hub_gh_fetch "$repo" "$f"; rmdir "$lk" 2>/dev/null ) </dev/null >/dev/null 2>&1 &
     fi
   else
@@ -120,7 +119,7 @@ _osrc_hub_history_lanes() {
   # durable ledger: what owners/ and seen/ say right now, kept after the stop guard reaps them
   if mkdir -p "$OSRC_HOME/hub/history" 2>/dev/null && [ ! -L "$led" ]; then
     { cat "$led" 2>/dev/null
-      for f in "$OSRC_HOME/owners/$sid"/* "$OSRC_HOME/hub/seen/$sid"/*; do [ -f "$f" ] && printf '%s\n' "${f##*/}"; done
+      for f in "$OSRC_HOME/owners/$sid"/* "$OSRC_HOME/hub/seen/$sid"/*; do if [ -f "$f" ]; then printf '%s\n' "${f##*/}"; fi; done
     } | grep -v '^\.' | grep . | sort -u > "$led.$$" 2>/dev/null && mv -f "$led.$$" "$led" 2>/dev/null
     rm -f "$led.$$" 2>/dev/null
   fi
@@ -142,29 +141,39 @@ _osrc_hub_history_lanes() {
     for jd in "$OSRC_JOBS"/*/; do
       [ -f "$jd/meta.json" ] || continue
       st="$(head -1 "$jd/status" 2>/dev/null)"
-      jobs="$(jq -c --argjson a "$jobs" --arg st "$st" --arg end "$(cat "$jd/exit" >/dev/null 2>&1 && _osrc_hub_mt "$jd/exit" 2>/dev/null)" '
-        $a + [{id: (.id // ""), src: "job", start: ((.started // "0") | tostring | if test("^[0-9]+$") then tonumber else 0 end), end: ($end | if test("^[0-9]+$") then tonumber else null end),
-               status: $st, model: (.model // ""), cwd: (.worktree // .cwd // "")}]' "$jd/meta.json" 2>/dev/null)" || true
+      jobs="$jobs$(jq -c --arg st "$st" --arg end "$(cat "$jd/exit" >/dev/null 2>&1 && _osrc_hub_mt "$jd/exit" 2>/dev/null)" '
+        [{id: (.id // ""), src: "job", start: ((.started // "0") | tostring | if test("^[0-9]+$") then tonumber else 0 end), end: ($end | if test("^[0-9]+$") then tonumber else null end),
+               status: $st, model: (.model // ""), cwd: (.worktree // .cwd // "")}]' "$jd/meta.json" 2>/dev/null)
+" || true
     done
-    jq -e 'arrays' >/dev/null 2>&1 <<<"$jobs" || jobs='[]'
-    cands="$(jq -c -n --argjson r "$reg" --argjson j "$jobs" '$r + $j | map(select(.id != ""))')"
+    cands="$(printf '%s\n' "$reg" "$jobs" | jq -cs 'add | map(select(.id != ""))')"
     cands_tsv="$(jq -r '.[] | [.id, .src, (.start // 0 | tostring), (.end // "" | tostring), (.receipt // ""), (.status // ""), (.model // ""), (.cwd // "")] | map(gsub("[|\t\n]"; " ")) | join("|")' <<<"$cands" 2>/dev/null)"
   fi
-  local dr=""
-  while IFS='|' read -r id src start end receipt status model cwd; do   # "|": a tab IFS merges empty fields
+  # A busy machine has thousands of candidates and thousands of claimed ids: one awk marks each candidate
+  # own, other (another orchestrator claims it) or open, instead of a search per candidate.
+  local nl='
+' us=$'\037' dr="" dirs="" labels="" whose mine nm ml k ds out
+  while IFS='|' read -r whose id src start end receipt status model cwd; do   # "|": a tab IFS merges empty fields
     [ -n "$id" ] || continue
-    local mine=0
-    grep -qxF "$id" "$led" 2>/dev/null && mine=1
-    [ "$mine" = 1 ] || case "$id" in *-"$sid8") mine=1 ;; esac
-    if [ "$mine" = 0 ] && [ -n "$repo" ] && [ -n "$cwd" ] && [ "${start:-0}" -ge "${since:-0}" ] 2>/dev/null; then
-      if type _osrc_hub_dir_repo_fast >/dev/null 2>&1; then dr="$(_osrc_hub_dir_repo_fast "$cwd")"; else dr="$(_osrc_hub_dir_repo "$cwd")"; fi
-      [ "$dr" = "$repo" ] && ! _osrc_hub_lane_owned_elsewhere "$id" "$sid" && mine=1
+    mine=0
+    [ "$whose" = own ] && mine=1 || case "$id" in *-"$sid8") mine=1 ;; esac
+    if [ "$mine" = 0 ] && [ "$whose" = open ] && [ -n "$repo" ] && [ -n "$cwd" ] && [ "${start:-0}" -ge "${since:-0}" ] 2>/dev/null; then
+      # The name ends in another session's id.
+      case "$id" in *--[0-9]*-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]) continue ;; esac
+      case "$dirs" in
+        *"$nl$cwd|"*) dr="${dirs#*"$nl$cwd|"}"; dr="${dr%%"$nl"*}" ;;
+        *) if type _osrc_hub_dir_repo_fast >/dev/null 2>&1; then dr="$(_osrc_hub_dir_repo_fast "$cwd")"; else dr="$(_osrc_hub_dir_repo "$cwd")"; fi
+           dirs="$dirs$nl$cwd|$dr$nl" ;;
+      esac
+      [ "$dr" != "$repo" ] || mine=1
     fi
     [ "$mine" = 1 ] || continue
-    local out=""
+    out=""
     if [ "$src" = job ]; then
-      case "$status" in done|succeeded|success) out=finished ;; failed|error|timeout|killed) out=failed ;;
-        canceled|cancelled|stopped) out=stopped ;; running|starting|queued|waiting|'') out=running ;; *) out=stopped ;; esac
+      _osrc_job_outcome "$status"
+      # The word on disk is only what was true when written: a live-looking job is checked against its process.
+      [ "$_OSRC_JO" = running ] && [ -n "$status" ] && { status="$(_osrc_hub_job_state_fast "$id")"; _osrc_job_outcome "$status"; }
+      out="$_OSRC_JO"
     else
       if [ -z "$end" ]; then
         if type _osrc_hub_tmux_row >/dev/null 2>&1 && _osrc_hub_tmux_row "$id" >/dev/null 2>&1; then out=running
@@ -173,20 +182,26 @@ _osrc_hub_history_lanes() {
         case "$receipt" in stop|exit|done|finished) out=finished ;; *fail*|*error*) out=failed ;; *) out=stopped ;; esac
       fi
     fi
-    local ds=""
+    ds=""
     type _osrc_hub_done_state >/dev/null 2>&1 && ds="$(_osrc_hub_done_state "$id" 2>/dev/null)"
     [ "$ds" = done ] && [ "$out" != running ] && out=finished
-    local nm ml
     nm="$(_osrc_hub_lane_name "$id" 2>/dev/null)"; [ -n "$nm" ] || nm="Lane"
-    ml="$model"; type _osrc_hub_model_label >/dev/null 2>&1 && ml="$(_osrc_hub_model_label "$model")"
-    row_lines="${row_lines}$(jq -cn --arg nm "$nm" --arg ml "$ml" --arg out "$out" --arg s "$start" --arg e "$end" --arg k "$(printf '%s' "$id" | cksum | awk '{print $1}')" '
-      {kind: "lane", key: $k, title: $nm, outcome: $out, start: ($s | if test("^[0-9]+$") then tonumber else null end), end: ($e | if test("^[0-9]+$") then tonumber else null end)}
-      + (if $ml == "" then {} else {model: $ml} end) | .at = (.end // .start // 0)')
-"
+    case "$labels" in
+      *"$nl$model|"*) ml="${labels#*"$nl$model|"}"; ml="${ml%%"$nl"*}" ;;
+      *) ml="$model"; ! type _osrc_hub_model_label >/dev/null 2>&1 || ml="$(_osrc_hub_model_label "$model")"
+         labels="$labels$nl$model|$ml$nl" ;;
+    esac
+    k="$(printf '%s' "$id" | cksum)"
+    row_lines="$row_lines${k%% *}$us${nm//$nl/ }$us$ml$us$out$us$start$us$end$nl"
   done <<EOF
-$cands_tsv
+$({ sed 's/^/L|/' "$led" 2>/dev/null; [ -z "$repo" ] || _osrc_hub_lanes_of_others "$sid" | sed 's/^/O|/'; printf '%s\n' "$cands_tsv" | sed 's/^/C|/'; } \
+  | LC_ALL=C awk -F'|' '$1 == "L" { own[$2] } $1 == "O" { other[$2] } $1 == "C" { print (($2 in own) ? "own" : ($2 in other) ? "other" : "open") "|" substr($0, 3) }')
 EOF
-  if [ -n "$row_lines" ]; then jq -cs . <<<"$row_lines" 2>/dev/null || printf '[]'; else printf '[]'; fi
+  [ -n "$row_lines" ] || { printf '[]'; return 0; }
+  printf '%s' "$row_lines" | jq -Rsc 'def num: if test("^[0-9]+$") then tonumber else null end;
+    split("\n") | map(select(length > 0) | split("\u001f")
+      | {kind: "lane", key: .[0], title: .[1], outcome: .[3], start: (.[4] | num), end: (.[5] | num)}
+        + (if .[2] == "" then {} else {model: .[2]} end) | .at = (.end // .start // 0))' 2>/dev/null || printf '[]'
 }
 
 # _osrc_hub_history_build <sid> <project-json> <cache-file> -> prints history JSON and writes cache under FAST.
@@ -237,11 +252,11 @@ _osrc_hub_history_build() {
     if jq -e '.ok == true and (.stale | not)' >/dev/null 2>&1 <<<"$gh"; then ghs=ok; else ghs=unreachable; tags="$(_osrc_hub_local_tags "$dir")"; fi
   fi
   jq -e 'objects' >/dev/null 2>&1 <<<"$gh" || gh='{"releases":[],"prs":[],"issues":[]}'
-  out="$(jq -c -n --argjson lanes "$lanes" --argjson gh "$gh" --argjson tags "$tags" --arg repo "$repo" --arg ghs "$ghs" \
+  out="$(printf '%s\n' "$lanes" "$gh" "$tags" | jq -c -n --arg repo "$repo" --arg ghs "$ghs" \
       --argjson since "$since" --argjson now "$now" '
     def ep: if type == "string" then (sub("\\.[0-9]+"; "") | fromdateiso8601? // null) else null end;
     def gurl: if type == "string" and startswith("https://github.com/") then . else null end;
-    ($since - 86400) as $from |
+    input as $lanes | input as $gh | input as $tags | ($since - 86400) as $from |
     ( $lanes
     + [ $gh.releases[]? | select((.isDraft // false) | not) | {kind: "release", title: (if (.name // "") != "" then .name else .tagName end), tag: .tagName,
           at: (.publishedAt | ep), url: (if $repo != "" then "https://github.com/\($repo)/releases/tag/\(.tagName | @uri)" else null end)} ]
@@ -269,31 +284,50 @@ _osrc_hub_history_build() {
   printf '%s' "$out"
 }
 
+# _osrc_hub_history_queue <sid> <project-json>: rebuild this project's history in the background. ONE worker
+# drains the queue, oldest first, so ten stale projects are one worker's ten builds, not ten workers.
+_osrc_hub_history_queue() {
+  local q="$OSRC_HOME/hub/cache/history-q" lk="$OSRC_HOME/hub/cache/history.wlock"
+  type _osrc_hub_worker_lock >/dev/null 2>&1 && mkdir -p "$q" 2>/dev/null && [ ! -L "$q" ] || return 0
+  [ -f "$q/$1" ] || { printf '%s\n' "${2:-}" > "$q/.$1.$$" && mv -f "$q/.$1.$$" "$q/$1"; } 2>/dev/null
+  ( _osrc_hub_close_fds
+    _osrc_hub_worker_lock "$lk" 300 || exit 0   # one build may take minutes on a loaded machine
+    # The lock gets a beat between builds only, so a build ends before the lock counts as left behind.
+    local f s pj max="${OSRC_HUB_EXPORT_MAX:-240}"
+    case "$max" in ''|*[!0-9]*|0) max=240 ;; esac; [ "$max" -le 240 ] || max=240
+    _osrc_hub_regidx_ensure
+    while :; do
+      s="$(ls -tr "$q" 2>/dev/null | head -n 1)"; f="$q/$s"
+      [ -n "$s" ] && [ -f "$f" ] || break
+      _osrc_hub_worker_beat "$lk" || break; pj="$(cat "$f" 2>/dev/null)"; rm -f "$f" 2>/dev/null; [ ! -e "$f" ] || break
+      OSRC_HUB_EXPORT_MAX="$max" _OSRC_HUB_MEMO="" _osrc_hub_guarded "" _osrc_hub_history_build "$s" "$pj" "$OSRC_HOME/hub/cache/history-$s.json" >/dev/null 2>&1
+    done
+    _osrc_hub_worker_unlock "$lk" ) </dev/null >/dev/null 2>&1 &
+}
+
 # _osrc_hub_history <sid> <project-json> -> {repo, github: ok|unreachable|none, since, items[], summary{}, week{}}.
 # Stale-while-revalidate under `hub serve` (OSRC_HUB_FAST=1); plain `hub export` always computes.
 _osrc_hub_history() {
-  local sid="$1" pj="${2:-}" c ttl="${OSRC_HUB_HISTORY_TTL:-60}" age lk grepo gat
+  local sid="$1" pj="${2:-}" c ttl="${OSRC_HUB_HISTORY_TTL:-60}" age grepo gat ghs gok hmt us=$'\037'
   case "$sid" in ''|.*|*/*) printf 'null'; return 0 ;; esac
   case "$ttl" in ''|*[!0-9]*) ttl=60 ;; esac
   c="$OSRC_HOME/hub/cache/history-$sid.json"
   if [ "${OSRC_HUB_FAST:-0}" = 1 ] && [ -f "$c" ] && [ ! -L "$c" ] && jq -e 'objects' "$c" >/dev/null 2>&1; then
-    # GitHub data refreshed after this history was built makes the cached reachability a lie:
-    # ask gh_data (its own TTL/SWR rules apply) and rebuild now when its answer is newer.
-    grepo="$(jq -r '.repo // ""' "$c" 2>/dev/null)"
+    # GitHub may have answered since this history was built (gh_data has its own rules for asking). Rebuild
+    # now only when it became reachable or stopped being so, which the page states as a fact. Newer items
+    # alone are rebuilt behind the page: one fetch makes every project of that repo due at once.
+    gat=0
+    IFS="$us" read -r grepo ghs <<<"$(jq -r '[(.repo // ""), (.github // "")] | join("\u001f")' "$c" 2>/dev/null)"
     if [ -n "$grepo" ] && type _osrc_hub_mt >/dev/null 2>&1; then
-      gat="$(_osrc_hub_gh_data "$grepo" 2>/dev/null | jq -r '.fetchedAt // 0' 2>/dev/null)"
-      case "$gat" in ''|*[!0-9]*) gat=0 ;; esac
-      [ "$gat" -gt "$(_osrc_hub_mt "$c")" ] && { _osrc_hub_history_build "$sid" "$pj" "$c"; return 0; }
+      IFS="$us" read -r gat gok <<<"$(_osrc_hub_gh_data "$grepo" 2>/dev/null \
+        | jq -r '"\(.fetchedAt // 0)\u001f\(if .ok == true and (.stale | not) then "ok" else "unreachable" end)"' 2>/dev/null)"
+      case "$gat" in ''|*[!0-9]*) gat=0; gok="$ghs" ;; esac
+      [ "$gok" = "$ghs" ] || { _osrc_hub_history_build "$sid" "$pj" "$c"; return 0; }
     fi
     if type _osrc_hub_mt >/dev/null 2>&1; then
-      age=$(( $(date +%s) - $(_osrc_hub_mt "$c") ))
-      if [ "$age" -ge "$ttl" ] || [ "$age" -lt 0 ]; then
-        lk="$c.lock"
-        [ -d "$lk" ] && [ $(( $(date +%s) - $(_osrc_hub_mt "$lk") )) -gt 300 ] && rmdir "$lk" 2>/dev/null
-        if mkdir "$lk" 2>/dev/null; then
-          ( type _osrc_hub_close_fds >/dev/null 2>&1 && _osrc_hub_close_fds
-            _OSRC_HUB_MEMO="" _osrc_hub_history_build "$sid" "$pj" "$c" >/dev/null 2>&1; rmdir "$lk" 2>/dev/null ) </dev/null >/dev/null 2>&1 &
-        fi
+      hmt="$(_osrc_hub_mt "$c")"; age=$(( $(date +%s) - hmt ))
+      if [ "$age" -ge "$ttl" ] || [ "$age" -lt 0 ] || [ "$gat" -gt "$hmt" ]; then
+        _osrc_hub_history_queue "$sid" "$pj"
       fi
     fi
     cat "$c"; return 0

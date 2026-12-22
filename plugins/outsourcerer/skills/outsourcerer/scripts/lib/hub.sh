@@ -18,6 +18,7 @@ _osrc_hub_slug_ok() { case "${1:-}" in ''|.*|*[!A-Za-z0-9._-]*) return 1 ;; esac
 
 # _osrc_hub_sanitize_note <text> -> one line, $HOME -> ~, capped.
 _osrc_hub_note() {
+  case "${1:-}" in *$'\n'*|*$'\t'*|*"$HOME"*) ;; *) [ "${#1}" -gt 80 ] || { printf '%s' "${1:-}"; return 0; } ;; esac   # nothing to clean: no fork
   printf '%s' "${1:-}" | tr '\n\t' '  ' | sed "s|$HOME|~|g" | cut -c1-160
 }
 
@@ -45,19 +46,25 @@ _osrc_hub_repo_name() {
   return 0
 }
 
+# _osrc_hub_review_items -> every readable review record, one per line. One jq for all of them; only when a
+# record cannot be read, one each, so it does not hide the others.
+_osrc_hub_review_items() {
+  local f out; set -- "$OSRC_HOME"/review/items/*.json
+  [ -e "$1" ] || return 0
+  out="$(jq -c objects "$@" 2>/dev/null)" || out="$(for f in "$@"; do jq -c objects "$f" 2>/dev/null; done)"
+  printf '%s\n' "$out"
+}
+
 # _osrc_hub_review_map -> jq program fragment: lane -> latest valid verdict.
 # Prints a JSON object {"<lane>":"MERGE|CHANGES|BLOCK"} built once per export.
 _osrc_hub_review_map() {
-  local d="$OSRC_HOME/review/items"
-  [ -d "$d" ] || { printf '{}'; return 0; }
-  jq -cs '[.[] | select(.state=="verdict" and (.stale|not))]
+  _osrc_hub_review_items | jq -cs '[.[] | select(.state=="verdict" and (.stale|not))]
           | group_by(.lane) | map(max_by(.verdict_ts // 0))
-          | map({key:(.lane|tostring), value:(.verdict|tostring)}) | from_entries' \
-    "$d"/*.json 2>/dev/null || printf '{}'
+          | map({key:(.lane|tostring), value:(.verdict|tostring)}) | from_entries' 2>/dev/null || printf '{}'
 }
 
 # _osrc_hub_review_verdict <lane> <map-json> -> verdict or empty
-_osrc_hub_review_verdict() { jq -r --arg l "$1" '.[$l] // ""' <<<"$2" 2>/dev/null; }
+_osrc_hub_review_verdict() { case "$2" in *"\"$1\""*) ;; *) return 0 ;; esac; jq -r --arg l "$1" '.[$l] // ""' <<<"$2" 2>/dev/null; }
 
 # _osrc_hub_done_state <id> -> "done" | "" (uses osrc_done_state when defined). Inside an export the
 # memo answers check:/pr: contracts from their last verdict (lib/hub-perf.sh): no probe on the clock.
@@ -81,13 +88,14 @@ _osrc_hub_lane_status() {
     live|working|running|launching|stalled\?|exploring\?|no-progress-writes|ready)
       [ "$rv" = "" ] && [ "$st" = "ready" ] && st="Review" || st="Building" ;;
     idle) st="Idle" ;; paused) st="Paused"; extra="${extra:+$extra; }paused: free disk is under the floor" ;;
+    queued) st="Queued"; extra="${extra:+$extra; }waiting for a free job slot (OSRC_JOBS_MAX)" ;;
     waiting) st="Blocked"; extra="${extra:+$extra; }waiting on the orchestrator (approval, question or limit)" ;;
     done) st="Done" ;; 'done?') st="Unverified"; extra="${extra:+$extra; }finished without its done marker: check the result" ;;
     blocked|permission-blocked) st="Blocked" ;;
     failed|wedged|timeout) st="Failed" ;;
     canceled|interrupted) st="Canceled" ;;
     gone) st="" ;;
-    Merged|Approved|Blocked|Done|Building|Review|Shipped|Idle|Failed|Canceled|Unverified|Paused|Closed) : ;;
+    Merged|Approved|Blocked|Done|Building|Review|Shipped|Idle|Failed|Canceled|Unverified|Paused|Closed|Queued) : ;;
     *) st="Building" ;;
   esac
   local pct=""
@@ -102,15 +110,14 @@ _osrc_hub_lane_job() { # <id> -> lane json or nothing
   local st meta verb prov model lane cwd wt br task_ref reason note ds
   st="$(_osrc_hub_job_state "$id")"
   meta="$jd/meta.json"
-  prov="$(jq -r '.provider // ""' "$meta" 2>/dev/null)"
-  model="$(jq -r '.model // ""' "$meta" 2>/dev/null)"
-  lane="$(jq -r '.lane // .provider // ""' "$meta" 2>/dev/null)"; _OSRC_LL=""; type _osrc_hub_lane_label >/dev/null 2>&1 && _osrc_hub_lane_label "$lane"
-  verb="$(jq -r '.verb // ""' "$meta" 2>/dev/null)"
-  wt="$(jq -r '.worktree // ""' "$meta" 2>/dev/null)"
-  br="$(jq -r '.branch // ""' "$meta" 2>/dev/null)"
-  task_ref="$(cat "$jd/task_ref" 2>/dev/null | head -1)"
+  # One read of the launch record, not one per field (six forks per job, a hundred jobs per export).
+  IFS=$'\x1f' read -r prov model lane verb wt br <<EOF
+$(jq -r '[(.provider // ""), (.model // ""), (.lane // .provider // ""), (.verb // ""), (.worktree // ""), (.branch // "")] | map(tostring | gsub("[\n\r\u001f]"; " ")) | join("\u001f")' "$meta" 2>/dev/null)
+EOF
+  _OSRC_LL=""; type _osrc_hub_lane_label >/dev/null 2>&1 && _osrc_hub_lane_label "$lane"
+  task_ref=""; [ ! -f "$jd/task_ref" ] || IFS= read -r task_ref < "$jd/task_ref"
   [ -f "$jd/worktree.json" ] && { wt="${wt:-$(jq -r '.path // ""' "$jd/worktree.json" 2>/dev/null)}"; br="${br:-$(jq -r '.branch // ""' "$jd/worktree.json" 2>/dev/null)}"; }
-  reason="$(head -1 "$jd/reason" 2>/dev/null)"
+  reason=""; [ ! -f "$jd/reason" ] || IFS= read -r reason < "$jd/reason"
   ds="$(_osrc_hub_done_state "$id")"
   if [ "$ds" = done ]; then st=done; else case "$st:$reason" in done:exited-0-without-OSRC-DONE*) st='done?' ;; esac; fi   # a verified contract wins; exit 0 alone is no proof
   _osrc_hub_paused "$id" "$st" && st=paused
@@ -251,11 +258,14 @@ _osrc_hub_lane_for_raw() {
 _osrc_hub_decisions() {
   local f="$OSRC_HOME/hub/decisions/$1.json"
   [ -f "$f" ] || { printf '[]'; return 0; }
-  jq -c 'if type=="array" then . elif (.decisions|type)=="array" then .decisions else [] end
-    | map(. + {id:(.id // ""), status:(.status // "wait"), weight:(.weight // "Medium"),
-               options:(.options // []), affects:(if (.affects | type) == "array" then .affects elif (.affects | type) == "string" then [.affects] else [] end), q:(.q // .short // ""),
-               short:(.short // .q // "")})
-    | to_entries | map((.value.id // "") as $i | .value + {id:(if $i == "" then "D\(.key + 1)" else $i end)})' \
+  # One unreadable entry is skipped, never the whole list; an id made from the position keeps its position.
+  # "answered", "decided", "Closed" are all done (qstate, lib/card_fresh.sh): no longer a question to count.
+  jq -c "$_OSRC_QUESTION_JQ"'if type=="array" then . elif type=="object" and (.decisions|type)=="array" then .decisions else [] end
+    | to_entries | map((.key + 1) as $n | .value | objects
+      | (qstate == "done") as $over
+      | . + {id:((.id // "") | tostring | if . == "" then "D\($n)" else . end), status:(if $over then "done" else (.status // "wait" | tostring) end), weight:(.weight // "Medium"),
+               options:(if (.options | type) == "array" then .options else [] end), affects:(if (.affects | type) == "array" then .affects elif (.affects | type) == "string" then [.affects] else [] end), q:(.q // .question // .title // .short // ""),
+               short:(.short // .q // .question // .title // "")} | select(.q != ""))' \
     "$f" 2>/dev/null || printf '[]'
 }
 
@@ -268,9 +278,9 @@ _osrc_hub_card() {
     base="$(jq -c '{name:(.name // empty), tagline:(.tagline // empty)} | with_entries(select(.value != null and .value != ""))' "$decfile" 2>/dev/null || printf '{}')"
   fi
   if [ -f "$pf" ]; then
-    base="$(jq -cn --argjson a "$base" --argjson b "$(jq -c '{name,tagline,order,repo,themes,flow,extraLinks,status,pct,eta,etaNote,next,reportedAt,shippedAt,summary,summaryAt,lanes,board,project}
-      | .extraLinks |= (if .==null then null else [.[]? | select(.url | type == "string" and startswith("https://"))] end)
-      | with_entries(select(.value != null))' "$pf" 2>/dev/null || printf '{}')" '$a + $b')"
+    base="$({ printf '%s\n' "$base"; jq -c '{name,tagline,order,repo,themes,flow,extraLinks,status,pct,eta,etaNote,next,reportedAt,shippedAt,summary,summaryAt,lanes,board,project}
+      | .extraLinks |= (if .==null then null else [.[]? | objects | select(.url | type == "string" and startswith("https://"))] end)
+      | with_entries(select(.value != null))' "$pf" 2>/dev/null || printf '{}'; } | jq -cs add)"
   fi
   printf '%s' "$base"
 }
@@ -278,11 +288,10 @@ _osrc_hub_card() {
 # _osrc_hub_apply_lane_overrides <lanes-json> <card-json> -> lanes with card.lanes overrides
 # merged (only short/note/issues/prs/theme may be overridden; status/pct/session stay computed).
 _osrc_hub_apply_lane_overrides() {
-  jq -c --argjson card "$2" '
+  printf '%s\n' "$1" "$2" | jq -cn 'input as $lanes | input as $card | $lanes |
     ($card.lanes // {}) as $ov |
     map(. as $l | ($ov[$l.id] // {}) as $o |
-      $l + ($o | with_entries(select(.key as $k | ["short","note","issues","prs","theme"] | index($k) != null))))' \
-    <<<"$1" 2>/dev/null || printf '%s' "$1"
+      $l + ($o | with_entries(select(.key as $k | ["short","note","issues","prs","theme"] | index($k) != null))))' 2>/dev/null || printf '%s' "$1"
 }
 
 # _osrc_hub_build_project <slug> <now> <updated-str> -> one SCHEMA project doc.
@@ -320,13 +329,13 @@ _osrc_hub_build_project() {
   if type _osrc_hub_ended_ids >/dev/null 2>&1; then
     if type _osrc_hub_ended_lanes_fast >/dev/null 2>&1 && _osrc_hub_ended_lanes_fast "$slug" "$rmap"; then
       # Batched per-lane cache (lib/hub-fast.sh): same lanes, validated by one stat pass.
-      lanes="$(jq -cn --argjson a "$lanes" --argjson b "${_OSRC_EL_LANES:-[]}" '$a + $b')"
+      lanes="$(_osrc_hub_jcat "$lanes" "${_OSRC_EL_LANES:-[]}")"
       [ "${_OSRC_EL_LACT:-0}" -gt "$lact" ] 2>/dev/null && lact="$_OSRC_EL_LACT"
     else
       for t in $(_osrc_hub_ended_ids "$slug"); do
         lane="$(_osrc_hub_ended_lane "$t" "$rmap")"
         [ -n "$lane" ] && type osrc_proof_hub_lane >/dev/null 2>&1 && lane="$(osrc_proof_hub_lane "$lane")"
-        [ -n "$lane" ] && lanes="$(jq -cn --argjson a "$lanes" --argjson b "$lane" '$a + [$b]')"
+        [ -n "$lane" ] && lanes="$(_osrc_hub_jcat "$lanes" "[$lane]")"
         act="$(_osrc_hub_lane_activity "$t")"; [ "${act%% *}" -gt "$lact" ] 2>/dev/null && lact="${act%% *}"
       done
     fi
@@ -357,26 +366,26 @@ _osrc_hub_build_project() {
   case "$stot" in ''|*[!0-9]*) stot=0 ;; esac
   # Card fields are read inside this one jq (they were eight jq calls): `s` is what `jq -r '.x // ""'`
   # printed, so values keep their old text form; an order that is not a number reads 99.
-  out="$(jq -cn \
+  out="$(printf '%s\n' "$lanes" "$decs" "$card" "$derived" | jq -cn \
     --arg id "$slug" --arg name "$name" --arg upd "$upd" \
     --arg upda "$upda" --argjson live "$llive" --argjson staleHours "$stale_hours" \
     --argjson cardStaleMin "$card_stale_min" --argjson decisionStaleH "$dec_stale_h" \
     --argjson pmt "$pmt" --arg folder "$folder" --argjson stot "$stot" \
-    --argjson now "$now" --argjson lanes "$lanes" --argjson decs "$decs" \
-    --argjson card "$card" --argjson derived "$derived" '
+    --argjson now "$now" "$_OSRC_HUB_DERIVE_JQ"'
     def s: (. // "") | if type == "string" then sub("\n+$"; "") else tojson end;
+    input as $lanes | input as $decs | input as $card | input as $derived |
     ($card.order // 99 | if type == "number" then . elif type == "string" then (tonumber? // 99) else 99 end) as $order
-    | ($card.status | s) as $status | ($card.pct | s) as $pct | ($card.eta | s) as $eta | ($card.etaNote | s) as $etanote
+    | ($card.status | s) as $status | ($card.pct | s | sub("%$"; "") | tonumber? // null) as $pct | ($card.eta | s) as $eta | ($card.etaNote | s) as $etanote
     | ($card.tagline | s) as $tagline | ($card.repo | s) as $repo
     | ($card.reportedAt | s | if . == "" and $pmt > 0 then ($pmt | todate) else . end) as $rep_at
     | {id:$id, name:$name, order:$order, updated:$upd, exported_at:$now, lanes:$lanes, decisions:$decs,
      liveLanes:$live, staleHours:$staleHours, cardStaleMin:$cardStaleMin, decisionStaleH:$decisionStaleH, sessionsTotal:$stot,
-     sessionsRun:$stot, sessionsNow:([$lanes[]? | select(((.status // "") | test("^(done|merged|approved|shipped|canceled|cancelled|failed|stopped|idle|closed)$"; "i") | not) and ((.state // "") != "idle"))] | length)}
+     sessionsRun:$stot, sessionsNow:([$lanes[]? | select(dnow)] | length)}
     + (if $upda=="" then {} else {updatedAt:$upda} end)
     + (if $rep_at=="" then {} else {reportedAt:$rep_at} end)
     + (if $folder=="" then {} else {folder:$folder} end)
     + (if $status=="" then {} else {status:$status} end)
-    + (if $pct=="" then {} else {pct:($pct|tonumber)} end)
+    + (if $pct == null then {} else {pct:$pct} end)
     + (if $eta=="" then {} else {eta:$eta} end)
     + (if $etanote=="" then {} else {etaNote:$etanote} end)
     + (if $tagline=="" then {} else {tagline:$tagline} end)
@@ -421,7 +430,7 @@ _osrc_hub_annotate_freshness() {
     | . + {cardStaleMin:$cmin, decisionStaleH:$dh, cardStale:$cst}
     | (if $cst then . + {cardAgeMin:((($now - $rep) / 60) | floor)} | del(.next) else del(.cardAgeMin) end)
     | .decisions |= (if type == "array" then map(
-        if (.status // "wait") == "done" then .
+        if ((.status // "wait") | IN("done", "note")) then .
         else
           ((.confirmedAt // .askedAt // $prep // "") | iso_ep) as $dep
           | (if (.askedAt // "") == "" and (.confirmedAt // "") == "" and ($prep | type) == "string" then . + {askedAt:$prep} else . end)
@@ -432,7 +441,7 @@ _osrc_hub_annotate_freshness() {
             end
         end) else [] end)
     | (((.liveLanes // 0) > 0)
-       or ([.decisions[]? | select((.status // "wait") != "done")] | length > 0)
+       or ([.decisions[]? | select((.status // "wait") | IN("done", "note") | not)] | length > 0)
        or ($rep != null and (($now - $rep) < ((.staleHours // 24) * 3600)))) as $active
     | . + {quiet: ((.status != "shipped") and ($active | not))}
   ' <<<"$pj" 2>/dev/null || printf '%s' "$pj"
@@ -471,7 +480,7 @@ _osrc_hub_mt() {
   [ "${#ex[@]}" -gt 0 ] || { printf '0'; return 0; }
   # ONE stat for the whole list (a fork per path was ~480 forks per export). GNU first: GNU `stat -f`
   # is filesystem status. A path that vanished since the -e test only drops its own line.
-  out="$(stat -c %Y "${ex[@]}" 2>/dev/null)"; [ -n "$out" ] || out="$(stat -f %m "${ex[@]}" 2>/dev/null)"
+  out=""; [ "${_OSRC_STAT_GNU:-1}" = 0 ] || out="$(stat -c %Y "${ex[@]}" 2>/dev/null)"; [ -n "$out" ] || out="$(stat -f %m "${ex[@]}" 2>/dev/null)"
   for m in $out; do [ "$m" -gt "$b" ] 2>/dev/null && b="$m"; done
   printf '%s' "$b"
 }
@@ -510,7 +519,7 @@ _osrc_hub_lane_activity() {
   b="$(_osrc_hub_mt "$OSRC_JOBS/$id"/* "$OSRC_HOME/remote/$id.json" "$OSRC_HOME/review/items/$id"-*.json "$OSRC_HOME/autodetach/$id.log" "$OSRC_HOME/autodetach/$id.rc")"
   if [ -d "$OSRC_JOBS/$id" ]; then
     st="$(_osrc_hub_job_state "$id")"
-    case "$st" in running|live|working|launching|exploring\?) live=1 ;; esac   # stalled?, no-progress-writes: not activity
+    case "$st" in running|live|working|launching|queued|exploring\?) live=1 ;; esac   # stalled?, no-progress-writes: not activity
   elif [ -f "$OSRC_HOME/remote/$id.json" ]; then
     type osrc_remote_state >/dev/null 2>&1 && [ "$(osrc_remote_state "$id" 2>/dev/null)" = live ] && live=1
   elif have tmux 2>/dev/null && ta="$(_osrc_hub_tmux_row "$id")" && [ -n "$ta" ]; then
@@ -550,6 +559,11 @@ _osrc_hub_project_mtime() {
   date -u -r "$best" '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || date -u -d "@$best" '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || printf ''
 }
 
+# _osrc_hub_lane_seen <lane-json> <id> -> the lane with its live state and proof, as an owned lane gets them.
+_osrc_hub_lane_seen() {
+  local l="$1"; ! type _osrc_hub_lane_live_fields >/dev/null 2>&1 || l="$(_osrc_hub_lane_live_fields "$l" "$2")"
+  ! type osrc_proof_hub_lane >/dev/null 2>&1 || l="$(osrc_proof_hub_lane "$l")"; printf '%s' "${l:-$1}"
+}
 # _osrc_hub_unowned_project -> project doc for targets no owner session claims
 # (jobs launched without CLAUDE_CODE_SESSION_ID, remote lanes added the same way).
 _osrc_hub_unowned_project() {
@@ -570,31 +584,23 @@ _osrc_hub_unowned_project() {
     [ -f "$rf" ] || continue
     id="$(basename "$rf" .json)"
     case "$_nl$claimed$_nl" in *"$_nl$id$_nl"*) continue ;; esac   # no grep per dir
-    lane="$(_osrc_hub_lane_remote "$id")" && [ -n "$lane" ] && lanes="$(jq -cn --argjson a "$lanes" --argjson b "$lane" '$a+[$b]')"
+    lane="$(_osrc_hub_lane_remote "$id")" && [ -n "$lane" ] && lanes="$(_osrc_hub_jcat "$lanes" "[$(_osrc_hub_lane_seen "$lane" "$id")]")"
   done
-  # Unowned job dirs (recent or live only — ancient done dirs are gc's job, not the hub's).
-  local jd st mt now_s
-  now_s="$(date +%s)"
-  for jd in "$OSRC_JOBS"/*/; do
-    [ -d "$jd" ] || continue
-    id="$(basename "$jd")"
-    case "$_nl$claimed$_nl" in *"$_nl$id$_nl"*) continue ;; esac   # no grep per dir
-    st="$(cat "$jd/status" 2>/dev/null || echo '?')"
-    mt="$(stat -c %Y "$jd" 2>/dev/null || stat -f %m "$jd" 2>/dev/null || echo 0)"
-    case "$st" in done|'done?'|failed|blocked|timeout|wedged|canceled|permission-blocked|interrupted)
-      [ $(( now_s - ${mt:-0} )) -lt 86400 ] || continue ;; esac
-    lane="$(_osrc_hub_lane_job "$id")" && [ -n "$lane" ] && lanes="$(jq -cn --argjson a "$lanes" --argjson b "$lane" '$a+[$b]')"
-  done
+  # Unowned jobs: the ones worth a row (lib/hub-lanemeta.sh); the finished ones left out are counted.
+  local more=0 pick; pick="$(_osrc_hub_unowned_jobs "$claimed")"
+  while IFS= read -r id; do
+    case "$id" in '') continue ;; +*) more="${id#+}"; continue ;; esac
+    lane="$(_osrc_hub_lane_job "$id")" && [ -n "$lane" ] && lanes="$(_osrc_hub_jcat "$lanes" "[$(_osrc_hub_lane_seen "$lane" "$id")]")"
+  done <<<"$pick"
   [ "$lanes" != "[]" ] || return 0
-  local card upda live=0 act; card="$(_osrc_hub_card unowned)"
+  local upda live=0 act
   for id in $(jq -r '.[].id' <<<"$lanes"); do act="$(_osrc_hub_lane_activity "$id")"; [ "${act##* }" = 1 ] && live=1; done
   upda="$(_osrc_hub_project_mtime unowned 0 "$live")"
-  jq -cn --arg id unowned --arg name "Unowned runs" --argjson order 999 --arg upd "$upd" \
-    --arg upda "$upda" --argjson live "$live" \
-    --argjson now "$now" --argjson lanes "$lanes" --argjson decs '[]' --argjson card "$card" '
+  jq -c --arg id unowned --arg name "Unowned runs" --argjson order 999 --arg upd "$upd" \
+    --arg upda "$upda" --argjson live "$live" --argjson now "$now" --argjson more "$more" --argjson decs '[]' "${_OSRC_HUB_DERIVE_JQ:-def dnow: false;}"' . as $lanes |
     {id:$id, name:$name, order:$order, updated:$upd, exported_at:$now, lanes:$lanes, decisions:$decs,
-     tagline:"Runs launched without an owning orchestrator session.", liveLanes:$live, status:(if $live == 1 then "building" else "idle" end)}
-    + (if $upda=="" then {} else {updatedAt:$upda} end)'
+     tagline:("Runs launched without an owning orchestrator session." + (if $more > 0 then " \($more) more finished in the last day." else "" end)), liveLanes:$live, sessionsNow:([$lanes[] | select(dnow)] | length), status:(if $live == 1 then "building" else "idle" end)}
+    + (if $upda=="" then {} else {updatedAt:$upda} end)' <<<"$lanes"
 }
 
 # ---- limits (the Lanes and limits rail) ------------------------------------------
@@ -790,7 +796,7 @@ _osrc_hub_export_run() {
   local proj="" a
   while [ "$#" -gt 0 ]; do case "$1" in --project) proj="${2:-}"; shift 2 ;; *) shift ;; esac; done
   [ -z "$proj" ] || _osrc_hub_slug_ok "$proj" || die "hub export: bad project slug '$proj'"
-  local now upd projects='[]' slug found=0
+  local now upd projects='[]' plines="" doc slug found=0
   type _osrc_hub_prof >/dev/null 2>&1 && _osrc_hub_prof "export.start"
   now="$(date +%s)"; upd="$(_osrc_hub_now_stamp)"
   type _osrc_hub_memo_begin >/dev/null 2>&1 && _osrc_hub_memo_begin   # one pane read per lane per export
@@ -816,25 +822,29 @@ _osrc_hub_export_run() {
     jq -e 'type == "object"' >/dev/null 2>&1 <<<"$pj" || pj="$(_osrc_hub_stub_project "$slug" "$now" "$upd" "this project could not be read in this export; its lanes are not shown")"
     # Full listing: working orchestrator sessions only. --project still answers for any slug.
     [ -n "$proj" ] || _osrc_hub_visible "$slug" "$pj" || continue
+    # Every step below keeps the project as it was when its jq fails: one bad file never drops a card.
     if [ -z "$(jq -r '.name // ""' "$OSRC_HOME/hub/projects/$slug.json" 2>/dev/null)" ]; then
-      pj="$(jq -c --arg d "$(_osrc_hub_session_detail "$slug")" '. + {_base: (.name // ""), _detail: $d}' <<<"$pj")"
+      pj="$(jq -c --arg d "$(_osrc_hub_session_detail "$slug")" '. + {_base: (.name // ""), _detail: $d}' <<<"$pj" 2>/dev/null || printf '%s' "$pj")"
     fi
     type _osrc_hub_prof >/dev/null 2>&1 && _osrc_hub_prof "proj.$slug.detail"
-    ! type _osrc_hub_history >/dev/null 2>&1 || pj="$(jq -c --argjson h "$(_osrc_hub_history "$slug" "$pj" 2>/dev/null || echo null)" '. + {history:$h}' <<<"$pj" 2>/dev/null || printf '%s' "$pj")"   # project history
+    ! type _osrc_hub_history >/dev/null 2>&1 || pj="$({ printf '%s\n' "$pj"; _osrc_hub_history "$slug" "$pj" 2>/dev/null || echo null; } | jq -cs '.[0] + {history:.[1]}' 2>/dev/null || printf '%s' "$pj")"   # project history
     type _osrc_hub_with_orch >/dev/null 2>&1 && pj="$(_osrc_hub_with_orch "$pj" "$slug" "$now")"   # orchestrator liveness
-    [ -f "$OSRC_HOME/hub/status/$slug.json" ] && pj="$(jq -c '. + {_hasStatus:true}' <<<"$pj")"
+    [ -f "$OSRC_HOME/hub/status/$slug.json" ] && pj="$(jq -c '. + {_hasStatus:true}' <<<"$pj" 2>/dev/null || printf '%s' "$pj")"
     type _osrc_hub_prof >/dev/null 2>&1 && _osrc_hub_prof "proj.$slug.end"
-    [ -n "$pj" ] && { projects="$(jq -cn --argjson a "$projects" --argjson b "$pj" '$a+[$b]')"; [ "$slug" = "$proj" ] && found=1; }
+    [ -n "$pj" ] && { plines="$plines$pj
+"; [ "$slug" = "$proj" ] && found=1; }
   done
+  [ -z "$plines" ] || projects="$(printf '%s' "$plines" | jq -cs .)"
   # One card per project, then live evidence vs reports (lib/hub-truth.sh).
   [ -n "$proj" ] || ! type _osrc_hub_group >/dev/null 2>&1 || projects="$(_osrc_hub_group "$projects")"
   if type _osrc_hub_truth >/dev/null 2>&1; then
-    projects="$(jq -c '.[]' <<<"$projects" | while IFS= read -r pj; do _osrc_hub_truth_safe "$pj" "$now"; done | jq -cs 'map(del(._hasStatus))')"
+    projects="$(jq -c '.[]' <<<"$projects" | while IFS= read -r pj; do _osrc_hub_truth_safe "$pj" "$now"; done | jq -cs 'map(del(._hasStatus, ._jobs))')"
   fi
   if [ -z "$proj" ]; then
     local uj; uj="$(_osrc_hub_unowned_project "$now" "$upd")"
+    [ -z "$uj" ] || ! type _osrc_hub_truth_safe >/dev/null 2>&1 || uj="$(_osrc_hub_truth_safe "$uj" "$now")"   # each lane's attention
     [ -z "$uj" ] || uj="$(_osrc_hub_status_override unowned "$uj")"
-    [ -n "$uj" ] && jq -e '.liveLanes > 0' >/dev/null 2>&1 <<<"$uj" && projects="$(jq -cn --argjson a "$projects" --argjson b "$uj" '$a+[$b]')"
+    [ -n "$uj" ] && jq -e '.liveLanes > 0 or any(.lanes[]; .attention | IN("approval", "question", "proof", "review", "stalled", "limit"))' >/dev/null 2>&1 <<<"$uj" && projects="$(_osrc_hub_jcat "$projects" "[$uj]")"
   elif [ "$found" = 0 ]; then
     echo "hub export: no project '$proj' (slugs: owners/*, hub/decisions/*.json, hub/projects/*.json)" >&2
   fi
@@ -849,7 +859,9 @@ _osrc_hub_export_run() {
   local also='[]'; [ -n "$proj" ] || ! type _osrc_hub_also >/dev/null 2>&1 || also="$(_osrc_hub_also)"   # other sessions
   jq -e 'arrays' >/dev/null 2>&1 <<<"$also" || also='[]'
   type _osrc_hub_prof >/dev/null 2>&1 && _osrc_hub_prof "also.done"
-  jq -cn --argjson now "$now" --argjson ps "$projects" --argjson ls "$limits" --argjson also "$also" '{generated_at:$now, projects:$ps, limits:$ls, also:$also}' | _osrc_hub_name_finish
+  doc="$(printf '%s\n' "$projects" "$limits" "$also" | jq -cn --argjson now "$now" 'input as $ps | input as $ls | input as $also | {generated_at:$now, projects:$ps, limits:$ls, also:$also}' | _osrc_hub_name_finish)"
+  # An empty answer is a failed export, never "nothing is running": the server then keeps its last good one.
+  case "$doc" in '{'*) printf '%s\n' "$doc" ;; *) echo "hub export: could not assemble the export" >&2; return 1 ;; esac
 }
 
 # _osrc_hub_visible <slug> <project-json>: is this a working orchestrator session? Shown when ANY:
@@ -862,8 +874,8 @@ _osrc_hub_visible() {
   local slug="$1" pj="$2" m="${OSRC_HUB_ACTIVE_MIN:-30}" days="${OSRC_HUB_SHIPPED_DAYS:-7}" t f lanes=0
   case "$m" in ''|*[!0-9]*) m=30 ;; esac
   case "$days" in ''|*[!0-9]*) days=7 ;; esac
-  jq -e '(.liveLanes // 0) > 0 or ([.lanes[]? | select((.ended // false) | not) | select(.session != null or ((.state // "") | IN("working", "approval", "question", "limit")))] | length > 0)
-         or ([.decisions[]? | select((.status // "wait") != "done")] | length > 0)' >/dev/null 2>&1 <<<"$pj" && return 0
+  jq -e '(.liveLanes // 0) > 0 or ([.lanes[]? | select((.ended // false) | not) | select(.session != null or ((.state // "") | IN("working", "queued", "approval", "question", "limit")))] | length > 0)
+         or ([.decisions[]? | select((.status // "wait") | IN("done", "note") | not)] | length > 0)' >/dev/null 2>&1 <<<"$pj" && return 0
   if jq -e '.status == "shipped"' >/dev/null 2>&1 <<<"$pj"; then
     for f in "$OSRC_HOME/hub/projects/$slug.json" "$OSRC_HOME/hub/status/$slug.json"; do
       [ -f "$f" ] && [ -n "$(find "$f" -mmin "-$((days * 1440))" 2>/dev/null)" ] && return 0
@@ -924,7 +936,7 @@ cmd_hub_serve() {
   fi
   chmod 600 "$tokf" 2>/dev/null || die "hub serve: cannot chmod 600 $tokf"
   export OSRC_HUB_TOKEN="$tok"
-  local -a args=(--bind 127.0.0.1 --port "$port" --page "$page" --engine "$engine" --osrc-home "$OSRC_HOME" --scan "$scan")
+  local -a args=(--bind 127.0.0.1 --port "$port" --page "$page" --engine "$engine" --state-home "$OSRC_HOME" --scan "$scan")
   [ "$noopen" = 1 ] && args+=(--no-open)
   exec python3 -I "$server" "${args[@]}"
 }
@@ -973,13 +985,15 @@ cmd_hub() {
     limits) shift; type cmd_hub_limits >/dev/null 2>&1 || die "hub limits: lib/hub-limits.sh is missing"; cmd_hub_limits "$@" ;;
     link) shift; type cmd_hub_link >/dev/null 2>&1 || die "hub link: lib/hub-phone.sh is missing"; cmd_hub_link "$@" ;;
     report) shift; type cmd_hub_report >/dev/null 2>&1 || die "hub report: lib/hub-report.sh is missing"; cmd_hub_report "$@" ;;
-    *) die "hub: export [--project SLUG] | serve [--port N] [--no-open] [--new-token] | report --status/--pct/--eta/--next/--name/--ask/--done-ask | link [<url>|off|on|--clear]" ;;
+    *) die "hub: export [--project SLUG] | serve [--port N] [--no-open] [--new-token] | limits | report --status/--pct/--eta/--next/--name/--ask/--done-ask | link [<url>|off|on|synced [<id>]|--clear]" ;;
   esac
 }
 
 # Lane naming lives in lib/hub-lanename.sh. The engine's lib loader sources it first; suites and
 # helpers that source hub.sh alone would otherwise get no lanes at all, so pull it in here when missing.
+type _osrc_atomic_mkdir >/dev/null 2>&1 || . "$(dirname "${BASH_SOURCE[0]}")/atomic-claim.sh"
 type _osrc_hub_truth >/dev/null 2>&1 || { _osrc_hub_d="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; [ -r "$_osrc_hub_d/hub-truth.sh" ] && . "$_osrc_hub_d/hub-truth.sh"; unset _osrc_hub_d; }
 type _osrc_hub_lane_for >/dev/null 2>&1 || { _osrc_hub_d="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; [ -r "$_osrc_hub_d/hub-lanename.sh" ] && . "$_osrc_hub_d/hub-lanename.sh"; unset _osrc_hub_d; }
 type _osrc_hub_stub_project >/dev/null 2>&1 || { _osrc_hub_d="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; [ -r "$_osrc_hub_d/hub-safe.sh" ] && . "$_osrc_hub_d/hub-safe.sh"; unset _osrc_hub_d; }
+type _osrc_job_ended >/dev/null 2>&1 || . "$(dirname "${BASH_SOURCE[0]}")/job_state.sh"
 type _osrc_hub_job_state >/dev/null 2>&1 || { _osrc_hub_d="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; [ -r "$_osrc_hub_d/hub-lanemeta.sh" ] && . "$_osrc_hub_d/hub-lanemeta.sh"; unset _osrc_hub_d; }

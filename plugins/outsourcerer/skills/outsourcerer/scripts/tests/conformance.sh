@@ -182,9 +182,11 @@ _ALL_SUITES="$_ALL_SUITES test_session_effort_guard"
 _ALL_SUITES="$_ALL_SUITES test_cloudrun test_cloudrun_winpty test_lane_status test_watcher_cwd"
 _ALL_SUITES="$_ALL_SUITES test_heavy"
 _ALL_SUITES="$_ALL_SUITES test_accounts"
-_ALL_SUITES="$_ALL_SUITES test_hub test_hub_truth test_hub_attn test_hub_home test_hub_plan_refresh test_hub_project_state test_hub_mc2 test_hub_mc3 test_hub_mc4 test_hub_csp test_plan_probe test_limits_staleness test_cleanup_manifest test_limit_gate test_spend_consent test_lane_billing test_lanemsg test_portable_mtime test_disk_policy test_disk_monitor_proc test_disk_gate_failsafe test_disk_r2 test_disk_r3 test_disk_settings_lint test_disk_gate_env test_disk_stop_race test_hub_speed test_plan_meters"
+_ALL_SUITES="$_ALL_SUITES test_hub test_hub_truth test_hub_export_truth test_hub_attn test_hub_queue test_boost test_safe_claims test_hub_home test_hub_plan_refresh test_hub_project_state test_hub_mc2 test_hub_mc3 test_hub_mc4 test_hub_tanks test_hub_states test_hub_csp test_plan_probe test_limits_staleness test_cleanup_manifest test_limit_gate test_spend_consent test_lane_billing test_lanemsg test_portable_mtime test_disk_policy test_disk_monitor_proc test_disk_gate_failsafe test_disk_r2 test_disk_r3 test_disk_settings_lint test_disk_gate_env test_disk_stop_race test_hub_speed test_plan_meters"
 _ALL_SUITES="$_ALL_SUITES test_no_pipe_grep_q test_no_pipe_grep_q_fixtures test_tests_set_home test_no_real_browser test_no_gnu_timeout test_no_subst_ppid test_declare_f_roundtrip test_agy_headless test_agy_session_home"
 _ALL_SUITES="$_ALL_SUITES test_attention"   # one attention state per lane (lib/attention.sh)
+_ALL_SUITES="$_ALL_SUITES test_hub_pileup test_job_slots test_hub_slow"   # exports never pile up; one job cap per machine; a slow export is waited for
+_ALL_SUITES="$_ALL_SUITES test_job_state"   # one meaning per job state, and the cancel transition (lib/job_state.sh)
 _ALL_SUITES="$_ALL_SUITES test_no_pipe_grep_q test_no_pipe_grep_q_fixtures test_tests_set_home test_no_real_browser test_no_gnu_timeout test_no_subst_ppid test_declare_f_roundtrip test_agy_headless"
 _ALL_SUITES="$_ALL_SUITES test_no_dead_pid_scan"
 _ALL_SUITES="$_ALL_SUITES test_python_utf8"
@@ -193,13 +195,13 @@ _ALL_SUITES="$_ALL_SUITES test_sigint_ignored_start"
 _ALL_SUITES="$_ALL_SUITES test_lane_coord test_send_lock_wait test_rv_watch"   # file leases + inbox --wait; concurrent sends wait for the ledger lock
 _ALL_SUITES="$_ALL_SUITES test_rv_disk"   # 0.18.0 release review: cleanup <id> content safety, disk pause records
 _ALL_SUITES="$_ALL_SUITES test_rv_hub test_rv_factory"   # release review pass 2 (F32-F58): Mission Control truth, hub token, factory verdicts, landing, gates, plan start
-_ALL_SUITES="$_ALL_SUITES test_notify"   # lane needs-you/done reaches the person: dedupe, cap, quiet hours, channels
+_ALL_SUITES="$_ALL_SUITES test_notify test_notify_paths"   # lane needs-you/done reaches the person: dedupe, cap, quiet hours, channels
 _ALL_SUITES="$_ALL_SUITES test_plumbing_lanes_plans"   # ship-task Devin rung, --provider alias table, plan start reruns, current plan per owner
 _ALL_SUITES="$_ALL_SUITES test_naming_aliases"   # friendly aliases (checkin, spend, advisors, connect, supervise --install, autopilot/ask-first) reach the same handler
 _ALL_SUITES="$_ALL_SUITES test_first_run"   # install-cli launcher (resolution, never overwrite) + one-time first-run hello
 _ALL_SUITES="$_ALL_SUITES test_retry_search"   # retries search, not repeat: Tried already + start from the best attempt
 _ALL_SUITES="$_ALL_SUITES test_swarm"   # swarm hygiene: lane msg defaults to all, independent candidates, cross-family judges
-_ALL_SUITES="$_ALL_SUITES test_hub_phone"   # Mission Control on the phone: hub link pin, EVENT mc-sync, payload caps
+_ALL_SUITES="$_ALL_SUITES test_hub_phone test_hub_phone_ack"   # Mission Control on the phone: hub link pin, EVENT mc-sync, payload caps; baseline moves only on hub link synced, owned lock (M9/M10)
 _ALL_SUITES="$_ALL_SUITES test_conformance_zero_suites test_devin_probe_ratelimit"   # a filter selecting no suite fails; doctor + sibling probe know the free-model rate limit
 _ALL_SUITES="$_ALL_SUITES test_devin_mcp_reap test_devin_harvest test_sendq_races"   # D8 + D21 sendq races (torture); D8: Devin jobs get a lean MCP home (only --with mcp= servers)
 # test_devin_harvest (torture H12): overlay harvest keeps symlinks, never clobbers concurrent user edits, keeps Devin config.json writes
@@ -543,9 +545,10 @@ else
     for _k in $(seq 0 $((_l - 1))); do
       # A worker that died without a result (killed from outside) is a failure, never a hang. The
       # result file is checked again AFTER ps: bash reaps finished jobs on its own, so a worker can
-      # write its result and vanish between the first check and ps.
+      # write its result and vanish between the first check and ps. An empty ps answer alone is not
+      # death (ps can fail on a loaded machine); the pid must be gone too.
       if [ -z "${_par_done[$_k]:-}" ] && [ ! -f "$_par_dir/${_par_order[$_k]}.meta" ] && [ "$_moved" = 0 ] \
-         && case "$(ps -o state= -p "${_par_pid[$_k]}" 2>/dev/null | tr -d '[:space:]')" in Z*|'') true ;; *) false ;; esac \
+         && case "$(ps -o state= -p "${_par_pid[$_k]}" 2>/dev/null | tr -d '[:space:]')" in Z*) true ;; '') ! kill -0 "${_par_pid[$_k]}" 2>/dev/null ;; *) false ;; esac \
          && [ ! -f "$_par_dir/${_par_order[$_k]}.meta" ]; then
         echo "FAIL: the worker running ${_par_order[$_k]} exited without a result" > "$_par_dir/${_par_order[$_k]}.out"
         echo "1 0 0" > "$_par_dir/${_par_order[$_k]}.meta"

@@ -197,16 +197,15 @@ done
 [ -f "$LIB/hub-assets/fonts/Poppins-OFL.txt" ] && [ -f "$LIB/hub-assets/fonts/NotoSansHebrew-OFL.txt" ] \
   && ok "OFL licence texts vendored" || bad "OFL licence missing"
 grep -q 'aria-expanded' "$PAGE" && grep -q 'id="lfold"' "$PAGE" && ok "limits rail is a disclosure (lfold aria-expanded)" || bad "limits disclosure missing"
-grep -q 'mc-limits-open' "$PAGE" && ok "limits fold persists via localStorage" || bad "fold persistence missing"
-grep -q "ok', 'low'" "$PAGE" && ok "folded panel filters to ok|low" || bad "fold predicate missing"
-grep -q "lmore', 'Show '" "$PAGE" && ok "folded panel has 'Show N more' button" || bad "show-more button missing"
+grep -q 'mc-plans-shown' "$PAGE" && ok "limits fold persists via localStorage" || bad "fold persistence missing"
+grep -q "limits.forEach((l) =>" "$PAGE" && ! grep -q "lmore" "$PAGE" && ok "every plan is listed, spent ones too (no Show more)" || bad "a spent plan can be hidden"
 grep -q 'LSTATE = {' "$PAGE" && grep -q "unknown:" "$PAGE" && ok "limit states incl. unknown" || bad "LSTATE/unknown missing"
 grep -q 'HICONS' "$PAGE" && grep -q 'HALIAS' "$PAGE" && grep -q 'function hlogo' "$PAGE" && ok "harness icons via HICONS/HALIAS/hlogo" || bad "harness icon system missing"
 grep -q 'wiz-bob' "$PAGE" && grep -q 'prefers-reduced-motion' "$PAGE" && ok "animated wizard logo + reduced-motion gate" || bad "wizard animation missing"
 grep -q '#16171a' "$PAGE" && grep -q '#1f2024' "$PAGE" && grep -q '#34363d' "$PAGE" && ok "dark v2 tokens present" || bad "dark v2 tokens missing"
 grep -cq '#18191c' "$PAGE" && bad "old dark tokens still present" || ok "old dark tokens fully replaced"
-grep -q "el('div', 'tcol')" "$PAGE" && grep -q '^\.tcol ' "$PAGE" && ok "balanced .tcol theme packing" || bad ".tcol packing missing"
-grep -q 'hgt\[0\] <= hgt\[1\]' "$PAGE" && ok "theme cards join the shorter column" || bad "column balance check missing"
+grep -q 'assets/hub-work.js' "$PAGE" && grep -q 'OSRC_HUB_WORK(' "$PAGE" && grep -q '^\.wrow ' "$(dirname "$PAGE")/hub-assets/hub-mc4.css" && ok "tracks are drawn as rows by hub-work.js" || bad "the track list is not wired"
+grep -q 'OSRC_HUB_WORK.steps(' "$PAGE" && ok "the flow strip counts with the list's own rule" || bad "the flow strip counts on its own again"
 grep -q "localStorage.getItem('osrc-theme')" "$PAGE" && grep -q "catch (e) {} if (saved !== 'light' && saved !== 'dark') saved = root.getAttribute('data-theme')" "$PAGE" && ok "host pin resolves outside the storage try" || bad "host pin missing or inside the storage try"
 grep -q "saved !== 'dark') { try { saved = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark'" "$PAGE" && ok "no saved or host theme falls back to the OS setting" || bad "OS theme fallback missing"
 grep -q "URLSearchParams(location.search).get('theme')" "$PAGE" && grep -q "saved = q" "$PAGE" && ok "?theme= override still wins" || bad "?theme= override missing"
@@ -225,7 +224,7 @@ grep -q 'id="sfold"' "$PAGE" && grep -q 'id="slist"' "$PAGE" && grep -q 'id="shi
   && grep -q 'mc-shipped-open' "$PAGE" && grep -q "status === 'shipped' ? slist : list" "$PAGE" \
   && ok "Shipped rail section (sfold/slist/shipwrap/mc-shipped-open)" || bad "shipped rail section missing"
 grep -q 'done.some((p) => p.id === current)' "$PAGE" \
-  && ok "shipped section auto-opens for the current project" || bad "shipped auto-open missing"
+  && grep -q 'const sopen = shipOpen();' "$PAGE" && ok "shipped section opens once on arrival, and the fold still closes" || bad "shipped auto-open missing"
 grep -q 'lst.stale' "$PAGE" && grep -q "stamp-top, .lst" "$PAGE" \
   && grep -q 'l.updatedAt' "$PAGE" && grep -q "ls.dataset.live = '1'" "$PAGE" \
   && ok "limits stamp joins staleCheck (.lst.stale, updatedAt feed)" || bad "limits stale stamp missing"
@@ -547,11 +546,11 @@ sleep 3
 m1="$(stat -c %Y "$EXPORT_JSON" 2>/dev/null || stat -f %m "$EXPORT_JSON")"
 [ "$m0" = "$m1" ] && ok "no state change -> refresh loop skips the export" \
   || bad "refresh re-exported unchanged state ($m0 -> $m1)"
-# Wait for the mtime to move (the export subprocess can take several seconds
-# under nice on a loaded machine); a loop that never fires still fails.
-wait_mtime() {  # <file> <baseline> -> 0 when mtime != baseline within ~24s
-  local i b="$2"
-  for i in $(seq 1 96); do
+# Wait for the mtime to move (the export subprocess can take several seconds under nice on a loaded machine, and
+# the loop rests twice as long as the last export ran before the next one); a loop that never fires still fails.
+wait_mtime() {  # <file> <baseline> -> 0 when mtime != baseline within 120 s
+  local b="$2" end=$((SECONDS + 120))
+  while [ $SECONDS -lt $end ]; do
     [ "$(stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null)" != "$b" ] && return 0
     sleep 0.25
   done; return 1
@@ -566,14 +565,15 @@ cleanup_srv
 # even when state changes; a poll wakes it again.
 # serve prints its URL before the startup export (MC-8): wait for that export to land, or it would be
 # counted as the loop exporting while idle.
-m_pre="$(stat -f %m "$EXPORT_JSON" 2>/dev/null || stat -c %Y "$EXPORT_JSON")"; sleep 1.1
+m_pre="$(stat -c %Y "$EXPORT_JSON" 2>/dev/null || stat -f %m "$EXPORT_JSON")"; sleep 1.1; t6=$SECONDS
 OSRC_HUB_REFRESH_SECS=1 OSRC_HUB_IDLE_SECS=2 OSRC_HOME="$OSRC_HOME" \
   bash "$SRC" hub serve --port "$PORT2" --no-open >"$TMP/serve6.log" 2>&1 &
 SRV=$!
 URL6="$(wait_url "$TMP/serve6.log")"
 [ -n "$URL6" ] || { bad "idle-stop serve did not start"; echo "RESULTS: $pass pass $fail fail"; exit 1; }
 wait_mtime "$EXPORT_JSON" "$m_pre" || bad "idle-stop serve: the startup export never landed"
-sleep 3                                  # now past the 2s idle window, nothing polled
+# Now past the 2s idle window, nothing polled, and past the loop's rest after an export (twice its run time).
+sleep $((3 + 2 * (SECONDS - t6)))
 echo still-running > "$OSRC_HOME/jobs/job-x/status"   # state changes while idle
 m3="$(stat -c %Y "$EXPORT_JSON" 2>/dev/null || stat -f %m "$EXPORT_JSON")"
 sleep 2.5

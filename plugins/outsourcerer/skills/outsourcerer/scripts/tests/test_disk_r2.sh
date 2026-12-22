@@ -36,9 +36,11 @@ home() { mkdir -p "$TMP/$1/jobs" "$TMP/$1/disk-policy"; printf '%s' "${2:-}" > "
 lstart() { LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null | sed 's/^[[:space:]]*//;s/[[:space:]]*$//;s/[[:space:]][[:space:]]*/ /g'; }
 stopped() { case "$(ps -o stat= -p "$1" 2>/dev/null)" in *T*) return 0 ;; esac; return 1; }
 # fakejob <home> <id> -> running job whose delegate and supervisor are real sleeps; prints "pid spid".
+# Each sleep gets a process group of its own, like a real job: macOS can hang up a whole group that holds a stopped
+# process, and that must never be the group this suite and its runner are in.
 fakejob() {
   local jd="$1/jobs/$2" p s
-  mkdir -p "$jd"; sleep 300 </dev/null >/dev/null 2>&1 & p=$!; sleep 300 </dev/null >/dev/null 2>&1 & s=$!
+  mkdir -p "$jd"; set -m; sleep 300 </dev/null >/dev/null 2>&1 & p=$!; sleep 300 </dev/null >/dev/null 2>&1 & s=$!; set +m
   KILL="$KILL $p $s"; echo running > "$jd/status"; echo "$p" > "$jd/pid"; echo "$s" > "$jd/supervisor_pid"
   lstart "$p" > "$jd/pid_start"; lstart "$s" > "$jd/supervisor_pid_start"; date +%s > "$jd/started_at"
   printf '{"provider":"devin","model":"swe-2-high","verb":"run"}\n' > "$jd/meta.json"

@@ -6,7 +6,7 @@ home_dir="$(mktemp -d)"
 trap 'rm -rf "$home_dir"' EXIT
 export HOME="$home_dir" OSRC_HOME="$home_dir/osrc" OSRC_HUB_FAST=1 OSRC_HUB_CHECK_PLANS=1
 mkdir -p "$OSRC_HOME/hub"
-. "$lib/hub-perf.sh"
+. "$lib/atomic-claim.sh"; . "$lib/hub-perf.sh"
 printf '[]' > "$OSRC_HOME/hub/limits-cache.json"
 _osrc_hub_limits() { printf '[{"id":"agy"}]'; }
 _osrc_hub_limits_cached | jq -e '.[0].id == "agy"' >/dev/null
@@ -26,11 +26,12 @@ from hub_server import Hub
 hub = Hub(os.environ["OSRC_HOME"], "", "hub.html", "test")
 budget = inspect.signature(hub.run_export).parameters["timeout"].default
 page = Path("hub.html").read_text()
-assert int(re.search(r"'/api/refresh\?plans' \? (\d+)", page)[1]) > budget * 1000
+# Both refreshes (plain and ?plans) wait on the page a little longer than the server allows an export.
+assert int(re.search(r"startsWith\('/api/refresh'\) \? (\d+)", page)[1]) > budget * 1000
 hub.fresh_export = Mock()
 hub.export_lock = Mock()
 hub._export = Mock()
-with patch("hub_server.time.monotonic", side_effect=[10, 14, 17, 19]):
+with patch("hub_server.time.monotonic", side_effect=[10, 14, 17, 18, 19, 20]):
     hub.run_export(timeout=20, force=True, check_plans=True)
 hub.fresh_export.wait.assert_called_once_with(20)
 hub.export_lock.acquire.assert_called_once_with(timeout=16)

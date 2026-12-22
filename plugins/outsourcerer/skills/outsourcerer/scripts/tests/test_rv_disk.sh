@@ -130,9 +130,9 @@ o="$(osrc "git() { if [ \"\$3\" = worktree ]; then printf 'branch refs/heads/br-
 echo "=== F16: a resume whose pause time cannot be banked does not leave the job reading as paused ==="
 lstart() { LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null | sed 's/^[[:space:]]*//;s/[[:space:]]*$//;s/[[:space:]][[:space:]]*/ /g'; }
 stopped() { case "$(ps -o stat= -p "$1" 2>/dev/null)" in *T*) return 0 ;; esac; return 1; }
-fakejob() { # <id> -> running job whose delegate is a real sleep; prints its pid
+fakejob() { # <id> -> running job whose delegate is a real sleep in its own process group; prints its pid
   local jd="$OSRC_JOBS_T/$1" p
-  mkdir -p "$jd"; sleep 300 </dev/null >/dev/null 2>&1 & p=$!; KILL="$KILL $p"
+  mkdir -p "$jd"; set -m; sleep 300 </dev/null >/dev/null 2>&1 & p=$!; set +m; KILL="$KILL $p"
   echo running > "$jd/status"; echo "$p" > "$jd/pid"; lstart "$p" > "$jd/pid_start"; printf '%s' "$p"
 }
 J=job-f16; P="$(fakejob "$J")"; JD="$OSRC_JOBS_T/$J"
@@ -151,7 +151,10 @@ o="$(osrc "_osrc_disk_paused_secs \"$JD\"")"
   && [ -z "$(ls "$JD" | grep unbanked)" ] && ok "the next bank folds the span in once ($o)" || bad "next bank: secs=$(head -1 "$JD/disk-paused-secs" 2>/dev/null) total=$o files=$(ls "$JD")"
 
 echo "=== F20: supervise trusts a pause record only while its process is really stopped ==="
-svk() { osrc "SCRIPT_PATH=x; _sv_observe $1 \$(date +%s) >/dev/null 2>&1; echo \"k=\$SV_K\"" | tail -1; }
+# No disk monitor in this section: one that read the floors a moment ago resumes these jobs and drops their records
+# in the middle of a check.
+kill "$(cut -d'|' -f1 "$OSRC_HOME/disk-policy/monitor.lock/owner" 2>/dev/null)" 2>/dev/null
+svk() { osrc "SCRIPT_PATH=x; _osrc_disk_heartbeat() { :; }; _sv_observe $1 \$(date +%s) >/dev/null 2>&1; echo \"k=\$SV_K\"" | tail -1; }
 J=job-f20; P="$(fakejob "$J")"; JD="$OSRC_JOBS_T/$J"
 osrc "_osrc_disk_pause_job \"$JD\"" >/dev/null
 sed "s/^since|.*/since|$(( $(date +%s) - 120 ))/" "$JD/disk-paused" > "$JD/rec.tmp" && mv "$JD/rec.tmp" "$JD/disk-paused"
@@ -160,24 +163,19 @@ kill -CONT "$P"   # the record now lies: e.g. a monitor killed mid-resume
 o="$(svk $J)"
 [ "$o" != k=disk-paused ] && [ ! -f "$JD/disk-paused" ] && ! stopped "$P" \
   && ok "a stale record is dropped and the lane's real state is read ($o)" || bad "stale record trusted: $o rec=$([ -f "$JD/disk-paused" ] && echo kept)"
-# Pin the pause floor above any real disk for this case: the monitor that _osrc_disk_heartbeat starts
-# would otherwise read this machine's free space, resume the job and drop the record mid-check (seen under load).
-cp "$OSRC_HOME/disk-policy/settings" "$TMP/settings.f20"; printf 'OSRC_DISK_MIN_GB=0\nOSRC_DISK_CRITICAL_GB=0\nOSRC_DISK_PAUSE_GB=999999\n' > "$OSRC_HOME/disk-policy/settings"
 J=job-f20b; P="$(fakejob "$J")"; JD="$OSRC_JOBS_T/$J"
 printf 'since|%s\nproc|d|%s|0|%s\n' "$(date +%s)" "$P" "$(osrc "_pid_start_identity $P")" > "$JD/disk-paused"
 [ "$(svk $J)" = k=disk-paused ] && [ -f "$JD/disk-paused" ] && ok "a record younger than the grace (pause in progress) is trusted" || bad "fresh record dropped"
-cp "$TMP/settings.f20" "$OSRC_HOME/disk-policy/settings"   # back to the suite floors
 J=job-f20c; mkdir -p "$OSRC_JOBS_T/$J"; echo running > "$OSRC_JOBS_T/$J/status"
 printf 'since|%s\nproc|d|%s|0|gone\n' "$(( $(date +%s) - 120 ))" "$(osrc_test_dead_pid)" > "$OSRC_JOBS_T/$J/disk-paused"
 o="$(svk $J)"; [ "$o" != k=disk-paused ] && [ ! -f "$OSRC_JOBS_T/$J/disk-paused" ] && ok "a record naming only dead processes is dropped ($o)" || bad "dead-process record trusted: $o"
 # rv N6: past the grace, a stopped pid recorded without a start identity keeps the record (it cannot be
 # shown to be someone else's, and retiring it would report a still-stopped lane resumed).
-printf 'OSRC_DISK_MIN_GB=0\nOSRC_DISK_CRITICAL_GB=0\nOSRC_DISK_PAUSE_GB=999999\n' > "$OSRC_HOME/disk-policy/settings"
 J=job-f20d; P="$(fakejob "$J")"; JD="$OSRC_JOBS_T/$J"; kill -STOP "$P"
 printf 'since|%s\nproc|d|%s|0|\n' "$(( $(date +%s) - 120 ))" "$P" > "$JD/disk-paused"
 [ "$(svk $J)" = k=disk-paused ] && [ -f "$JD/disk-paused" ] && stopped "$P" \
   && ok "a stopped pid with no recorded identity keeps its pause record" || bad "unverifiable stopped pid retired: rec=$([ -f "$JD/disk-paused" ] && echo kept)"
-kill -CONT "$P" 2>/dev/null; cp "$TMP/settings.f20" "$OSRC_HOME/disk-policy/settings"
+kill -CONT "$P" 2>/dev/null
 
 echo "RESULTS: $pass pass $fail fail"
 [ "$fail" -eq 0 ]

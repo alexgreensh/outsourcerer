@@ -153,6 +153,27 @@ r="$(PATH="$TMP/ghbin:$PATH" lib gh_case 604800)"; st="$(jq -r '"\(.stale // fal
 [ "$r" = "v-old" ] && [ "$st" = "true true" ] && ok "gh history: a week-old cache is fetched inline; a failed fetch keeps it, marked stale" || no "week-old history: $r $st"
 r="$(PATH="$TMP/ghbin:$PATH" lib gh_case 3600)"
 [ "$r" = "v-old" ] && ok "gh history: an hour-old cache is served" || no "hour-old history: $r"
+hist_case() { # <ok true|false>: a history built 10 s ago, GitHub read again since -> what is served | what is queued
+  OSRC_HUB_FAST=1; local c="$OSRC_HOME/hub/cache/history-s-h.json"; : > "$TMP/hq"
+  printf '{"repo":"example/hist","github":"ok","items":["kept"]}\n' > "$c"
+  eval "_osrc_hub_gh_data() { printf '{\"fetchedAt\":%s,\"ok\":$1}' $((NOW + 3600)); }"
+  _osrc_hub_history_build() { printf 'built now'; }; _osrc_hub_history_queue() { echo "$1" >> "$TMP/hq"; }
+  printf '%s|%s' "$(_osrc_hub_history s-h '{}' | jq -r '.items[0]' 2>/dev/null || :)" "$(cat "$TMP/hq")"; }
+r="$(lib hist_case true)"
+[ "$r" = "kept|s-h" ] && ok "history: newer GitHub items are rebuilt behind the page, the last one is served" || no "history on newer data: $r"
+r="$(lib hist_case false)"
+[ "$r" = "|" ] && ok "history: GitHub going away is shown at once" || no "history on lost GitHub: $r"
+own_case() { # who a candidate belongs to, and how often a folder's repo is asked
+  rm -rf "$OSRC_HOME/owners" "$OSRC_HOME/hub/seen" "$OSRC_HOME/hub/history"; mkdir -p "$OSRC_HOME/owners/s-me" "$OSRC_HOME/owners/s-other" "$OSRC_HOME/hub/history"
+  : > "$OSRC_HOME/owners/s-me/mine"; : > "$OSRC_HOME/owners/s-other/theirs"; echo kept-theirs > "$OSRC_HOME/hub/history/s-third.lanes"; : > "$TMP/asked"
+  _osrc_hub_dir_repo_fast() { echo "$1" >> "$TMP/asked"; [ "$1" = /elsewhere ] && echo a/other || echo a/repo; }
+  _osrc_hub_lane_name() { printf '%s' "$1"; }; _osrc_hub_done_state() { :; }
+  _osrc_hub_history_cands_fast() { local i
+    for i in mine theirs kept-theirs open-1 open-2 osrc-x--1-deadbeef old; do s=500; [ "$i" = old ] && s=5; echo "$i|job|$s|600||done|m|/work"; done
+    for i in 1 2 3 4 5 6 7 8 9; do echo "far-$i|job|500|600||done|m|/elsewhere"; done; }
+  _osrc_hub_history_lanes s-me a/repo 100 | jq -c '[.[] | .title]' | tr '\n' ' '; sort "$TMP/asked" | uniq -c | awk '{ printf "%s%s ", $1, $2 }'; }
+r="$(lib own_case 2>/dev/null)"
+[ "$r" = '["mine","open-1","open-2"] 1/elsewhere 1/work ' ] && ok "history: own and unclaimed runs of the repo only; each folder is asked once" || no "history rows: $r"
 el_case() {
   OSRC_HUB_FAST=1; _osrc_hub_memo_begin
   _osrc_hub_ended_ids() { echo e-1; }; _osrc_hub_ended_lane() { printf '{"id":"e-1","v":"fresh"}'; }; _osrc_hub_lane_activity() { echo 0; }

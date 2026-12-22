@@ -385,7 +385,7 @@ osrc_cashcap_resume() {
   # .resumed covers legs resumed before the claim existed. A launch that fails releases the claim.
   [ "$(_osrc_cashcap_get "$jd" .resumed)" = true ] && [ ! -d "$jd/.resume.claim" ] \
     && die "resume: job $id was already resumed. Resume the newer leg instead if it parked too ($0 status)."
-  mkdir "$jd/.resume.claim" 2>/dev/null \
+  _osrc_atomic_mkdir "$jd/.resume.claim" \
     || die "resume: job $id was already resumed ($(cat "$jd/.resume.claim/at" 2>/dev/null || echo 'in progress')). Resume the newer leg instead if it parked too ($0 status)."
   date '+%Y-%m-%dT%H:%M:%S' > "$jd/.resume.claim/at" 2>/dev/null
   printf '>>> [cash-cap] resuming %s: new cap $%s total ($%s already spent)\n' "$id" "$cap" "$(_osrc_cashcap_money "$spent")" >&2

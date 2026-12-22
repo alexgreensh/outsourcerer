@@ -201,11 +201,11 @@ if command -v node >/dev/null 2>&1; then
   N="$(node -e '
     global.window = {}; require(process.argv[1]);
     const el = (t, c, x) => ({ t, c, x, kids: [], title: "", style: {}, attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }, append(...k) { this.kids.push(...k); } });
-    global.document = { createTextNode: (s) => ({ text: s }) };
+    global.document = { createTextNode: (s) => ({ text: s }), createElement: (t) => el(t) };
     const P = window.OSRC_HUB_PLANS, now = Math.floor(Date.now() / 1000);
     const one = P.windows({ windows: { claude7d: { left: 77, renews_at: now + 9000 } } }, el, null);
     const two = P.windows({ windows: { claude5h: { left: 70, renews_at: now + 3600 }, claude7d: { left: 77, renews_at: now + 90000 } } }, el, null);
-    console.log(JSON.stringify({ one, lines: two ? two.kids.length : 0, label: two && two.kids[0].kids[0].x, renew: P.renew(now + 60).startsWith("today") }));
+    console.log(JSON.stringify({ one, lines: two ? two.kids.filter((k) => k.c === "lwin").length : 0, label: two && two.kids[0].kids[0].x, renew: P.renew(now + 60).startsWith("today") }));
   ' "$S/lib/hub-assets/hub-plans.js" 2>&1)"
   jq -e '.one != null and .lines == 2 and .label == "5 hours" and .renew' >/dev/null 2>&1 <<<"$N" && ok "page: one window gets its bar too; two windows -> two labelled lines" || bad "page helper: $N"
 else echo "SKIP: node not installed (page helper)"; fi

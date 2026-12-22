@@ -139,7 +139,7 @@ else
   export OSRC_HOME="$T/osrc"
   export TMUX_TMPDIR="$TX"
   export OSRC_PROBE_TMUX_PREFIX="$TMUX_PREFIX"
-  . "$S/lib/plan-probe.sh"
+  . "$S/lib/atomic-claim.sh"; . "$S/lib/plan-probe.sh"
   . "$S/lib/plan-probe-tui.sh"
 
   TUI_BIN_OK="$T/tui-ok"

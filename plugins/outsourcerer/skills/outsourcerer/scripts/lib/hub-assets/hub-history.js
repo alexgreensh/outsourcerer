@@ -3,7 +3,7 @@
    (lib/hub-history.sh): lanes with outcomes, releases, merged/closed PRs, closed issues, newest first.
    Text only goes through el() (textContent); links are GitHub https URLs the export already filtered. */
 (function () {
-  const OUT = { running: 'Running', finished: 'Finished', stopped: 'Stopped', failed: 'Failed', merged: 'Merged', closed: 'Closed', 'not planned': 'Not planned' };
+  const OUT = { running: 'Running', finished: 'Finished', unverified: 'Finished, not checked', stopped: 'Stopped', failed: 'Failed', merged: 'Merged', closed: 'Closed', 'not planned': 'Not planned' };
   const ICON = { lane: 'circle-check', release: 'rocket', pr: 'git-merge', issue: 'check' };   // names from hub.html ICONS
   const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   const when = (s) => { const d = new Date(s * 1000), p = (n) => String(n).padStart(2, '0'); return d.getDate() + ' ' + MON[d.getMonth()] + ', ' + p(d.getHours()) + ':' + p(d.getMinutes()); };
@@ -20,7 +20,7 @@
 
   function laneRow(h, l) {
     const li = h.el('li', 'hx-lane hx-' + (l.outcome || 'stopped'));
-    li.append(h.ic(l.outcome === 'finished' ? 'circle-check' : l.outcome === 'failed' ? 'octagon-x' : l.outcome === 'running' ? 'hammer' : 'pause'),
+    li.append(h.ic(l.outcome === 'finished' ? 'circle-check' : l.outcome === 'unverified' ? 'circle-dot' : l.outcome === 'failed' ? 'octagon-x' : l.outcome === 'running' ? 'hammer' : 'pause'),
       h.el('span', 'hx-t', l.title || 'Lane'), h.el('span', 'hx-m', [l.model, OUT[l.outcome] || ''].filter(Boolean).join(' · ')),
       h.el('span', 'hx-d mono', l.at ? when(l.at) : ''));
     li.title = [l.title, l.model, l.start ? 'started ' + when(l.start) : '', l.end ? 'ended ' + when(l.end) : '', OUT[l.outcome]].filter(Boolean).join(' · ');
@@ -31,9 +31,8 @@
   // page, collapsed on Home cards.
   function finishedFold(h, p, open) {
     const done = lanesOf(p).filter((l) => l.outcome !== 'running'); if (!done.length) return null;
-    const d = h.el('details', 'hx-fold'); if (open) d.open = true;
-    d.append(h.el('summary', null, 'Finished (' + done.length + ')'));
-    const ul = h.el('ul', 'hx-list'); done.forEach((l) => ul.append(laneRow(h, l))); d.append(ul);
+    const ul = h.el('ul', 'hx-list'); done.forEach((l) => ul.append(laneRow(h, l)));
+    const d = window.OSRC_HUB_FOLD.make('mc-fin-' + p.id, 'mc-fin-' + p.id, 'Finished (' + done.length + ')', ul, !!open, h.el, h.ic); d.classList.add('hx-fold');
     return d;
   }
 

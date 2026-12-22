@@ -1,13 +1,17 @@
 /* hub-attn.js: what waits on you. The export gives every lane an `attention` (references/hub.md,
-   "Attention"); this file puts lanes in three bands, counts what waits on you in the tab title and on the
+   "Attention"); this file puts lanes in bands, counts what waits on you in the tab title and on the
    favicon, sends an opt-in browser notification and handles the keys (n p 1-9 Enter ?). Served from
    /assets/hub-attn.js (script-src 'self'); hub.html calls window.OSRC_HUB_ATTN(ctx). No network. */
 (function () {
   'use strict';
   const YOU = ['approval', 'question', 'proof', 'review', 'stalled', 'limit'], BACK = ['ready', 'failed', 'finished'];
   const LABEL = { approval: 'approval held', question: 'question open', proof: 'proof stopped', review: 'review has no verdict',
-    stalled: 'stalled after a nudge', limit: 'limit hit', ready: 'ready for review', failed: 'failed', finished: 'finished', working: 'working' };
+    stalled: 'stalled after a nudge', limit: 'limit hit', ready: 'ready for review', failed: 'failed', finished: 'finished', working: 'working', waiting: 'not moving yet' };
   const bandOf = (a) => (YOU.includes(a) ? 'you' : BACK.includes(a) ? 'back' : 'work');
+  // Everything that can wait: a board's tracks, plus the jobs under it that no track names (jobsWaiting).
+  const all = (p) => (p.lanes || []).concat(p.jobsWaiting || []);
+  // Two sessions on one card can both have a T1, so a lane's key names its session (same key as in hub-work.js).
+  const keyOf = (p, l) => p.id + '--' + (l.orch && l.orch !== p.id ? l.orch + '--' : '') + l.id;
   const HEADLINE = 'something is waiting on you', STEADY_MS = 1000, NOTE_KEY = 'osrc-hub-notify';
 
   // Lanes move band only once their new band held for one more export (a flicker never reshuffles the page).
@@ -19,8 +23,8 @@
       const g = projects.map((p) => p.exported_at || 0).join(','); let moved = false;
       if (g !== gen) {
         gen = g; const live = {};
-        projects.forEach((p) => (p.lanes || []).forEach((l) => {
-          const k = p.id + '\n' + l.id, b = bandOf(l.attention), s = st[k]; live[k] = 1;
+        projects.forEach((p) => all(p).forEach((l) => {
+          const k = keyOf(p, l), b = bandOf(l.attention), s = st[k]; live[k] = 1;
           if (!s) st[k] = { band: b, cand: null };
           else if (b === s.band) s.cand = null;
           else if (s.cand === b) { s.band = b; s.cand = null; moved = true; } else s.cand = b;
@@ -29,14 +33,14 @@
       }
       const items = {}, fresh = [];
       projects.forEach((p) => {
-        (p.lanes || []).forEach((l) => { if (band(p, l) === 'you') items['l:' + p.id + '--' + l.id] = p; });
+        all(p).forEach((l) => { if (band(p, l) === 'you') items['l:' + keyOf(p, l)] = p; });
         openDecs(p).forEach((d) => { items['d:' + (d.owner || p.id) + '--' + d.id] = p; });
       });
       if (prev) Object.keys(items).forEach((k) => { if (!prev[k] && !fresh.includes(items[k])) fresh.push(items[k]); });
       prev = items;
       return { count: Object.keys(items).length, fresh, moved };
     }
-    const band = (p, l) => { const s = st[p.id + '\n' + l.id]; return s ? s.band : bandOf(l.attention); };
+    const band = (p, l) => { const s = st[keyOf(p, l)]; return s ? s.band : bandOf(l.attention); };
     return { update, band };
   }
 
@@ -73,40 +77,30 @@
       g.beginPath(); g.arc(50, 14, 12, 0, 2 * Math.PI); g.fillStyle = '#e5484d'; g.fill(); g.lineWidth = 3; g.strokeStyle = '#ffffff'; g.stroke();
       icon.href = c.toDataURL('image/png');
     }
+    window.OSRC_HUB_ATTN.stuck = (p) => all(p).filter((l) => tr.band(p, l) === 'you').length;   // Home and the sidebar badge count these too
     function refresh(projects) {
-      const r = tr.update(projects, openDecs);
-      doc.title = r.count ? '(' + r.count + ') Mission Control' : title0; favicon(r.count);
+      // The number Home says: open questions that are still fresh, plus agents that cannot go on without an answer.
+      const C = window.OSRC_HUB_CLEAN, fresh = (p) => openDecs(p).filter((d) => !(C && C.decOld && C.decOld(p, d)));
+      const r = tr.update(projects, fresh), n = r.count;
+      doc.title = n ? '(' + n + ') Mission Control' : title0; favicon(n);
       if (r.fresh.length && doc.hidden && store.get() && window.Notification && Notification.permission === 'granted') {
         try { new Notification('Mission Control', { body: noteText(r.fresh), tag: 'osrc-mc-waiting' }); } catch (e) {}
       }
       return r;
     }
 
-    // Three bands: waiting on you, back from work, working (one line). `named` false keeps a page with no
-    // board to plain counts (lane names are not shown without one).
-    function bands(p, lanes, laneTile, named) {
+    // A project with no board: plain counts of what waits and what came back, never a lane name.
+    // Named tracks are drawn by hub-work.js.
+    function bands(p, lanes) {
       const by = { you: [], back: [], work: [] }; lanes.forEach((l) => by[tr.band(p, l)].push(l));
       const sec = el('section', 'bands'); sec.append(el('h2', null, 'Lanes')); const wrap = el('div', 'themes');
       const kinds = (list) => Object.entries(list.reduce((a, l) => { const k = LABEL[l.attention] || 'working'; a[k] = (a[k] || 0) + 1; return a; }, {})).map(([k, n]) => n + ' ' + k).join(', ');
-      [['you', 'Waiting on you', 0], ['back', 'Back from work', 6]].forEach(([k, t, cap]) => {
-        const list = by[k]; if (!list.length) return;
-        const box = el('div', 'card theme band-' + k), h = el('h3'); h.append(el('span', null, t + ' (' + list.length + ')')); box.append(h);
-        if (!named) { box.append(el('p', 'sub', kinds(list))); wrap.appendChild(box); return; }
-        const grid = el('div', 'lanes');
-        (cap ? list.slice(0, cap) : list).forEach((l) => {
-          const c = laneTile(l); c.append(el('span', 'mono attn', LABEL[l.attention] || ''));
-          if (k === 'you') { c.dataset.wait = 'l:' + p.id + '--' + l.id; c.tabIndex = -1; }
-          grid.appendChild(c);
-        });
-        box.append(grid); if (cap && list.length > cap) box.append(el('p', 'sub', 'and ' + (list.length - cap) + ' more'));
-        wrap.appendChild(box);
+      [['you', 'Waiting on you'], ['back', 'Back from work']].forEach(([k, t]) => {
+        if (!by[k].length) return;
+        const box = el('div', 'card theme band-' + k), h = el('h3'); h.append(el('span', null, t + ' (' + by[k].length + ')')); box.append(h, el('p', 'sub', kinds(by[k]))); wrap.appendChild(box);
       });
       sec.appendChild(wrap);
-      if (by.work.length) {
-        const nm = by.work.slice(0, 5).map((l) => l.short || l.id);
-        sec.append(el('p', 'sub band-work', by.work.length + (by.work.length === 1 ? ' lane working' : ' lanes working')
-          + (named ? ': ' + nm.join(', ') + (by.work.length > 5 ? ' and ' + (by.work.length - 5) + ' more' : '') : '')));
-      }
+      if (by.work.length) sec.append(el('p', 'sub band-work', kinds(by.work).replace(/^(\d+) working/, (m, n) => n + (n === '1' ? ' lane working' : ' lanes working'))));
       return sec;
     }
 

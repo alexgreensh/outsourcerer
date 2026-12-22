@@ -813,6 +813,7 @@ _watch_digest() {
   prog="$(tail -1 "$jd/progress" 2>/dev/null)"
   case "$prog" in
     *OSRC::*) prog="OSRC::$(printf '%s' "${prog##*OSRC::}" | tr -d '"\\')" ;;
+    'waiting for a free slot'*) ;;
     *) prog="(none yet)" ;;
   esac
   started="$(cat "$jd/started_at" 2>/dev/null)"
@@ -860,9 +861,7 @@ cmd_watch() {
     fi
     # Terminal state FIRST: emit the final digest and break before a periodic tick could double it,
     # and before --for could exit without it. (Sol review, both LOWs collapse to this ordering.)
-    case "$st" in done|done?|failed|blocked|timeout|wedged|canceled|permission-blocked|interrupted)
-      _watch_digest "$id" "$digest_secs" "fetch result" "$st"
-      break ;; esac
+    if _osrc_job_ended "$st"; then _watch_digest "$id" "$digest_secs" "fetch result" "$st"; break; fi
     # Periodic digest: emit on the interval so the session sees the job is still alive even when
     # status and progress are unchanged. Only reached while non-terminal, so it never doubles.
     local _now; _now=$(date +%s)

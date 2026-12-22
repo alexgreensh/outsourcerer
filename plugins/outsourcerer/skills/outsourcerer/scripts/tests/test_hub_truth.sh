@@ -189,26 +189,40 @@ sf() { ( OSRC_SOURCED=1; . "$SRC" >/dev/null 2>&1
 rm -f "$OSRC_HOME/runs"; sf 1 & p1=$!; sleep 0.5; sf 2 & p2=$!; wait "$p1" "$p2"
 [ "$(grep -c x "$OSRC_HOME/runs")" = 1 ] && [ "$(cat "$TMP/sf.1")" = '{"run":1}' ] && [ "$(cat "$TMP/sf.2")" = '{"run":1}' ] \
   && ok "two exports at once run one export; the second caller reuses its result" || no "single-flight: runs=$(grep -c x "$OSRC_HOME/runs") out1=$(cat "$TMP/sf.1") out2=$(cat "$TMP/sf.2")"
-lk="$OSRC_HOME/hub/flight/all.f00.lock"; mkdir -p "$lk"; ( exit 0 ) & dead=$!; wait "$dead"; echo "$dead" > "$lk/pid"
-echo junk > "$OSRC_HOME/hub/flight/all.f00.json.$dead"
+FL="$(lib _osrc_hub_flight_dir)"
+lk="$FL/all.f00.lock"; mkdir -p "$lk"; ( exit 0 ) & dead=$!; wait "$dead"; echo "$dead" > "$lk/pid"
+echo junk > "$FL/all.f00.json.$dead"
 rm -f "$OSRC_HOME/runs"; sf 3
-[ "$(cat "$TMP/sf.3")" = '{"run":1}' ] && [ ! -d "$lk" ] && [ ! -e "$OSRC_HOME/hub/flight/all.f00.json.$dead" ] \
+[ "$(cat "$TMP/sf.3")" = '{"run":1}' ] && [ ! -d "$lk" ] && [ ! -e "$FL/all.f00.json.$dead" ] \
   && ok "a lock left by a dead export is taken over, with its temp file" || no "dead leader: $(cat "$TMP/sf.3")"
-echo junk > "$OSRC_HOME/hub/flight/all.f00.json.99999"; ago 120 "$OSRC_HOME/hub/flight/all.f00.json.99999"
+echo junk > "$FL/all.f00.json.99999"; ago 120 "$FL/all.f00.json.99999"
 # A SIGKILLed leader whose pid now belongs to a long-lived process ($$): the lock is old, so it is taken over.
 mkdir -p "$lk"; echo "$$" > "$lk/pid"; ago 2 "$lk"
-rm -f "$OSRC_HOME/runs"; t0="$(date +%s)"; OSRC_HUB_EXPORT_WAIT=8 sf 4
-[ ! -e "$OSRC_HOME/hub/flight/all.f00.json.99999" ] && ok "an hour-old temp file of a reused pid is swept" || no "temp file of a reused pid leaked"
-[ "$(cat "$TMP/sf.4")" = '{"run":1}' ] && [ ! -d "$lk" ] && [ $(( $(date +%s) - t0 )) -lt 6 ] \
-  && ok "a stale lock with a reused live pid is taken over at once and cleared" || no "reused pid: $(cat "$TMP/sf.4") lock=$([ -d "$lk" ] && echo left) took $(( $(date +%s) - t0 ))s"
+rm -f "$OSRC_HOME/runs"; t0="$(date +%s)"; OSRC_HUB_EXPORT_WAIT=40 sf 4   # a live pid gets a few seconds to renew its lock first
+[ ! -e "$FL/all.f00.json.99999" ] && ok "an hour-old temp file of a reused pid is swept" || no "temp file of a reused pid leaked"
+[ "$(cat "$TMP/sf.4")" = '{"run":1}' ] && [ ! -d "$lk" ] && [ $(( $(date +%s) - t0 )) -lt 25 ] \
+  && ok "a stale lock with a reused live pid is taken over within seconds, long before the wait runs out, and cleared" || no "reused pid: $(cat "$TMP/sf.4") lock=$([ -d "$lk" ] && echo left) took $(( $(date +%s) - t0 ))s"
 rm -rf "$lk"
 # Back-to-back leaders: a follower takes the first result written after it arrived.
 mkdir -p "$lk"; echo "$$" > "$lk/pid"
 # The write lands well after the follower has sourced the script (over 1 s on a loaded Mac) and read its baseline.
-( sleep 5; printf '{"run":"other"}\n' > "$OSRC_HOME/hub/flight/w"; mv -f "$OSRC_HOME/hub/flight/w" "$OSRC_HOME/hub/flight/all.f00.json" ) &
+( sleep 5; printf '{"run":"other"}\n' > "$FL/w"; mv -f "$FL/w" "$FL/all.f00.json" ) &
 OSRC_HUB_EXPORT_WAIT=15 sf 5; wait
 [ "$(cat "$TMP/sf.5")" = '{"run":"other"}' ] && ok "a follower does not wait through the next leader once a fresh result exists" || no "follower starved: $(cat "$TMP/sf.5")"
 rm -rf "$lk"
+# Another installed version's export in the same home: never waited on, never printed.
+mkdir -p "$OSRC_HOME/hub/flight/all.f00.lock"; echo "$$" > "$OSRC_HOME/hub/flight/all.f00.lock/pid"
+printf '{"run":"old version"}\n' > "$OSRC_HOME/hub/flight/all.f00.json"
+[ "$(OSRC_VERSION=0.0.1 _OSRC_HUB_FLIGHT_ID= lib eval 'OSRC_VERSION=0.0.1; _osrc_hub_flight_dir')" != "$FL" ] \
+  && ok "two versions sharing one home use separate export locks" || no "versions share an export lock"
+rm -f "$OSRC_HOME/runs"; OSRC_HUB_EXPORT_WAIT=15 sf 6
+[ "$(cat "$TMP/sf.6")" = '{"run":1}' ] && ok "an export never prints another version's result" || no "mixed versions: $(cat "$TMP/sf.6")"
+# The state home vanishes while a follower waits: it must end, not spin (one ran 7 hours at full CPU).
+mkdir -p "$lk"; echo "$$" > "$lk/pid"; rm -f "$OSRC_HOME/runs"
+sf 7 & fp=$!; sleep 4; rm -rf "$FL"; n=0
+while kill -0 "$fp" 2>/dev/null && [ "$n" -lt 40 ]; do sleep 0.5; n=$((n+1)); done
+if kill -0 "$fp" 2>/dev/null; then kill -9 "$fp" 2>/dev/null; no "a waiting export spins when its lock folder disappears"; else ok "a waiting export ends when its lock folder disappears"; fi
+wait "$fp" 2>/dev/null
 
 echo "RESULTS: $pass pass $fail fail"
 [ "$fail" -eq 0 ]

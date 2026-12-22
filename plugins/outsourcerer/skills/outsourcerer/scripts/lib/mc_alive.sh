@@ -74,14 +74,19 @@ _osrc_mc_hub_ours() {
   [ -n "$cmd" ] || cmd="$(ps -p "$1" -ww -o command= 2>/dev/null)" || return 0
   [ -n "$cmd" ] || return 0
   case "$cmd" in *hub_server.py*) ;; *) return 1 ;; esac
-  case "$cmd" in *--osrc-home=*) oh="${cmd#*--osrc-home=}" ;; *--osrc-home\ *) oh="${cmd#*--osrc-home }" ;; *) return 1 ;; esac
+  # --state-home since 0.20.0, --osrc-home before: 0.19 replaces any hub it can read the old name on, a
+  # newer one included, so a new hub does not carry it (0.19 then finds it by its token and reuses it).
+  case "$cmd" in
+    *--state-home=*) oh="${cmd#*--state-home=}" ;; *--state-home\ *) oh="${cmd#*--state-home }" ;;
+    *--osrc-home=*) oh="${cmd#*--osrc-home=}" ;; *--osrc-home\ *) oh="${cmd#*--osrc-home }" ;; *) return 1 ;;
+  esac
   oh="${oh%% --*}"; [ "$oh" = "$OSRC_HOME" ] && return 0
   # the same directory spelled differently (trailing slash, symlink, /var vs /private/var) is ours too
   oh="$(cd "$oh" 2>/dev/null && pwd -P)" && [ -n "$oh" ] && [ "$oh" = "$(cd "$OSRC_HOME" 2>/dev/null && pwd -P)" ]
 }
 # _osrc_mc_hub_live -> "<pid> <port>" of the hub serving this OSRC_HOME, rc 1 when none: serve.json names
 # a pid that is alive AND is our hub server (a recycled pid after a crash is not). Every opener and `mc`
-# ask this; a hub that is live but runs older code is replaced by _osrc_mc_stale_hub (_osrc_mc_hub_current).
+# ask this; a hub that is live but runs older code is replaced by `mc` (_osrc_mc_stale_hub).
 _osrc_mc_hub_live() {
   local f pid port; f="$(_osrc_mc_dir)/serve.json"
   [ -f "$f" ] && [ ! -L "$f" ] || return 1
@@ -89,13 +94,6 @@ _osrc_mc_hub_live() {
   case "$pid:$port" in *[!0-9:]*|:*|*:) return 1 ;; esac
   _osrc_mc_hub_ours "$pid" || return 1
   printf '%s %s\n' "$pid" "$port"
-}
-# _osrc_mc_hub_current -> "<pid> <port>" of a live hub of ours running THIS engine's code; a live hub on
-# older code is stopped (verified) and rc 1 returned, so the caller starts a fresh one.
-_osrc_mc_hub_current() {
-  local live; live="$(_osrc_mc_hub_live)" || return 1
-  _osrc_mc_stale_hub "${live##* }" && return 1
-  printf '%s\n' "$live"
 }
 # _osrc_mc_stop_hub <pid>: stop a VERIFIED hub of ours, also a wedged one (SIGSTOP): CONT, TERM, then KILL,
 # each bounded, and drop its serve.json. rc 1 when it could not be signalled.
@@ -141,13 +139,18 @@ _osrc_mc_etime_to_epoch() {
   printf '%s' $(( $(date +%s) - 10#${d:-0}*86400 - 10#${hh:-0}*3600 - 10#${mm:-0}*60 - 10#${ss:-0} ))
 }
 
-# _osrc_mc_stale_hub <port> -> 0 when the hub answering on <port> runs code that is not this
-# engine's (an older install, or another checkout's script path) AND that hub was stopped so
-# the caller can spawn a fresh `hub serve`. Verification before any kill: the candidate pid's
-# argv must be hub_server.py with --osrc-home = this OSRC_HOME. A pid that cannot be verified
-# as OUR hub is never touched; a hub that cannot be proven stale is left serving (rc 1).
-_osrc_mc_stale_hub() {
-  local p="${1:-}" f sp spid pid cand cmd eng eng_rp cur_rp sver mt start stale="" lpid
+# _osrc_mc_newer <a> <b> -> 0 when version <a> is strictly newer than <b> (x.y.z; no version counts as oldest).
+_osrc_mc_newer() {
+  [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "${1:-0}" "${2:-0}" | LC_ALL=C sort -t. -k1,1n -k2,2n -k3,3n | tail -1)" = "${1:-0}" ]
+}
+# _osrc_mc_stale_pid <port> -> the pid of the hub on <port> when it should make way for this engine, else
+# rc 1. Only a process whose argv is hub_server.py for this OSRC_HOME is ever named. It makes way when:
+#   - its engine file is gone, or
+#   - it runs from this engine's own path, but another version or a file rewritten since it started, or
+#   - it runs from another path and this engine is strictly newer. An equal or newer hub is reused: sessions
+#     on two versions would otherwise stop each other's hub, and each restart costs a full export.
+_osrc_mc_stale_pid() {
+  local p="${1:-}" f sp spid pid cand cmd eng eng_rp cur_rp sver mt start lpid
   case "$p" in ''|*[!0-9]*) return 1 ;; esac
   f="$(_osrc_mc_dir)/serve.json"; sp=""; spid=""
   if [ -f "$f" ] && [ ! -L "$f" ]; then
@@ -177,26 +180,29 @@ _osrc_mc_stale_hub() {
   esac
   eng="${eng%% --*}"
   [ -n "$eng" ] || return 1
-  eng_rp=""
-  [ -f "$eng" ] && eng_rp="$(cd "$(dirname "$eng")" 2>/dev/null && pwd -P)/$(basename "$eng")"
+  [ -f "$eng" ] || { printf '%s' "$pid"; return 0; }
+  eng_rp="$(cd "$(dirname "$eng")" 2>/dev/null && pwd -P)/$(basename "$eng")"
   cur_rp="$(cd "$(dirname "${_OSRC_FACTORY_DIR:-$SCRIPT_DIR}/outsourcerer.sh")" 2>/dev/null && pwd -P)/outsourcerer.sh"
-  [ -n "$eng_rp" ] && [ "$eng_rp" = "$cur_rp" ] || stale=1     # engine path differs or is gone
-  # The self-reported version (0.17.4+ serve.json) settles same-path comparisons; older
-  # records fall back to "was the engine file rewritten after this server started".
   sver=""
   [ "$sp" = "$p" ] && [ "$spid" = "$pid" ] && sver="$(jq -r '.ver // empty' "$f" 2>/dev/null)"
-  if [ -z "$stale" ] && [ -n "$sver" ]; then
-    [ "$sver" != "${OSRC_VERSION:-0}" ] && stale=1
-  elif [ -z "$stale" ] && [ -z "$sver" ] && [ -n "$eng_rp" ]; then
+  if [ "$eng_rp" != "$cur_rp" ]; then
+    [ -n "$sver" ] || sver="$(sed -n 's/^OSRC_VERSION="\([^"]*\)".*/\1/p' "$eng_rp" 2>/dev/null | head -1)"
+    _osrc_mc_newer "${OSRC_VERSION:-0}" "$sver" || return 1
+  elif [ -n "$sver" ]; then   # 0.17.4+ records its version
+    [ "$sver" != "${OSRC_VERSION:-0}" ] || return 1
+  else                        # older records: was the engine file rewritten after this server started
     mt="$(stat -c %Y "$eng_rp" 2>/dev/null || stat -f %m "$eng_rp" 2>/dev/null || echo 0)"
     case "$mt" in ''|*[!0-9]*) mt=0 ;; esac
     start="$(_osrc_mc_etime_to_epoch "$(ps -p "$pid" -o etime= 2>/dev/null)")"
     case "$start" in ''|*[!0-9]*) start=0 ;; esac
-    [ "$mt" -gt 0 ] && [ "$start" -gt 0 ] && [ "$mt" -gt "$start" ] && stale=1
+    [ "$mt" -gt 0 ] && [ "$start" -gt 0 ] && [ "$mt" -gt "$start" ] || return 1
   fi
-  [ -n "$stale" ] || return 1
-  # Verified stale OUR hub: stop it and drop the stale record so a fresh server (same
-  # 8788-8798 scan) can take its place; it usually reclaims the same bookmarked port.
+  printf '%s' "$pid"
+}
+# _osrc_mc_stale_hub <port> -> 0 when the hub on <port> had to make way (_osrc_mc_stale_pid) and was stopped,
+# so the caller starts a fresh one, which usually reclaims the same bookmarked port. rc 1: it keeps serving.
+_osrc_mc_stale_hub() {
+  local pid; pid="$(_osrc_mc_stale_pid "${1:-}")" && [ -n "$pid" ] || return 1
   _osrc_mc_stop_hub "$pid" || return 1
   printf '[outsourcerer] restarted Mission Control: the running hub was built from older code\n' >&2
   return 0
@@ -216,7 +222,7 @@ osrc_mc_auto_open() {
   _osrc_mc_tab_recent && return 0
   _osrc_mc_real_home || return 0
   local live d m; d="$(_osrc_mc_dir)"
-  if live="$(_osrc_mc_hub_current)"; then   # ours, alive, this engine's code; an old-code hub was stopped
+  if live="$(_osrc_mc_hub_live)" && ! _osrc_mc_stale_pid "${live##* }" >/dev/null; then   # ours, alive, not older than this engine
     m="$d/opened.${live%% *}"
     ( set -C; : > "$m" ) 2>/dev/null || return 0   # once per hub process
     local tok; tok="$(tr -d ' \n' < "$d/token" 2>/dev/null)"
@@ -229,7 +235,8 @@ osrc_mc_auto_open() {
     fi
     return 0
   fi
-  # No hub yet: start one and open it, at most once per 2 minutes, detached so work never waits.
+  # No hub yet, or one on older code (the `mc` below stops it as it starts the new one): at most once per
+  # 2 minutes, detached so work never waits. The limit comes before anything is stopped.
   m="$d/autostart"
   mkdir -p "$d" 2>/dev/null || return 0
   [ -n "$(find "$m" -mmin -2 2>/dev/null)" ] && return 0
@@ -286,7 +293,7 @@ osrc_mc_alerts() {
     done
   fi
   [ "$w" = "null" ] && [ "$a" = "[]" ] && { printf '%s' "$p"; return 0; }
-  jq -c --argjson w "$w" --argjson a "$a" '. + (if $w == null then {} else {watcher:$w} end) + (if ($a|length) > 0 then {alerts:$a} else {} end)' <<<"$p" 2>/dev/null || printf '%s' "$p"
+  printf '%s\n' "$p" "$w" "$a" | jq -cn 'input as $p | input as $w | input as $a | $p + (if $w == null then {} else {watcher:$w} end) + (if ($a|length) > 0 then {alerts:$a} else {} end)' 2>/dev/null || printf '%s' "$p"
 }
 
 # _osrc_mc_url_live <url> -> 0 when serve.json names the URL's port and a live pid. The hub writes

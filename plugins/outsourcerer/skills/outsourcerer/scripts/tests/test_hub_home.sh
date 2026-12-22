@@ -55,9 +55,7 @@ grep -q "Mark done, move to Shipped" "$JS" && grep -q "Move back to running" "$J
 grep -q "H.doneBtn(p, 'hdone-' + p.id)" "$PAGE" && grep -q "meta.append(k)" "$PAGE" && ok "Mark done also in the project page header (a button, in the tab order)" || bad "header Mark done missing"
 grep -q "@media (hover: none) { .ph .hcact { min-height: 44px; } }" "$PAGE" && ok "header button is a 44px touch target" || bad "header button touch size missing"
 grep -q ".app:has(.ph.home) .main > .ph.home { order: 1;" "$PAGE" && grep -q ".app:has(.ph.home) .main > .toppri { order: 1;" "$PAGE" && ok "phone Home puts the headline and top-priority bar above the rail list" || bad "phone Home order missing"
-grep -q "min-width: 1200px) { .pt-prog" "$PAGE" && bad "the tile stamp still shares the bar row at 1200px+" || { grep -q ".pt-meta { display: flex; flex-direction: column;" "$PAGE" && ok "tile stamp on its own row at every width" || bad "pt-meta is not a column"; }
-grep -q ".tprow { display: grid; grid-template-columns: 4.25rem minmax(0, 1fr) auto;" "$PAGE" && ok "fixed pill column in the top-priority rows" || bad "pill column not fixed"
-grep -q "row.append(stPill(p)" "$PAGE" && grep -q "top.append(nb, stPill(p))" "$JS" && grep -q "' st-wait'" "$PAGE" && ok "hover card and tile share one status pill" || bad "hover pill differs from the tile"
+grep -q "row.append(stPill(p)" "$PAGE" && grep -q "' st-wait'" "$PAGE" && grep -qF 'openNow(p).length + stuckIn(p); return el' "$PAGE" && ok "the status pill says waiting for the questions and agents Home counts" || bad "hover pill differs from the tile"
 grep -q "}, 6000);" "$JS" && grep -q "'Undo'" "$JS" && ok "Undo toast, 6 s" || bad "Undo toast missing"
 miss=""; for i in layout-grid hand arrow-right circle-check chevron-right rotate-ccw refresh-cw clock pause rocket check; do
   grep -q "^    '$i': '<" "$PAGE" || miss="$miss $i"
@@ -74,25 +72,11 @@ grep -q "forms = {}" "$PAGE" "$JS" && bad "renderMain still wipes the drafts" ||
 grep -q "ta.value = f.note" "$DEC" && grep -q "String(opt === f.choice)" "$DEC" && ok "text + chosen option restored on render" || bad "draft not restored"
 grep -q "n.focus({ preventScroll: true })" "$PAGE" && grep -q "setSelectionRange(keep.s, keep.e" "$PAGE" && ok "focus + caret restored after render" || bad "focus/caret restore missing"
 grep -q "if (composing || (D && D.busy())) { pending = true; return; }" "$PAGE" && grep -q "compositionend" "$PAGE" && ok "render held during IME composition and in-flight send" || bad "composition/send hold missing"
-grep -qF "if (s === sigP && !firstPull && !pullErr) {" "$PAGE" && grep -qF "if (A && A.refresh(projects).moved) pollRender(); return; }" "$PAGE" && grep -q "if (s === sigL) return" "$PAGE" && grep -q "k === 'exported_at'" "$PAGE" && grep -q "k === 'summaryAt'" "$PAGE" && ok "identical polls re-render nothing unless a lane changed band (F32; projects, answers, limits)" || bad "identical-poll skip missing"
-if command -v node >/dev/null 2>&1; then
-  pr="$(node - "$JS" <<'NODE' 2>&1
-const fs = require('fs'), vm = require('vm'); const win = {};
-vm.runInNewContext(fs.readFileSync(process.argv[2], 'utf8'), { window: win, document: {}, setTimeout, clearTimeout });
-const H = win.OSRC_HUB_HOME({ el: () => ({}), ic: () => ({}) });
-const r = H.planReadings([
-  { id: 'claude', name: 'Claude', left: '70% left', state: 'ok' },
-  { id: 'codex', name: 'ChatGPT', left: '5% left', state: 'out', stale: true },
-  { id: 'agy', name: 'Gemini', left: '2% left', state: 'unknown', stale: true }]);
-console.log('head=' + r.lim.l.id + ' hot=' + r.hot + ' ids=' + r.lims.map((x) => x.l.id).join(','));
-NODE
-)"
-  [ "$pr" = "head=codex hot=true ids=codex,claude" ] && ok "Home tile drops a stale unknown reading but keeps a stale exhausted plan, hot" || bad "Home tile plans: $pr"
-else echo "SKIP: node not installed (planReadings)"; fi
+grep -qF "if (s === sigP && !firstPull && !pullErr) {" "$PAGE" && grep -qF "if (A && A.refresh(projects).moved) { renderRail(); pollRender(); } return; }" "$PAGE" && grep -q "if (s === sigL) return" "$PAGE" && grep -q "k === 'exported_at'" "$PAGE" && grep -q "k === 'summaryAt'" "$PAGE" && ok "identical polls re-render nothing unless a lane changed band (F32; projects, answers, limits)" || bad "identical-poll skip missing"
 grep -q "if (A && !firstPull) A.refresh(projects)" "$PAGE" && ok "attention tracker starts at the first real pull" || bad "attention tracker armed by an empty first render"
 grep -q "function keepHover" "$PAGE" && grep -q "target._hb = build" "$PAGE" && ok "an open hover card re-anchors across re-renders" || bad "hover re-anchor missing"
 grep -q "grown.has(p.id)" "$JS" && grep -q "grown.has(p.id)" "$PAGE" && ok "bars animate once, not on every re-render" || bad "bars re-grow on every render"
-grep -Fq "path === '/api/refresh' ? 630000 : 15000" "$PAGE" && grep -q "'Not sent, try again'" "$DEC" \
+grep -Fq "path.startsWith('/api/refresh') ? 645000 : 15000" "$PAGE" && grep -q "'Not sent, try again'" "$DEC" \
   && ok "api() aborts after 15 s and the card says Not sent, try again" || bad "api timeout missing"
 grep -q "renderRail(); pollRender();" "$PAGE" && ! grep -q "^    if (composing || (D && D.busy())) { pending = true; return; }" "$PAGE" \
   && ok "only poll-driven renders wait for a send; navigation never does" || bad "renderMain still holds navigation"
@@ -133,12 +117,13 @@ else echo "SKIP: node not installed (refreshBtn unit)"; fi
 
 echo "=== live lane summary under the bar (node, no browser) ==="
 if command -v node >/dev/null 2>&1; then
-  sm="$(node - "$JS" <<'EOF' 2>&1
+  sm="$(node - "$JS" "$(dirname "$JS")/hub-queue.js" <<'EOF' 2>&1
 const fs = require('fs'), vm = require('vm');
 function mk(tag, cls, txt) { return { tag, className: cls || '', text: txt, children: [], dataset: {}, style: {}, id: '', title: '',
   append(...k) { this.children.push(...k); }, appendChild(k) { this.children.push(k); return k; }, replaceChildren(...k) { this.children = k; },
   setAttribute() {}, addEventListener() {}, classList: { contains: () => false, add() {} } }; }
 const win = {}; vm.runInNewContext(fs.readFileSync(process.argv[2], 'utf8'), { window: win, document: { createTextNode: (t) => ({ t }), body: { appendChild() {} } }, setTimeout, clearTimeout, requestAnimationFrame: () => {} });
+vm.runInNewContext(fs.readFileSync(process.argv[3], 'utf8'), { window: win, document: { createTextNode: (t) => ({ t }), getElementById: () => null } });
 const main = mk('main');
 const now = new Date().toISOString();
 const ctx = { $: (id) => (id === 'main' ? main : null), el: (t, c, x) => mk(t, c, x), ic: () => mk('i'), pri: () => mk('span'), paint() {}, openDecs: () => [], byWeight: () => 0,

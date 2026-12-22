@@ -33,13 +33,12 @@ mkdir -p "$TMP/bin"
 _REAL_PS="$(command -v ps)"
 [ -n "$_REAL_PS" ] || { echo "FAIL: no real ps on PATH"; exit 1; }
 
-# ps shim. Modes (OSRC_SHIM_MODE):
-#   fail-first-N : the first OSRC_SHIM_FAILS lstart reads fail (empty stdout, rc 1) — a
-#                  transient process-table hiccup at exactly spawn time; later reads pass through.
-#   fake-after-N : the first OSRC_SHIM_FAILS lstart reads pass through; every later lstart
-#                  read returns a VALID but fabricated lstart — a different process now holds
-#                  the pid (real reuse).
-#   fail-always  : every lstart read fails — a host whose ps cannot report lstart at all.
+# ps shim. "The launch" ends when _supervise writes the job's .startmark, just before its loop. Modes (OSRC_SHIM_MODE):
+#   fail-at-launch : every lstart read of the launch fails (empty stdout, rc 1), a transient
+#                    process-table hiccup at exactly spawn time; later reads pass through.
+#   fake-in-loop   : the launch reads the real start time; every later lstart read returns a VALID
+#                    but fabricated one, a different process now holds the pid (real reuse).
+#   fail-always    : every lstart read fails, a host whose ps cannot report lstart at all.
 # Non-lstart ps calls always pass through.
 cat > "$TMP/bin/ps" <<'SHIM'
 #!/usr/bin/env bash
@@ -47,26 +46,16 @@ case " $* " in
   *lstart=*) ;;
   *) exec "$_REAL_PS" "$@" ;;
 esac
-n=$(cat "$OSRC_SHIM_COUNT" 2>/dev/null || echo 0)
-n=$((n+1)); echo "$n" > "$OSRC_SHIM_COUNT"
+launched=0; [ ! -e "$OSRC_SHIM_JD/.startmark" ] || launched=1
 case "$OSRC_SHIM_MODE" in
-  fail-first-N)
-    if [ "$n" -le "$OSRC_SHIM_FAILS" ]; then exit 1; fi
-    ;;
-  fake-after-N)
-    if [ "$n" -gt "$OSRC_SHIM_FAILS" ]; then
-      printf 'Mon Jan 1 00:00:01 2024\n'
-      exit 0
-    fi
-    ;;
-  fail-always)
-    exit 1
-    ;;
+  fail-at-launch) [ "$launched" = 1 ] || exit 1 ;;
+  fake-in-loop) [ "$launched" = 0 ] || { printf 'Mon Jan 1 00:00:01 2024\n'; exit 0; } ;;
+  fail-always) exit 1 ;;
 esac
 exec "$_REAL_PS" "$@"
 SHIM
 chmod +x "$TMP/bin/ps"
-export _REAL_PS OSRC_SHIM_COUNT="$TMP/pscount"
+export _REAL_PS
 export PATH="$TMP/bin:$PATH"
 
 _CHILD_PIDS=""
@@ -94,9 +83,8 @@ done
 # run_supervised <name> -> runs _supervise over a healthy child that sleeps ~2s and then
 # leaves a marker; prints "<rc>". Fills globals: JD, MARKER.
 run_supervised() {
-  JD="$TMP/job-$1"; mkdir -p "$JD"
+  JD="$TMP/job-$1"; mkdir -p "$JD"; export OSRC_SHIM_JD="$JD"
   MARKER="$TMP/marker-$1"
-  : > "$OSRC_SHIM_COUNT"
   _supervise "$JD" 300 300 3600 -- bash -c 'sleep 2; : > "$OSRC_MARKER"' &
   local sup=$!
   wait "$sup"; local rc=$?
@@ -106,7 +94,7 @@ run_supervised() {
 export OSRC_MARKER
 
 # --- Scenario A: transient spawn-time outage must NOT false-kill (the issue #60 bug) ---
-export OSRC_SHIM_MODE=fail-first-N OSRC_SHIM_FAILS=2 OSRC_MARKER="$TMP/marker-A"
+export OSRC_SHIM_MODE=fail-at-launch OSRC_MARKER="$TMP/marker-A"
 run_supervised A; rc=$?
 if [ "$rc" != "130" ] && [ "$(cat "$JD/reason" 2>/dev/null)" != "interrupted:pid-reuse" ]; then
   ok "transient spawn-time ps failure: healthy child NOT killed as interrupted:pid-reuse (rc=$rc)"
@@ -133,7 +121,7 @@ else
 fi
 
 # --- Scenario B: REAL pid reuse must still kill (guard not neutered) ---
-export OSRC_SHIM_MODE=fake-after-N OSRC_SHIM_FAILS=2 OSRC_MARKER="$TMP/marker-B"
+export OSRC_SHIM_MODE=fake-in-loop OSRC_MARKER="$TMP/marker-B"
 run_supervised B; rc=$?
 if [ "$rc" = "130" ] && [ "$(cat "$JD/reason" 2>/dev/null)" = "interrupted:pid-reuse" ]; then
   ok "genuine pid reuse still detected: rc=130 interrupted:pid-reuse"
@@ -142,7 +130,7 @@ else
 fi
 
 # --- Scenario C: persistent lstart outage — guard never engages, no false kill ---
-export OSRC_SHIM_MODE=fail-always OSRC_SHIM_FAILS=0 OSRC_MARKER="$TMP/marker-C"
+export OSRC_SHIM_MODE=fail-always OSRC_MARKER="$TMP/marker-C"
 run_supervised C; rc=$?
 if [ "$rc" != "130" ] && [ "$(cat "$JD/reason" 2>/dev/null)" != "interrupted:pid-reuse" ]; then
   ok "persistent ps outage: job completes, guard never engages (rc=$rc)"
@@ -156,7 +144,7 @@ else
 fi
 
 # --- Scenario D: no outage at all — normal supervision unaffected ---
-export OSRC_SHIM_MODE=fail-first-N OSRC_SHIM_FAILS=0 OSRC_MARKER="$TMP/marker-D"
+export OSRC_SHIM_MODE=none OSRC_MARKER="$TMP/marker-D"
 run_supervised D; rc=$?
 if [ "$rc" != "130" ] && [ -f "$TMP/marker-D" ]; then
   ok "no outage: healthy child supervised normally (rc=$rc)"

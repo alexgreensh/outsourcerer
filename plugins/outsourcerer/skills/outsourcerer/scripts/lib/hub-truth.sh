@@ -14,34 +14,48 @@
 #  4. One registry pass per export (_osrc_hub_cc_rows) and a single-flight export (cmd_hub_export).
 #  5. attention: one value per lane, in the order references/hub.md writes down.
 
+# Large JSON (a board, a project list) goes to jq on stdin, never in its arguments: Linux caps one argument at
+# 128 KB, and a jq that could not start printed an empty export with rc 0.
+# _osrc_hub_jcat <json-array>... -> one array holding the items of all of them.
+_osrc_hub_jcat() { printf '%s\n' "$@" | jq -cs 'add // []'; }
+
 # ---- 1. derive ----------------------------------------------------------------------------------
 # dcount: lanes -> counts and the lanes worth naming. A lane's category comes from its status
 # (review verdicts and done contracts are already folded in) and its live state.
 _OSRC_HUB_DERIVE_JQ='
-def dcat: if (.status // "") | IN("Merged", "Shipped") then "merged"
-  elif .status == "Failed" or .state == "failed" then "failed"
-  elif (.status // "") | IN("Canceled", "Closed") then "canceled"
-  elif (.status // "") | IN("Unverified", "Paused", "Can\u0027t check") then "blocked"
-  elif (.status // "") | IN("Review", "Approved") then "ready"
-  elif .status == "Done" or .state == "done" then "done"
-  elif .status == "Blocked" or ((.state // "") | IN("approval", "question", "limit")) then "blocked"
-  elif .status == "Idle" or .state == "idle" then "idle"
+# dword: the status word a board wrote, in any case, alone or before a comma, bracket or dash
+# ("Merged, main green", "Done (PR 82)"), or "Merged to main".
+# lib/hub-assets/hub-work.js stage() is the same rule on the page.
+def dword: (.status // "" | tostring | ascii_downcase | gsub("^\\s+|\\s+$"; "") | gsub("\u2019"; "\u0027") | sub("^round [0-9]+ "; "")
+  | [match("^((checked and merged|merged|done\\?|done|landed|shipped|released|live|finished|completed?|cancell?ed|closed|stopped|interrupted|aborted|skipped|failed|errored|error|timed out|timeout|wedged|crashed|killed|rejected|unverified|paused|can\u0027t check|in review|review|reviewed|approved|ready to merge|ready for review|ready|handed in|permission-blocked|blocked|idle|queued|planned|to ?do|waiting|parked|not started|on hold)(?=$|[,.;:!]| [(\u2013\u2014-])|(blocked|waiting|parked|paused|on hold)(?= (on|by|for|until) )|(checked and merged|merged|landed|shipped|released|done|finished|completed?|closed|failed|crashed)(?= (to|in) )|(checked and merged|merged|landed|shipped|released)(?= (#|v)[0-9])|failed(?= [0-9]))").string][0]) // "";
+def dcat: dword as $w | if $w | IN("merged", "checked and merged", "landed", "shipped", "released", "live") then "merged"
+  elif ($w | IN("failed", "errored", "error", "timed out", "timeout", "wedged", "crashed", "killed", "rejected")) or .state == "failed" then "failed"
+  elif $w | IN("canceled", "cancelled", "closed", "stopped", "interrupted", "aborted", "skipped") then "canceled"
+  elif $w | IN("paused", "can\u0027t check") then "blocked"
+  elif $w | IN("unverified", "done?", "in review", "review", "reviewed", "approved", "ready", "ready to merge", "ready for review", "handed in") then "ready"
+  elif ($w | IN("done", "finished", "complete", "completed")) or .state == "done" then "done"
+  elif ($w | IN("blocked", "permission-blocked")) or ((.state // "") | IN("approval", "question", "limit")) then "blocked"
+  elif $w == "idle" or .state == "idle" then "idle"
+  elif $w | IN("queued", "planned", "todo", "to do", "waiting", "parked", "not started", "on hold") then "waiting"
   else "working" end;
 # dwhy: why a blocked lane waits (a disk-paused or limit-parked lane is not an approval prompt).
 def dwhy: if .state == "question" then "question"
   elif .status == "Paused" or ((.note // "") | startswith("Paused")) then "paused"
-  elif .state == "limit" then "limit" elif .status == "Unverified" then "unverified"
+  elif .state == "limit" then "limit"
   elif .state == "approval" then "approval" else "blocked" end;
 def dwhyt: {approval: "waiting for approval", question: "waiting for an answer", paused: "paused (low disk)",
-  limit: "at a usage limit", unverified: "finished without a done marker", blocked: "blocked"}[.];
+  limit: "at a usage limit", blocked: "blocked"}[.];
 def dcount: (. // []) | map(. + {_c: dcat}) as $l
-  | reduce ("working","blocked","idle","ready","done","merged","failed","canceled") as $k
+  | reduce ("working","blocked","idle","waiting","ready","done","merged","failed","canceled") as $k
       ({n: ($l | length)}; .[$k] = ([$l[] | select(._c == $k)] | length))
   | . + {pick: (reduce ("blocked","ready","done","failed") as $k ({};
            .[$k] = ([$l[] | select(._c == $k) | (.short // .id)] | .[0:3]))),
          why: (reduce ($l[] | select(._c == "blocked") | dwhy) as $w ({}; .[$w] += 1)),
          finished: [$l[] | select((._c | IN("ready","done")) and ((.ended // false) | not) and (.activeAt // 0) > 0)
                    | {id, short: (.short // .id), at: .activeAt}]};
+# dnow: a session doing its job right now, the one meaning of "working" on every page. Held, paused, handed-in
+# and finished-but-unchecked jobs are not; the ones that need a person are counted as stuck or as questions.
+def dnow: dcat as $c | ((.ended // false) | not) and ((.state // "") | IN("idle", "done", "failed") | not) and $c == "working";
 def dplural($n; $w): "\($n) \($w)\(if $n == 1 then "" else "s" end)";
 def dnames($a; $n): ($a | join(", ")) + (if $n > ($a | length) then " and \($n - ($a | length)) more" else "" end);
 def dtext: . as $c
@@ -53,7 +67,7 @@ def dtext: . as $c
      elif .ready > 0 then "review"
      else "idle" end) as $st
   | (if .n == 0 then null else
-      dplural(.n; "lane") + ": " + ([["working","working"],["blocked",""],["idle","idle"],
+      dplural(.n; "lane") + ": " + ([["working","working"],["blocked",""],["idle","idle"],["waiting","not started or parked"],
         ["ready","ready for review"],["done","done"],["merged","merged"],["failed","failed"],["canceled","canceled"]]
         | map(select($c[.[0]] > 0) | if .[0] == "blocked" then $why[] else "\($c[.[0]]) \(.[1])" end) | join(", ")) end) as $sum
   | (if .blocked > 0 then "Unblock " + dnames(.pick.blocked; .blocked) + ": " + ($whys | join(", "))
@@ -63,9 +77,9 @@ def dtext: . as $c
      elif .working > 0 then "Wait for " + dplural(.working; "working lane")
      else null end) as $next
   | {status: $st, summary: $sum, next: $next};
-def dmerge: reduce .[] as $c ({n:0,working:0,blocked:0,idle:0,ready:0,done:0,merged:0,failed:0,canceled:0,
+def dmerge: reduce .[] as $c ({n:0,working:0,blocked:0,idle:0,waiting:0,ready:0,done:0,merged:0,failed:0,canceled:0,
     pick:{blocked:[],ready:[],done:[],failed:[]}, finished:[], evidenceAt:0};
-  reduce ("n","working","blocked","idle","ready","done","merged","failed","canceled") as $k (.; .[$k] += ($c[$k] // 0))
+  reduce ("n","working","blocked","idle","waiting","ready","done","merged","failed","canceled") as $k (.; .[$k] += ($c[$k] // 0))
   | reduce ("blocked","ready","done","failed") as $k (.; .pick[$k] = ((.pick[$k] + ($c.pick[$k] // []))[0:3]))
   | .why = reduce (($c.why // {}) | to_entries[]) as $e (.why // {}; .[$e.key] += $e.value)
   | .finished += ($c.finished // []) | .evidenceAt = ([.evidenceAt, ($c.evidenceAt // 0)] | max));
@@ -75,7 +89,8 @@ def lattn($stalled): if .state == "approval" then "approval" elif .state == "que
   elif (.proof.stopped? // false) == true then "proof" elif .reviewNeedsYou != null then "review"
   elif ((.id // "") | IN($stalled[])) then "stalled" elif .state == "limit" then "limit"
   else (dcat | if . == "ready" then "ready" elif . == "failed" then "failed"
-               elif IN("done","merged","canceled") then "finished" else "working" end) end;
+               elif IN("done","merged","canceled") then "finished"
+               elif IN("blocked","idle","waiting") then "waiting" else "working" end) end;
 def iso_ep: if type == "string" and length > 0 then (sub("\\.[0-9]+"; "") | fromdateiso8601? // null) else null end;'
 
 # _osrc_hub_derive <lanes-json> <evidence-epoch> -> derived JSON {counts..., evidenceAt, status, summary, next}.
@@ -215,7 +230,18 @@ _osrc_hub_truth() {
     # One attention per lane.
     | ([.alerts[]? | select(.lane != null and ((.kind // "") | IN("unreviewed", "unpicked") | not)) | .lane]) as $st
     | (if has("lanes") then .lanes |= map(. + {attention: lattn($st)} | . + {attentionState: attn_hub}) else . end)   # lib/attention.sh
-    | del(.derived)
+    # A board lists tracks, not jobs. A job under it that waits on a person marks the track that names it (its
+    # lane or id), else it is listed in jobsWaiting, so a held approval never hides behind a board.
+    | def over: dcat | IN("done", "merged", "canceled");
+      def names($j): (.lane == $j.id or .id == $j.id) and .orch == $j.orch and (over | not);
+      [._jobs[]? | . + {attention: lattn($st)} | select(.attention | IN("approval", "question", "proof", "review", "stalled", "limit")) | . + {attentionState: attn_hub}] as $jw
+    | del(._jobs, .derived)
+    | if ($jw | length) == 0 then . else
+        (.lanes // []) as $ls
+        | .lanes = [$ls[] | . as $t | ([$jw[] | . as $j | select($t | names($j))] | first) as $j
+            | if $j == null then . else . + ($j | {attention, attentionState} + (if .session then {session} else {} end)) end]
+        | [$jw[] | . as $j | select(any($ls[]; names($j)) | not)] as $rest
+        | if ($rest | length) > 0 then .jobsWaiting = $rest else . end end
   ' <<<"$1" 2>/dev/null || printf '%s' "$1"
 }
 
@@ -258,10 +284,18 @@ _osrc_hub_group() {
                  | if $user == "user" then . else del(.status) end)
         + ($rep | {reported, reportedAt, pct, eta, etaNote, next, summary, summaryAt, cardStale, cardAgeMin}
                 + (if $user == "user" then {} else {status} end) | with_entries(select(.value != null)))
+        # The board comes from the newest session that has one, also when another session leads the card.
+        + ([$m[] | select((.boardTracks // 0) > 0)] | if length == 0 then {} else max_by(.boardUpdated // "")
+            | {boardTracks, flow, themes, freeze, boardUpdated, pctSource} + (if .pctSource == "board" then {pct} else {} end)
+            | with_entries(select(.value != null)) end)
         + {members: [$m[].id],
            lanes: [$m[] | .id as $o | .lanes[]? | . + {orch: $o}],
            decisions: [$m[] | .id as $o | .decisions[]? | . + {owner: $o}],
            alerts: [$m[].alerts[]?],
+           _jobs: [$m[] | .id as $o | ._jobs[]? | . + {orch: $o}],
+           proofStops: (if any($m[]; has("proofStops")) then [$m[] | .id as $o
+             | (if has("proofStops") then .proofStops[]? else .lanes[]? | select((.proof.stopped? // false) == true or .reviewNeedsYou != null) end) | . + {orch: $o}] else null end),
+           exportError: ([$m[].exportError // empty] | first),
            orchestrators: [$m[].orchestrators[]?],
            liveLanes: ([$m[].liveLanes // 0] | max),
            sessionsNow: ([$m[].sessionsNow // 0] | add), sessionsRun: ([$m[].sessionsRun // 0] | add),
@@ -275,51 +309,149 @@ _osrc_hub_group() {
 
 # ---- 5. single-flight export ----------------------------------------------------------------------
 # cmd_hub_export [--project <slug>] -> SCHEMA docs JSON on stdout (_osrc_hub_export_run, lib/hub.sh).
-# Single-flight per argument set: a second caller reuses the export already running.
+# One export at a time per argument set: a second caller reuses the one already running.
 cmd_hub_export() {
   local k="all" a
   for a in "$@"; do _osrc_hub_slug_ok "$a" && k="p-$a"; done
-  _osrc_hub_single_flight "$k.f${OSRC_HUB_FAST:-0}${OSRC_HUB_REFRESH:-0}" _osrc_hub_export_run "$@"
+  # "Check plans" asks the plans themselves, so it never settles for an export that does not.
+  _osrc_hub_single_flight "$k.f${OSRC_HUB_FAST:-0}${OSRC_HUB_REFRESH:-0}${OSRC_HUB_CHECK_PLANS:+p}" _osrc_hub_export_run "$@"
 }
 
+# _osrc_hub_flight_dir -> this copy's own lock folder. Two installed versions share one state home; with
+# one shared folder a new version waiting on an old one's export printed the OLD version's numbers.
+_osrc_hub_flight_dir() {
+  [ -n "${_OSRC_HUB_FLIGHT_ID:-}" ] || _OSRC_HUB_FLIGHT_ID="$(printf '%s %s' "${OSRC_VERSION:-0}" "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" | cksum | tr -dc '0-9')"
+  printf '%s/hub/flight/v%s' "$OSRC_HOME" "$_OSRC_HUB_FLIGHT_ID"
+}
 # _osrc_hub_single_flight <key> <cmd...>: one export per key at a time. A caller that finds one in
 # flight waits for it and prints its result (written after the caller arrived) instead of starting
 # a second one. The leader refreshes the lock's mtime while it runs, so a slow export keeps it. A lock
 # whose leader died, or one not refreshed for OSRC_HUB_EXPORT_STALE (60) s whatever pid it records (a
 # SIGKILLed leader's pid can be reused), is taken over along with the leader's temp file;
-# after OSRC_HUB_EXPORT_WAIT (180) s the caller runs its own export, so a lock never blocks for good.
+# after OSRC_HUB_EXPORT_WAIT (180) s behind a live leader the caller gives up with rc 75. It never starts a
+# second export: on a loaded machine every waiter did that at the same moment, which made each export
+# slower still (35 at once, load 400). The leader's work runs in its own process with a guard beside it
+# (_osrc_hub_guard), so it ends after OSRC_HUB_EXPORT_MAX (600) s, and within seconds of its caller's death.
+# OSRC_HUB_EXPORT_REUSE=<s>: a finished result no older than that will do (the supervise tick).
+_osrc_hub_born() { LC_ALL=C ps -o pid=,lstart= -p "$(printf '%s,' "$@" | sed 's/,$//')" 2>/dev/null | awk '{ $1 = $1; print }'; }   # "<pid> <start time>" each
+_osrc_hub_end_tree() { # <pid> <its start time>: end its tree and its process group
+  local n=0 walk now
+  kill -0 -- "-$1" 2>/dev/null || { _osrc_hub_end_walk "$1"; return; }
+  # The walk also finds children in a group of their own, but it lists all processes, and on an overloaded
+  # machine that can stall for minutes. So it gets 5 s; ending the group needs no list.
+  _osrc_hub_end_walk "$1" & walk=$!
+  while kill -0 "$walk" 2>/dev/null && [ "$n" -lt 5 ]; do sleep 1; n=$((n + 1)); done
+  kill -KILL "$walk" 2>/dev/null; wait "$walk" 2>/dev/null
+  now="$(LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null)"
+  [ -z "$now" ] || [ -z "${2:-}" ] || [ "$now" = "$2" ] || return 0   # the pid belongs to another program now
+  kill -TERM -- "-$1" 2>/dev/null || return 0
+  sleep 2; kill -KILL -- "-$1" 2>/dev/null
+}
+_osrc_hub_end_walk() { # <pid>: TERM the tree, then KILL what is left, also a child whose parent went first
+  local all p rev="" was now; all="$1 $(_descendants "$1")"
+  for p in $all; do rev="$p $rev"; done
+  was="$(_osrc_hub_born $all)"
+  for p in $rev; do kill -TERM "$p" 2>/dev/null; done
+  sleep 2
+  # Not a pid that ended and now belongs to another program. No answer from ps proves nothing: then all of them.
+  now="$(_osrc_hub_born $all)"
+  for p in $all; do
+    if [ -n "$was" ] && [ -n "$now" ]; then
+      grep -qxF -- "$(grep "^$p " <<<"$was")" <<<"$(grep "^$p " <<<"$now")" || continue
+    fi
+    kill -KILL $(_descendants "$p") "$p" 2>/dev/null
+  done
+}
+# _osrc_hub_guard <worker-pid> <caller-pid> <max-secs> [lock-dir]: end the worker's whole tree when it is time:
+# over its limit, or its caller is gone. OSRC_HUB_CALLER_PID is the program behind that caller (the page's
+# server): its death ends the export too. A pid not alive at the start is not one this shell can judge.
+_osrc_hub_guard() {
+  local w="$1" me="$2" end=$(( $(date +%s) + $3 )) lk="${4:-}" p="" ws now top="${OSRC_HUB_CALLER_PID:-}"; ws="$(LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null)"
+  case "$top" in ''|*[!0-9]*) top="$me" ;; esac; kill -0 "$top" 2>/dev/null || top="$me"
+  while kill -0 "$w" 2>/dev/null; do
+    if ! kill -0 "$me" 2>/dev/null || ! kill -0 "$top" 2>/dev/null || [ "$(date +%s)" -ge "$end" ]; then
+      # Not a reused pid. By start time: an orphan's new parent is not always 1 (systemd --user, containers).
+      # No answer from ps (a full process table, Git Bash) is no proof of reuse: the worker is still ended.
+      now="$(LC_ALL=C ps -o lstart= -p "$w" 2>/dev/null)"
+      if [ -z "$ws" ] || [ -z "$now" ] || [ "$now" = "$ws" ]; then _osrc_hub_end_tree "$w" "$ws"; fi
+      return 0
+    fi
+    if [ -n "$lk" ]; then { IFS= read -r p < "$lk/pid"; } 2>/dev/null; [ "$p" != "$me" ] || touch "$lk" 2>/dev/null; fi
+    sleep 2
+  done
+}
+_osrc_hub_flight_sweep() { # <dir>: old temp files and results, and the folders of versions no longer in use
+  find "$1" -maxdepth 1 -type f -name '*.json.*' -mmin +60 -exec rm -f {} + 2>/dev/null
+  find "$1" -maxdepth 1 -type f -name '*.json' -mtime +1 -exec rm -f {} + 2>/dev/null
+  # Each export renames into its own folder, so one in use stays fresh.
+  find "${1%/*}" -mindepth 1 -maxdepth 1 -type d -name 'v[0-9]*' -mtime +7 -exec rm -rf {} + 2>/dev/null
+  # Versions before 0.19 kept their results beside those folders.
+  find "${1%/*}" -mindepth 1 -maxdepth 1 -type f -name '*.json*' -mtime +7 -exec rm -f {} + 2>/dev/null
+  return 0
+}
+_osrc_hub_guarded() { # <lock-dir or ""> <cmd...>: the command in its own process, with a guard and a time limit
+  local lk="$1" max="${OSRC_HUB_EXPORT_MAX:-600}" me w beat rc; shift
+  case "$max" in ''|*[!0-9]*|0) max=600 ;; esac
+  me="$(exec sh -c 'echo $PPID')"
+  # Both start from a shell of their own: a caller killed between the two leaves no command without a guard.
+  # Each gets its own process group (set -m), so the guard can end the command's group and is not in it.
+  ( set -m
+    ( "$@" ) </dev/null & w=$!
+    _osrc_hub_guard "$w" "$me" "$max" "$lk" </dev/null >/dev/null 2>&1 & beat=$!
+    set +m
+    wait "$w" 2>/dev/null; rc=$?
+    [ "$rc" -le 128 ] || echo "hub export: stopped before it finished (it may run for ${max} s, OSRC_HUB_EXPORT_MAX)" >&2
+    # An ended export: its guard is still busy with the children, so let it finish (2 s).
+    [ "$rc" -gt 128 ] || kill "$beat" 2>/dev/null; wait "$beat" 2>/dev/null   # reap it, or bash 3.2 prints "Terminated" into the export
+    exit "$rc" ) & w=$!
+  while :; do wait "$w" 2>/dev/null; rc=$?; kill -0 "$w" 2>/dev/null || break; done   # a trapped signal ends `wait` early
+  return "$rc"
+}
 _osrc_hub_single_flight() {
-  local key="$1" d="$OSRC_HOME/hub/flight" lk out start pid rc age me m m0 seen=0 beat
-  local wait="${OSRC_HUB_EXPORT_WAIT:-180}" stale="${OSRC_HUB_EXPORT_STALE:-60}"; shift
+  local key="$1" d; d="$(_osrc_hub_flight_dir)"; local lk out start pid rc age me m m0 seen=0 miss=0
+  local wait="${OSRC_HUB_EXPORT_WAIT:-180}" stale="${OSRC_HUB_EXPORT_STALE:-60}" reuse="${OSRC_HUB_EXPORT_REUSE:-0}"; shift
   case "$wait" in ''|*[!0-9]*) wait=180 ;; esac; case "$stale" in ''|*[!0-9]*) stale=60 ;; esac
   lk="$d/$key.lock"; out="$d/$key.json"; start="$(date +%s)"
-  { [ ! -L "$OSRC_HOME/hub" ] && [ ! -L "$d" ] && mkdir -p "$d" 2>/dev/null; } || { "$@"; return; }
+  { [ ! -L "$OSRC_HOME/hub" ] && [ ! -L "${d%/*}" ] && [ ! -L "$d" ] && mkdir -p "$d" 2>/dev/null; } || { _osrc_hub_guarded "" "$@"; return; }
+  case "$reuse" in ''|*[!0-9]*) reuse=0 ;; esac
+  if [ "$reuse" -gt 0 ] && [ -s "$out" ] && [ $(( start - $(_osrc_hub_mt "$out") )) -le "$reuse" ]; then cat "$out"; return 0; fi
   me="$(exec sh -c 'echo $PPID')"   # this (sub)shell's pid; bash 3.2 has no BASHPID
   m0="$(_osrc_hub_mt "$out")"
   while :; do
+    # First, on every pass: with the folder gone no lock can ever be made, and the takeover below would
+    # otherwise retry forever at full speed.
+    [ -d "$d" ] || { _osrc_hub_guarded "" "$@"; return; }
     # A follower reuses the result written after it arrived: one that changed since then, even while the
     # next leader runs, or one from this second once the lock is gone.
     if [ "$seen" = 1 ] && [ -f "$out" ]; then m="$(_osrc_hub_mt "$out")"
       if [ "$m" != "$m0" ] || { [ ! -d "$lk" ] && [ "$m" -ge "$start" ]; }; then cat "$out"; return 0; fi
     fi
-    if mkdir "$lk" 2>/dev/null; then
-      printf '%s\n' "$me" > "$lk/pid" 2>/dev/null
-      { while sleep $(( stale / 3 + 1 )) && [ "$(cat "$lk/pid" 2>/dev/null)" = "$me" ] && kill -0 "$me" 2>/dev/null; do
-          touch "$lk" 2>/dev/null; done; } </dev/null >/dev/null 2>&1 & beat=$!
-      "$@" > "$out.$me"; rc=$?
-      kill "$beat" 2>/dev/null; wait "$beat" 2>/dev/null   # reap it, or bash 3.2 prints "Terminated" into the export
+    # Never over another pid: a caller that stood still for 10 s between the two steps may have lost the lock.
+    if _osrc_atomic_mkdir "$lk" && { ( set -C; printf '%s\n' "$me" > "$lk/pid" ) 2>/dev/null || { rmdir "$lk" 2>/dev/null; false; }; }; then
+      rc=0; _osrc_hub_guarded "$lk" "$@" > "$out.$me" || rc=$?
       [ "$rc" = 0 ] && [ -s "$out.$me" ] && mv -f "$out.$me" "$out" 2>/dev/null
       [ "$(cat "$lk/pid" 2>/dev/null)" = "$me" ] && rm -rf "$lk" 2>/dev/null   # a lock taken over is not ours
-      if [ -f "$out.$me" ]; then cat "$out.$me"; rm -f "$out.$me"; else cat "$out"; fi
+      if [ -f "$out.$me" ]; then [ "$rc" -gt 128 ] || cat "$out.$me"; rm -f "$out.$me"; else cat "$out"; fi
+      _osrc_hub_flight_sweep "$d"
       return "$rc"
     fi
+    # No lock made and none there: it was just released, or it cannot be made at all (folder not writable,
+    # disk full, no safe mkdir). After a few tries this caller exports without one instead of waiting out the clock.
+    if [ -d "$lk" ]; then miss=0
+    else miss=$((miss + 1)); [ "$miss" -lt 5 ] || { _osrc_hub_guarded "" "$@"; return; }; sleep 0.2 2>/dev/null || sleep 1; continue; fi
     pid="$(cat "$lk/pid" 2>/dev/null)"; age=$(( $(date +%s) - $(_osrc_hub_mt "$lk") ))
     if [ "$age" -gt "$stale" ] || { [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; } || { [ -z "$pid" ] && [ "$age" -gt 10 ]; }; then
-      rm -rf "$lk" 2>/dev/null; { [ -z "$pid" ] || kill -0 "$pid" 2>/dev/null; } || rm -f "$out.$pid" 2>/dev/null
-      find "$d" -name "$key.json.*" -mmin +60 -exec rm -f {} + 2>/dev/null; continue
+      if [ -n "$pid" ]; then m="$stale"; else m=10; fi
+      # A leader that is still there may just have woken with the computer: it refreshes its lock within 2 s.
+      if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then sleep 5; [ $(( $(date +%s) - $(_osrc_hub_mt "$lk") )) -gt "$stale" ] || continue; fi
+      _osrc_lock_break "$lk" "$pid" "$m" || { sleep 0.2 2>/dev/null || sleep 1; continue; }   # another waiter was first
+      { [ -z "$pid" ] || kill -0 "$pid" 2>/dev/null; } || rm -f "$out.$pid" 2>/dev/null
+      [ ! -d "$lk" ] || sleep 0.2 2>/dev/null || sleep 1; continue
     fi
-    seen=1; sleep 0.2 2>/dev/null || sleep 1
-    [ $(( $(date +%s) - start )) -lt "$wait" ] || { "$@"; return; }
+    if [ $(( $(date +%s) - start )) -ge "$wait" ]; then
+      echo "hub export: another export is still running after ${wait} s, so this one stops instead of adding a second. Try again in a minute." >&2; return 75
+    fi
+    seen=1; sleep 0.4 2>/dev/null || sleep 1
   done
 }
 # The five-word attention rollup (lib/attention.sh): suites that source hub.sh alone get it here too.

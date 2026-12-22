@@ -15,6 +15,7 @@
 #   reader; a repointed fallback loop re-runs itself; other tmux servers are skipped whatever the channel.
 # Run: bash test_watchsvc.sh
 set -uo pipefail
+export OSRC_MC_SYNC=0   # the daily "publish the phone copy" event wakes whichever waiter runs then (test_hub_phone covers it)
 export OSRC_CARD_GUARD=0   # waiter logic only: a card-less owner is otherwise asked for its Mission Control card (lib/card_fresh.sh)
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"; SRC="$SCRIPT_DIR/../outsourcerer.sh"
 command -v jq >/dev/null || { echo "FAIL: jq required"; exit 1; }
@@ -57,8 +58,9 @@ fresh 2; mkdir -p "$OSRC_HOME/supervise/sess2"; log done L9 'job finished (done)
 out="$(OSRC_SUPERVISE_TICK_SECS=1 OSRC_SUPERVISE_TICK_TIMEOUT=2 OSRC_SUPERVISE_POLL=1 OSRC_SUPERVISE_SETTLE=0 perl -e 'alarm 20; exec @ARGV' \
   bash -c 'export OSRC_SOURCED=1; . "$0" >/dev/null 2>&1; cmd_hub_export() { x="$(sleep 120)"; }; cmd_supervise --session sess2' "$SRC" 2>/dev/null)"
 grep -q '^EVENT done L9 ' <<<"$out" && ok "supervise delivers the done row although the hub refresh hangs" || no "done row held back by a hung refresh [$out]"
-S 'probe() { x="$(sleep 4711; :)"; }; _sv_bounded 1 probe'; rc=$?; sleep 0.5
-[ "$rc" = 124 ] && ! pgrep -f 'sleep 4711' >/dev/null 2>&1 && ok "a timed-out probe dies with its grandchildren (no leak per refresh)" || { no "bounded probe leaked [rc $rc]"; pkill -f 'sleep 4711'; }
+LEAK="$((100000 + $$))"   # this run's own number: two runs on one machine must not see each other's process
+S 'probe() { x="$(sleep '"$LEAK"'; :)"; }; _sv_bounded 1 probe'; rc=$?; sleep 0.5
+[ "$rc" = 124 ] && ! pgrep -f "sleep $LEAK" >/dev/null 2>&1 && ok "a timed-out probe dies with its grandchildren (no leak per refresh)" || { no "bounded probe leaked [rc $rc]"; pkill -f "sleep $LEAK"; }
 
 echo "=== incident 3: the watcher wakes the owner when no waiter is armed ==="
 fresh 3; own sess1 J1; donejob J1
@@ -265,13 +267,17 @@ out="$(perl -e 'alarm 30; exec @ARGV' bash -c 'export OSRC_SOURCED=1; . "$0" >/d
   cmd_supervise --session sessH --loop' "$SRC" 2>/dev/null)"; rc=$?
 [ "$rc" = 0 ] && [ "$(grep -c '^EVENT done all' <<<"$out")" = 1 ] && ok "--loop ends on done all (no hot spin while a lane has no turn yet)" || no "rc=$rc, $(grep -c '^EVENT done all' <<<"$out") done-all lines"
 fresh 13b; job R5 sessP
-"$SRC" supervise --session sessP --loop > "$TMP/pa" 2>&1 & a=$!; PIDS="$PIDS $a"; sleep 2.5
-"$SRC" supervise --session sessP --loop > "$TMP/pb" 2>&1 & b=$!; PIDS="$PIDS $b"; sleep 4
-"$SRC" supervise --session sessP > "$TMP/pc" 2>&1 & c=$!; PIDS="$PIDS $c"; sleep 4
+"$SRC" supervise --session sessP --loop > "$TMP/pa" 2>&1 & a=$!; PIDS="$PIDS $a"
+# Wait for the events, not a fixed time: on a loaded machine arming alone can take longer than any guess.
+seq_up() { until_s 60 "[ -f '$OSRC_HOME/supervise/sessP/armseq.$1' ]"; }
+until_s() { local e=$(( $(date +%s) + $1 )); until eval "$2"; do [ "$(date +%s)" -lt "$e" ] || return 1; sleep 0.2; done; }
+seq_up "$a"
+"$SRC" supervise --session sessP --loop > "$TMP/pb" 2>&1 & b=$!; PIDS="$PIDS $b"; seq_up "$b"; until_s 60 "! kill -0 $a 2>/dev/null"
+"$SRC" supervise --session sessP > "$TMP/pc" 2>&1 & c=$!; PIDS="$PIDS $c"; seq_up "$c"; until_s 60 "! kill -0 $b 2>/dev/null"; sleep 3   # 3 s more: nobody comes back
 ! kill -0 "$a" 2>/dev/null && ! kill -0 "$b" 2>/dev/null && kill -0 "$c" 2>/dev/null \
   && [ "$(grep -c superseded "$TMP/pa")" = 1 ] && [ "$(grep -c superseded "$TMP/pb")" = 1 ] && ! grep -q superseded "$TMP/pc" \
   && ok "two --loop arms and a plain supervise: each older one is superseded once and stays gone (no ping-pong)" \
-  || no "ping-pong: alive a=$(kill -0 "$a" 2>/dev/null && echo y) b=$(kill -0 "$b" 2>/dev/null && echo y) c=$(kill -0 "$c" 2>/dev/null && echo y); superseded a=$(grep -c superseded "$TMP/pa") b=$(grep -c superseded "$TMP/pb") c=$(grep -c superseded "$TMP/pc")"
+  || no "ping-pong: alive a=$(kill -0 "$a" 2>/dev/null && echo y) b=$(kill -0 "$b" 2>/dev/null && echo y) c=$(kill -0 "$c" 2>/dev/null && echo y); superseded a=$(grep -c superseded "$TMP/pa") b=$(grep -c superseded "$TMP/pb") c=$(grep -c superseded "$TMP/pc"); a said: $(head -3 "$TMP/pa" | cut -c1-200)"
 kill "$c" "$a" "$b" 2>/dev/null
 fresh 13c; job R6 sessR
 "$SRC" supervise --session sessR --loop > "$TMP/lf" 2>/dev/null & lf=$!; PIDS="$PIDS $lf"; sleep 1.5

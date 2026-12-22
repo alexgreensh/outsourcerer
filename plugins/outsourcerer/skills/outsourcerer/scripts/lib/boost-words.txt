@@ -1,0 +1,69 @@
+# field|term|meaning|ask|triggers. Read by lib/boost.sh. Definitions and asks are our own wording.
+# The idea and many of the terms come from Lauren Tan (@poteto) and the lists it started: Cheng Chen's product-words
+# (github.com/sorrycc/product-words, CC BY 4.0, adapted), swyx, Kevin Liu, Suhas Darsi and Superlinear.
+ui|progressive disclosure|show what most people need now, the rest one step away|Keep the common path visible and put rare options behind one click.|fold,collapse,settings,advanced,too much,cluttered,overwhelm,options
+ui|information scent|labels tell people what is behind them before they click|Rename vague labels so a new user picks the right one from the label alone.|label,menu,navigation,sidebar,find,confus,unclear,land properly
+ui|visual hierarchy|size, contrast and position decide what is read first|Make the one thing that needs action the focal point and quiet everything else.|visual,look,amateur,ugly,design,dashboard,layout,polish
+ui|complete state coverage|every state is designed, not just the full one|Show loading, empty, partial, stale, offline, no permission, error and success.|page,screen,dashboard,app,empty,error state,ui
+ui|layout shift|content that moves after it was placed|Reserve space for late content and check that nothing moves on load or refresh.|jump,shift,flicker,moves,scroll,jitter
+ui|stable identity|an item stays recognisable while its state changes|Keep the same name, place and focus when an item changes state.|update,refresh,card,list,reorder,live
+ui|recognition over recall|show the choices instead of asking people to remember them|List the recent and possible commands instead of needing exact names.|command,shortcut,search,palette,remember
+ui|keyboard-first|every core action works without a mouse|Check focus, Escape and finishing the main task by keyboard only.|keyboard,shortcut,accessib,fast
+ui|optical alignment|align by how a shape is seen, not by its box|Compare the seen centre of icons with their box centre at real size.|align,icon,button,spacing,polish
+ui|undo over confirm|let people reverse a step instead of asking first|Offer Undo for reversible actions and confirm only permanent ones.|delete,confirm,archive,dialog,remove
+speed|perceived latency|how long the wait feels, apart from how long it is|Acknowledge input at once and measure time to first feedback and to done separately.|slow,wait,loading,fast,speed,lag
+speed|optimistic UI|show the expected result before it is confirmed, then reconcile|Show the change immediately and restore the old value if it is refused.|save,rename,update,click,instant
+speed|stale-while-revalidate|show the last good data while refreshing it|Show the cached list at once, refresh quietly, and label data that is old.|cache,stale,refresh,old data,update,load
+speed|tail latency|the slow end of the distribution, such as p99|Compare p50 and p99 on the same workload and look at the slow cases.|latency,slow,performance,p95,timeout,benchmark
+speed|cold start|the extra cost of a first, uncached run|Measure first and repeat runs separately.|startup,start,launch,boot,first run
+motion|interruptible animation|new input redirects motion already under way|Closing halfway through opening reverses from the current position.|animat,transition,drawer,motion
+motion|reduced motion|respect the system setting for less movement|Replace travel and zoom with a fade when reduced motion is on.|animat,motion,parallax,scroll
+copy|front-loading|the fact that decides comes first|Start each message with the item and the outcome, then the reason.|message,email,copy,text,write,report,error
+copy|verb-first label|a button names what it does|Use Save draft rather than OK.|button,label,copy,cta
+copy|microcopy|the short text that guides an action or explains a state|Rewrite each failure state to say what happened and how to recover.|error,copy,text,onboarding,form
+backend|idempotency|repeating an operation adds no second effect|Give each operation one stable id and show that a retry changes nothing.|retry,duplicate,twice,webhook,payment,sync,job
+backend|backpressure|a full consumer slows its producer|Bound the queue and slow or pause the producer when it fills.|queue,pile,overload,worker,rate,load
+backend|admission control|take new work only when there is room|Refuse or defer work at capacity and say so.|capacity,limit,parallel,overload,too many,launch
+backend|single-writer principle|one owner per file or record|Give each file one writer and have everything else send it changes.|race,conflict,overwrite,concurrent,parallel,shared
+backend|race condition|the result depends on timing|Name the two orders that can happen and test both.|race,sometimes,intermittent,random,flaky,concurrent
+backend|explicit state machine|named states and allowed moves instead of loose flags|List the states and test that a forbidden move is refused.|status,state,flag,workflow,stuck,lifecycle
+backend|single source of truth|one place owns a fact and the rest derive from it|Name the owner of each value and derive every count from it.|count,mismatch,inconsistent,duplicate,sync,wrong number,out of date
+backend|least privilege|no more access than the work needs|Give it a scoped permission and test that anything else is denied.|permission,token,access,auth,security,key
+backend|AuthN vs AuthZ|who you are, against what you may do|Test that a signed-in user without the right cannot change the record.|login,auth,sign in,role,permission,user
+backend|parse, don't validate|turn unknown input into a trusted shape once, at the edge|Parse at the boundary and pass only the parsed type inward.|input,parse,json,import,form,csv
+backend|schema versioning|readers and writers survive a change of shape|Run old and new readers against every supported version.|migrat,schema,database,format,upgrade
+backend|N+1 query|one read per item where one read would do|Batch the reads and report the count before and after.|database,query,sql,slow,loop,list
+reliability|liveness|accepted work always ends: done, failed or cancelled|Show that every accepted job reaches an end state in bounded time.|stuck,hang,never finish,frozen,idle,job,agent
+reliability|graceful degradation|the core keeps working when an optional part fails|Turn the dependency off and show that the main task still works.|offline,fail,down,outage,dependency
+reliability|circuit breaker|stop calling a failing service, then probe it|Fail fast after repeated errors and test the recovery.|api,provider,outage,retry,rate limit
+reliability|freshness SLO|a stated limit on how old shown data may be|Set a maximum age per source and mark anything older.|stale,update,always update,update the card,not updating,out of date,refresh,sync,live
+reliability|observability|the system explains what it did from its own signals|Trace one item end to end and say where time and failures collect.|log,debug,monitor,why,trace
+reliability|invariant|a condition that stays true in every state|Write the invariant down and test it under concurrent changes.|always,never,must,consistent,balance
+testing|test oracle|an independent source of the right answer|Name what, other than the author, says the result is correct.|test,verify,correct,check,validate
+testing|regression test|a test that fails before the fix and passes after|Show it failing on the old code first.|bug,fix,broke,regress,again
+testing|vacuous pass|a check that passes because it looked at nothing|Assert that the set is not empty before asserting anything about it.|test,all pass,check,scan,audit
+testing|golden test|compare output with a reviewed good copy|Save approved output and review every difference.|render,output,snapshot,format,export
+testing|root cause|the cause that explains every symptom|State one cause, the evidence for it, and what would prove it wrong.|bug,fix,broken,why,crash,fail,issue
+testing|escape analysis|which earlier check should have caught this|For each bug, name the gate that missed it and add the cheapest one that would not.|bugs,review,regress,again,recent,release
+testing|Chesterton's fence|know why a rule exists before removing it|Trace why the odd guard is there before deleting it.|refactor,clean,remove,simplify,legacy,rewrite
+agents|disjoint write sets|parallel workers never touch the same file|List each worker's files and show there is no overlap.|parallel,agents,delegate,split,fan out,lanes
+agents|stopping condition|what ends the work, good or bad|State done, blocked and out of budget as three separate ends.|loop,agent,until,keep going,autonom
+agents|bounded retries|a fixed number of tries, each testing a different cause|Allow three tries and record what each one ruled out.|retry,try,loop,again,agent
+agents|provenance|every claim carries its source and date|Cite the file, line or link for each claim and mark what is unconfirmed.|research,report,summar,find,review,learn
+agents|definition of done|the checkable facts that mean finished|List the facts that must be true at the end and how each one is checked.|build,ship,make,finish,better,improve
+product|job to be done|the progress someone wants from this|Say what the person is trying to get done and what they use today.|feature,idea,product,user,build
+product|time to value|how soon a new user gets the first real result|Measure from install to first useful result, not to sign-up.|onboarding,install,signup,first,setup
+product|pit of success|the safe choice is also the easy one|Make the good setting the default and make leaving it deliberate.|default,config,setup,settings,mistake
+product|paper cuts|small faults that add up|Collect the small irritations in the main flow and rank them by how often they happen.|annoying,small,polish,weird,bugs,friction
+product|friction log|a record of each step, what was expected and what happened|Use it from a clean start and log every step, expectation and surprise.|review,ux,usab,try,flow,experience
+product|transfer test|check that a borrowed idea fits here before copying it|For each borrowed idea, say what carries over and where the analogy breaks.|inspir,similar,learn from,competitor,ideas,like
+release|critical path|the chain that decides when it ships|Name the chain and report the date from it, not from the average.|deadline,eta,plan,ship,release,schedule
+release|feature flag|ship the code off, then turn it on for some|Put it behind a flag and show the off switch working.|rollout,beta,release,launch,risky
+release|rollback path|a tested way back|Do the rollback once before relying on it.|deploy,release,migrat,ship,publish
+release|environment parity|the rehearsal matches the real run|Rehearse the same commit in the same image as the real run.|ci,works on my,docker,linux,windows,build
+data|baseline|the number before the change, measured the same way|Measure before changing anything, with the same input and method.|improve,faster,better,optimi,benchmark,10x
+data|held-out set|cases never used while tuning|Keep some cases aside and report the result on those.|eval,prompt,model,accuracy,tune,score
+data|null result vs error|nothing found, against could not look|Report the two separately and never as a zero.|search,empty,none,scan,no results
+game|coyote time|a short grace period after leaving a ledge|Allow a jump for 100 ms after the edge and test both sides of the cutoff.|game,jump,platformer
+game|hitstop|a brief pause that gives a hit weight|Freeze attacker and target for three frames, not the interface.|game,hit,combat,punch
+game|frame pacing|even gaps between frames, not just a good average|Report the frame-time distribution rather than average fps.|game,fps,stutter,render

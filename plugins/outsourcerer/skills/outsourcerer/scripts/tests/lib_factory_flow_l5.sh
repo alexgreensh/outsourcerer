@@ -60,6 +60,10 @@ _osrc_fp_escalation_approve cap t5 "second answer"
 { echo '[gate]'; echo 'k = first'; for i in $(seq 1 3000); do echo "k$i = v$i"; done; } > "$TMP/big.profile"
 e="$( OSRC_FACTORY_PROFILE="$TMP/big.profile" _osrc_fp_get gate k 2>&1 >/dev/null )"; v="$( OSRC_FACTORY_PROFILE="$TMP/big.profile" _osrc_fp_get gate k 2>/dev/null )"
 [ "$v" = first ] && [ -z "$e" ] && ok "L5: the profile reader prints the first match and writes nothing to stderr" || bad "L5 profile reader: v=$v err=$e"
+# Quoted keys are literal text, never patterns: "[x]" and "a?c" keep their own values.
+printf '[factory.bench]\n"[x]" = 1\n"a?c" = 2\n' > "$TMP/glob.profile"
+v="$( OSRC_FACTORY_PROFILE="$TMP/glob.profile" _osrc_fp_section factory.bench | tr '\t\n' '=;' )"
+[ "$v" = '[x]=1;a?c=2;' ] && ok "L5: quoted profile keys with [ ] or ? keep their values" || bad "L5 profile glob keys: $v"
 
 # Launch cap and gate settings.
 [ "$(OSRC_FACTORY_PARALLEL=5 _osrc_fp_max_parallel)" = 5 ] && ok "L5: the cap reads OSRC_FACTORY_PARALLEL" || bad "L5 cap env"

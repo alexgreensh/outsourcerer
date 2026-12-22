@@ -130,7 +130,7 @@ printf '["swe-2-1","swe-2-1-high","swe-2-1-max","swe-2","swe","swe-2-high","swe-
 # is still High cost for the main model and must never enter the Free proof set.
 # Poison the cache in the pre-fix v1 format too: the extractor-versioned v2 key
 # must ignore it, or an upgraded install keeps treating paid Fusion ids as Free.
-rfmt=$(stat -f %m "$DOH/catalogs/dv.raw.json" 2>/dev/null || stat -c %Y "$DOH/catalogs/dv.raw.json" 2>/dev/null)
+rfmt=$(stat -c %Y "$DOH/catalogs/dv.raw.json" 2>/dev/null || stat -f %m "$DOH/catalogs/dv.raw.json" 2>/dev/null)
 printf '%s|fusion-claude-opus-sidekick-swe-2-medium\n' "$rfmt" > "$DOH/.devin-free-ids"
 idsout="$(HOME="$DHOME" OSRC_HOME="$DOH" OSRC_SOURCED=1 bash -c '. "'"$SRC"'" >/dev/null 2>&1; _devin_catalog_free_ids' 2>/dev/null)"
 case " $idsout " in

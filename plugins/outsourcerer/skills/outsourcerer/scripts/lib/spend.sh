@@ -706,6 +706,10 @@ _osrc_event() {  # <kind> <target> <detail> <next> [src]
     printf '{"ts":%s,"kind":"%s","target":"%s","detail":"%s","next":"%s","src":"%s"}\n' \
       "$ts" "$kind" "$target" "$d1" "$n1" "$src" >> "$f" 2>/dev/null || true
   fi
+  # Tell the person, like _sv_append does (cash cap 80%/park, caps, spend refusals; lib/notify.sh). A refusal
+  # names a provider lane, which never "moves on": the same one is told again after an hour.
+  local again=3600; [ "$src" != cashcap ] || again=""
+  declare -F osrc_notify_event >/dev/null && osrc_notify_event "$(_osrc_notify_kind "$kind" "$src" "$detail")" "$target" "$again" >/dev/null 2>&1
   printf 'EVENT %s %s %s %s\n' "$kind" "$target" "$ts" "$detail"
   printf 'NEXT %s\n' "$next"
 }
@@ -950,7 +954,7 @@ osrc_limits_summary() { osrc_lane_summary "$@"; }
 # half-installed update refuses launches instead of skipping the gate (torture-room arch F2).
 _OSRC_SPEND_GATE_FNS="_osrc_spend_gate _osrc_session_spend_gate _osrc_spend_ok _osrc_lane_spendable _osrc_dv_launch_prepare _osrc_dv_launch_id _osrc_session_relaunch_gated _osrc_session_model_gate _osrc_or_member_gate _osrc_cap_gate _osrc_session_cap_gate"
 _osrc_spend_libs_ok() {
-  [ "${_OSRC_LIBEND_SPEND:-}${_OSRC_LIBEND_SPENDPATHS:-}${_OSRC_LIBEND_DEVINFREE:-}${_OSRC_LIBEND_CAPS:-}${_OSRC_LIBEND_CASHCAP:-}" = 11111 ] || return 1
+  [ "${_OSRC_LIBEND_SPEND:-}${_OSRC_LIBEND_SPENDPATHS:-}${_OSRC_LIBEND_DEVINFREE:-}${_OSRC_LIBEND_CAPS:-}${_OSRC_LIBEND_CASHCAP:-}${_OSRC_LIBEND_JOBSTATE:-}" = 111111 ] || return 1
   declare -F $_OSRC_SPEND_GATE_FNS >/dev/null 2>&1
 }
 _OSRC_LIBEND_SPEND=1   # last line: the loader proves this lib loaded whole

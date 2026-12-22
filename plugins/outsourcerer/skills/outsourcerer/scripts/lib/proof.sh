@@ -806,7 +806,7 @@ osrc_proof_review_note() { # <lane> [head]
 # Mission Control: per-lane proof fields and the project's unverified count (lib/hub.sh calls these).
 osrc_proof_hub_lane() { # <lane-json> [id] -> lane json + {proof:{stamp,method,ok,stopped,lines}}
   local l="$1" id="${2:-}" f r=""
-  [ -n "$id" ] || id="$(jq -r '.id // ""' <<<"$l" 2>/dev/null)"
+  [ -n "$id" ] || { if type _osrc_lane_id >/dev/null 2>&1; then _osrc_lane_id "$l"; id="$_OSRC_LID"; else id="$(jq -r '.id // ""' <<<"$l" 2>/dev/null)"; fi; }
   _osrc_proof_id_ok "$id" || { printf '%s' "$l"; return 0; }
   f="$(_osrc_proof_file "$id")"
   # A review whose verdict was malformed twice waits on a person (lib/review.sh state needs-you).

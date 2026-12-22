@@ -250,7 +250,7 @@ _advise_refresh_detached() {
     [ $(( $(date +%s) - mt )) -lt 60 ] && return 0
     rmdir "$lock" 2>/dev/null || return 0
   fi
-  mkdir "$lock" 2>/dev/null || return 0
+  _osrc_atomic_mkdir "$lock" || return 0
   ( _advise_refresh_worker >/dev/null 2>&1; rmdir "$lock" 2>/dev/null ) &
   return 0
 }

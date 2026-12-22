@@ -9,6 +9,14 @@
 # and the PR from the GitHub cache the history pass already keeps (lib/hub-history.sh). This file
 # never calls the network: a repo with no cache simply shows no PR yet.
 
+# _osrc_lane_id <lane-json> -> sets _OSRC_LID. The builders write the id first, so it is read off the text
+# with no fork; any other shape asks jq.
+_osrc_lane_id() {
+  local re='^\{"id":"([A-Za-z0-9._-]+)"'
+  if [[ "$1" =~ $re ]]; then _OSRC_LID="${BASH_REMATCH[1]}"
+  else _OSRC_LID="$(jq -r '.id // ""' <<<"$1" 2>/dev/null)"; fi
+}
+
 # _osrc_hub_lane_label <lane-code|provider> [vehicle] -> sets _OSRC_LL to a human lane name. No fork.
 _osrc_hub_lane_label() {
   case "${1:-}" in
@@ -79,8 +87,8 @@ _osrc_hub_lanes_prs() {
   h="$(_osrc_hub_pr_heads "$2")"
   [ "$h" = '{}' ] && { printf '%s' "$1"; return 0; }
   mg="$(_osrc_hub_pr_heads "$2" merged)"
-  jq -c --argjson h "$h" --argjson mg "$mg" 'map(if ((.prs // "") == "") and ((.branch // "") != "") and $h[.branch] then . + {prs: $h[.branch]} else . end
-    | if .status == "Approved" and $mg[.branch // ""] then . + {status: "Merged", pct: 100} else . end)' <<<"$1" 2>/dev/null || printf '%s' "$1"
+  printf '%s\n' "$1" "$h" "$mg" | jq -cn 'input as $l | input as $h | input as $mg | $l | map(if ((.prs // "") == "") and ((.branch // "") != "") and $h[.branch] then . + {prs: $h[.branch]} else . end
+    | if .status == "Approved" and $mg[.branch // ""] then . + {status: "Merged", pct: 100} else . end)' 2>/dev/null || printf '%s' "$1"
 }
 
 # ---- states the builders must not round up -------------------------------------------------------
@@ -96,6 +104,13 @@ _osrc_hub_job_state() {
       case "$rc" in 0) st='done?' ;; ''|*[!0-9]*) : ;; *) st=failed ;; esac
     fi ;;
   esac
+  # No state was ever written, no process of its own is left and nothing moved for ten minutes: it is not working.
+  case "$st" in ''|'?')
+    if [ -n "$(find "$jd" -maxdepth 0 -type d -mmin +10 2>/dev/null)" ] && ! _osrc_job_pid_alive "$jd" "$(cat "$jd/pid" 2>/dev/null)" \
+      && ! kill -0 "$(cat "$jd/supervisor_pid" 2>/dev/null || echo x)" 2>/dev/null; then st=interrupted; fi ;;
+  esac
+  # Still launching because every job slot is taken (lib/job_slots.sh): nothing is being built yet.
+  [ "$st" != launching ] || ! _osrc_slots_queued "$id" || st=queued
   printf '%s' "$st"
 }
 
@@ -109,6 +124,38 @@ _osrc_hub_ad_failed() {
 }
 # _osrc_hub_paused <id> <state> -> 0 when the disk policy paused this still-running lane (lib/disk_policy.sh).
 _osrc_hub_paused() {
-  case "${2:-}" in done|done\?|failed|canceled|gone|interrupted) return 1 ;; esac
+  [ "${2:-}" = gone ] && return 1; _osrc_job_ended "${2:-}" && return 1
   type _osrc_disk_target_paused >/dev/null 2>&1 && _osrc_disk_target_paused "$1" 2>/dev/null
+}
+
+# _osrc_hub_person_lanes -> the lanes whose review or proof stopped for a person, one id per line.
+_osrc_hub_person_lanes() {
+  _osrc_hub_review_items | jq -r 'select(.state == "needs-you") | .lane // empty' 2>/dev/null
+  grep -l '"stopped": *true' "$OSRC_HOME"/proof/*/rounds.json 2>/dev/null | sed 's|/rounds.json$||; s|.*/||'
+  return 0
+}
+
+# _osrc_hub_unowned_jobs <claimed-ids> -> the jobs no session claims that are worth a row, one id per line,
+# then "+N" for the finished ones left out. Listed: every job that is not over; every one that waits on a
+# person, however old; and from the last day the newest OSRC_HUB_UNOWNED_ENDED (20) that ended. A fleet leaves
+# hundreds of finished jobs a day, and each row costs a dozen processes on every export.
+_osrc_hub_unowned_jobs() {
+  local nl='
+' jd id st recent waits cap="${OSRC_HUB_UNOWNED_ENDED:-20}" keep="" over="" fin=0
+  case "$cap" in ''|*[!0-9]*) cap=20 ;; esac
+  recent="$(find "$OSRC_JOBS/" -mindepth 1 -maxdepth 1 -mmin -1440 2>/dev/null | sed 's|.*/||')"
+  waits="$(_osrc_hub_person_lanes)"
+  for jd in "$OSRC_JOBS"/*/; do
+    [ -d "$jd" ] || continue
+    id="${jd%/}"; id="${id##*/}"
+    case "$nl$1$nl" in *"$nl$id$nl"*) continue ;; esac
+    st=""; [ ! -f "$jd/status" ] || IFS= read -r st 2>/dev/null < "$jd/status" || :
+    if ! _osrc_job_ended "$st"; then keep="$keep$id$nl"; continue; fi
+    case "$st" in *blocked) keep="$keep$id$nl"; continue ;; esac
+    case "$nl$waits$nl" in *"$nl$id$nl"*) keep="$keep$id$nl"; continue ;; esac
+    case "$nl$recent$nl" in *"$nl$id$nl"*) ;; *) continue ;; esac
+    over="$over$id$nl"; fin=$((fin + 1))
+  done
+  { printf '%s' "$keep"; [ "$cap" -eq 0 ] || printf '%s' "$over" | tail -n "$cap"; } | LC_ALL=C sort
+  [ "$fin" -le "$cap" ] || printf '+%s\n' "$((fin - cap))"
 }

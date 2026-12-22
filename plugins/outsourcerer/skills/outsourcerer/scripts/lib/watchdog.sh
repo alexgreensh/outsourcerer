@@ -77,7 +77,7 @@ _agy_fs_activity() {
   if [ -d "$jd" ]; then
     hit="$(find "$jd" -maxdepth 2 -type f -newer "$jd/.fsmark" \
              ! -name 'out.log' ! -name 'status' ! -name 'pid' ! -name 'pgid' \
-             ! -name 'pid_start' ! -name 'supervisor_pid' ! -name 'supervisor_pid_start' \
+             ! -name '*pid_start' ! -name '*pid_start.utc' ! -name 'supervisor_pid' \
              ! -name 'meta.json' ! -name 'meta.json.tmp' ! -name 'reason' ! -name 'exit' \
              ! -name 'progress' ! -name '.fsmark' ! -name '.startmark' \
              ! -name 'nowrite_age' ! -name 'started_at' ! -name 'lockwait' \
@@ -90,7 +90,8 @@ _agy_fs_activity() {
 # _supervise <job-dir> <stall_warn> <stall_kill> <hard_timeout> -- <cmd...>
 # Byte-growth watchdog + OSRC:: semantic layer + exit contract (0 done / 2 done? / 3 blocked /
 # 124 timeout / 125 wedged / other = delegate rc).
-_supervise() {
+_supervise() { _supervise_run "$@"; local rc=$?; _osrc_slots_release "$1"; return "$rc"; }   # its slot: lib/job_slots.sh
+_supervise_run() {
   local jd="$1" warn="$2" kill_after="$3" hard="$4"; shift 4
   [ "${1:-}" = "--" ] && shift
   # Job dir private, out.log restricted. The job dir usually already exists (the launcher claimed
@@ -99,6 +100,9 @@ _supervise() {
   # directory mode: a filesystem without permission bits cannot be made to express one.
   _mkdir_private "$jd"
   : > "$jd/out.log"; chmod 600 "$jd/out.log" 2>/dev/null || true
+  # One cap for the whole machine (lib/job_slots.sh): may wait here, before the clock of this job starts.
+  _osrc_slots_wait "$jd" || true
+  if _osrc_job_cancel_requested "$jd"; then _osrc_job_mark_canceled "$jd"; echo 130 > "$jd/exit"; return 130; fi
   echo running > "$jd/status"
   # Launch the delegate as its OWN process-group leader so a wedged descendant that
   # re-parents to PID 1 when its parent dies can still be reached by `kill -- -PGID`.
@@ -140,6 +144,7 @@ _supervise() {
   fi
   local t0 last_size=0 last_change now size idle age _jcwd="" _idmt=""
   t0=$(date +%s); last_change=$t0
+  rm -f "$jd/pid_start" "$jd/pid_start.utc" 2>/dev/null   # an earlier run's start time would call this new process a stranger
   echo "$pid" > "$jd/pid"
   # Persist the SUPERVISOR's own pid + start-time too. If this watchdog process is killed
   # but the delegate it spawned is orphaned and keeps running, none of the stall/timeout/print-mode
@@ -152,6 +157,7 @@ _supervise() {
   # written by the previous release (plain-locale records) are still read correctly: the
   # readers go through _pid_start_file_match, which accepts either rendering of the SAME
   # live process.
+  _osrc_start_utc "$$" "$jd/supervisor_pid_start"
   LC_ALL=C ps -o lstart= -p "$$" 2>/dev/null | sed 's/^[[:space:]]*//;s/[[:space:]]*$//;s/[[:space:]][[:space:]]*/ /g' > "$jd/supervisor_pid_start" 2>/dev/null || true
   # Record start time for PID-reuse detection through the one canonical helper (_pid_start_identity).
   # NO epoch fallback (#60): when the read fails the baseline stays UNKNOWN until the first real lstart
@@ -159,9 +165,13 @@ _supervise() {
   # after a transient ps failure would have killed a healthy child as a reused pid. A missing pid_start
   # file reads as "cannot tell" (rc 2) to every other reader, the fail-safe direction.
   local _stime; _stime="$(_pid_start_identity "$pid" 2>/dev/null)" || _stime=""
-  [ -n "$_stime" ] && printf '%s\n' "$_stime" > "$jd/pid_start"
+  [ -n "$_stime" ] && { _osrc_start_utc "$pid" "$jd/pid_start"; printf '%s\n' "$_stime" > "$jd/pid_start"; }
+  # Canceled between the check above and the pid record: cancel saw no pid to stop, so stop it here.
+  if _osrc_job_cancel_requested "$jd"; then
+    _kill_job "$jd" "$pid"; wait "$pid" 2>/dev/null; _osrc_job_mark_canceled "$jd"; echo 130 > "$jd/exit"; return 130
+  fi
   # Signal trap: kill the delegate tree if the supervisor is signaled.
-  trap '_kill_job "$jd" "$pid"; echo interrupted > "$jd/status"; printf "interrupted:signal\n" > "$jd/reason" 2>/dev/null || true; exit 130' TERM INT
+  trap '_kill_job "$jd" "$pid"; _osrc_slots_release "$jd"; echo interrupted > "$jd/status"; printf "interrupted:signal\n" > "$jd/reason" 2>/dev/null || true; exit 130' TERM INT
   # Exploration-spiral guard: a mutating verb that reads/greps forever grows the log, so the
   # byte-growth timer never trips. Track WRITES too. First expose "exploring?" so it can be steered;
   # if it then remains both write-free AND output-silent for another bounded window, stop it as a
@@ -220,7 +230,7 @@ _supervise() {
     # Baseline unknown at spawn (#60): latch the first real read and heal pid_start. A pid recycled before
     # the latch is indistinguishable from the child; the stall and hard-timeout arms bound it, late but
     # never falsely.
-    [ -n "$_live_stime" ] && [ -z "$_stime" ] && { _stime="$_live_stime"; printf '%s\n' "$_stime" > "$jd/pid_start" 2>/dev/null || true; }
+    [ -n "$_live_stime" ] && [ -z "$_stime" ] && { _stime="$_live_stime"; _osrc_start_utc "$pid" "$jd/pid_start"; printf '%s\n' "$_stime" > "$jd/pid_start" 2>/dev/null || true; }
     if [ -n "$_live_stime" ] && [ "$_live_stime" != "$_stime" ]; then
       echo "[outsourcerer] WARN: PID $pid reused by another process, treating job as dead" >&2
       echo interrupted > "$jd/status"; printf 'interrupted:pid-reuse\n' > "$jd/reason" 2>/dev/null || true; echo 130 > "$jd/exit"; return 130
@@ -531,9 +541,9 @@ _supervise() {
   # `cancel` kills the delegate out of band and writes `canceled` as the authoritative terminal state.
   # When the loop above exits on that kill, don't overwrite it with a post-mortem verdict (`failed`/
   # `done?`) — that would misreport a user cancel as a provider failure in the outcome ledger.
-  case "$(cat "$jd/status" 2>/dev/null)" in
-    canceled) return "$rc" ;;
-  esac
+  # The marker, not the word: cancel writes the word only after its kill, which this loop can outrun.
+  if _osrc_job_cancel_requested "$jd"; then _osrc_job_mark_canceled "$jd"; return "$rc"; fi
+  [ "$(cat "$jd/status" 2>/dev/null)" = canceled ] && return "$rc"
   # The delegate stopped on its own after a cash-cap wrap-up request: that is a park, not a finish.
   if declare -F _osrc_cashcap_finish >/dev/null && _osrc_cashcap_finish "$jd"; then return 3; fi
   # A clean process exit is not a successful delegation when it emitted only launcher/disclosure

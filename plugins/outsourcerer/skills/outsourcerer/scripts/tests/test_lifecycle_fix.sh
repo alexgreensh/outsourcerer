@@ -303,9 +303,9 @@ SH
   mkdir -p "$OSRC_HOME"; printf '%s\n' '{"x":1}' > "$file"
   _state_lock_acquire "$file"
   [ -f "$file.lock" ] || exit 1
-  old_inode="$(stat -f '%i' "$file" 2>/dev/null || stat -c '%i' "$file")"
+  old_inode="$(stat -c '%i' "$file" 2>/dev/null || stat -f '%i' "$file")"
   _state_file_rewrite_locked "$file" '{"x":2}'
-  new_inode="$(stat -f '%i' "$file" 2>/dev/null || stat -c '%i' "$file")"
+  new_inode="$(stat -c '%i' "$file" 2>/dev/null || stat -f '%i' "$file")"
   [ "$old_inode" != "$new_inode" ] && [ -f "$file.lock" ] || exit 1
   _state_lock_release "$file"
   _state_append "$file" '{"x":3}'

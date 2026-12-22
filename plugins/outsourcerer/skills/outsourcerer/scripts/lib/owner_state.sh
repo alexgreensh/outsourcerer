@@ -28,10 +28,7 @@ _owned_live_state() {
   fi
   if [ -d "$OSRC_JOBS/$id" ]; then
     st="$(_reconcile_status "$id" 2>/dev/null || printf '?')"
-    case "$st" in
-      done|'done?'|blocked|permission-blocked|failed|wedged|timeout|interrupted|canceled) printf 'done' ;;
-      *) printf 'live' ;;
-    esac
+    if _osrc_job_ended "$st"; then printf 'done'; else printf 'live'; fi
     return 0
   fi
   if [ -e "$OSRC_HOME/autodetach/$id.log" ] || [ -e "$OSRC_HOME/autodetach/$id.rc" ]; then
@@ -76,8 +73,8 @@ _owned_live_states() {
     if [ -f "$OSRC_HOME/remote/$id.json" ] && type _osrc_remote_rec_set >/dev/null 2>&1; then remotes="$remotes $id"
     elif [ -d "$OSRC_JOBS/$id" ]; then
       st=""; read -r st 2>/dev/null < "$OSRC_JOBS/$id/status"
+      if _osrc_job_ended "$st"; then printf '%s done\n' "$id"; continue; fi
       case "$st" in
-        done|'done?'|blocked|permission-blocked|failed|wedged|timeout|interrupted|canceled) printf '%s done\n' "$id" ;;
         running|stalled\?|exploring\?|no-progress-writes)
           pid=""; read -r pid 2>/dev/null < "$OSRC_JOBS/$id/pid"
           case "$pid" in ''|*[!0-9]*) rest="$rest $id" ;; *) jobs="$jobs $id:$pid"; pids="$pids${pids:+,}$pid" ;; esac ;;
