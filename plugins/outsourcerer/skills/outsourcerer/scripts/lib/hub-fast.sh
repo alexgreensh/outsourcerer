@@ -521,7 +521,7 @@ EOF
     id="${jd%/}"; id="${id##*/}"
     case "$_nl$claimed" in *"$_nl$id$_nl"*) continue ;; esac
     st=""; [ -f "$jd/status" ] && IFS= read -r st 2>/dev/null < "$jd/status" || true
-    case "$st" in done|'done?'|failed|blocked|timeout|wedged|canceled|permission-blocked|interrupted) continue ;; esac
+    _osrc_job_ended "$st" && continue
     if [ -s "$jd/exit" ]; then
       IFS= read -r rc 2>/dev/null < "$jd/exit" || rc=""
       case "$rc" in ''|*[!0-9]*) ;; *) continue ;; esac

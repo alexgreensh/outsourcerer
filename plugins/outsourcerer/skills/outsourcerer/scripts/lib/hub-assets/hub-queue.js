@@ -9,6 +9,14 @@
   window.OSRC_HUB_FOLD = {
     get(k, def) { if (k in mem) return mem[k]; try { const v = localStorage.getItem(k); return v == null ? !!def : v === '1'; } catch (e) { return !!def; } },
     set(k, v) { mem[k] = !!v; try { localStorage.setItem(k, v ? '1' : '0'); } catch (e) {} },
+    // The one fold of the page. Its whole header row is the button, and the header stays at the top of the window
+    // while its content scrolls, so a long fold closes from anywhere; closing brings the header back into view.
+    make(id, key, label, body, def, el, ic) {
+      const det = el('details', 'mc-fold'), s = el('summary'), ch = ic('chevron-right'), F = window.OSRC_HUB_FOLD;
+      det.id = id; det.open = F.get(key, def); ch.setAttribute('class', 'chev'); s.append(ch, el('span', null, label)); det.append(s, body);
+      det.addEventListener('toggle', () => { F.set(key, det.open); if (!det.open && det.getBoundingClientRect && det.getBoundingClientRect().top < 0) det.scrollIntoView({ block: 'start' }); });
+      return det;
+    },
   };
 
   window.OSRC_HUB_QUEUE = function (ctx, h) {
@@ -51,10 +59,7 @@
     }
 
     function fold(id, key, label, body, def) {
-      const det = el('details', 'mc-fold'); det.id = id; det.open = F.get(key, def);
-      const s = el('summary'); const ch = ic('chevron-right'); ch.setAttribute('class', 'chev'); s.append(ch, el('span', null, label)); det.append(s, body);
-      det.addEventListener('toggle', () => F.set(key, det.open));
-      return det;
+      return F.make(id, key, label, body, def, el, ic);
     }
 
     function queue(q, title) {
@@ -74,9 +79,9 @@
       const r = el('article', 'prow' + (n ? ' live' : '')); r.id = 'tile-' + p.id;
       const main = el('div', 'pr-main'), nm = h.nameInto(el('button', 'pt-name'), p.name, el); nm.type = 'button'; nm.id = 'ptn-' + p.id;
       nm.addEventListener('click', (e) => { e.stopPropagation(); ctx.go(p.id); });
-      const head = el('div', 'pr-head'); head.append(el('span', 'dot ' + (shipped ? 'shipped' : n ? 'ok' : '')), nm);
-      if (ds) head.append(el('span', 'pr-q', ds + (ds === 1 ? ' question' : ' questions')));
       const ns = shipped || !window.OSRC_HUB_ATTN || !window.OSRC_HUB_ATTN.stuck ? 0 : window.OSRC_HUB_ATTN.stuck(p);
+      const head = el('div', 'pr-head'); head.append(el('span', 'dot ' + (ds + ns ? 'waiting' : shipped ? 'shipped' : n ? 'ok' : p.status || 'building')), nm);   // same dot as the sidebar
+      if (ds) head.append(el('span', 'pr-q', ds + (ds === 1 ? ' question' : ' questions')));
       if (ns) head.append(el('span', 'pr-q', ns + (ns === 1 ? ' stuck agent' : ' stuck agents')));
       main.append(head);
       if (p.tagline) main.append(el('p', 'pt-tag', p.tagline));

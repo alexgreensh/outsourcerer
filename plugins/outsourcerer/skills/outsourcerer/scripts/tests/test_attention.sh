@@ -34,19 +34,21 @@ in='{"lanes":[
  {"id":"r","status":"Review"},{"id":"rp","status":"Review","proof":{"ok":true,"method":"cmd"}},
  {"id":"d","status":"Done"},{"id":"dn","status":"Done","proof":{"ok":true,"method":"none"}},{"id":"dr","status":"Done","proof":{"ok":true,"method":"review"}},
  {"id":"df","status":"Done","proof":{"ok":false,"method":"cmd"}},
+ {"id":"wt","status":"waiting"},{"id":"pk","status":"Parked"},{"id":"td","status":"todo"},{"id":"bl","status":"Blocked"},
  {"id":"m","status":"Merged"},{"id":"ap","status":"Approved"},{"id":"c","status":"Canceled"}],
  "alerts":[{"kind":"stalled","lane":"s","text":"x"}]}'
 out="$(lib _osrc_hub_truth "$in" "$(date +%s)")"
 want='{"a":"needs-you","q":"needs-you","l":"needs-you","v":"needs-you","w":"working","s":"stuck","p":"stuck","f":"stuck",
  "r":"done-unchecked","rp":"done-verified","d":"done-unchecked","dn":"done-unchecked","dr":"done-unchecked","df":"done-unchecked",
+ "wt":"waiting","pk":"waiting","td":"waiting","bl":"waiting",
  "m":"done-verified","ap":"done-verified","c":"done-unchecked"}'
 got="$(jq -c '[.lanes[] | {(.id): .attentionState}] | add' <<<"$out" 2>/dev/null)"
 jq -en --argjson w "$want" --argjson g "${got:-null}" '$w == $g' >/dev/null \
-  && ok "hub: every lane gets one of the five states, by the documented rules" || no "hub states: $got"
+  && ok "hub: every lane gets one of the six states, by the documented rules" || no "hub states: $got"
 jq -e '[.lanes[] | .attention] | all(type == "string")' >/dev/null <<<"$out" \
   && ok "hub: the finer attention reason stays next to it" || no "attention reason lost"
-jq -e '[.lanes[].attentionState] | unique - ["needs-you","working","done-unchecked","done-verified","stuck"] == []' >/dev/null <<<"$out" \
-  && ok "hub: no value outside the five" || no "hub: out-of-vocabulary state"
+jq -e '[.lanes[].attentionState] | unique - ["needs-you","working","waiting","done-unchecked","done-verified","stuck"] == []' >/dev/null <<<"$out" \
+  && ok "hub: no value outside the six" || no "hub: out-of-vocabulary state"
 
 echo "=== hub: a real export ==="
 mkdir -p "$OSRC_HOME/owners/s-at" "$OSRC_HOME/hub/seen/s-at"; touch "$OSRC_HOME/hub/seen/s-at/.beat"

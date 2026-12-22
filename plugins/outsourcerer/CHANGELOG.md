@@ -10,6 +10,13 @@ All notable changes to the Outsourcerer plugin are documented here.
 - **Folds fold, and the sidebar stays put.** Sections keep the state you left them in, and the sidebar no longer scrolls sideways.
 - **One background export instead of a pile.** Slow exports used to stack up (dozens at once on a busy machine), which made cards go stale and the whole machine slow. One worker now runs at a time, and healthy state files cost one `jq` each.
 - **`boost`: expert words for a vague prompt.** `outsourcerer boost "<prompt>"` (or `/outsourcerer:boost`) lists the exact terms that fit what you described, each with an ask, and the agent rewrites the prompt in front of you. It runs locally, calls no model, and never rewrites silently. See `references/prompt-boost.md`.
+- **Plan limits you can read at a glance.** Each plan is one bar of what is left, with its reset day. A tick shows where steady use would be, and a plan that will run out early says when. Every plan is always listed, spent ones included, and a reading too old to trust shows no bar. Click a plan for all its windows.
+- **Home uses the width.** Decisions and projects sit side by side on a wide screen, and plans stay at the bottom of the sidebar.
+- **Every fold works the same.** The whole header is the button, it stays in reach while you scroll a long section, and closing it brings you back to where it was. A project's hover card no longer covers the page you just opened, and the status bar stays on screen on long pages.
+- **Agent counts are real.** Home showed "1 agent working" while six were. Queued, parked and idle tracks no longer count as working, and the export and the page now read every status word the same way.
+- **`cancel` cancels.** A job canceled while it was still launching ran anyway. Job endings are now read by one rule everywhere, so a finished-but-unchecked job says so.
+- **Two installed versions no longer share an export.** One could print the other's result after waiting for it. An export waiting on a lock folder that vanished no longer spins forever.
+- **Every command starts faster on a busy history.** The unwatched-job check started two processes per job ever kept.
 - **Locks hold on Ubuntu 26.04.** Its `mkdir` can report success for a folder that already exists, so two processes could both win a claim, including the cash cap's. Every claim now uses a helper that has one winner, and a test refuses a bare `mkdir` claim.
 
 ## 0.19.1

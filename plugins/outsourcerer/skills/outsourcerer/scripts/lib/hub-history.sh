@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # lib/hub-history.sh -- Mission Control History: one timeline per project, newest first.
 #   * Lanes: every lane that ran for the orchestrator (registry start/end, jobs meta, remote lanes), with a
-#     human name (lib/hub-lanename.sh, never an id) and an outcome: running | finished | stopped | failed.
+#     human name (lib/hub-lanename.sh, never an id) and an outcome: running | finished | unverified | stopped | failed.
 #   * Releases, merged/closed PRs and closed issues of the project's GitHub repo, READ-ONLY through `gh`
 #     list commands only, cached in $OSRC_HOME/hub/cache for OSRC_HUB_GH_TTL (600 s) so the page never
 #     hammers the API. No gh / offline: local `git tag` and one neutral "GitHub not reachable" flag.
@@ -163,8 +163,10 @@ _osrc_hub_history_lanes() {
     [ "$mine" = 1 ] || continue
     local out=""
     if [ "$src" = job ]; then
-      case "$status" in done|succeeded|success) out=finished ;; failed|error|timeout|killed) out=failed ;;
-        canceled|cancelled|stopped) out=stopped ;; running|starting|queued|waiting|'') out=running ;; *) out=stopped ;; esac
+      _osrc_job_outcome "$status"
+      # The word on disk is only what was true when written: a live-looking job is checked against its process.
+      [ "$_OSRC_JO" = running ] && [ -n "$status" ] && { status="$(_osrc_hub_job_state_fast "$id")"; _osrc_job_outcome "$status"; }
+      out="$_OSRC_JO"
     else
       if [ -z "$end" ]; then
         if type _osrc_hub_tmux_row >/dev/null 2>&1 && _osrc_hub_tmux_row "$id" >/dev/null 2>&1; then out=running

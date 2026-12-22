@@ -214,7 +214,7 @@ _osrc_hub_lane_live_fields() {
 # $OSRC_HOME/hub/cache/<slug>.json holds the last doc of a project with nothing that can move on its own:
 # no live lane, no tmux session, no remote lane, every lane terminal. It is reused while no input under
 # the project is newer than the cache file and it is under an hour old. Anything live is rebuilt.
-_OSRC_HUB_CACHE_V=7   # r7: board percent keeps the report (pctSource); r6 docs carry a zeroed pct
+_OSRC_HUB_CACHE_V=9   # r9: sessionsNow counts only sessions at work, one reading of every status word; r7: board percent keeps the report (pctSource); r6 docs carry a zeroed pct
 
 _osrc_hub_cache_paths() { # <slug> -> every file or dir whose change invalidates the project
   local slug="$1" t id rf

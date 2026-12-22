@@ -6,8 +6,6 @@
 .rail-mid > *, .llist, .plist, .lrow > * { min-width: 0; max-width: 100%; }
 .lrow { grid-template-columns: 12px minmax(0, 1fr) auto; }
 .lrow .lf { white-space: normal; max-width: 9em; }
-.lrow .lwins { grid-template-columns: minmax(0, auto) minmax(28px, 1fr) 2.8em; }
-.lrow .lwr { white-space: normal; }
 .pbtn .rq { min-width: 24px; height: 24px; padding: 0 7px; border-radius: 999px; background: var(--hi); color: var(--on-hi); border: 1.5px solid var(--hi-line); font-size: .8rem; font-weight: 700; line-height: 21px; text-align: center; }
 .proj { padding: 2px 6px; }
 
@@ -43,11 +41,18 @@
 .qbody .dec { background: none; border: 0; box-shadow: none; padding: 0; }
 .qbody .dec > .q, .qbody .dec > .tags { display: none; }
 
-/* ---- folds that stay how you left them ---- */
-.mc-fold > summary { list-style: none; display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 4px 10px 4px 4px; border-radius: 10px; font-weight: 600; cursor: pointer; }
+/* ---- folds: one look, one builder (OSRC_HUB_FOLD.make), the whole row is the button ---- */
+.mc-fold > summary { list-style: none; display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 4px 12px 4px 8px; margin: 0; border-radius: 12px; font-weight: 600; font-size: 1rem; cursor: pointer; user-select: none; -webkit-user-select: none; }
 .mc-fold > summary::-webkit-details-marker { display: none; }
 .mc-fold > summary:hover { background: var(--thumb); }
-.mc-fold[open] > summary { margin-bottom: 10px; }
+.mc-fold[open] > summary { position: sticky; top: var(--alive-h, 0px); z-index: 2; background: var(--paper); margin-bottom: 8px; }
+.mc-fold[open] > summary:hover { background: var(--thumb); }
+/* sidebar folds: the button covers its whole heading row */
+.rail h2:has(.lfold) { position: relative; min-height: 36px; padding-inline: 6px; border-radius: 10px; }
+.rail h2:has(.lfold):hover { background: var(--thumb); }
+.rail .lfold { min-height: 36px; margin: 0; padding: 0; background: none; }
+.rail .lfold::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
+.rail #checkplans, .rail #lstamp .rfr { position: relative; z-index: 1; }
 
 /* ---- project rows ---- */
 .prows { border: 1.5px solid var(--edge); border-radius: 16px; background: var(--card); overflow: hidden; }
@@ -125,3 +130,51 @@
 
 /* the flow strip: where the work is now is a fact, not a call to action, so it is not yellow */
 .node.now { background: var(--card); border-color: var(--edge); box-shadow: inset 0 -5px 0 var(--ink); }
+
+/* ---- plans as tanks (hub-plans.js): name and percent, then the bar and its reset ---- */
+:root { --dot-low: #c77700; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --dot-low: #f2a93b; } }
+:root[data-theme="dark"], :root[data-osrc-theme="dark"] { --dot-low: #f2a93b; }
+:root[data-osrc-theme="light"] { --dot-low: #c77700; }
+#plans { flex: none; display: flex; flex-direction: column; gap: 2px; min-width: 0; max-height: 52%; border-top: 1.5px solid var(--line); padding-top: 8px; }
+#plans .llist { overflow-y: auto; min-height: 0; gap: 0; scrollbar-width: thin; }
+.lrow { grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; padding: 5px 6px; border-radius: 10px; }
+.lrow.has-tank { display: flex; flex-direction: column; gap: 7px; }
+.tank { display: grid; grid-template-columns: minmax(0, 1fr) 1.9em 4.3em; gap: 3px 6px; align-items: center; width: 100%; }
+.tank .nm { grid-column: 1 / 3; font-size: .92rem; min-width: 0; }
+.tank .nmt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tank .lfn { text-align: end; white-space: nowrap; }
+.tank .lfu { font-weight: 400; font-size: .85em; }
+.lrow .lsay { grid-column: 1 / -1; font-size: .78rem; font-weight: 600; line-height: 1.3; text-align: start; }
+.lrow .lfd, .lrow .lwhy, .lrow .tags, .lrow .rn { grid-column: 1 / -1; }
+.lbe { position: absolute; top: -2px; bottom: -2px; width: 2px; margin-inline-start: -1px; border-radius: 1px; background: var(--ink); }
+#hc .lwins { display: flex; flex-direction: column; gap: 10px; margin: 8px 0; }
+#hc .lwin { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 12px; align-items: center; font-size: .85rem; }
+#hc .lwl { font-weight: 600; } #hc .lbar { grid-column: 1 / -1; } #hc .lwr { grid-column: 1 / -1; font-size: .8rem; }
+
+/* ---- room: a tighter sidebar, and Home in two columns when the window is wide ---- */
+@media (min-width: 861px) { .rail { top: var(--alive-h, 0px); height: calc(100dvh - var(--alive-h, 0px)); } }
+.mc-fold, .wgroup { scroll-margin-top: var(--alive-h, 0px); }
+.rail { gap: 10px; padding-block: 14px 10px; }
+.rail-mid { gap: 8px; }
+.plist { gap: 1px; }
+.proj { padding: 0; border-radius: 10px; }
+.pbtn { padding: 6px 8px; min-height: 36px; }
+.credits { gap: 4px; padding-top: 8px; font-size: .82rem; }
+.credits .star { font-size: .8rem; padding: 2px 10px; }
+@media (min-width: 1280px) {
+  .main:has(> .ph.home):has(> .queue) { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); grid-template-rows: repeat(5, auto) 1fr; gap: 0 32px; align-items: start; }
+  .main:has(> .ph.home):has(> .queue) > * { grid-column: 2; margin-bottom: 24px; }
+  .main:has(> .ph.home):has(> .queue) > .ph.home { grid-column: 1 / -1; }
+  .main:has(> .ph.home):has(> .queue) > .queue { grid-column: 1; grid-row: 2 / span 5; }
+  .main:has(> .queue) .prow { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .main:has(> .queue) .pr-side .bar { width: 100%; }
+}
+body { margin: 0; }
+.main h2 { font-size: 1.15rem; }
+.tank .lwr { grid-column: 2 / 4; font-size: .78rem; text-align: end; white-space: nowrap; }
+.cred-row { flex-wrap: nowrap; gap: 6px; } .social { gap: 0; } .social a { padding: 7px; margin: -4px 0; }
+.pr-side > * { max-width: 100%; } .pr-side > .lst { align-self: flex-start; }
+.qitem.is-open .qa { display: none; }
+#hc .lwk { font-size: .78rem; line-height: 1.35; }
+.app { min-height: calc(100dvh - var(--alive-h, 0px)); }

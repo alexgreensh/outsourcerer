@@ -23,7 +23,7 @@ const ctx = {
   $: (id) => ids[id] || null,
   el: (tag, cls, t) => { const e = node(tag); if (cls) e.className = cls; if (t != null) e.textContent = t; return e; },
   document: { createTextNode: (t) => ({ textContent: t, children: [] }) },
-  ic: () => node('i'), hlogo: () => node('span'), pop() {}, staleCheck() {}, limitsOpen: () => true,
+  ic: () => node('i'), hlogo: () => node('span'), pop() {}, staleCheck() {},
 };
 vm.runInNewContext(src + '\nrenderLimits();', ctx);
 ids.llist.children.filter((r) => r.className === 'lrow').forEach((r) => {

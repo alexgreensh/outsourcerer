@@ -11732,21 +11732,7 @@ cmd_logs() {
   return "$rc"
 }
 
-cmd_cancel() {
-  local id="${1:-}"; [ -n "$id" ] || die "cancel needs a job id"
-  local jd="$OSRC_JOBS/$id"; [ -d "$jd" ] || die "no such job: $id"
-  local pid; pid="$(cat "$jd/pid" 2>/dev/null)"
-  [ -n "$pid" ] && _kill_job "$jd" "$pid"
-  echo canceled > "$jd/status"; printf 'canceled:operator\n' > "$jd/reason" 2>/dev/null || true; echo "canceled $id"
-  _osrc_disk_resume_rec "$jd/disk-paused" 2>/dev/null   # disk-paused: SIGCONT so the TERM lands and the supervisor reaps
-  # DISCLOSED limitation: Cline's hub/spoke topology can detach spokes outside this job's tree, which
-  # _kill_tree may not reach; warn so the operator can check for survivors.
-  local _clane; _clane="$(jq -r '.lane // .provider // ""' "$jd/meta.json" 2>/dev/null)"
-  case "$_clane" in
-    cline) echo "  warning: Cline uses detached hub/spoke processes — a spoke may survive this cancel. Check with: pgrep -fl cline" >&2 ;;
-  esac
-}
-
+# cmd_cancel: lib/job_state.sh.
 # cleanup <job-id|fanout-gid> [--force] -> remove a job's git worktree(s); bare
 # `cleanup` is the manifest dry run, --apply deletes SAFE items, --ack acknowledges ASK.
 # cmd_cleanup/cmd_gc live in lib/cleanup.sh (loaded below); the target-removal path is
@@ -12056,7 +12042,7 @@ _fanout_running() {
     st="$(_reconcile_status "$jid" 2>/dev/null || echo interrupted)"
     # `interrupted` is terminal. Reconciliation flips dead jobs to it, so omitting it here means a
     # killed member is counted as live forever and `fanout wait` never returns.
-    case "$st" in done|done\?|failed|blocked|timeout|wedged|canceled|permission-blocked|interrupted) ;; *) n=$((n+1)) ;; esac
+    _osrc_job_ended "$st" || n=$((n+1))
   done < "$gd/members.tsv"
   printf '%s' "$n"
 }

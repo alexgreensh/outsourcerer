@@ -312,7 +312,7 @@ _osrc_disk_keepalive() { # <jd> <paused|resumed>
     >> "$1/out.log" 2>/dev/null || true
 }
 
-_osrc_disk_terminal_status() { case "${1:-}" in done|'done?'|failed|blocked|timeout|wedged|canceled|permission-blocked|interrupted) return 0 ;; esac; return 1; }
+_osrc_disk_terminal_status() { _osrc_job_ended "${1:-}"; }
 
 # _osrc_disk_busy_pids -> " pid pid " of processes a SIGSTOP must not freeze: owners of an
 # Outsourcerer mkdir lock (*.lock/owner under OSRC_HOME, leading pid) and git commands under two

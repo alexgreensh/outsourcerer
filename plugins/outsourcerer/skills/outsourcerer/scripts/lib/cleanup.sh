@@ -956,9 +956,7 @@ cmd_gc() {
     case "$st" in
       running|stalled\?|exploring\?|no-progress-writes|launching) st="$(_reconcile_status "$(basename "$d")" 2>/dev/null || echo "$st")" ;;
     esac
-    case "$st" in done|'done?'|failed|blocked|timeout|wedged|canceled|permission-blocked|interrupted) ;;
-      *) skipped=$((skipped+1)); continue ;;
-    esac
+    _osrc_job_ended "$st" || { skipped=$((skipped+1)); continue; }
     mtime="$(_mtime "$d")"
     if [ -z "$mtime" ] || ! printf '%s\n' "$mtime" | grep -q '^[0-9][0-9]*$'; then
       skipped=$((skipped+1)); continue

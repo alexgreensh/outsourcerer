@@ -16,11 +16,13 @@ _unwatched_jobs() {
   [ -d "$OSRC_JOBS" ] || return 0
   for jd in "$OSRC_JOBS"/*/; do
     [ -d "$jd" ] || continue
-    id="$(basename "$jd")"
-    st="$(cat "$jd/status" 2>/dev/null || echo '?')"
+    # Builtins only: this runs before every command, over every job ever kept (two forks each took 18 s
+    # of a dashboard export with 800 jobs on a busy Mac).
+    id="${jd%/}"; id="${id##*/}"; st=""
+    { IFS= read -r st < "$jd/status"; } 2>/dev/null
     case "$st" in running|launching|"stalled?"|"exploring?"|no-progress-writes) ;; *) continue ;; esac
-    seen="$(cat "$jd/last_seen" 2>/dev/null)"
-    case "$seen" in ''|*[!0-9]*) seen="$(cat "$jd/started_at" 2>/dev/null)" ;; esac
+    seen=""; { IFS= read -r seen < "$jd/last_seen"; } 2>/dev/null
+    case "$seen" in ''|*[!0-9]*) seen=""; { IFS= read -r seen < "$jd/started_at"; } 2>/dev/null ;; esac
     case "$seen" in ''|*[!0-9]*) continue ;; esac
     age=$(( now - seen ))
     [ "$age" -ge "${OSRC_UNWATCHED_AFTER:-120}" ] && printf '%s %s\n' "$id" "$age"

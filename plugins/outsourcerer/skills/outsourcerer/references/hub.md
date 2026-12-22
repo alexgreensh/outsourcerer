@@ -184,19 +184,33 @@ questions itself). The order, most urgent first:
 4. `review`: the review of the lane has no readable verdict.
 5. `stalled`: the lane stalled and the nudge did not help.
 6. `limit`: the lane hit a usage limit.
-7. `ready`: the lane handed in READY and nobody has reviewed it.
+7. `ready`: handed in, or finished without a done marker, and nobody has checked it.
 8. `failed`: the lane failed.
 9. `working`: the lane is working.
-10. `waiting`: nobody is on it: queued, planned, parked, paused or blocked on something that is not you.
+10. `waiting`: nobody is on it: idle, queued, planned, parked, paused or blocked on something that is not you.
 11. `finished`: done, merged or canceled.
 
 Boards write statuses in their own words. Case never matters, and a word followed by a comma counts
 ("Merged, main green"), so `done`, `Landed` and `Checked and merged` are all finished.
 
-Each lane also gets `attentionState`, the same five words `fleet ls` prints (lib/attention.sh):
-`needs-you` (1, 2, 4, 6), `stuck` (3, 5, 8), `working` (9, 10), and for 7 and 11 `done-verified` when a
+Each lane also gets `attentionState`, the words `fleet ls` prints plus `waiting` (lib/attention.sh):
+`needs-you` (1, 2, 4, 6), `stuck` (3, 5, 8), `working` (9), `waiting` (10), and for 7 and 11 `done-verified` when a
 passing proof ran real checks (method not none or review), the review said MERGE, or it merged, else
 `done-unchecked`. `attention` stays as the reason.
+
+**The state map.** One word travels from the job to the page, and each step has one owner:
+
+| Step | Words | Owner |
+|---|---|---|
+| Job status on disk | launching, running, done, done?, blocked, failed, wedged, interrupted, canceled... | `lib/job_state.sh` |
+| Lane category | working, waiting, idle, blocked, ready, done, merged, failed, canceled | `dcat` in `lib/hub-truth.sh` |
+| What it asks of you | the 11 `attention` values above | `lattn` in `lib/hub-truth.sh` |
+| Rollup | needs-you, stuck, working, waiting, done-verified, done-unchecked | `attn_hub` in `lib/attention.sh` |
+| Group on the page | work, review, wait, failed, done | `stage()` in `lib/hub-assets/hub-work.js` |
+
+Only `working` counts as an agent working now (`dnow`, `sessionsNow`). One track differs on purpose: one being
+fixed after review is `working` in the export and stays with the reviews on the page.
+`tests/test_hub_states.sh` runs every status word through both sides and fails when they disagree.
 
 The project page lists the work as rows, grouped: waiting on you (1-6), failed, being built, in review, not
 moving yet (folded) and finished (folded). One track run as several pieces is one row. Home says what

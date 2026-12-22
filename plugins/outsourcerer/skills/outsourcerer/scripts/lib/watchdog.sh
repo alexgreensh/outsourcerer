@@ -99,6 +99,7 @@ _supervise() {
   # directory mode: a filesystem without permission bits cannot be made to express one.
   _mkdir_private "$jd"
   : > "$jd/out.log"; chmod 600 "$jd/out.log" 2>/dev/null || true
+  if _osrc_job_cancel_requested "$jd"; then _osrc_job_mark_canceled "$jd"; echo 130 > "$jd/exit"; return 130; fi
   echo running > "$jd/status"
   # Launch the delegate as its OWN process-group leader so a wedged descendant that
   # re-parents to PID 1 when its parent dies can still be reached by `kill -- -PGID`.
@@ -160,6 +161,10 @@ _supervise() {
   # file reads as "cannot tell" (rc 2) to every other reader, the fail-safe direction.
   local _stime; _stime="$(_pid_start_identity "$pid" 2>/dev/null)" || _stime=""
   [ -n "$_stime" ] && printf '%s\n' "$_stime" > "$jd/pid_start"
+  # Canceled between the check above and the pid record: cancel saw no pid to stop, so stop it here.
+  if _osrc_job_cancel_requested "$jd"; then
+    _kill_job "$jd" "$pid"; wait "$pid" 2>/dev/null; _osrc_job_mark_canceled "$jd"; echo 130 > "$jd/exit"; return 130
+  fi
   # Signal trap: kill the delegate tree if the supervisor is signaled.
   trap '_kill_job "$jd" "$pid"; echo interrupted > "$jd/status"; printf "interrupted:signal\n" > "$jd/reason" 2>/dev/null || true; exit 130' TERM INT
   # Exploration-spiral guard: a mutating verb that reads/greps forever grows the log, so the
@@ -531,9 +536,9 @@ _supervise() {
   # `cancel` kills the delegate out of band and writes `canceled` as the authoritative terminal state.
   # When the loop above exits on that kill, don't overwrite it with a post-mortem verdict (`failed`/
   # `done?`) — that would misreport a user cancel as a provider failure in the outcome ledger.
-  case "$(cat "$jd/status" 2>/dev/null)" in
-    canceled) return "$rc" ;;
-  esac
+  # The marker, not the word: cancel writes the word only after its kill, which this loop can outrun.
+  if _osrc_job_cancel_requested "$jd"; then _osrc_job_mark_canceled "$jd"; return "$rc"; fi
+  [ "$(cat "$jd/status" 2>/dev/null)" = canceled ] && return "$rc"
   # The delegate stopped on its own after a cash-cap wrap-up request: that is a park, not a finish.
   if declare -F _osrc_cashcap_finish >/dev/null && _osrc_cashcap_finish "$jd"; then return 3; fi
   # A clean process exit is not a successful delegation when it emitted only launcher/disclosure

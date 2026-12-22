@@ -109,6 +109,6 @@ _osrc_hub_ad_failed() {
 }
 # _osrc_hub_paused <id> <state> -> 0 when the disk policy paused this still-running lane (lib/disk_policy.sh).
 _osrc_hub_paused() {
-  case "${2:-}" in done|done\?|failed|canceled|gone|interrupted) return 1 ;; esac
+  [ "${2:-}" = gone ] && return 1; _osrc_job_ended "${2:-}" && return 1
   type _osrc_disk_target_paused >/dev/null 2>&1 && _osrc_disk_target_paused "$1" 2>/dev/null
 }

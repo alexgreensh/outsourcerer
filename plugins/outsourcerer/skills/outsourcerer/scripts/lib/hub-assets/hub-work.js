@@ -9,13 +9,13 @@
   const RULE = [
     ['done', new RegExp('^(checked and merged|merged|done|landed|shipped|released|live|finished|completed?|cancell?ed|closed)' + END)],
     ['failed', new RegExp('^failed' + END)],
-    ['wait', new RegExp('^(queued|planned|to ?do|waiting|parked|paused|blocked|not started|on hold)' + END)],
+    ['wait', new RegExp('^(idle|queued|planned|to ?do|waiting|parked|paused|blocked|not started|on hold)' + END)],
     ['review', new RegExp('^(fixing review|fixing|reviewing|in review|review|reviewed|approved|unverified|ready|ready to merge|ready for review|handed in)' + END)],
   ];
   // stage(lane) -> done | failed | wait | review | work. The status the board wrote wins; a lane with no
   // status falls back to what the export says it asks for.
   function stage(l) {
-    const s = String((l && l.status) || '').trim().toLowerCase();
+    const s = String((l && l.status) || '').trim().toLowerCase().replace(/^round \d+ /, '');
     for (const [k, r] of RULE) if (r.test(s)) return k;
     const a = l && l.attention;
     return a === 'finished' ? 'done' : a === 'failed' ? 'failed' : a === 'ready' ? 'review' : a === 'waiting' ? 'wait' : 'work';

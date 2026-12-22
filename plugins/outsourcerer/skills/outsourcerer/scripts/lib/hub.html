@@ -52,7 +52,7 @@
   --up: #9fe3b4; --up-bg: #173a24; --down: #ffb4a6; --down-bg: #3f1c16;
   --blob: #0e0f11; --eye: #fff8e1; --shadow: transparent; --pop: #27292e; --hov-fill: var(--thumb); --edge: #3a3d45; --track: #34363d; --focus: #ffe866; --dot-ok: #9fe3b4; --dot-out: #ffb4a6; color-scheme: dark; }
 * { box-sizing: border-box; }
-html, body { height: 100%; }
+body { min-height: 100dvh; }   /* never a fixed height: the sticky status bar would scroll away with it */
 /* Hebrew/CJK: wrap at word boundaries only; mid-word breaking shreds CJK (item 16). */
 body { background: var(--paper); color: var(--ink); font-family: var(--sans); font-size: 16px; line-height: 1.5; overflow-wrap: break-word; word-break: normal; line-break: strict; font-variant-numeric: tabular-nums; }
 [dir="auto"] { unicode-bidi: plaintext; text-align: start; }
@@ -127,7 +127,7 @@ button { font: inherit; color: inherit; }
 .tgl button { display: inline-flex; align-items: center; gap: 6px; border: 0; background: var(--card); padding: 6px 9px; cursor: pointer; font-size: .85rem; font-weight: 600; }
 .tgl button[aria-pressed="true"] { background: var(--hi); color: var(--on-hi); }
 
-.main { padding-block: 32px 64px; padding-left: clamp(48px, 9vw, 128px); padding-right: max(clamp(48px, 9vw, 128px), env(safe-area-inset-right, 0px)); display: flex; flex-direction: column; gap: 40px; min-width: 0; width: 100%; max-width: 1600px; }
+.main { padding-block: 32px 64px; padding-left: clamp(16px, 3vw, 48px); padding-right: max(clamp(16px, 3vw, 48px), env(safe-area-inset-right, 0px)); display: flex; flex-direction: column; gap: 28px; min-width: 0; width: 100%; max-width: 1600px; }
 .ph { display: flex; flex-direction: column; gap: 10px; }
 .ph h1 { margin: 0; font-weight: 700; font-size: clamp(2rem, 4.5vw, 3rem); line-height: 1.1; text-wrap: balance; }
 .ph .lede { margin: 0; max-width: 80ch; font-size: 1.1rem; }
@@ -166,7 +166,6 @@ button { font: inherit; color: inherit; }
 .lfold .chev { width: 18px; height: 18px; transition: transform .15s ease; }
 .lfold[aria-expanded="true"] .chev { transform: rotate(90deg); }
 .lrow { cursor: pointer; font: inherit; color: inherit; }
-.lmore { font-size: .82rem; font-weight: 600; padding: 2px 6px; }
 .lnone { margin: 0; font-size: .9rem; }
 .dot.ok { background: var(--dot-ok); border-color: var(--dot-ok); }
 .dot.low { background: var(--hi); }
@@ -321,16 +320,16 @@ a.pill svg { width: 13px; height: 13px; }
   .rail-mid > h2:first-of-type, .rail-mid > .plist, .rail-mid > #shipwrap, .rail-mid > .home-btn { order: 1; margin-inline: 16px; }
   .rail-mid > .home-btn { width: auto; margin-top: 12px; }
   .main { order: 2; border-top: 1.5px solid var(--edge); margin-top: 16px; }
-  .rail-mid > h2:nth-of-type(2), .rail-mid > .llist { order: 3; margin-inline: 16px; }
+  #plans { order: 3; margin: 16px 16px 0; }
   .credits { order: 4; margin-top: 16px; padding: 14px 16px 24px; background: var(--card); }
   .stats, .lanes, .decs, .themes { grid-template-columns: 1fr; }
   /* on Home the headline and the top-priority bar come before the rail list; the rest of Home follows it. */
-  .app:has(.ph.home) .main { display: contents; --mi: clamp(48px, 9vw, 128px); } .app:has(.ph.home) .main > * { order: 3; margin-inline: var(--mi); }
+  .app:has(.ph.home) .main { display: contents; --mi: clamp(16px, 3vw, 48px); } .app:has(.ph.home) .main > * { order: 3; margin-inline: var(--mi); }
   .app:has(.ph.home) .main > .ph.home { order: 1; margin-top: 24px; } .app:has(.ph.home) .main > .toppri { order: 1; margin-top: 16px; } .app:has(.ph.home) .main > .glance { order: 1; margin-top: 16px; }
   .app:has(.ph.home) .rail-mid > h2:first-of-type, .app:has(.ph.home) .rail-mid > .plist, .app:has(.ph.home) .rail-mid > #shipwrap, .app:has(.ph.home) .rail-mid > .home-btn { order: 2; }
   .app:has(.ph.home) .main > :nth-child(1 of :not(.ph, .toppri, .glance)) { border-top: 1.5px solid var(--edge); margin: 16px 0 0; padding: 32px var(--mi) 0; }
   .app:has(.ph.home) .main > :last-child { margin-bottom: 40px; } .app:has(.ph.home) .main > .foot { margin-top: 16px; }
-  .app:has(.ph.home) .rail-mid > h2:nth-of-type(2), .app:has(.ph.home) .rail-mid > .llist { order: 4; } .app:has(.ph.home) .credits { order: 5; }
+  .app:has(.ph.home) #plans { order: 4; } .app:has(.ph.home) .credits { order: 5; }
 }
 @media (max-width: 700px) { .app:has(.ph.home) .main { --mi: 16px; } }
 @media (prefers-reduced-motion: no-preference) { .bar > span { transition: width .6s ease; } .star, .board-link { transition: transform .15s, box-shadow .15s; } }
@@ -367,6 +366,8 @@ a.pill svg { width: 13px; height: 13px; }
     <div class="plist" id="plist"><p id="plist-empty">Loading your projects…</p></div>
     <div id="shipwrap" hidden><h2><button type="button" class="lfold" id="sfold" aria-expanded="false" aria-controls="slist"><i data-lucide="chevron-right" class="chev"></i><span>Shipped</span></button><span class="mono" id="scount"></span></h2>
     <div class="plist" id="slist" hidden></div></div>
+    </div>
+    <div id="plans">
     <h2><button type="button" class="lfold" id="lfold" aria-expanded="false" aria-controls="llist"><i data-lucide="chevron-right" class="chev"></i><span>Your plans</span></button><span class="mono lst" id="lstamp"></span><button type="button" id="checkplans" hidden>Refresh</button></h2>
     <div class="llist" id="llist"><p class="lnone">No limits reported yet.</p></div>
     </div>
@@ -565,11 +566,14 @@ a.pill svg { width: 13px; height: 13px; }
     show(n, n._hb); if (pin) pinned = n;
     if (!current && /^p-/.test(n.id)) { const t = $('tile-' + n.id.slice(2)); if (t) t.classList.add('hl'); }
   }
+  let calm = null;   // the row just clicked through: its card stays shut until the pointer or focus goes elsewhere
   function hover(target, build, clickThrough) {
+    const enter = () => { if (calm && calm === target.id) return; calm = null; if (!pinned) show(target, build); };
     target._hb = build;
-    target.addEventListener('mouseenter', () => { if (!pinned) show(target, build); });
-    target.addEventListener('mouseleave', () => { if (!pinned) later(); });
-    target.addEventListener('focus', () => { if (!pinned) show(target, build); });
+    target.addEventListener('mouseenter', enter);
+    target.addEventListener('mouseleave', () => { calm = null; if (!pinned) later(); });
+    target.addEventListener('focus', enter);
+    if (clickThrough) target.addEventListener('click', () => { calm = target.id; hide(); }, true);
     target.addEventListener('blur', (e) => { if (pinned !== target && !(hc && hc.contains(e.relatedTarget))) later(); });
     if (!clickThrough) target.addEventListener('click', (e) => { e.stopPropagation(); if (pinned === target) { hide(); return; } pinned = target; show(target, build); });
   }
@@ -680,7 +684,7 @@ a.pill svg { width: 13px; height: 13px; }
   const loading = () => firstPull && !pullErr && mode === 'local';   // before the first projects answer nothing may say "empty"
   function renderRail() {
     if (loading()) return;
-    const ae = document.activeElement, keep = ae && ae.id && ae.closest && ae.closest('.rail-mid') && ae.id !== 'homebtn' ? { id: ae.id } : null;   // keyboard focus survives a re-render
+    const ae = document.activeElement, keep = ae && ae.id && ae.closest && ae.closest('.rail') && ae.id !== 'homebtn' ? { id: ae.id } : null;   // keyboard focus survives a re-render
     const list = $('plist'); list.replaceChildren(); const slist = $('slist'); slist.replaceChildren();
     const live = projects.filter((p) => p.status !== 'shipped'), done = projects.filter((p) => p.status === 'shipped');   // the export lists working sessions only
     $('pcount').textContent = String(live.length);
@@ -696,7 +700,7 @@ a.pill svg { width: 13px; height: 13px; }
       const box = el('div', 'proj' + (current === p.id ? ' on' : ''));
       const b = el('button', 'pbtn'); b.type = 'button'; b.id = 'p-' + p.id;
       if (current === p.id) b.setAttribute('aria-current', 'true');
-      const nw = openNow(p).length + stuckIn(p); b.append(el('span', 'dot ' + (nw ? 'waiting' : (p.status || 'building'))), (window.OSRC_HUB_CLEAN ? window.OSRC_HUB_CLEAN.nameInto(el('span', 'nm'), p.name, el) : el('span', 'nm', p.name)), nw ? el('span', 'rq', String(nw)) : el('span', 'mono', pctOk(p) && p.status !== 'shipped' ? p.pct + '%' : ''));   // questions live in Home's queue; the rail counts them
+      const nw = openNow(p).length + stuckIn(p); b.append(el('span', 'dot ' + (nw ? 'waiting' : p.status !== 'shipped' && p.liveLanes > 0 ? 'ok' : (p.status || 'building'))), (window.OSRC_HUB_CLEAN ? window.OSRC_HUB_CLEAN.nameInto(el('span', 'nm'), p.name, el) : el('span', 'nm', p.name)), nw ? el('span', 'rq', String(nw)) : el('span', 'mono', pctOk(p) && p.status !== 'shipped' ? p.pct + '%' : ''));   // questions live in Home's queue; the rail counts them
       if (nw) b.setAttribute('aria-label', p.name + ', ' + nw + ' waiting on you');
       b.addEventListener('click', () => { hide(); go(p.id); });
       const line = el('div', 'prline'); line.appendChild(b);
@@ -726,9 +730,7 @@ a.pill svg { width: 13px; height: 13px; }
   }
   // Folded by default: show only subscriptions with room; the choice is remembered per browser.
   const FO = window.OSRC_HUB_FOLD; let shipFor = null;
-  function limitsOpen() { return FO.get('mc-limits-open'); }   // every plan, or only those with room
   const plansShown = () => (FO ? FO.get('mc-plans-shown', true) : true);   // the header folds the whole list
-  function setLimitsOpen(v) { FO.set('mc-limits-open', v); renderLimits(); paint(); }
   { const b = $('lfold'); if (b) b.addEventListener('click', (e) => { e.stopPropagation(); FO.set('mc-plans-shown', !plansShown()); renderLimits(); paint(); }); }
   function shipOpen() { return FO.get('mc-shipped-open'); }
   { const b = $('sfold'); if (b) b.addEventListener('click', (e) => { e.stopPropagation(); FO.set('mc-shipped-open', !shipOpen()); renderRail(); }); }
@@ -749,37 +751,34 @@ a.pill svg { width: 13px; height: 13px; }
     const leftEl = (t) => { const i = t.indexOf(', '), f = el('span', 'lf'); if (i < 0) { f.textContent = t; return f; } f.append(el('span', 'lfn', t.slice(0, i)), el('span', 'lfc', ', '), el('span', 'lfd', t.slice(i + 2))); return f; };
     const box = $('llist'); if (!box) return; box.replaceChildren();
     if (!limits.length) { box.appendChild(el('p', 'lnone', db ? 'No limits reported yet. Orchestrators add each harness here.' : 'Sign in on claude.ai to see limits.')); $('lstamp').textContent = ''; return; }
-    const open = limitsOpen(); const fb = $('lfold'); if (fb) { const ps = typeof plansShown === 'function' ? plansShown() : true; fb.setAttribute('aria-expanded', String(ps)); box.hidden = !ps; }
-    const working = limits.filter((l) => ['ok', 'low'].includes(l.state || 'ok'));
-    const shown = open ? limits : working;
+    const fb = $('lfold'); if (fb) { const ps = typeof plansShown === 'function' ? plansShown() : true; fb.setAttribute('aria-expanded', String(ps)); box.hidden = !ps; }
     const at = Math.max(plansChecked, ...limits.map((l) => Date.parse(l.updatedAt || '') || 0));
     const localHM = (ms) => (H && H.localStamp ? H.localStamp(ms) : new Date(ms).toTimeString().slice(0, 5));
     const ls = $('lstamp'), hm = at > 0 ? localHM(at) : ''; ls.replaceChildren(); const lchecking = $('checkplans') && $('checkplans').dataset.state === 'checking'; if (hm && !lchecking) { ls.append(el('span', 'lstt', hm)); ls.title = 'Plans checked ' + hm; }   // short, one line; while a check runs the button's 'Checking…' is the one state
     ls.dataset.at = at > 0 ? new Date(at).toISOString() : ''; ls.dataset.live = '1'; ls.dataset.rk = 'limits'; staleCheck();
-    if (!open && !working.length) box.appendChild(el('p', 'lnone', 'Nothing has room right now.'));
-    shown.forEach((l) => {
+    limits.forEach((l) => {   // every plan, always: a plan that is out is the one worth seeing
       const st = l.state || 'ok';
       const r = el('button', 'lrow'); r.type = 'button'; r.id = 'lim-' + l.id;
-      const nm = el('span', 'nm'); nm.append(hlogo(l), el('span', 'nmt', l.name || l.id)); const billing = l.billing || (l.paid ? 'metered' : 'subscription'); let tag = null; if ((billing === 'metered' && !/^pay per use$/i.test(l.left || '')) || (billing === 'unknown' && !l.plan_seen)) { tag = el('span', 'paidtag', billing === 'metered' ? 'pay per use' : 'plan not confirmed'); tag.title = billing === 'metered' ? 'Billed per use. Outsourcerer asks before every run.' : 'Outsourcerer could not confirm a plan login, so it asks before every run.'; }
-      const PW = window.OSRC_HUB_PLANS; const wl = PW && PW.windows ? PW.windows(l, el, ic) : null;   // 5-hour and weekly lines, each with its renew time
-      r.append(el('span', 'dot ' + st), nm, leftEl(String(l.left || LSTATE[st] || '').split(' · ')[0]));   // engine notes after the number stay in the hover card
+      const nm = el('span', 'nm'); nm.append(hlogo(l), el('span', 'nmt', l.name || l.id)); const billing = l.billing || (l.paid ? 'metered' : 'subscription'); const subs = /^subscription/i.test(l.left || ''); let tag = null; if ((billing === 'metered' && !subs && !/^pay per use$/i.test(l.left || '')) || (billing === 'unknown' && !l.plan_seen)) { tag = el('span', 'paidtag', billing === 'metered' ? 'pay per use' : 'plan not confirmed'); tag.title = billing === 'metered' ? 'Billed per use. Outsourcerer asks before every run.' : 'Outsourcerer could not confirm a plan login, so it asks before every run.'; }
+      const PW = window.OSRC_HUB_PLANS, tk = PW && PW.rows ? PW.rows(l, el, (i) => (i ? el('span', 'hlogo') : hlogo(l))) : null;   // one tank per model pool: what is left, and its reset
+      if (tk) { r.classList.add('has-tank'); r.append(...tk); const cv = String(l.left || '').split(', ').slice(1).join(', '); if (cv && !/^LOW/.test(cv)) r.append(el('span', 'lsay', cv)); }
+      else r.append(nm, leftEl(String(l.left || LSTATE[st] || '').split(' · ')[0]));   // engine notes after the number stay in the hover card
+      const wl = !tk && PW && PW.windows ? PW.windows(l, el, ic) : null;
       if (tag) { const tg = el('span', 'tags'); tg.append(tag); r.append(tg); }
-      if (wl) r.append(wl); else if (l.renews) { const rn = el('span', 'rn'); rn.append(ic('rotate-ccw'), document.createTextNode((st === 'ok' || st === 'low' ? 'Renews ' : 'Back ') + l.renews)); r.append(rn); }
+      if (wl) r.append(wl); else if (l.renews && !tk) { const rn = el('span', 'rn'); rn.append(ic('rotate-ccw'), document.createTextNode((st === 'ok' || st === 'low' ? 'Renews ' : 'Back ') + l.renews)); r.append(rn); }
       r.setAttribute('aria-label', (l.name || l.id) + ': ' + (LSTATE[st] || st) + (l.left ? ', ' + l.left : '') + (l.renews ? ', renews ' + l.renews : ''));
       pop(r, (c) => {
         const ht = el('div', 'ht'); ht.append(hlogo(l), document.createTextNode(l.name || l.id)); c.append(ht);
-        const row = el('div', 'row'); row.append(el('span', 'chip', LSTATE[st] || st)); if (l.left) row.append(el('span', 'mono', l.left)); c.append(row);
-        if (l.models) c.append(el('p', null, 'Models: ' + l.models));
+        const row = el('div', 'row'); row.append(el('span', 'chip', LSTATE[st] || st)); if (l.left && !tk) row.append(el('span', 'mono', l.left)); c.append(row);   // with bars below, each says its own percent and reset
+        if (l.models && !tk) c.append(el('p', null, 'Models: ' + l.models));
         if (l.cap) c.append(el('p', null, 'Your cap: ' + l.cap));
-        if (l.renews) c.append(el('p', null, 'Renews ' + l.renews + '.')); { const w2 = PW && PW.windows ? PW.windows(l, el, ic) : null; if (w2) c.append(w2); }
+        if (l.renews && !tk) c.append(el('p', null, 'Renews ' + l.renews + '.')); { const w2 = PW && PW.windows ? PW.windows(l, el, ic) : null; if (w2) c.append(w2); }
         if (l.note) c.append(el('p', null, l.note));
-        if (billing === 'metered' || billing === 'unknown') c.append(el('p', null, billing === 'metered' ? 'Billed per use. Outsourcerer asks before every run.' : 'Outsourcerer could not confirm a plan login, so it asks before every run.'));
+        if (billing === 'metered' || billing === 'unknown') c.append(el('p', null, subs ? 'It does not show what a run uses, so Outsourcerer asks before every run.' : billing === 'metered' ? 'Billed per use. Outsourcerer asks before every run.' : 'Outsourcerer could not confirm a plan login, so it asks before every run.'));
         if (l.updated) c.append(el('p', 'where', 'Checked ' + l.updated + (l.source ? ' by ' + l.source : '')));
       });
       box.appendChild(r);
     });
-    const rest = limits.length - working.length;
-    if (!open && rest > 0) { const hid = limits.filter((l) => !working.includes(l)).map((l) => (l.name || l.id) + (l.left ? ': ' + l.left : '')); const m = el('button', 'lrow lmore', 'Show ' + (hid.length <= 2 ? hid.join(', ') : rest + ' more (out or no reading)')); m.type = 'button'; m.style.display = 'block'; m.addEventListener('click', (e) => { e.stopPropagation(); setLimitsOpen(true); }); box.appendChild(m); }
   }
 
   const grown = new Set();   // bars animate the first time only; a re-render sets the width directly
@@ -817,7 +816,7 @@ a.pill svg { width: 13px; height: 13px; }
     if (stats.style && stats.style.setProperty) stats.style.setProperty('--cols', String(cards.length === 4 ? 2 : cards.length)); if (p.boardTracks && cards.length === 3) stats.classList.add('board3');
     cards.forEach((c) => stats.append(c)); main.appendChild(stats);
 
-    const foldAs = (k, t, body, def) => { const det = el('details', 'mc-fold decided'); det.id = k; det.open = FO ? FO.get(k, def) : !!def; const sm = el('summary'), ch = ic('chevron-right'); ch.setAttribute('class', 'chev'); sm.append(ch, el('span', null, t)); det.append(sm, body); det.addEventListener('toggle', () => { if (FO) FO.set(k, det.open); }); return det; };
+    const foldAs = (k, t, body, def) => { const det = FO.make(k, k, t, body, def, el, ic); det.classList.add('decided'); return det; };
     const decSec = () => {
     if (ds.length || (p.decisions || []).length) {
       const sec = el('section'); sec.append(el('h2', null, 'Decisions'));

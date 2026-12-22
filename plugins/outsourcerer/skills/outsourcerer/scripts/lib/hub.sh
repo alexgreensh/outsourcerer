@@ -363,7 +363,7 @@ _osrc_hub_build_project() {
     --argjson cardStaleMin "$card_stale_min" --argjson decisionStaleH "$dec_stale_h" \
     --argjson pmt "$pmt" --arg folder "$folder" --argjson stot "$stot" \
     --argjson now "$now" --argjson lanes "$lanes" --argjson decs "$decs" \
-    --argjson card "$card" --argjson derived "$derived" '
+    --argjson card "$card" --argjson derived "$derived" "$_OSRC_HUB_DERIVE_JQ"'
     def s: (. // "") | if type == "string" then sub("\n+$"; "") else tojson end;
     ($card.order // 99 | if type == "number" then . elif type == "string" then (tonumber? // 99) else 99 end) as $order
     | ($card.status | s) as $status | ($card.pct | s) as $pct | ($card.eta | s) as $eta | ($card.etaNote | s) as $etanote
@@ -371,7 +371,7 @@ _osrc_hub_build_project() {
     | ($card.reportedAt | s | if . == "" and $pmt > 0 then ($pmt | todate) else . end) as $rep_at
     | {id:$id, name:$name, order:$order, updated:$upd, exported_at:$now, lanes:$lanes, decisions:$decs,
      liveLanes:$live, staleHours:$staleHours, cardStaleMin:$cardStaleMin, decisionStaleH:$decisionStaleH, sessionsTotal:$stot,
-     sessionsRun:$stot, sessionsNow:([$lanes[]? | select(((.status // "") | test("^(done|merged|approved|shipped|canceled|cancelled|failed|stopped|idle|closed)$"; "i") | not) and ((.state // "") != "idle"))] | length)}
+     sessionsRun:$stot, sessionsNow:([$lanes[]? | select(dnow)] | length)}
     + (if $upda=="" then {} else {updatedAt:$upda} end)
     + (if $rep_at=="" then {} else {reportedAt:$rep_at} end)
     + (if $folder=="" then {} else {folder:$folder} end)
@@ -581,8 +581,7 @@ _osrc_hub_unowned_project() {
     case "$_nl$claimed$_nl" in *"$_nl$id$_nl"*) continue ;; esac   # no grep per dir
     st="$(cat "$jd/status" 2>/dev/null || echo '?')"
     mt="$(stat -c %Y "$jd" 2>/dev/null || stat -f %m "$jd" 2>/dev/null || echo 0)"
-    case "$st" in done|'done?'|failed|blocked|timeout|wedged|canceled|permission-blocked|interrupted)
-      [ $(( now_s - ${mt:-0} )) -lt 86400 ] || continue ;; esac
+    _osrc_job_ended "$st" && [ $(( now_s - ${mt:-0} )) -ge 86400 ] && continue
     lane="$(_osrc_hub_lane_job "$id")" && [ -n "$lane" ] && lanes="$(jq -cn --argjson a "$lanes" --argjson b "$lane" '$a+[$b]')"
   done
   [ "$lanes" != "[]" ] || return 0
@@ -983,4 +982,5 @@ type _osrc_atomic_mkdir >/dev/null 2>&1 || . "$(dirname "${BASH_SOURCE[0]}")/ato
 type _osrc_hub_truth >/dev/null 2>&1 || { _osrc_hub_d="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; [ -r "$_osrc_hub_d/hub-truth.sh" ] && . "$_osrc_hub_d/hub-truth.sh"; unset _osrc_hub_d; }
 type _osrc_hub_lane_for >/dev/null 2>&1 || { _osrc_hub_d="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; [ -r "$_osrc_hub_d/hub-lanename.sh" ] && . "$_osrc_hub_d/hub-lanename.sh"; unset _osrc_hub_d; }
 type _osrc_hub_stub_project >/dev/null 2>&1 || { _osrc_hub_d="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; [ -r "$_osrc_hub_d/hub-safe.sh" ] && . "$_osrc_hub_d/hub-safe.sh"; unset _osrc_hub_d; }
+type _osrc_job_ended >/dev/null 2>&1 || . "$(dirname "${BASH_SOURCE[0]}")/job_state.sh"
 type _osrc_hub_job_state >/dev/null 2>&1 || { _osrc_hub_d="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; [ -r "$_osrc_hub_d/hub-lanemeta.sh" ] && . "$_osrc_hub_d/hub-lanemeta.sh"; unset _osrc_hub_d; }

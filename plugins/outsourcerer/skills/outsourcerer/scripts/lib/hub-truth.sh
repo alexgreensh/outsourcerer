@@ -20,7 +20,7 @@
 _OSRC_HUB_DERIVE_JQ='
 # dword: the status word a board wrote, in any case, alone or before a comma ("Merged, main green").
 # lib/hub-assets/hub-work.js stage() is the same rule on the page.
-def dword: (.status // "" | tostring | ascii_downcase | ltrimstr(" ")
+def dword: (.status // "" | tostring | ascii_downcase | ltrimstr(" ") | sub("^round [0-9]+ "; "")
   | [match("^(checked and merged|merged|done|landed|shipped|released|live|finished|completed?|cancell?ed|closed|failed|unverified|paused|can\u0027t check|in review|review|reviewed|approved|ready to merge|ready for review|ready|handed in|blocked|idle|queued|planned|to ?do|waiting|parked|not started|on hold)(?=$|[,.;:])").string][0]) // "";
 def dcat: dword as $w | if $w | IN("merged", "checked and merged", "landed", "shipped", "released", "live") then "merged"
   elif $w == "failed" or .state == "failed" then "failed"
@@ -30,6 +30,7 @@ def dcat: dword as $w | if $w | IN("merged", "checked and merged", "landed", "sh
   elif ($w | IN("done", "finished", "complete", "completed")) or .state == "done" then "done"
   elif $w == "blocked" or ((.state // "") | IN("approval", "question", "limit")) then "blocked"
   elif $w == "idle" or .state == "idle" then "idle"
+  elif $w | IN("queued", "planned", "todo", "to do", "waiting", "parked", "not started", "on hold") then "waiting"
   else "working" end;
 # dwhy: why a blocked lane waits (a disk-paused or limit-parked lane is not an approval prompt).
 def dwhy: if .state == "question" then "question"
@@ -39,13 +40,16 @@ def dwhy: if .state == "question" then "question"
 def dwhyt: {approval: "waiting for approval", question: "waiting for an answer", paused: "paused (low disk)",
   limit: "at a usage limit", unverified: "finished without a done marker", blocked: "blocked"}[.];
 def dcount: (. // []) | map(. + {_c: dcat}) as $l
-  | reduce ("working","blocked","idle","ready","done","merged","failed","canceled") as $k
+  | reduce ("working","blocked","idle","waiting","ready","done","merged","failed","canceled") as $k
       ({n: ($l | length)}; .[$k] = ([$l[] | select(._c == $k)] | length))
   | . + {pick: (reduce ("blocked","ready","done","failed") as $k ({};
            .[$k] = ([$l[] | select(._c == $k) | (.short // .id)] | .[0:3]))),
          why: (reduce ($l[] | select(._c == "blocked") | dwhy) as $w ({}; .[$w] += 1)),
          finished: [$l[] | select((._c | IN("ready","done")) and ((.ended // false) | not) and (.activeAt // 0) > 0)
                    | {id, short: (.short // .id), at: .activeAt}]};
+# dnow: a session doing its job right now, the one meaning of "working" on every page. Held, paused, handed-in
+# and finished-but-unchecked jobs are not; the ones that need a person are counted as stuck or as questions.
+def dnow: dcat as $c | ((.ended // false) | not) and ((.state // "") | IN("idle", "done", "failed") | not) and $c == "working";
 def dplural($n; $w): "\($n) \($w)\(if $n == 1 then "" else "s" end)";
 def dnames($a; $n): ($a | join(", ")) + (if $n > ($a | length) then " and \($n - ($a | length)) more" else "" end);
 def dtext: . as $c
@@ -57,7 +61,7 @@ def dtext: . as $c
      elif .ready > 0 then "review"
      else "idle" end) as $st
   | (if .n == 0 then null else
-      dplural(.n; "lane") + ": " + ([["working","working"],["blocked",""],["idle","idle"],
+      dplural(.n; "lane") + ": " + ([["working","working"],["blocked",""],["idle","idle"],["waiting","not started or parked"],
         ["ready","ready for review"],["done","done"],["merged","merged"],["failed","failed"],["canceled","canceled"]]
         | map(select($c[.[0]] > 0) | if .[0] == "blocked" then $why[] else "\($c[.[0]]) \(.[1])" end) | join(", ")) end) as $sum
   | (if .blocked > 0 then "Unblock " + dnames(.pick.blocked; .blocked) + ": " + ($whys | join(", "))
@@ -67,9 +71,9 @@ def dtext: . as $c
      elif .working > 0 then "Wait for " + dplural(.working; "working lane")
      else null end) as $next
   | {status: $st, summary: $sum, next: $next};
-def dmerge: reduce .[] as $c ({n:0,working:0,blocked:0,idle:0,ready:0,done:0,merged:0,failed:0,canceled:0,
+def dmerge: reduce .[] as $c ({n:0,working:0,blocked:0,idle:0,waiting:0,ready:0,done:0,merged:0,failed:0,canceled:0,
     pick:{blocked:[],ready:[],done:[],failed:[]}, finished:[], evidenceAt:0};
-  reduce ("n","working","blocked","idle","ready","done","merged","failed","canceled") as $k (.; .[$k] += ($c[$k] // 0))
+  reduce ("n","working","blocked","idle","waiting","ready","done","merged","failed","canceled") as $k (.; .[$k] += ($c[$k] // 0))
   | reduce ("blocked","ready","done","failed") as $k (.; .pick[$k] = ((.pick[$k] + ($c.pick[$k] // []))[0:3]))
   | .why = reduce (($c.why // {}) | to_entries[]) as $e (.why // {}; .[$e.key] += $e.value)
   | .finished += ($c.finished // []) | .evidenceAt = ([.evidenceAt, ($c.evidenceAt // 0)] | max));
@@ -78,9 +82,10 @@ def dmerge: reduce .[] as $c ({n:0,working:0,blocked:0,idle:0,ready:0,done:0,mer
 def lattn($stalled): if .state == "approval" then "approval" elif .state == "question" then "question"
   elif (.proof.stopped? // false) == true then "proof" elif .reviewNeedsYou != null then "review"
   elif ((.id // "") | IN($stalled[])) then "stalled" elif .state == "limit" then "limit"
+  elif dword == "unverified" then "ready"
   else (dcat | if . == "ready" then "ready" elif . == "failed" then "failed"
-               elif IN("done","merged","canceled") then "finished" elif . == "blocked" then "waiting" else null end)
-        // (if dword | IN("queued", "planned", "todo", "to do", "waiting", "parked", "not started", "on hold") then "waiting" else "working" end) end;
+               elif IN("done","merged","canceled") then "finished"
+               elif IN("blocked","idle","waiting") then "waiting" else "working" end) end;
 def iso_ep: if type == "string" and length > 0 then (sub("\\.[0-9]+"; "") | fromdateiso8601? // null) else null end;'
 
 # _osrc_hub_derive <lanes-json> <evidence-epoch> -> derived JSON {counts..., evidenceAt, status, summary, next}.
@@ -287,6 +292,12 @@ cmd_hub_export() {
   _osrc_hub_single_flight "$k.f${OSRC_HUB_FAST:-0}${OSRC_HUB_REFRESH:-0}" _osrc_hub_export_run "$@"
 }
 
+# _osrc_hub_flight_dir -> this copy's own lock folder. Two installed versions share one state home; with
+# one shared folder a new version waiting on an old one's export printed the OLD version's numbers.
+_osrc_hub_flight_dir() {
+  [ -n "${_OSRC_HUB_FLIGHT_ID:-}" ] || _OSRC_HUB_FLIGHT_ID="$(printf '%s %s' "${OSRC_VERSION:-0}" "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" | cksum | tr -dc '0-9')"
+  printf '%s/hub/flight/v%s' "$OSRC_HOME" "$_OSRC_HUB_FLIGHT_ID"
+}
 # _osrc_hub_single_flight <key> <cmd...>: one export per key at a time. A caller that finds one in
 # flight waits for it and prints its result (written after the caller arrived) instead of starting
 # a second one. The leader refreshes the lock's mtime while it runs, so a slow export keeps it. A lock
@@ -294,14 +305,17 @@ cmd_hub_export() {
 # SIGKILLed leader's pid can be reused), is taken over along with the leader's temp file;
 # after OSRC_HUB_EXPORT_WAIT (180) s the caller runs its own export, so a lock never blocks for good.
 _osrc_hub_single_flight() {
-  local key="$1" d="$OSRC_HOME/hub/flight" lk out start pid rc age me m m0 seen=0 beat
+  local key="$1" d; d="$(_osrc_hub_flight_dir)"; local lk out start pid rc age me m m0 seen=0 beat
   local wait="${OSRC_HUB_EXPORT_WAIT:-180}" stale="${OSRC_HUB_EXPORT_STALE:-60}"; shift
   case "$wait" in ''|*[!0-9]*) wait=180 ;; esac; case "$stale" in ''|*[!0-9]*) stale=60 ;; esac
   lk="$d/$key.lock"; out="$d/$key.json"; start="$(date +%s)"
-  { [ ! -L "$OSRC_HOME/hub" ] && [ ! -L "$d" ] && mkdir -p "$d" 2>/dev/null; } || { "$@"; return; }
+  { [ ! -L "$OSRC_HOME/hub" ] && [ ! -L "${d%/*}" ] && [ ! -L "$d" ] && mkdir -p "$d" 2>/dev/null; } || { "$@"; return; }
   me="$(exec sh -c 'echo $PPID')"   # this (sub)shell's pid; bash 3.2 has no BASHPID
   m0="$(_osrc_hub_mt "$out")"
   while :; do
+    # First, on every pass: with the folder gone no lock can ever be made, and the takeover below would
+    # otherwise retry forever at full speed.
+    [ -d "$d" ] && [ $(( $(date +%s) - start )) -lt "$wait" ] || { "$@"; return; }
     # A follower reuses the result written after it arrived: one that changed since then, even while the
     # next leader runs, or one from this second once the lock is gone.
     if [ "$seen" = 1 ] && [ -f "$out" ]; then m="$(_osrc_hub_mt "$out")"
@@ -321,10 +335,12 @@ _osrc_hub_single_flight() {
     pid="$(cat "$lk/pid" 2>/dev/null)"; age=$(( $(date +%s) - $(_osrc_hub_mt "$lk") ))
     if [ "$age" -gt "$stale" ] || { [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; } || { [ -z "$pid" ] && [ "$age" -gt 10 ]; }; then
       rm -rf "$lk" 2>/dev/null; { [ -z "$pid" ] || kill -0 "$pid" 2>/dev/null; } || rm -f "$out.$pid" 2>/dev/null
-      find "$d" -name "$key.json.*" -mmin +60 -exec rm -f {} + 2>/dev/null; continue
+      find "$d" -name "$key.json.*" -mmin +60 -exec rm -f {} + 2>/dev/null
+      # Folders of versions no longer in use (each export renames into its own, so a live one stays fresh).
+      find "${d%/*}" -mindepth 1 -maxdepth 1 -type d -name 'v[0-9]*' -mtime +7 -exec rm -rf {} + 2>/dev/null
+      [ ! -d "$lk" ] || sleep 0.2 2>/dev/null || sleep 1; continue
     fi
-    seen=1; sleep 0.2 2>/dev/null || sleep 1
-    [ $(( $(date +%s) - start )) -lt "$wait" ] || { "$@"; return; }
+    seen=1; sleep 0.4 2>/dev/null || sleep 1
   done
 }
 # The five-word attention rollup (lib/attention.sh): suites that source hub.sh alone get it here too.

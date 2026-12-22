@@ -57,6 +57,9 @@
     line = document.createElement('div'); line.className = 'al-line';
     bar.append(line);
     document.body.insertBefore(bar, document.body.firstChild);
+    // The sidebar and open folds sit under this line, not behind it: they read its height.
+    const size = () => { const r = document.documentElement; if (r && r.style && r.style.setProperty) r.style.setProperty('--alive-h', (bar.offsetHeight || 0) + 'px'); };
+    size(); if (window.ResizeObserver) new ResizeObserver(size).observe(bar);
   }
 
   function oldKey() { try { return sessionStorage.getItem('osrc-hub-t') || ''; } catch (e) { return ''; } }

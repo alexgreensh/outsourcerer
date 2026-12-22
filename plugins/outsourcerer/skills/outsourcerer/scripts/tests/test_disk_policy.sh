@@ -352,7 +352,7 @@ g="$(OSRC_RUN_ID=x osrc "$TMP/fg2" 'mkdir -p "$OSRC_HOME"; _osrc_disk_register_c
 [ "$(tail -1 <<<"$g" | tr -d ' ')" = 0 ] && ok "inside a bg job: no duplicate fg registration" || bad "bg job registered as fg: $g"
 if command -v tmux >/dev/null 2>&1; then
   mkdir -p "$TMUX_TMPDIR"
-  TH="$TMP/tui"; mkdir -p "$TH/jobs"
+  TH="$TMP/tui"; mkdir -p "$TH/jobs"; settings "$TH"   # pinned floors: the defaults follow the size of this disk
   # Product panes run the login shell itself (pane_pid = the job-control shell). tmux runs a pane
   # command through "$SHELL -c", and dash forks rather than exec'ing, so `exec` keeps that shape.
   osrc "$TH" 'SESSION_NAME=osrc-tui; OSRC_PLATFORM=linux; _osrc_disk_register_caller tmux' >/dev/null

@@ -15,6 +15,7 @@ _OSRC_BOARD_FLOW='[
  {"t":"Your checks","i":"user-check","match":[],"w":"After the free gate","d":"Your yes on the release, plus your own quick checks."},
  {"t":"Live","i":"rocket","match":["shipped"],"w":"","d":"Published to users."}]'
 
+[ -n "${_OSRC_HUB_DERIVE_JQ:-}" ] || . "$(dirname "${BASH_SOURCE[0]}")/hub-truth.sh"
 # A task's percent: a number, or a "40" / "40%" string. Anything else is no percent, never 0: a board
 # whose tasks carry no pct used to average to 0% and hide the orchestrator's reported --pct for hours.
 _OSRC_BOARD_TPCT='def tpct: if (.pct | type) == "number" then .pct elif (.pct | type) == "string" then (try (.pct | sub("%$"; "") | tonumber) catch null) else null end;'
@@ -32,7 +33,7 @@ _osrc_hub_board_pct_says() {
 # A task's state may be given as .status or .state. The project percent is the average of the tasks
 # that have one; with none, the card's reported pct stays (pctSource says which).
 _osrc_hub_apply_board() {
-  jq -c --argjson card "$2" --argjson fl "$_OSRC_BOARD_FLOW" "$_OSRC_BOARD_TPCT"'
+  jq -c --argjson card "$2" --argjson fl "$_OSRC_BOARD_FLOW" "$_OSRC_HUB_DERIVE_JQ$_OSRC_BOARD_TPCT"'
     ($card.board // null) as $b
     | if ($b | type) != "object" or ($b.tasks | type) != "array" or ($b.tasks | length) == 0 then . else
       . as $p
@@ -82,7 +83,7 @@ _osrc_hub_apply_board() {
         | (if ($b.releaseNote | type) == "string" then $b.releaseNote else "" end) as $brn
         | . + (if ($b.repo | type) == "string" and $b.repo != "" then {repo:$b.repo} else {} end)
         + {lanes:$lanes, boardTracks:($lanes | length), sessionsRun:($p.sessionsTotal // ($jobs | length)),
-               sessionsNow:($jobs | map(select(((.status // "") | test("^(done|merged|approved|shipped|canceled|cancelled|failed|stopped|idle)$"; "i") | not) and ((.state // "") != "idle"))) | length),
+               sessionsNow:($jobs | map(select(dnow)) | length),
                flow:((if ($b.flow | type) == "array" and ($b.flow | length) > 0 then $b.flow else $fl end)
                      | map(if type == "string" then {t:.} elif type == "object" then . else empty end
                            | if .t == "Freeze" and ((.w // "") == "") then .w = $bfz

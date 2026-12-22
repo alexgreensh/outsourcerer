@@ -212,15 +212,6 @@ return TIMELIKE.test(et) ? 'Ships ' + et : '';
     // project or the limits. Pending asks are remembered for 10 min so re-renders keep the state.
     // Local mode re-exports right away (POST /api/refresh) and re-pulls, so nothing stays pending.
     const asked = {};
-    // Plans for the Home tile: the tightest real reading heads it, every checked plan gets a line, lowest
-    // first. A stale ok/low reading is already "unknown" (plan-overlay.jq), so it drops out; a stale
-    // out/wait reading keeps its state on purpose (usage only rises, an empty plan is still empty) and
-    // stays, so the tile stays hot. Checked plans with no percentage ("Free models") get a text line.
-    function planReadings(limits) {
-      const real = (limits || []).map((l) => ({ l, n: parseFloat(String(l.left || '')) })).filter((x) => isFinite(x.n) && x.l.state !== 'unknown').sort((a, b) => a.n - b.n);
-      const lims = real.concat((limits || []).filter((l) => !isFinite(parseFloat(String(l.left || ''))) && l.left && ['ok', 'low'].includes(l.state)).map((l) => ({ l, n: NaN, t: l.left })));
-      return { lim: real[0], lims, hot: lims.some((x) => x.l.state === 'out' || x.l.state === 'wait') };
-    }
     function refreshBtn(st, old) {
       let rb = st.querySelector('.rfr'); const key = st.dataset.rk;
       if (!(old && key && ctx.db && ctx.canWrite !== false)) { if (rb) rb.remove(); return; }
@@ -326,7 +317,8 @@ return TIMELIKE.test(et) ? 'Ships ' + et : '';
       return out;
     }
     // What a project row needs from here (hub-queue.js draws it).
-    const agents = (p) => (p.status === 'shipped' ? 0 : p.liveLanes == null ? liveLanes(p).length : p.liveLanes);
+    // sessionsNow is the count; liveLanes only says whether anything runs (0 or 1), so it is never shown as a number.
+    const agents = (p) => (p.status === 'shipped' ? 0 : typeof p.sessionsNow === 'number' ? p.sessionsNow : p.liveLanes == null ? liveLanes(p).length : p.liveLanes);
     function barOf(p) {
       const bar = el('div', 'bar'); const fill = el('span'); bar.appendChild(fill);
       bar.setAttribute('role', 'progressbar'); bar.setAttribute('aria-valuenow', String(p.pct)); bar.setAttribute('aria-valuemin', '0'); bar.setAttribute('aria-valuemax', '100'); bar.setAttribute('aria-label', p.name + ' progress');
@@ -350,14 +342,10 @@ return TIMELIKE.test(et) ? 'Ships ' + et : '';
 
     // One quiet line of readings under the headline. No reading, no entry (never a placeholder number).
     function vitals(running) {
-      const items = [], n = running.reduce((a, p) => a + agents(p), 0), pr = planReadings(ctx.limits);
+      const items = [], n = running.reduce((a, p) => a + agents(p), 0);   // plan percents live in the sidebar only
       if (running.length) items.push({ t: running.length + (running.length === 1 ? ' project working' : ' projects working') }, { t: n + (n === 1 ? ' agent' : ' agents') });
-      if (pr.lim) items.push({ plans: pr.lims.filter((q) => isFinite(q.n)).slice(0, 3), hot: pr.hot });
       const ul = el('ul', 'vitals'); ul.setAttribute('aria-label', 'At a glance');
-      items.forEach((x) => {
-        if (!x.plans) { ul.append(el('li', null, x.t)); return; }
-        x.plans.forEach((q) => { const li = el('li', q.n <= 10 ? 'low' : null); li.append(document.createTextNode((q.l.name || q.l.id) + ' '), el('b', null, Math.round(q.n) + '% left')); if (q.l.renews) li.title = 'Renews ' + q.l.renews; ul.append(li); });
-      });
+      items.forEach((x) => ul.append(el('li', null, x.t)));
       return ul.children.length ? ul : null;
     }
 
@@ -422,6 +410,6 @@ return TIMELIKE.test(et) ? 'Ships ' + et : '';
       ctx.staleCheck(); paint();
     }
 
-    return { renderHome, planReadings, refreshBtn, setShipped, utoast, doneBtn, sumLine, hasPct, laneList, localStamp, freshText, projFresh, etaAsOf, sessionStamp };
+    return { renderHome, refreshBtn, setShipped, utoast, doneBtn, sumLine, hasPct, laneList, localStamp, freshText, projFresh, etaAsOf, sessionStamp };
   };
 })();

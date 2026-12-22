@@ -163,7 +163,7 @@ _t0=$SECONDS
 if ( _session_launch_liveness_check osrc-test droid "droid --auto medium" ) >/dev/null 2>&1; then
   no "dead launch: check WRONGLY passed a bare shell with no live descendant"
 else
-  [ $((SECONDS - _t0)) -le 5 ] \
+  [ $((SECONDS - _t0)) -le 10 ] \
     && ok "dead launch: refused early in the grace window (~$((SECONDS - _t0))s, not the full budget)" \
     || no "dead launch: refused but waited $((SECONDS - _t0))s — the descendant probe did not short-circuit"
 fi

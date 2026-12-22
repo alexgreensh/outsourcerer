@@ -61,7 +61,6 @@
 .hx-finished > svg, .hx-finished > i { color: var(--dot-ok); }
 .hx-failed > svg, .hx-failed > i { color: var(--dot-out); }
 .hx-fold { margin-top: 10px; }
-.hx-fold > summary { cursor: pointer; font-weight: 700; font-size: .92rem; padding: 4px 0; }
 .ptile .hx-fold .hx-list li { padding: 8px 12px; font-size: .85rem; }
 .hx-sum { border: 0; background: none; padding: 0; font: inherit; font-size: .85rem; font-weight: 600; text-align: left; text-decoration: underline; cursor: pointer; color: inherit; }
 .hx-note { margin: 0 0 10px; font-size: .9rem; }
@@ -69,23 +68,13 @@
 @media (max-width: 720px) { .hx-list li { grid-template-columns: 18px minmax(0, 1fr) auto; } .hx-t { white-space: normal; } .hx-m { grid-column: 2; grid-row: 2; } .hx-d { grid-column: 3; grid-row: 1; } }
 /* Plans card. One bar per plan window (5 hours, week, today, model groups) with its renew time;
    the name never truncates at the 260px rail or a 390px phone. */
-/* One grid per plan so every bar of that plan starts and ends on the same line. */
-.lrow .lwins { grid-column: 2 / 4; display: grid; grid-template-columns: auto minmax(28px, 1fr) 2.6em; gap: 3px 6px; align-items: center; min-width: 0; margin-top: 2px; font-size: .78rem; line-height: 1.3; }
-.lrow .lwin { display: contents; }
-.lrow .lwl { grid-column: 1; font-weight: 600; min-width: 0; max-width: 10.5em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.lrow .lwv { font-family: var(--mono); font-weight: 700; white-space: nowrap; text-align: right; }
-.lrow .lwn { grid-column: 2 / 4; text-align: left; font-weight: 500; overflow-wrap: anywhere; white-space: normal; }
-.lrow .lwr { grid-column: 2 / 4; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; font-size: .74rem; opacity: .8; margin: -2px 0 2px; }
-.lrow .lwr svg { width: 11px; height: 11px; }
-.lbar { display: block; height: 6px; border-radius: 999px; background: var(--thumb); overflow: hidden; min-width: 28px; }
+/* One bar per tank: what is left, coloured by whether it lasts; the tick is where even use would be. */
+.lbar { display: block; position: relative; height: 8px; border-radius: 999px; background: var(--thumb); min-width: 28px; }
 .lbar .lbf { display: block; height: 100%; border-radius: inherit; background: var(--dot-ok); }
-.lbar.lb-low .lbf { background: var(--hi); }
+.lbar.lb-low .lbf { background: var(--dot-low); }
 .lbar.lb-out .lbf { background: var(--dot-out); }
 .lrow .lwhy { grid-column: 2 / 4; font-size: .78rem; line-height: 1.3; font-weight: 500; overflow-wrap: anywhere; }
-.lrow:has(.lwins) .lf { font-size: .95rem; }
 .lrow .tags .paidtag { white-space: nowrap; }
-#hc .lwins { display: flex; flex-direction: column; gap: 2px; margin: 6px 0; }
-#hc .lwin { display: flex; flex-wrap: wrap; gap: 2px 8px; font-size: .85rem; }
 .glance .gpv.gpt { font-size: .95rem; } /* A word value (Free · no limit, Pay per use) sits under the percentages, not over them */
 .pt-proof { margin: 0; font-size: .85rem; font-weight: 500; display: flex; align-items: center; gap: 6px; }
 .pt-proof.stop { font-weight: 700; }
@@ -111,7 +100,6 @@
 .dec-stale { margin: 4px 0 0; font-size: .84rem; font-weight: 600; color: var(--ink); display: block; }
 .eta-asof { display: block; font-size: .82rem; font-weight: 600; color: var(--line); margin-top: 2px; }
 .quiet-fold { margin-top: 8px; }
-.quiet-fold > summary { cursor: pointer; font-weight: 700; font-size: 1rem; padding: 6px 0; }
 .quiet-fold > .ptiles { margin-top: 12px; }
 /* hub-attn.js: three lane bands, the keys help, the key target. */
 .bands .band-you { background: var(--hi-soft); }
@@ -123,4 +111,3 @@
 /* The plans check button: one small pill, so "Checked 12:25" keeps its room on the 260px rail. */
 #checkplans { flex: none; margin-left: auto; padding: 2px 9px; border: 1.5px solid var(--line); border-radius: 999px; background: none; color: inherit; font: inherit; font-size: .72rem; font-weight: 600; white-space: nowrap; cursor: pointer; }
 #checkplans:disabled { opacity: .7; cursor: default; }
-.lrow.lmore { overflow-wrap: anywhere; text-align: left; }
