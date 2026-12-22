@@ -577,26 +577,20 @@ _osrc_hub_unowned_project() {
     case "$_nl$claimed$_nl" in *"$_nl$id$_nl"*) continue ;; esac   # no grep per dir
     lane="$(_osrc_hub_lane_remote "$id")" && [ -n "$lane" ] && lanes="$(_osrc_hub_jcat "$lanes" "[$(_osrc_hub_lane_seen "$lane" "$id")]")"
   done
-  # Unowned job dirs (recent or live only — ancient done dirs are gc's job, not the hub's).
-  local jd st mt now_s
-  now_s="$(date +%s)"
-  for jd in "$OSRC_JOBS"/*/; do
-    [ -d "$jd" ] || continue
-    id="$(basename "$jd")"
-    case "$_nl$claimed$_nl" in *"$_nl$id$_nl"*) continue ;; esac   # no grep per dir
-    st="$(cat "$jd/status" 2>/dev/null || echo '?')"
-    mt="$(stat -c %Y "$jd" 2>/dev/null || stat -f %m "$jd" 2>/dev/null || echo 0)"
-    _osrc_job_ended "$st" && [ $(( now_s - ${mt:-0} )) -ge 86400 ] && continue
+  # Unowned jobs: the ones worth a row (lib/hub-lanemeta.sh); the finished ones left out are counted.
+  local more=0 pick; pick="$(_osrc_hub_unowned_jobs "$claimed")"
+  while IFS= read -r id; do
+    case "$id" in '') continue ;; +*) more="${id#+}"; continue ;; esac
     lane="$(_osrc_hub_lane_job "$id")" && [ -n "$lane" ] && lanes="$(_osrc_hub_jcat "$lanes" "[$(_osrc_hub_lane_seen "$lane" "$id")]")"
-  done
+  done <<<"$pick"
   [ "$lanes" != "[]" ] || return 0
   local upda live=0 act
   for id in $(jq -r '.[].id' <<<"$lanes"); do act="$(_osrc_hub_lane_activity "$id")"; [ "${act##* }" = 1 ] && live=1; done
   upda="$(_osrc_hub_project_mtime unowned 0 "$live")"
   jq -c --arg id unowned --arg name "Unowned runs" --argjson order 999 --arg upd "$upd" \
-    --arg upda "$upda" --argjson live "$live" --argjson now "$now" --argjson decs '[]' "${_OSRC_HUB_DERIVE_JQ:-def dnow: false;}"' . as $lanes |
+    --arg upda "$upda" --argjson live "$live" --argjson now "$now" --argjson more "$more" --argjson decs '[]' "${_OSRC_HUB_DERIVE_JQ:-def dnow: false;}"' . as $lanes |
     {id:$id, name:$name, order:$order, updated:$upd, exported_at:$now, lanes:$lanes, decisions:$decs,
-     tagline:"Runs launched without an owning orchestrator session.", liveLanes:$live, sessionsNow:([$lanes[] | select(dnow)] | length), status:(if $live == 1 then "building" else "idle" end)}
+     tagline:("Runs launched without an owning orchestrator session." + (if $more > 0 then " \($more) more finished in the last day." else "" end)), liveLanes:$live, sessionsNow:([$lanes[] | select(dnow)] | length), status:(if $live == 1 then "building" else "idle" end)}
     + (if $upda=="" then {} else {updatedAt:$upda} end)' <<<"$lanes"
 }
 
@@ -932,7 +926,7 @@ cmd_hub_serve() {
   fi
   chmod 600 "$tokf" 2>/dev/null || die "hub serve: cannot chmod 600 $tokf"
   export OSRC_HUB_TOKEN="$tok"
-  local -a args=(--bind 127.0.0.1 --port "$port" --page "$page" --engine "$engine" --osrc-home "$OSRC_HOME" --scan "$scan")
+  local -a args=(--bind 127.0.0.1 --port "$port" --page "$page" --engine "$engine" --state-home "$OSRC_HOME" --scan "$scan")
   [ "$noopen" = 1 ] && args+=(--no-open)
   exec python3 -I "$server" "${args[@]}"
 }

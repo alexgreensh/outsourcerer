@@ -195,19 +195,22 @@ _osrc_hub_history_cands_fast() {
   jq -e 'arrays' >/dev/null 2>&1 <<<"$reg" || reg='[]'
   # Batch all job metas in ONE jq pass; attach status and exit mtime via a single TSV join.
   local -a mfiles=()
-  local jd id st exmt st_lines=""
+  local jd id st ends st_lines=""
   for jd in "$OSRC_JOBS"/*/; do
     [ -f "$jd/meta.json" ] || continue
     mfiles+=("$jd/meta.json")
     id="${jd%/}"; id="${id##*/}"
     st=""; [ -f "$jd/status" ] && IFS= read -r st 2>/dev/null < "$jd/status" || true
-    exmt=""; [ -f "$jd/exit" ] && exmt="$(_osrc_hub_mt "$jd/exit")"
-    st_lines="${st_lines}${id}	${st}	${exmt}
+    st_lines="${st_lines}${id}	${st}
 "
   done
+  # When each job ended, one stat for all of them: "<epoch> <id>/exit" per line.
+  ends="$(cd "$OSRC_JOBS" 2>/dev/null && { stat -c '%Y %n' */exit 2>/dev/null || stat -f '%m %N' */exit 2>/dev/null; })"
   if [ "${#mfiles[@]}" -gt 0 ]; then
     local st_map raw
-    st_map="$(printf '%s' "$st_lines" | jq -Rsc 'split("\n") | map(select(length>0) | split("\t") | {key:.[0], value:{st:(.[1]//""), end:(.[2]//"")}}) | from_entries' 2>/dev/null)" || st_map='{}'
+    st_map="$(printf '%s%s\n' "$st_lines" "$ends" | jq -Rsc 'split("\n")
+      | ([.[] | select(contains("\t") | not) | capture("^(?<t>[0-9]+) (?<id>[^/]+)/exit$")? | {key: .id, value: .t}] | from_entries) as $end
+      | map(select(contains("\t")) | split("\t") | {key: .[0], value: {st: (.[1] // ""), end: ($end[.[0]] // "")}}) | from_entries' 2>/dev/null)" || st_map='{}'
     # One unreadable record stops jq for every file after it, so then each file is read alone.
     raw="$(jq -c '{id, started, model, worktree, cwd}' "${mfiles[@]}" 2>/dev/null)" \
       || raw="$(for jd in "${mfiles[@]}"; do jq -c 'objects | {id, started, model, worktree, cwd}' "$jd" 2>/dev/null; done)"

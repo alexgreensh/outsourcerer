@@ -79,4 +79,18 @@ t "three runs without an owner count as three" '.sessionsNow == 3 and .liveLanes
 rm -rf "$OSRC_HOME"/jobs/un[123]; kill $sp 2>/dev/null
 t "one that waits on you is on the page by itself" '[.projects[] | select(.id == "unowned") | .lanes[].attention] == ["approval"]' "$(lib cmd_hub_export)"
 lib eval 'OSRC_HUB_FAST=1 _osrc_hub_unowned_has_live' && ok "the live page keeps it too" || no "the fast check drops a waiting run"
+# A busy day leaves hundreds of finished runs: the card lists the newest, every one that waits, and says how many it left out.
+for i in $(seq 101 160); do mkdir -p "$OSRC_JOBS/un$i"; echo done > "$OSRC_JOBS/un$i/status"; echo 0 > "$OSRC_JOBS/un$i/exit"; echo '{}' > "$OSRC_JOBS/un$i/meta.json"; done
+mkdir -p "$OSRC_HOME/proof/un102" "$OSRC_HOME/review/items"; echo '{"stopped": true, "fails": 3}' > "$OSRC_HOME/proof/un102/rounds.json"
+echo '{"id":"un103-r","lane":"un103","state":"needs-you"}' > "$OSRC_HOME/review/items/un103-r.json"
+echo '{"id":"un104-r","lane":"un104","state":"approved"}' > "$OSRC_HOME/review/items/un104-r.json"
+mkdir -p "$OSRC_JOBS/un100"; echo done > "$OSRC_JOBS/un100/status"; touch -t 202001010000 "$OSRC_JOBS/un100"
+mine="$(printf '%s\n' un160 j-ok j-ask j-named j-perm)"; picked="$(lib _osrc_hub_unowned_jobs "$mine")"
+[ "$(grep -c '^un' <<<"$picked")" = 23 ] && ok "60 finished runs become the newest 20 and the 3 that wait" || no "picked: $(tr '\n' ' ' <<<"$picked")"
+[ "$(grep -xc -e un4 -e un102 -e un103 <<<"$picked")" = 3 ] && ok "an old run that waits (permission, proof, review) is never cut" || no "a waiting run is missing: $(tr '\n' ' ' <<<"$picked")"
+grep -qx un159 <<<"$picked" && ! grep -qx -e un160 -e un104 -e un100 <<<"$picked" && ok "claimed, settled and day-old runs take no place" || no "wrong rows: $(tr '\n' ' ' <<<"$picked")"
+[ "$(tail -n 1 <<<"$picked")" = +37 ] && ok "the runs left out are counted" || no "count: $(tail -n 1 <<<"$picked")"
+zero="$(OSRC_HUB_UNOWNED_ENDED=0 lib _osrc_hub_unowned_jobs "$mine" | tr '\n' ' ')"
+[ "$zero" = "un102 un103 un4 +57 " ] && ok "OSRC_HUB_UNOWNED_ENDED=0 lists only what waits" || no "zero: $zero"
+t "the card shows the picked rows and says how many more there were" '(.lanes | length) == 23 and (.tagline | test(" 38 more finished in the last day"))' "$(lib _osrc_hub_unowned_project "$now" 10:00)"
 printf 'RESULT: %s passed, %s failed\n' "$pass" "$fail"; [ "$fail" = 0 ]
