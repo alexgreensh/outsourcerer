@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 . "$(dirname "${BASH_SOURCE[0]}")/lib_scratch.sh" || exit 1
 # test_notify_paths.sh -- every user-facing event reaches the person, exactly once, and a failed
-# send is retried (torture findings H8, M6, M7, M8, M9-notify on the 0.19.0 diff):
+# send is retried:
 #   H8  _osrc_event (spend, caps, cash cap 80% and park) notifies like _sv_append does; the 80%
 #       warning and the park are two notifications, not one swallowed by the dedupe.
 #   M7  composer-blocked (the D21 freeze) notifies as needs-you; neutral rows (drift, mc-sync,

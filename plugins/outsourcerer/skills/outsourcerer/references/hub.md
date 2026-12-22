@@ -431,5 +431,5 @@ copy. It reports a failure when an export fails, or after 15 min without a turn.
 newer one is reused (`lib/mc_alive.sh`). The server is started with `--state-home`, which 0.19 does not know, so
 an older session finds the server through its token and never stops it.
 
-**Runs nobody owns** share one card: all that run or wait on a person, plus the newest `OSRC_HUB_UNOWNED_ENDED`
+**Runs nobody owns** share one card: all that run or, however old, wait on a person, plus the newest `OSRC_HUB_UNOWNED_ENDED`
 (20) that ended in the last day. The rest are a number in its tagline.

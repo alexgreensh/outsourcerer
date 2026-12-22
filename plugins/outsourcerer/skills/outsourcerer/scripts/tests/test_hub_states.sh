@@ -24,7 +24,7 @@ PASS: a project with only queued work is not building" || out="$out
 FAIL: queued-only project reads: $t"
 # What the words mean, not only that both sides agree. attn_verified is the rollup's own reading of "merged".
 m="$(jq -rn "$_OSRC_HUB_DERIVE_JQ $_OSRC_ATTN_JQ"' [["Can’t check","blocked"],["Merged #12","merged"],["Shipped v2","merged"],["Failed 2 tests","failed"],["Aborted","canceled"],
-  ["Skipped","canceled"],["Done 2 of 5","working"],["Merged 3 of 5","working"]] | .[] | .[1] as $w | {status: .[0]} | dcat as $c | select($c != $w or ($c == "merged") != attn_verified) | "\(.status) reads \($c)"')"
+  ["Skipped","canceled"],["Done 2 of 5","working"],["Merged 3 of 5","working"],["Round 2 merged","merged"]] | .[] | .[1] as $w | {status: .[0]} | dcat as $c | select($c != $w or ($c == "merged") != attn_verified) | "\(.status) reads \($c)"')"
 [ -z "$m" ] && out="$out
 PASS: numbered, aborted and curly-apostrophe words read as what they say" || out="$out
 FAIL: $m"

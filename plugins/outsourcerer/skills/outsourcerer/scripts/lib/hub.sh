@@ -46,15 +46,21 @@ _osrc_hub_repo_name() {
   return 0
 }
 
+# _osrc_hub_review_items -> every readable review record, one per line. One jq for all of them; only when a
+# record cannot be read, one each, so it does not hide the others.
+_osrc_hub_review_items() {
+  local f out; set -- "$OSRC_HOME"/review/items/*.json
+  [ -e "$1" ] || return 0
+  out="$(jq -c objects "$@" 2>/dev/null)" || out="$(for f in "$@"; do jq -c objects "$f" 2>/dev/null; done)"
+  printf '%s\n' "$out"
+}
+
 # _osrc_hub_review_map -> jq program fragment: lane -> latest valid verdict.
 # Prints a JSON object {"<lane>":"MERGE|CHANGES|BLOCK"} built once per export.
 _osrc_hub_review_map() {
-  local d="$OSRC_HOME/review/items"
-  [ -d "$d" ] || { printf '{}'; return 0; }
-  jq -cs '[.[] | select(.state=="verdict" and (.stale|not))]
+  _osrc_hub_review_items | jq -cs '[.[] | select(.state=="verdict" and (.stale|not))]
           | group_by(.lane) | map(max_by(.verdict_ts // 0))
-          | map({key:(.lane|tostring), value:(.verdict|tostring)}) | from_entries' \
-    "$d"/*.json 2>/dev/null || printf '{}'
+          | map({key:(.lane|tostring), value:(.verdict|tostring)}) | from_entries' 2>/dev/null || printf '{}'
 }
 
 # _osrc_hub_review_verdict <lane> <map-json> -> verdict or empty

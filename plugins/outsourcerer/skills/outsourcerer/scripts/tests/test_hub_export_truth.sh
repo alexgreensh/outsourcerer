@@ -86,13 +86,20 @@ for i in $(seq 101 160); do mkdir -p "$OSRC_JOBS/un$i"; echo done > "$OSRC_JOBS/
 mkdir -p "$OSRC_HOME/proof/un102" "$OSRC_HOME/review/items"; echo '{"stopped": true, "fails": 3}' > "$OSRC_HOME/proof/un102/rounds.json"
 echo '{"id":"un103-r","lane":"un103","state":"needs-you"}' > "$OSRC_HOME/review/items/un103-r.json"
 echo '{"id":"un104-r","lane":"un104","state":"approved"}' > "$OSRC_HOME/review/items/un104-r.json"
+echo '{"id":' > "$OSRC_HOME/review/items/un101-r.json"; touch -t 202001010000 "$OSRC_JOBS/un4" "$OSRC_JOBS/un103"   # one unreadable record; two that wait since long ago
 mkdir -p "$OSRC_JOBS/un100"; echo done > "$OSRC_JOBS/un100/status"; touch -t 202001010000 "$OSRC_JOBS/un100"
 mine="$(printf '%s\n' un160 j-ok j-ask j-named j-perm)"; picked="$(lib _osrc_hub_unowned_jobs "$mine")"
 [ "$(grep -c '^un' <<<"$picked")" = 23 ] && ok "60 finished runs become the newest 20 and the 3 that wait" || no "picked: $(tr '\n' ' ' <<<"$picked")"
-[ "$(grep -xc -e un4 -e un102 -e un103 <<<"$picked")" = 3 ] && ok "an old run that waits (permission, proof, review) is never cut" || no "a waiting run is missing: $(tr '\n' ' ' <<<"$picked")"
+[ "$(grep -xc -e un4 -e un102 -e un103 <<<"$picked")" = 3 ] && ok "a run that waits (permission, proof, review) is never cut, however old" || no "a waiting run is missing: $(tr '\n' ' ' <<<"$picked")"
 grep -qx un159 <<<"$picked" && ! grep -qx -e un160 -e un104 -e un100 <<<"$picked" && ok "claimed, settled and day-old runs take no place" || no "wrong rows: $(tr '\n' ' ' <<<"$picked")"
 [ "$(tail -n 1 <<<"$picked")" = +37 ] && ok "the runs left out are counted" || no "count: $(tail -n 1 <<<"$picked")"
 zero="$(OSRC_HUB_UNOWNED_ENDED=0 lib _osrc_hub_unowned_jobs "$mine" | tr '\n' ' ')"
 [ "$zero" = "un102 un103 un4 +57 " ] && ok "OSRC_HUB_UNOWNED_ENDED=0 lists only what waits" || no "zero: $zero"
 t "the card shows the picked rows and says how many more there were" '(.lanes | length) == 23 and (.tagline | test(" 38 more finished in the last day"))' "$(lib _osrc_hub_unowned_project "$now" 10:00)"
+# The page's own path (OSRC_HUB_FAST=1) with one reason to wait at a time, and nothing running.
+fast() { rm -rf "$OSRC_HOME/hub/cache" "$OSRC_HOME/hub/flight"; OSRC_HUB_FAST=1 lib cmd_hub_export 2>/dev/null | jq -c '[.projects[] | select(.id == "unowned") | .lanes[] | select(.attentionState != "done-unchecked" and .attentionState != "done-verified") | .id]'; }
+rm -rf "$OSRC_JOBS/un4" "$OSRC_HOME/proof/un102"
+[ "$(fast)" = '["un103"]' ] && ok "the live page keeps a card whose only reason is your review" || no "review only, fast: $(fast)"
+rm -f "$OSRC_HOME"/review/items/un10[13]-r.json; mkdir -p "$OSRC_JOBS/un4"; echo permission-blocked > "$OSRC_JOBS/un4/status"; echo '{}' > "$OSRC_JOBS/un4/meta.json"; touch -t 202001010000 "$OSRC_JOBS/un4"
+[ "$(fast)" = '["un4"]' ] && ok "and one whose only reason is an old permission question" || no "old blocked, fast: $(fast)"
 printf 'RESULT: %s passed, %s failed\n' "$pass" "$fail"; [ "$fail" = 0 ]

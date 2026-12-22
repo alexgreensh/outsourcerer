@@ -128,27 +128,32 @@ _osrc_hub_paused() {
   type _osrc_disk_target_paused >/dev/null 2>&1 && _osrc_disk_target_paused "$1" 2>/dev/null
 }
 
+# _osrc_hub_person_lanes -> the lanes whose review or proof stopped for a person, one id per line.
+_osrc_hub_person_lanes() {
+  _osrc_hub_review_items | jq -r 'select(.state == "needs-you") | .lane // empty' 2>/dev/null
+  grep -l '"stopped": *true' "$OSRC_HOME"/proof/*/rounds.json 2>/dev/null | sed 's|/rounds.json$||; s|.*/||'
+  return 0
+}
+
 # _osrc_hub_unowned_jobs <claimed-ids> -> the jobs no session claims that are worth a row, one id per line,
-# then "+N" for the finished ones left out. Listed: every job that is not over; from the last day, every one
-# that waits on a person; and the newest OSRC_HUB_UNOWNED_ENDED (20) that ended. A fleet leaves hundreds of
-# finished jobs a day, and each row costs a dozen processes on every export. Older ones are gc's job.
+# then "+N" for the finished ones left out. Listed: every job that is not over; every one that waits on a
+# person, however old; and from the last day the newest OSRC_HUB_UNOWNED_ENDED (20) that ended. A fleet leaves
+# hundreds of finished jobs a day, and each row costs a dozen processes on every export.
 _osrc_hub_unowned_jobs() {
   local nl='
-' jd id st recent reviews proofs cap="${OSRC_HUB_UNOWNED_ENDED:-20}" keep="" over="" fin=0
+' jd id st recent waits cap="${OSRC_HUB_UNOWNED_ENDED:-20}" keep="" over="" fin=0
   case "$cap" in ''|*[!0-9]*) cap=20 ;; esac
   recent="$(find "$OSRC_JOBS/" -mindepth 1 -maxdepth 1 -mmin -1440 2>/dev/null | sed 's|.*/||')"
-  # Reviews and proofs that stopped for a person: one pass each, not one per job.
-  reviews="$(cat "$OSRC_HOME"/review/items/*.json 2>/dev/null | jq -r 'select(.state == "needs-you") | .lane // empty' 2>/dev/null)"
-  proofs="$(grep -l '"stopped": *true' "$OSRC_HOME"/proof/*/rounds.json 2>/dev/null | sed 's|/rounds.json$||; s|.*/||')"
+  waits="$(_osrc_hub_person_lanes)"
   for jd in "$OSRC_JOBS"/*/; do
     [ -d "$jd" ] || continue
     id="${jd%/}"; id="${id##*/}"
     case "$nl$1$nl" in *"$nl$id$nl"*) continue ;; esac
     st=""; [ ! -f "$jd/status" ] || IFS= read -r st 2>/dev/null < "$jd/status" || :
     if ! _osrc_job_ended "$st"; then keep="$keep$id$nl"; continue; fi
-    case "$nl$recent$nl" in *"$nl$id$nl"*) ;; *) continue ;; esac
     case "$st" in *blocked) keep="$keep$id$nl"; continue ;; esac
-    case "$nl$reviews$nl$proofs$nl" in *"$nl$id$nl"*) keep="$keep$id$nl"; continue ;; esac
+    case "$nl$waits$nl" in *"$nl$id$nl"*) keep="$keep$id$nl"; continue ;; esac
+    case "$nl$recent$nl" in *"$nl$id$nl"*) ;; *) continue ;; esac
     over="$over$id$nl"; fin=$((fin + 1))
   done
   { printf '%s' "$keep"; [ "$cap" -eq 0 ] || printf '%s' "$over" | tail -n "$cap"; } | LC_ALL=C sort

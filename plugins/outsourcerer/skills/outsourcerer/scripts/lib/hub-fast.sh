@@ -25,18 +25,19 @@ _osrc_hub_fast_memo_init() {
           mkdir -p "$OSRC_HOME/hub" 2>/dev/null && : > "$sw_f" 2>/dev/null || true
         fi
       fi
+      _osrc_hub_review_items > "$d/review_items"
       jq -cs '[.[] | select(.state=="verdict" and (.stale|not))]
               | group_by(.lane) | map(max_by(.verdict_ts // 0))
               | map({key:(.lane|tostring), value:(.verdict|tostring)}) | from_entries' \
-        "${rfiles[@]}" > "$d/review_map.json" 2>/dev/null || printf '{}' > "$d/review_map.json"
+        "$d/review_items" > "$d/review_map.json" 2>/dev/null || printf '{}' > "$d/review_map.json"
       jq -rs '[.[] | select(.state == "needs-you" and (.lane | type) == "string")]
               | group_by(.lane) | .[] | .[0]
               | "\(.lane)\t\({item:.id, why:("unusable verdict twice: " + (.invalid_why // .invalid_first_line // ""))} | tojson)"' \
-        "${rfiles[@]}" 2>/dev/null | while IFS="$(printf '\t')" read -r rl rj; do
+        "$d/review_items" 2>/dev/null | while IFS="$(printf '\t')" read -r rl rj; do
           _osrc_hub_slug_ok "$rl" && printf '%s\n' "$rj" > "$d/rneeds/$rl.json"
         done
       jq -rs '.[] | select(.state == "queued" and .acked != true and (.lane | type) == "string") | "\(.lane)\t\(.enq_ts // 0)"' \
-        "${rfiles[@]}" > "$d/review_queued.tsv" 2>/dev/null || : > "$d/review_queued.tsv"
+        "$d/review_items" > "$d/review_queued.tsv" 2>/dev/null || : > "$d/review_queued.tsv"
     else
       printf '{}' > "$d/review_map.json"
       : > "$d/review_queued.tsv"
@@ -495,8 +496,14 @@ _osrc_hub_unowned_has_live() {
     [ -d "$d" ] || continue
     for f in "$d"/*; do [ -f "$f" ] && claimed="${claimed}${f##*/}${_nl}"; done
   done
+  # What waits on a person keeps the card as much as a running job does (the same rule as _osrc_hub_unowned_jobs).
+  local waits; waits="$_nl$(_osrc_hub_person_lanes)$_nl"
   local -a rfs=()
-  for f in "$OSRC_HOME"/remote/*.json; do [ -f "$f" ] && rfs+=("$f"); done
+  for f in "$OSRC_HOME"/remote/*.json; do
+    [ -f "$f" ] || continue
+    rfs+=("$f"); id="${f##*/}"; id="${id%.json}"
+    case "$waits" in *"$_nl$id$_nl"*) case "$_nl$claimed" in *"$_nl$id$_nl"*) ;; *) return 0 ;; esac ;; esac
+  done
   if [ "${#rfs[@]}" -gt 0 ]; then
     type osrc_remote_state >/dev/null 2>&1 || return 0   # no state fn -> cannot prove settled
     local rtsv
@@ -521,18 +528,13 @@ _osrc_hub_unowned_has_live() {
 $rtsv
 EOF
   fi
-  local recent="" stuck
   for jd in "$OSRC_JOBS"/*/; do
     [ -d "$jd" ] || continue
     id="${jd%/}"; id="${id##*/}"
     case "$_nl$claimed" in *"$_nl$id$_nl"*) continue ;; esac
     st=""; [ -f "$jd/status" ] && IFS= read -r st 2>/dev/null < "$jd/status" || true
-    # Stopped in the last day and waiting for a person: that keeps the card as much as a running job does.
-    stuck=0; case "$st" in *blocked) stuck=1 ;; *) [ ! -f "$OSRC_HOME/proof/$id/rounds.json" ] || ! grep -q '"stopped": *true' "$OSRC_HOME/proof/$id/rounds.json" 2>/dev/null || stuck=1 ;; esac
-    if [ "$stuck" = 1 ]; then
-      [ -n "$recent" ] || recent="$_nl$(find "$OSRC_JOBS" -mindepth 1 -maxdepth 1 -mtime -1 2>/dev/null)$_nl"   # once, not per job
-      case "$recent" in *"/$id$_nl"*) return 0 ;; esac
-    fi
+    case "$st" in *blocked) return 0 ;; esac
+    case "$waits" in *"$_nl$id$_nl"*) return 0 ;; esac
     _osrc_job_ended "$st" && continue
     if [ -s "$jd/exit" ]; then
       IFS= read -r rc 2>/dev/null < "$jd/exit" || rc=""
