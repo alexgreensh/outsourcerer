@@ -29,7 +29,7 @@ _osrc_job_outcome() {
   case "${1:-}" in
     done|succeeded|success) _OSRC_JO=finished ;;
     'done?') _OSRC_JO=unverified ;;
-    failed|wedged|timeout|blocked|permission-blocked|error|killed) _OSRC_JO=failed ;;
+    failed|wedged|timeout|error|killed) _OSRC_JO=failed ;;   # blocked jobs stopped to ask: stopped, below
     launching|running|'stalled?'|'exploring?'|no-progress-writes|starting|queued|waiting|working|live|'') _OSRC_JO=running ;;
     *) _OSRC_JO=stopped ;;
   esac
@@ -58,6 +58,7 @@ _osrc_job_pid_alive() {
 # cmd_cancel <id>: rc 0 once the job is stopped (or had already ended), 1 when it could not be stopped.
 cmd_cancel() {
   local id="${1:-}"; [ -n "$id" ] || die "cancel needs a job id"
+  case "$id" in .|..|*/*) die "not a job id: $id" ;; esac
   local jd="$OSRC_JOBS/$id"; [ -d "$jd" ] || die "no such job: $id"
   local st pid now ended=0 guess=0 left=0 rc=0; st="$(_reconcile_status "$id" 2>/dev/null)"
   # A launch with no process after its grace time reads as failed, but that is a guess: the worker may still

@@ -21,8 +21,19 @@ _SG_UNNAMED_JQ='[(.board.tasks // [])[]? | objects
 _sg_pr_heads() { local f; for f in "$OSRC_HOME"/hub/cache/gh-*.json; do [ -f "$f" ] && type _osrc_hub_pr_heads >/dev/null 2>&1 && { _osrc_hub_pr_heads; return 0; }; done; printf '{}'; }
 _sg_board_unnamed() { jq -r --argjson h "$(_sg_pr_heads)" "$_SG_UNNAMED_JQ" "$1" 2>/dev/null; }
 # Decisions older than <lim> seconds that are still open, as "id (question)", comma-joined.
-_SG_OLD_JQ='map(objects | select(.status != "done") | select(((.confirmedAt // .askedAt // "" | tostring) | sub("\\.[0-9]+";"") | fromdateiso8601? // $now) < ($now - $lim)))
-      | map("\(.id // "?") (\((.q // .short // "" | tostring)[0:60]))") | join(", ")'
+# qstate: how one written-down question stands: done, note (a ground rule, nothing to answer) or wait. The page
+# (lib/hub_board.sh) and the stale-question check below read it the same way. "Pending" is not an answer.
+_OSRC_QUESTION_JQ='
+def qtext: [.q, .question, .title, .name, .short, .what, .text, .decision] | map(select(type == "string" and test("\\S"))) | first // "";
+def qnorm: ascii_downcase | gsub("\\s+"; " ") | sub("^ "; "") | sub(" $"; "");
+def qans: [.a, .answer] | map(select(type == "string" and test("\\S") and (test("^\\s*(pending|tbd|waiting|none|open|n/?a|[?.-]+)\\s*$"; "i") | not))) | first // "";
+def qstate: ((.status // "") | tostring | ascii_downcase) as $st
+  | if ($st | test("^(done|decided|answered|closed|resolved|approved|settled|declined|dropped)$")) then "done"
+    elif ($st | IN("note", "rule", "info")) then "note" elif $st != "" then "wait" elif qans != "" then "done"
+    elif (.q // .question // "") == "" and ([.options | arrays | length] | first // 0) == 0 and (.rec // "") == ""
+      and (qtext | test("\\?\\s*$") | not) then "note" else "wait" end;'
+_SG_OLD_JQ='map(objects | select(qstate == "wait") | select(((.confirmedAt // .askedAt // "" | tostring) | sub("\\.[0-9]+";"") | fromdateiso8601? // $now) < ($now - $lim)))
+      | map("\(.id // "?") (\(qtext[0:60]))") | join(", ")'
 
 # _sg_card_nag <sid> -> prints a block reason and returns 0 when the card needs a refresh now.
 _sg_card_nag() {
@@ -46,7 +57,7 @@ _sg_card_nag() {
   if [ -f "$pf" ]; then
     # Every card field in ONE jq (it was nine): ok, status, name, report age, stale board questions,
     # has a board, unnamed tracks. \037 separates; newlines inside values become spaces.
-    rec="$(jq -r --argjson lim $(( dh * 3600 )) --argjson now "$now" --argjson h "$(_sg_pr_heads)" '
+    rec="$(jq -r --argjson lim $(( dh * 3600 )) --argjson now "$now" --argjson h "$(_sg_pr_heads)" "$_OSRC_QUESTION_JQ"'
       def one: tostring | gsub("[\n\u001f]"; " ");
       if type != "object" then "0" else
       [ "1", (.status // ""), (.name // "this project"),
@@ -60,7 +71,7 @@ _sg_card_nag() {
     name="${name:-this project}"; [ "$hasb" = 1 ] || unnamed=""
   fi
   if [ -f "$df" ]; then
-    old="$(jq -r --argjson lim $(( dh * 3600 )) --argjson now "$now" '
+    old="$(jq -r --argjson lim $(( dh * 3600 )) --argjson now "$now" "$_OSRC_QUESTION_JQ"'
       (if type == "array" then . elif type == "object" and (.decisions | type) == "array" then .decisions else [] end) | '"$_SG_OLD_JQ" "$df" 2>/dev/null)"
   fi
   [ -z "$old_b" ] || old="${old:+$old, }$old_b"

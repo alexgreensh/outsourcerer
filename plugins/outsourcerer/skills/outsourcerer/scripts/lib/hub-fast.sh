@@ -206,17 +206,20 @@ _osrc_hub_history_cands_fast() {
 "
   done
   if [ "${#mfiles[@]}" -gt 0 ]; then
-    local st_map
+    local st_map raw
     st_map="$(printf '%s' "$st_lines" | jq -Rsc 'split("\n") | map(select(length>0) | split("\t") | {key:.[0], value:{st:(.[1]//""), end:(.[2]//"")}}) | from_entries' 2>/dev/null)" || st_map='{}'
-    jobs="$(jq -sc --argjson sm "$st_map" '[.[] | select(type=="object") | (.id // "") as $id | ($sm[$id] // {}) as $s | {
+    # One unreadable record stops jq for every file after it, so then each file is read alone.
+    raw="$(jq -c '{id, started, model, worktree, cwd}' "${mfiles[@]}" 2>/dev/null)" \
+      || raw="$(for jd in "${mfiles[@]}"; do jq -c 'objects | {id, started, model, worktree, cwd}' "$jd" 2>/dev/null; done)"
+    jobs="$(printf '%s\n' "$st_map" "$raw" | jq -sc '.[0] as $sm | [.[1:][] | select(type=="object") | (.id // "") as $id | ($sm[$id] // {}) as $s | {
       id: $id, src: "job",
       start: ((.started // "0") | tostring | if test("^[0-9]+$") then tonumber else 0 end),
       end: (($s.end // "") | if test("^[0-9]+$") then tonumber else null end),
-      status: ($s.st // ""), model: (.model // ""), cwd: (.worktree // .cwd // "")}]' "${mfiles[@]}" 2>/dev/null)" || jobs='[]'
+      status: ($s.st // ""), model: (.model // ""), cwd: (.worktree // .cwd // "")}]' 2>/dev/null)" || jobs='[]'
   fi
   jq -e 'arrays' >/dev/null 2>&1 <<<"$jobs" || jobs='[]'
   local tsv
-  tsv="$(jq -rn --argjson r "$reg" --argjson j "$jobs" '($r + $j) | map(select(.id != "")) | .[]
+  tsv="$(printf '%s\n' "$reg" "$jobs" | jq -rs 'add | map(select(.id != "")) | .[]
     | [.id, .src, (.start // 0 | tostring), (.end // "" | tostring), (.receipt // ""), (.status // ""), (.model // ""), (.cwd // "")]
     | map(gsub("[|\t\n]"; " ")) | join("|")' 2>/dev/null)"
   if [ -n "${_OSRC_HUB_MEMO:-}" ] && [ -d "$_OSRC_HUB_MEMO" ]; then

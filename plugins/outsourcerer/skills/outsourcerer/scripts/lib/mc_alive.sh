@@ -286,7 +286,7 @@ osrc_mc_alerts() {
     done
   fi
   [ "$w" = "null" ] && [ "$a" = "[]" ] && { printf '%s' "$p"; return 0; }
-  jq -c --argjson w "$w" --argjson a "$a" '. + (if $w == null then {} else {watcher:$w} end) + (if ($a|length) > 0 then {alerts:$a} else {} end)' <<<"$p" 2>/dev/null || printf '%s' "$p"
+  printf '%s\n' "$p" "$w" "$a" | jq -cn 'input as $p | input as $w | input as $a | $p + (if $w == null then {} else {watcher:$w} end) + (if ($a|length) > 0 then {alerts:$a} else {} end)' 2>/dev/null || printf '%s' "$p"
 }
 
 # _osrc_mc_url_live <url> -> 0 when serve.json names the URL's port and a live pid. The hub writes

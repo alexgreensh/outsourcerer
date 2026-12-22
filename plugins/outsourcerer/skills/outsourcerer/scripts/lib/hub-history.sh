@@ -120,7 +120,7 @@ _osrc_hub_history_lanes() {
   # durable ledger: what owners/ and seen/ say right now, kept after the stop guard reaps them
   if mkdir -p "$OSRC_HOME/hub/history" 2>/dev/null && [ ! -L "$led" ]; then
     { cat "$led" 2>/dev/null
-      for f in "$OSRC_HOME/owners/$sid"/* "$OSRC_HOME/hub/seen/$sid"/*; do [ -f "$f" ] && printf '%s\n' "${f##*/}"; done
+      for f in "$OSRC_HOME/owners/$sid"/* "$OSRC_HOME/hub/seen/$sid"/*; do if [ -f "$f" ]; then printf '%s\n' "${f##*/}"; fi; done
     } | grep -v '^\.' | grep . | sort -u > "$led.$$" 2>/dev/null && mv -f "$led.$$" "$led" 2>/dev/null
     rm -f "$led.$$" 2>/dev/null
   fi
@@ -142,12 +142,12 @@ _osrc_hub_history_lanes() {
     for jd in "$OSRC_JOBS"/*/; do
       [ -f "$jd/meta.json" ] || continue
       st="$(head -1 "$jd/status" 2>/dev/null)"
-      jobs="$(jq -c --argjson a "$jobs" --arg st "$st" --arg end "$(cat "$jd/exit" >/dev/null 2>&1 && _osrc_hub_mt "$jd/exit" 2>/dev/null)" '
-        $a + [{id: (.id // ""), src: "job", start: ((.started // "0") | tostring | if test("^[0-9]+$") then tonumber else 0 end), end: ($end | if test("^[0-9]+$") then tonumber else null end),
-               status: $st, model: (.model // ""), cwd: (.worktree // .cwd // "")}]' "$jd/meta.json" 2>/dev/null)" || true
+      jobs="$jobs$(jq -c --arg st "$st" --arg end "$(cat "$jd/exit" >/dev/null 2>&1 && _osrc_hub_mt "$jd/exit" 2>/dev/null)" '
+        [{id: (.id // ""), src: "job", start: ((.started // "0") | tostring | if test("^[0-9]+$") then tonumber else 0 end), end: ($end | if test("^[0-9]+$") then tonumber else null end),
+               status: $st, model: (.model // ""), cwd: (.worktree // .cwd // "")}]' "$jd/meta.json" 2>/dev/null)
+" || true
     done
-    jq -e 'arrays' >/dev/null 2>&1 <<<"$jobs" || jobs='[]'
-    cands="$(jq -c -n --argjson r "$reg" --argjson j "$jobs" '$r + $j | map(select(.id != ""))')"
+    cands="$(printf '%s\n' "$reg" "$jobs" | jq -cs 'add | map(select(.id != ""))')"
     cands_tsv="$(jq -r '.[] | [.id, .src, (.start // 0 | tostring), (.end // "" | tostring), (.receipt // ""), (.status // ""), (.model // ""), (.cwd // "")] | map(gsub("[|\t\n]"; " ")) | join("|")' <<<"$cands" 2>/dev/null)"
   fi
   local dr=""
@@ -239,11 +239,11 @@ _osrc_hub_history_build() {
     if jq -e '.ok == true and (.stale | not)' >/dev/null 2>&1 <<<"$gh"; then ghs=ok; else ghs=unreachable; tags="$(_osrc_hub_local_tags "$dir")"; fi
   fi
   jq -e 'objects' >/dev/null 2>&1 <<<"$gh" || gh='{"releases":[],"prs":[],"issues":[]}'
-  out="$(jq -c -n --argjson lanes "$lanes" --argjson gh "$gh" --argjson tags "$tags" --arg repo "$repo" --arg ghs "$ghs" \
+  out="$(printf '%s\n' "$lanes" "$gh" "$tags" | jq -c -n --arg repo "$repo" --arg ghs "$ghs" \
       --argjson since "$since" --argjson now "$now" '
     def ep: if type == "string" then (sub("\\.[0-9]+"; "") | fromdateiso8601? // null) else null end;
     def gurl: if type == "string" and startswith("https://github.com/") then . else null end;
-    ($since - 86400) as $from |
+    input as $lanes | input as $gh | input as $tags | ($since - 86400) as $from |
     ( $lanes
     + [ $gh.releases[]? | select((.isDraft // false) | not) | {kind: "release", title: (if (.name // "") != "" then .name else .tagName end), tag: .tagName,
           at: (.publishedAt | ep), url: (if $repo != "" then "https://github.com/\($repo)/releases/tag/\(.tagName | @uri)" else null end)} ]

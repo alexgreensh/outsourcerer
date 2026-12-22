@@ -87,8 +87,8 @@ _osrc_hub_lanes_prs() {
   h="$(_osrc_hub_pr_heads "$2")"
   [ "$h" = '{}' ] && { printf '%s' "$1"; return 0; }
   mg="$(_osrc_hub_pr_heads "$2" merged)"
-  jq -c --argjson h "$h" --argjson mg "$mg" 'map(if ((.prs // "") == "") and ((.branch // "") != "") and $h[.branch] then . + {prs: $h[.branch]} else . end
-    | if .status == "Approved" and $mg[.branch // ""] then . + {status: "Merged", pct: 100} else . end)' <<<"$1" 2>/dev/null || printf '%s' "$1"
+  printf '%s\n' "$1" "$h" "$mg" | jq -cn 'input as $l | input as $h | input as $mg | $l | map(if ((.prs // "") == "") and ((.branch // "") != "") and $h[.branch] then . + {prs: $h[.branch]} else . end
+    | if .status == "Approved" and $mg[.branch // ""] then . + {status: "Merged", pct: 100} else . end)' 2>/dev/null || printf '%s' "$1"
 }
 
 # ---- states the builders must not round up -------------------------------------------------------

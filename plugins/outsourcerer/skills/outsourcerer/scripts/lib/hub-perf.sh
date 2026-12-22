@@ -45,7 +45,11 @@ _osrc_hub_memo_begin() {
       | while IFS="$(printf '\t')" read -r sid ts ev; do printf '%s\n' "$ev" > "$d/reg/$sid.json"; printf '%s\n' "$ts" > "$d/reg/$sid.ts"; done
     : > "$d/reg/.indexed"
   fi
-  tmux list-sessions -F '#{session_name} #{session_created} #{window_activity}' > "$d/tmux" 2>/dev/null || rm -f "$d/tmux"   # no file = list failed: callers fall back to has-session, never "zero sessions"
+  # No file = the list failed: callers fall back to has-session, never "zero sessions". No tmux, or no server
+  # running, is a real answer (none), so an empty file saves one has-session per lane.
+  tmux list-sessions -F '#{session_name} #{session_created} #{window_activity}' > "$d/tmux" 2> "$d/tmux.err" || {
+    case "$(cat "$d/tmux.err" 2>/dev/null)" in "no server running"*|"error connecting to "*"(No such file or directory)"*) : > "$d/tmux" ;;
+      *) if have tmux; then rm -f "$d/tmux"; else : > "$d/tmux"; fi ;; esac; }
   type _osrc_hub_fast_memo_init >/dev/null 2>&1 && _osrc_hub_fast_memo_init "$d"
   for fn in _state_jsonl_read _sv_target_screen _owned_live_state _session_registry_last_event osrc_done_state osrc_remote_state; do
     type "$fn" >/dev/null 2>&1 || continue
@@ -179,7 +183,7 @@ _osrc_hub_lane_state() {
     if type _osrc_hub_job_state_fast >/dev/null 2>&1; then st="$(_osrc_hub_job_state_fast "$id")"; else st="$(_osrc_hub_job_state "$id")"; fi
     c="$(_osrc_hub_mt "$OSRC_JOBS/$id/meta.json")"; a="$(_osrc_hub_mt "$OSRC_JOBS/$id"/*)"
     case "$st" in running|live|working|launching|stalled\?|exploring\?|no-progress-writes) st=working ;; waiting) st=approval ;;
-      done|'done?') st=done ;; failed|wedged|timeout|blocked|permission-blocked) st=failed ;; canceled|interrupted) st=done ;; *) st=unknown ;; esac
+      done|'done?') st=done ;; blocked) st=question ;; permission-blocked) st=approval ;; failed|wedged|timeout) st=failed ;; canceled|interrupted) st=done ;; *) st=unknown ;; esac
   elif [ -f "$OSRC_HOME/remote/$id.json" ]; then
     c="$(jq -r '.created // .started // 0 | if type == "number" then floor else (try fromdateiso8601 catch 0) end' "$OSRC_HOME/remote/$id.json" 2>/dev/null)"
     a="$(_osrc_hub_mt "$OSRC_HOME/remote/$id.json")"
@@ -215,7 +219,7 @@ _osrc_hub_lane_live_fields() {
 # $OSRC_HOME/hub/cache/<slug>.json holds the last doc of a project with nothing that can move on its own:
 # no live lane, no tmux session, no remote lane, every lane terminal. It is reused while no input under
 # the project is newer than the cache file and it is under an hour old. Anything live is rebuilt.
-_OSRC_HUB_CACHE_V=9   # r9: sessionsNow counts only sessions at work, one reading of every status word; r7: board percent keeps the report (pctSource); r6 docs carry a zeroed pct
+_OSRC_HUB_CACHE_V=10   # r10: a boarded project keeps its jobs that can wait on a person (_jobs); r9: sessionsNow counts only sessions at work, one reading of every status word; r7: board percent keeps the report (pctSource); r6 docs carry a zeroed pct
 
 _osrc_hub_cache_paths() { # <slug> -> every file or dir whose change invalidates the project
   local slug="$1" t id rf
@@ -273,7 +277,7 @@ _osrc_hub_cache_put() {
   # Only inside an export, whose start stamp the cache file takes: an input written while this export
   # ran is then newer than the cache and invalidates it, instead of hiding behind a later write time.
   [ -n "${_OSRC_HUB_MEMO:-}" ] && [ -f "$_OSRC_HUB_MEMO/start" ] || return 0
-  jq -e '(.liveLanes // 0) == 0 and all(.lanes[]?; (.status // "") as $s | ["Done","Merged","Failed","Canceled","Shipped","Closed"] | index($s) != null)' >/dev/null 2>&1 <<<"$pj" || { rm -f "$d/$slug.json" 2>/dev/null; return 0; }
+  jq -e '(.liveLanes // 0) == 0 and all(.lanes[]?; (.status // "") as $s | ["Done","Merged","Failed","Canceled","Shipped","Closed","Unverified"] | index($s) != null)' >/dev/null 2>&1 <<<"$pj" || { rm -f "$d/$slug.json" 2>/dev/null; return 0; }
   for t in "$OSRC_HOME/owners/$slug"/*; do
     [ -f "$t" ] || continue; id="${t##*/}"
     [ -f "$OSRC_HOME/remote/$id.json" ] && return 0

@@ -1,24 +1,25 @@
 /* Mission Control project page: the work itself. Every track is one row in the group that says where it
    stands; what is finished folds away. Served from /assets/hub-work.js (script-src 'self'). No network.
    Boards write statuses in their own words ("Landed", "Checked and merged", "Round 6 in review"), so
-   stage() reads the words; lib/hub-truth.sh (dword) reads them the same way for the export, except that a
-   track being fixed after review still counts as working there: an agent is on it. */
+   stage() reads the words; lib/hub-truth.sh (dword) reads them the same way for the export. The export also
+   knows the job behind the track, so where it names a stage it wins. One exception: a track being fixed after
+   review counts as working there (an agent is on it) and stays with the reviews here. */
 (function () {
   'use strict';
-  const END = '(?=$|[,.;:])';
+  const END = '(?=$|[,.;:!])', ON = /^(blocked|waiting|parked|paused|on hold) (on|by|for|until) .*/;   // "Blocked by CI" is blocked
   const RULE = [
-    ['done', new RegExp('^(checked and merged|merged|done|landed|shipped|released|live|finished|completed?|cancell?ed|closed)' + END)],
-    ['failed', new RegExp('^failed' + END)],
-    ['wait', new RegExp('^(idle|queued|planned|to ?do|waiting|parked|paused|blocked|not started|on hold)' + END)],
-    ['review', new RegExp('^(fixing review|fixing|reviewing|in review|review|reviewed|approved|unverified|ready|ready to merge|ready for review|handed in)' + END)],
+    ['done', new RegExp('^(checked and merged|merged|done|landed|shipped|released|live|finished|completed?|cancell?ed|closed|stopped|interrupted)' + END)],
+    ['failed', new RegExp('^(failed|errored|error|timed out|timeout|wedged|crashed|killed|rejected)' + END)],
+    ['wait', new RegExp('^(idle|queued|planned|to ?do|waiting|parked|paused|permission-blocked|blocked|can.t check|not started|on hold)' + END)],
+    ['review', new RegExp('^(fixing review|fixing|reviewing|in review|review|reviewed|approved|unverified|done\\?|ready|ready to merge|ready for review|handed in)' + END)],
   ];
-  // stage(lane) -> done | failed | wait | review | work. The status the board wrote wins; a lane with no
-  // status falls back to what the export says it asks for.
+  const SAYS = { finished: 'done', failed: 'failed', ready: 'review', waiting: 'wait' };
+  // stage(lane) -> done | failed | wait | review | work.
   function stage(l) {
-    const s = String((l && l.status) || '').trim().toLowerCase().replace(/^round \d+ /, '');
+    const s = String((l && l.status) || '').trim().toLowerCase().replace(/^round \d+ /, '').replace(ON, '$1');
+    const says = SAYS[l && l.attention]; if (says) return says;
     for (const [k, r] of RULE) if (r.test(s)) return k;
-    const a = l && l.attention;
-    return a === 'finished' ? 'done' : a === 'failed' ? 'failed' : a === 'ready' ? 'review' : a === 'waiting' ? 'wait' : 'work';
+    return 'work';
   }
   window.OSRC_HUB_STAGE = stage;
 

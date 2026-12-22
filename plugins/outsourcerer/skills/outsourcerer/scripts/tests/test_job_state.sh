@@ -69,7 +69,7 @@ for st in done 'done?' failed blocked permission-blocked timeout wedged interrup
 for st in launching running 'stalled?' 'exploring?' no-progress-writes '?' donex; do _osrc_job_ended "$st" && bad "$st reads ended"; done
 ok "ended and live states are told apart"
 got=""; for st in done 'done?' wedged permission-blocked canceled interrupted launching 'stalled?' no-progress-writes; do _osrc_job_outcome "$st"; got="$got $_OSRC_JO"; done
-[ "$got" = " finished unverified failed failed stopped stopped running running running" ] && ok "History names every state" || bad "outcomes:$got"
+[ "$got" = " finished unverified failed stopped stopped stopped running running running" ] && ok "History names every state" || bad "outcomes:$got"
 _osrc_disk_target_paused() { return 0; }
 for st in blocked timeout wedged permission-blocked canceled; do _osrc_hub_paused x "$st" && bad "a $st job reads as paused for disk"; done
 _osrc_hub_paused x running && ok "only a live job can be paused for disk" || bad "a live paused job is not shown paused"

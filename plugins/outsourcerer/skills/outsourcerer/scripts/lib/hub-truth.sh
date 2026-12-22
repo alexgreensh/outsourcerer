@@ -14,6 +14,11 @@
 #  4. One registry pass per export (_osrc_hub_cc_rows) and a single-flight export (cmd_hub_export).
 #  5. attention: one value per lane, in the order references/hub.md writes down.
 
+# Large JSON (a board, a project list) goes to jq on stdin, never in its arguments: Linux caps one argument at
+# 128 KB, and a jq that could not start printed an empty export with rc 0.
+# _osrc_hub_jcat <json-array>... -> one array holding the items of all of them.
+_osrc_hub_jcat() { printf '%s\n' "$@" | jq -cs 'add // []'; }
+
 # ---- 1. derive ----------------------------------------------------------------------------------
 # dcount: lanes -> counts and the lanes worth naming. A lane's category comes from its status
 # (review verdicts and done contracts are already folded in) and its live state.
@@ -21,24 +26,24 @@ _OSRC_HUB_DERIVE_JQ='
 # dword: the status word a board wrote, in any case, alone or before a comma ("Merged, main green").
 # lib/hub-assets/hub-work.js stage() is the same rule on the page.
 def dword: (.status // "" | tostring | ascii_downcase | ltrimstr(" ") | sub("^round [0-9]+ "; "")
-  | [match("^(checked and merged|merged|done|landed|shipped|released|live|finished|completed?|cancell?ed|closed|failed|unverified|paused|can\u0027t check|in review|review|reviewed|approved|ready to merge|ready for review|ready|handed in|blocked|idle|queued|planned|to ?do|waiting|parked|not started|on hold)(?=$|[,.;:])").string][0]) // "";
+  | [match("^((checked and merged|merged|done\\?|done|landed|shipped|released|live|finished|completed?|cancell?ed|closed|stopped|interrupted|failed|errored|error|timed out|timeout|wedged|crashed|killed|rejected|unverified|paused|can\u0027t check|in review|review|reviewed|approved|ready to merge|ready for review|ready|handed in|permission-blocked|blocked|idle|queued|planned|to ?do|waiting|parked|not started|on hold)(?=$|[,.;:!])|(blocked|waiting|parked|paused|on hold)(?= (on|by|for|until) ))").string][0]) // "";
 def dcat: dword as $w | if $w | IN("merged", "checked and merged", "landed", "shipped", "released", "live") then "merged"
-  elif $w == "failed" or .state == "failed" then "failed"
-  elif $w | IN("canceled", "cancelled", "closed") then "canceled"
-  elif $w | IN("unverified", "paused", "can\u0027t check") then "blocked"
-  elif $w | IN("in review", "review", "reviewed", "approved", "ready", "ready to merge", "ready for review", "handed in") then "ready"
+  elif ($w | IN("failed", "errored", "error", "timed out", "timeout", "wedged", "crashed", "killed", "rejected")) or .state == "failed" then "failed"
+  elif $w | IN("canceled", "cancelled", "closed", "stopped", "interrupted") then "canceled"
+  elif $w | IN("paused", "can\u0027t check") then "blocked"
+  elif $w | IN("unverified", "done?", "in review", "review", "reviewed", "approved", "ready", "ready to merge", "ready for review", "handed in") then "ready"
   elif ($w | IN("done", "finished", "complete", "completed")) or .state == "done" then "done"
-  elif $w == "blocked" or ((.state // "") | IN("approval", "question", "limit")) then "blocked"
+  elif ($w | IN("blocked", "permission-blocked")) or ((.state // "") | IN("approval", "question", "limit")) then "blocked"
   elif $w == "idle" or .state == "idle" then "idle"
   elif $w | IN("queued", "planned", "todo", "to do", "waiting", "parked", "not started", "on hold") then "waiting"
   else "working" end;
 # dwhy: why a blocked lane waits (a disk-paused or limit-parked lane is not an approval prompt).
 def dwhy: if .state == "question" then "question"
   elif .status == "Paused" or ((.note // "") | startswith("Paused")) then "paused"
-  elif .state == "limit" then "limit" elif .status == "Unverified" then "unverified"
+  elif .state == "limit" then "limit"
   elif .state == "approval" then "approval" else "blocked" end;
 def dwhyt: {approval: "waiting for approval", question: "waiting for an answer", paused: "paused (low disk)",
-  limit: "at a usage limit", unverified: "finished without a done marker", blocked: "blocked"}[.];
+  limit: "at a usage limit", blocked: "blocked"}[.];
 def dcount: (. // []) | map(. + {_c: dcat}) as $l
   | reduce ("working","blocked","idle","waiting","ready","done","merged","failed","canceled") as $k
       ({n: ($l | length)}; .[$k] = ([$l[] | select(._c == $k)] | length))
@@ -82,7 +87,6 @@ def dmerge: reduce .[] as $c ({n:0,working:0,blocked:0,idle:0,waiting:0,ready:0,
 def lattn($stalled): if .state == "approval" then "approval" elif .state == "question" then "question"
   elif (.proof.stopped? // false) == true then "proof" elif .reviewNeedsYou != null then "review"
   elif ((.id // "") | IN($stalled[])) then "stalled" elif .state == "limit" then "limit"
-  elif dword == "unverified" then "ready"
   else (dcat | if . == "ready" then "ready" elif . == "failed" then "failed"
                elif IN("done","merged","canceled") then "finished"
                elif IN("blocked","idle","waiting") then "waiting" else "working" end) end;
@@ -225,7 +229,18 @@ _osrc_hub_truth() {
     # One attention per lane.
     | ([.alerts[]? | select(.lane != null and ((.kind // "") | IN("unreviewed", "unpicked") | not)) | .lane]) as $st
     | (if has("lanes") then .lanes |= map(. + {attention: lattn($st)} | . + {attentionState: attn_hub}) else . end)   # lib/attention.sh
-    | del(.derived)
+    # A board lists tracks, not jobs. A job under it that waits on a person marks the track that names it (its
+    # lane or id), else it is listed in jobsWaiting, so a held approval never hides behind a board.
+    | def over: dcat | IN("done", "merged", "canceled");
+      def names($j): (.lane == $j.id or .id == $j.id) and .orch == $j.orch and (over | not);
+      [._jobs[]? | . + {attention: lattn($st)} | select(.attention | IN("approval", "question", "proof", "review", "stalled", "limit")) | . + {attentionState: attn_hub}] as $jw
+    | del(._jobs, .derived)
+    | if ($jw | length) == 0 then . else
+        (.lanes // []) as $ls
+        | .lanes = [$ls[] | . as $t | ([$jw[] | . as $j | select($t | names($j))] | first) as $j
+            | if $j == null then . else . + ($j | {attention, attentionState} + (if .session then {session} else {} end)) end]
+        | [$jw[] | . as $j | select(any($ls[]; names($j)) | not)] as $rest
+        | if ($rest | length) > 0 then .jobsWaiting = $rest else . end end
   ' <<<"$1" 2>/dev/null || printf '%s' "$1"
 }
 
@@ -272,6 +287,10 @@ _osrc_hub_group() {
            lanes: [$m[] | .id as $o | .lanes[]? | . + {orch: $o}],
            decisions: [$m[] | .id as $o | .decisions[]? | . + {owner: $o}],
            alerts: [$m[].alerts[]?],
+           _jobs: [$m[] | .id as $o | ._jobs[]? | . + {orch: $o}],
+           proofStops: (if any($m[]; has("proofStops")) then [$m[] | .id as $o
+             | (if has("proofStops") then .proofStops[]? else .lanes[]? | select((.proof.stopped? // false) == true or .reviewNeedsYou != null) end) | . + {orch: $o}] else null end),
+           exportError: ([$m[].exportError // empty] | first),
            orchestrators: [$m[].orchestrators[]?],
            liveLanes: ([$m[].liveLanes // 0] | max),
            sessionsNow: ([$m[].sessionsNow // 0] | add), sessionsRun: ([$m[].sessionsRun // 0] | add),
