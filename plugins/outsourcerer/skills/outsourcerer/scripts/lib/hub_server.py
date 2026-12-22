@@ -319,7 +319,9 @@ class Hub:
                if len(p.get("members") or []) < 2} if cached else set()
         return slug if slug in ids else None
 
-    def _engine_export(self, args, timeout, env, patient=False):
+    def _engine_export(self, args, timeout, patient=False, **extra):
+        env = dict(os.environ, OSRC_HOME=self.osrc_home, **extra)
+        env.setdefault("OSRC_HUB_FAST", "1")   # settled-project cache + stale-while-revalidate limits (hub-perf.sh)
         # A background refresh steps aside early for another export: the time left is for its own run.
         if not patient:
             env.setdefault("OSRC_HUB_EXPORT_WAIT", str(max(3, min(60, int(timeout // 5)))))
@@ -338,10 +340,7 @@ class Hub:
         # Rebuild just this project and splice it into the served snapshot. The periodic
         # refresh loop still runs full exports, so a merged doc self-corrects (e.g. a
         # project that dropped out of the visible list) within REFRESH_SECS + 10.
-        env = dict(os.environ)
-        env["OSRC_HOME"] = self.osrc_home
-        env.setdefault("OSRC_HUB_FAST", "1")
-        doc = json.loads(self._engine_export(["--project", slug], timeout, env))
+        doc = json.loads(self._engine_export(["--project", slug], timeout))
         if not isinstance(doc, dict) or not isinstance(doc.get("projects"), list):
             raise RuntimeError("export output is not a SCHEMA document")
         pj = doc["projects"][0] if doc["projects"] else None
@@ -395,17 +394,12 @@ class Hub:
             self.export_lock.release()
 
     def _export(self, timeout, force, check_plans):
-        env = dict(os.environ)
-        env["OSRC_HOME"] = self.osrc_home
-        # Settled-project cache + stale-while-revalidate limits (hub-perf.sh).
-        env.setdefault("OSRC_HUB_FAST", "1")
-        if force:
-            env["OSRC_HUB_REFRESH"] = "1"
+        env = {"OSRC_HUB_REFRESH": "1"} if force else {}
         if check_plans:
             env.update(OSRC_HUB_CHECK_PLANS="1", OSRC_PROBE_SYNC="1", OSRC_PROBE_TTL="0",
                        OSRC_PROBE_TTL_CODEX="0", OSRC_PROBE_TTL_AGY="0",
                        OSRC_PROBE_TTL_DEVIN="0", OSRC_PROBE_TTL_DROID="0")
-        data = json.loads(self._engine_export([], timeout, env, patient=check_plans))
+        data = json.loads(self._engine_export([], timeout, patient=check_plans, **env))
         if not isinstance(data, dict) or "projects" not in data:
             raise RuntimeError("export output is not a SCHEMA document")
         data["exported_at"] = int(time.time())
@@ -547,9 +541,7 @@ class Hub:
                         self.inline_after = time.time() + 120
                     said = self.note_error(e)
                     with self.lock:
-                        if self.cache is not None:
-                            return self.cache, said
-                    return {"generated_at": int(time.time()), "projects": []}, str(e)[:300]
+                        return self.cache, said
             return cached, self.export_error
         try:
             return self.run_export(), ""

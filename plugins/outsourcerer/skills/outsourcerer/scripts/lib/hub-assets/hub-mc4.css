@@ -3,10 +3,8 @@
 /* ---- sidebar: one column, never wider than itself ---- */
 .rail-mid { overflow-x: hidden; overflow-x: clip; min-width: 0; }
 .rail-mid > *, .llist, .plist, .lrow > * { min-width: 0; max-width: 100%; }
-.lrow { grid-template-columns: 12px minmax(0, 1fr) auto; }
 .lrow .lf { white-space: normal; max-width: 9em; }
 .pbtn .rq { min-width: 24px; height: 24px; padding: 0 7px; border-radius: 999px; background: var(--hi); color: var(--on-hi); border: 1.5px solid var(--hi-line); font-size: .8rem; font-weight: 700; line-height: 21px; text-align: center; }
-.proj { padding: 2px 6px; }
 /* a leading emoji draws about a quarter wider than its advance */
 .nemo { display: inline-block; min-width: 1.35em; margin-inline-end: .2em; }
 /* ---- headline and readings ---- */
@@ -14,8 +12,6 @@
 .ph.home h1 { font-size: clamp(2rem, 3.6vw, 2.75rem); letter-spacing: -.02em; }
 .vitals { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 20px; font-size: .95rem; }
 .vitals li { display: inline-flex; gap: 5px; align-items: baseline; }
-.vitals b { font-weight: 700; }
-.vitals .low b { color: var(--down); background: var(--down-bg); border-radius: 6px; padding: 0 6px; }
 /* ---- the queue: each question once, answered in place ---- */
 .queue { background: none; border: 0; box-shadow: none; padding: 0; gap: 14px; }
 .queue h2 { font-size: 1.15rem; }

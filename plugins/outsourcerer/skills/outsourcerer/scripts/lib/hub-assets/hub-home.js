@@ -123,7 +123,7 @@ return TIMELIKE.test(et) ? 'Ships ' + et : '';
   window.OSRC_HUB_CLEAN = { decOld, nameInto, timelike: (x) => TIMELIKE.test(String(x || '')), idlike, renewText, limit: cleanLimit, project: cleanProject, name: cleanName, sentenceCase, isPromptTitle, cardStale: cardStaleInfo, decStale: decStaleInfo, shipEta, sessionStamp };
 
   window.OSRC_HUB_HOME = function (ctx) {
-    const { $, el, ic, pri, paint, openDecs, byWeight, stPill } = ctx;
+    const { $, el, ic, paint, openDecs, byWeight } = ctx;
     const isTop = (d) => d.weight === 'Critical' || d.weight === 'High';
     const grown = new Set();   // a tile's bar animates the first time only; re-renders set it directly
     // Tiles use a short stamp, local time, from the project's real last change

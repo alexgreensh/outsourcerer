@@ -521,15 +521,18 @@ _osrc_hub_unowned_has_live() {
 $rtsv
 EOF
   fi
+  local recent="" stuck
   for jd in "$OSRC_JOBS"/*/; do
     [ -d "$jd" ] || continue
     id="${jd%/}"; id="${id##*/}"
     case "$_nl$claimed" in *"$_nl$id$_nl"*) continue ;; esac
     st=""; [ -f "$jd/status" ] && IFS= read -r st 2>/dev/null < "$jd/status" || true
     # Stopped in the last day and waiting for a person: that keeps the card as much as a running job does.
-    case "$st" in *blocked) [ -n "$(find "$jd" -maxdepth 0 -mtime -1 2>/dev/null)" ] && return 0 ;; esac
-    [ -f "$OSRC_HOME/proof/$id/rounds.json" ] && grep -q '"stopped": *true' "$OSRC_HOME/proof/$id/rounds.json" 2>/dev/null \
-      && [ -n "$(find "$jd" -maxdepth 0 -mtime -1 2>/dev/null)" ] && return 0
+    stuck=0; case "$st" in *blocked) stuck=1 ;; *) [ ! -f "$OSRC_HOME/proof/$id/rounds.json" ] || ! grep -q '"stopped": *true' "$OSRC_HOME/proof/$id/rounds.json" 2>/dev/null || stuck=1 ;; esac
+    if [ "$stuck" = 1 ]; then
+      [ -n "$recent" ] || recent="$_nl$(find "$OSRC_JOBS" -mindepth 1 -maxdepth 1 -mtime -1 2>/dev/null)$_nl"   # once, not per job
+      case "$recent" in *"/$id$_nl"*) return 0 ;; esac
+    fi
     _osrc_job_ended "$st" && continue
     if [ -s "$jd/exit" ]; then
       IFS= read -r rc 2>/dev/null < "$jd/exit" || rc=""

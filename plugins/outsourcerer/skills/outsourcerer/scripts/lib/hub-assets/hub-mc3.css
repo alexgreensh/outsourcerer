@@ -3,20 +3,8 @@
    /assets/hub-mc3.css (style-src 'self'). Tokens come from hub.html :root. */
 .pt-next { margin: 0; font-size: .95rem; font-weight: 500; display: flex; gap: 8px; align-items: baseline; }
 .pt-next b { font-weight: 700; white-space: nowrap; }
-.also { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; border: 1.5px solid var(--edge); border-radius: 16px; background: var(--card); overflow: hidden; }
-.also li { display: grid; grid-template-columns: 12px minmax(0, 1fr) auto auto; gap: 4px 14px; align-items: center; padding: 12px 18px; font-size: .92rem; }
-.also li + li { border-top: 1.5px solid var(--line); }
-.also .an { font-weight: 500; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.also .an b { font-weight: 700; }
-.also .am { font-size: .82rem; font-weight: 600; white-space: nowrap; }
-.also .as { font-size: .82rem; font-weight: 700; white-space: nowrap; text-align: right; }
-.also .as.waiting { background: var(--hi); color: var(--on-hi); border-radius: 999px; padding: 1px 10px; }
-.also .dot { width: 10px; height: 10px; }
-@media (max-width: 720px) { .also li { grid-template-columns: 12px minmax(0, 1fr) auto; } .also .an { white-space: normal; } .also .am { grid-column: 2 / -1; grid-row: 2; } .also .as { grid-row: 1; grid-column: 3; } }
 .empty-how { margin: 0; display: flex; flex-direction: column; gap: 8px; font-size: 1rem; }
 .empty-how code { font-family: var(--code); font-size: .9rem; background: var(--thumb); border-radius: 6px; padding: 2px 6px; }
-/* Phone (orchestrator review): a top-priority row stacks, pill on its own line, question full width, chevron right. */
-/* Phone: a lane name wraps to two lines instead of truncating; its state gets its own line under it. */
 /* A stale stamp is a neutral outline pill; red reads as an error. */
 .lst.stale, .stamp-top.stale { color: var(--ink); background: transparent; border: 1.5px solid color-mix(in srgb, currentColor 45%, transparent); }
 /* "Your plans" stays on one line at sidebar width. The stamp text ellipsizes before it wraps, and the
@@ -30,7 +18,6 @@
 #lstamp .rfr { flex: none; margin-left: 2px; padding: 2px; gap: 0; font-size: 0; line-height: 0; }
 #lstamp .rfr svg { width: 13px; height: 13px; }
 @media (hover: none) { #lstamp .rfr { min-height: 28px; min-width: 28px; justify-content: center; } }
-/* The plans tile lists every checked plan, lowest first. */
 /* Lane history and the project timeline. Finished is green, failed red, the rest neutral. */
 .hx-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; border: 1.5px solid var(--edge); border-radius: 16px; background: var(--card); overflow: hidden; }
 .hx-list li { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto auto; gap: 4px 12px; align-items: center; padding: 10px 16px; font-size: .92rem; }
@@ -42,7 +29,6 @@
 .hx-finished > svg, .hx-finished > i { color: var(--dot-ok); }
 .hx-failed > svg, .hx-failed > i { color: var(--dot-out); }
 .hx-fold { margin-top: 10px; }
-.hx-sum { border: 0; background: none; padding: 0; font: inherit; font-size: .85rem; font-weight: 600; text-align: left; text-decoration: underline; cursor: pointer; color: inherit; }
 .hx-note { margin: 0 0 10px; font-size: .9rem; }
 .hx section { margin-top: 28px; }
 @media (max-width: 720px) { .hx-list li { grid-template-columns: 18px minmax(0, 1fr) auto; } .hx-t { white-space: normal; } .hx-m { grid-column: 2; grid-row: 2; } .hx-d { grid-column: 3; grid-row: 1; } }
@@ -58,7 +44,6 @@
 .pt-proof { margin: 0; font-size: .85rem; font-weight: 500; display: flex; align-items: center; gap: 6px; }
 .pt-proof.stop { font-weight: 700; }
 .pt-proof-lines { margin: 2px 0 0; padding: 6px 8px; font-size: .75rem; line-height: 1.35; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--thumb); border-radius: 6px; max-height: 6.5em; overflow: hidden; }
-/* "Things need you" tile: each decision is a link to its card; the tile opens the most urgent one. */
 .dec .dwhy, .dec .drec { margin: 0; font-size: .95rem; line-height: 1.45; }
 @media (min-width: 861px) { .stats.board3 { grid-template-columns: 1.4fr 1fr 1fr; } }
 /* Stale card/decision notes and collapsed Quiet fold (neutral, never red or italic). */
