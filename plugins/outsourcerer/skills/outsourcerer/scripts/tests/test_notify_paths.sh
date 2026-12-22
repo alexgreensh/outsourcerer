@@ -26,11 +26,11 @@ fresh() { export OSRC_HOME="$TMP/h$1" NOTIFY_OUT="$TMP/out$1"; mkdir -p "$OSRC_H
 # bounded <fn> ...: run a lock call with a 20 s ceiling, so a spinning lock fails instead of hanging
 bounded() { ( "$@" ) & local p=$!; ( sleep 20; kill "$p" 2>/dev/null ) & local k=$!; wait "$p"; local r=$?; kill "$k" 2>/dev/null; wait "$k" 2>/dev/null; return $r; }
 sent() { awk 'END { print NR }' "$NOTIFY_OUT" 2>/dev/null; }
-ev() { ( . "$L/supervise.sh"; . "$L/notify.sh"
+ev() { ( . "$L/supervise.sh"; . "$L/atomic-claim.sh"; . "$L/notify.sh"
          while [ $# -ge 2 ]; do _sv_append "$1" "$2" "detail" "next" test; shift 2; done ) }
 # spend-side helpers _osrc_event needs, as the real loader provides them
 spend() { ( have(){ command -v "$1" >/dev/null 2>&1; }; _mkdir_private(){ mkdir -p "$1"; }; _owner_sid(){ :; }
-            . "$L/supervise.sh"; . "$L/notify.sh"; . "$L/spend.sh" 2>/dev/null; "$@" ) >/dev/null 2>&1; }
+            . "$L/supervise.sh"; . "$L/atomic-claim.sh"; . "$L/notify.sh"; . "$L/spend.sh" 2>/dev/null; "$@" ) >/dev/null 2>&1; }
 
 echo "=== H8: _osrc_event notifies ==="
 fresh 1
@@ -89,7 +89,7 @@ mkdir "$d/.lock"; touch -t 202001010000 "$d/.lock"
 dead="$(osrc_test_dead_pid)"
 : > "$TMP/holders"
 for i in 1 2 3 4 5 6; do
-  ( PATH="$TMP/bin:$PATH"; . "$L/notify.sh"
+  ( PATH="$TMP/bin:$PATH"; . "$L/atomic-claim.sh"; . "$L/notify.sh"
     if _osrc_notify_lock "$d"; then   # direct: the holder must own it (old code cannot spin here, the lock is empty)
       echo "in $i" >> "$TMP/holders"; mkdir "$TMP/cs" 2>/dev/null || echo "OVERLAP $i" >> "$TMP/holders"
       sleep 0.6; rmdir "$TMP/cs" 2>/dev/null; _osrc_notify_unlock "$d"
@@ -99,12 +99,12 @@ grep -q OVERLAP "$TMP/holders" && no "two holders at once: $(tr '\n' ' ' < "$TMP
 grep -q '^in ' "$TMP/holders" && ok "the stale lock (dead owner) was taken over" || no "nobody got the lock: $(cat "$TMP/holders")"
 # a dead owner's lock is taken over (the old code spun forever on a lock with a file in it)
 rm -rf "$d/.lock"; mkdir "$d/.lock"; printf '%s x\n' "$dead" > "$d/.lock/owner"; touch -t 202001010000 "$d/.lock"
-( . "$L/notify.sh"; bounded _osrc_notify_lock "$d" ) && ok "a lock whose owner is dead is taken over" || no "dead owner's lock not taken over (or hung)"
+( . "$L/atomic-claim.sh"; . "$L/notify.sh"; bounded _osrc_notify_lock "$d" ) && ok "a lock whose owner is dead is taken over" || no "dead owner's lock not taken over (or hung)"
 # a live owner's lock is never broken, however old
 rm -rf "$d/.lock"; mkdir "$d/.lock"; printf '%s x\n' "$$" > "$d/.lock/owner"; touch -t 202001010000 "$d/.lock"
-( . "$L/notify.sh"; bounded _osrc_notify_lock "$d" ) && no "broke a live owner's old lock" || ok "an old lock with a live owner is not broken"
+( . "$L/atomic-claim.sh"; . "$L/notify.sh"; bounded _osrc_notify_lock "$d" ) && no "broke a live owner's old lock" || ok "an old lock with a live owner is not broken"
 # a release removes only its own lock
-( . "$L/notify.sh"; _osrc_notify_unlock "$d" )
+( . "$L/atomic-claim.sh"; . "$L/notify.sh"; _osrc_notify_unlock "$d" )
 [ -d "$d/.lock" ] && ok "unlock by a non-owner leaves the holder's lock" || no "unlock removed another holder's lock"
 rm -rf "$d/.lock"
 

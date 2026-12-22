@@ -27,6 +27,12 @@ All notable changes to the Outsourcerer plugin are documented here.
 - **Large boards export on Linux.** A big board went past the size limit for one program argument and its project came out empty. Boards now travel through a pipe, and a project that cannot be read says so instead of looking quiet.
 - **A bad record no longer breaks the page.** One unreadable job, odd board entry or missing page file used to hide more than itself. Each is skipped or named.
 - **On a phone, opening a project takes you to it** instead of to the sidebar above it. Opening a question keeps it under your finger.
+- **A busy Mission Control says busy, not broken.** While another export has its turn, the page keeps the last good numbers. It reports a failure only when one is real, or when it waited 15 minutes.
+- **A stuck lock gets one cleaner.** When an export or a job died holding its lock, two waiting processes could both clear it and both go ahead. Now one clears it and the rest look again. Job slots also hold when two terminals use different time zones.
+- **A notification that failed is sent again.** A lane counted as announced even when the message never went out. Now it counts only after your notifier accepted it, and the next reminder retries.
+- **Cash caps reach you.** The 80% warning and the park each notify once. So does a session whose message box is blocked, and a routine update no longer repeats an approval you already saw.
+- **Your phone copy cannot miss an update.** Changes that were never published are sent again. The orchestrator confirms with `hub link synced <id>` after publishing.
+- **Plans start faster on a large repo profile.** `.outsourcerer.toml` is read in one pass instead of several processes per line, and quoted keys may hold `[`, `]`, `*` or `?`.
 
 ## 0.19.1
 

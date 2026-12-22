@@ -8,6 +8,7 @@
 #   orphan   a killed caller takes its export's children with it;
 #   immune   a child that ignores TERM is ended too;
 #   adopted  an orphan whose new parent is not pid 1 (systemd --user) is ended too;
+#   mute     an orphan is ended also when ps cannot say who it is;
 #   herd     waiters that all find a dead leader's lock start one export, not one each;
 #   leader   a long-lived caller (the supervise loop) survives the limit and can export again;
 #   reuse    a supervise tick takes a recent result instead of making another; a normal export does not;
@@ -38,7 +39,7 @@ await() { local n=0; while ! eval "$1"; do n=$((n+1)); [ "$n" -lt "${2:-100}" ] 
 still() { local a b; a="$(cat "$1/alive" 2>/dev/null)"; sleep 3; b="$(cat "$1/alive" 2>/dev/null)"; [ "$a" != "$b" ]; }   # the grandchild still beats
 
 H="$TMP/crowd"
-SECS=14 caller "$H" cmd_hub_export > "$TMP/lead" 2>/dev/null & L=$!
+SECS=14 caller "$H" cmd_hub_export > "$TMP/lead" 2> "$TMP/lead.err" & L=$!
 await '[ "$(runs "$H")" = 1 ]' || no "crowd: the first export never started"
 PS=""
 for i in 1 2 3 4 5 6; do ( SECS=14 OSRC_HUB_EXPORT_WAIT=3 caller "$H" cmd_hub_export > "$TMP/f$i" 2> "$TMP/e$i"; echo $? > "$TMP/rc$i" ) & PS="$PS $!"; done
@@ -46,7 +47,7 @@ wait $PS; n="$(runs "$H")"
 [ "$n" = 1 ] && ok "six callers behind one slow export: still one export" || no "crowd: $n exports ran at once"
 [ "$(cat "$TMP"/rc[1-6] | sort -u)" = 75 ] && [ ! -s "$TMP/f1" ] && grep -q 'another export is still running' "$TMP/e1" \
   && ok "each of them says why and ends with rc 75, printing no data" || no "crowd rc: $(cat "$TMP"/rc[1-6] | tr '\n' ' ') $(head -c 200 "$TMP/e1")"
-wait "$L"; [ "$(jq -r .run "$TMP/lead" 2>/dev/null)" = 1 ] && ok "the slow export still delivers its own result" || no "leader output: $(head -c 200 "$TMP/lead")"
+wait "$L"; rc=$?; [ "$(jq -r .run "$TMP/lead" 2>/dev/null)" = 1 ] && ok "the slow export still delivers its own result" || no "leader output (rc $rc): $(head -c 200 "$TMP/lead") $(tail -c 200 "$TMP/lead.err")"
 
 H="$TMP/limit"
 SECS=60 OSRC_HUB_EXPORT_MAX=3 caller "$H" 'cmd_hub_export > "$OSRC_HOME/o"; echo $? > "$OSRC_HOME/rc"; [ ! -d "$(_osrc_hub_flight_dir)/all.f00.lock" ] && echo free > "$OSRC_HOME/lk"
@@ -77,6 +78,12 @@ caller "$H" 'bash -c "while [ ! -e \"$TMP/stop\" ]; do date +%s > \"$OSRC_HOME/a
   ps() { case "$*" in *"ppid= -p $w"*) echo 4242 ;; *) command ps "$@" ;; esac; }
   while [ ! -s "$OSRC_HOME/alive" ]; do sleep 0.2; done; _osrc_hub_guard "$w" "$gone" 60' >/dev/null 2>&1
 still "$H" && no "adopted: an orphan with a new parent other than pid 1 runs on" || ok "an orphan is ended whoever its new parent is"
+
+H="$TMP/mute"; mkdir -p "$H"   # ps answers once, then never again (a full process table)
+caller "$H" 'bash -c "while [ ! -e \"$TMP/stop\" ]; do date +%s > \"$OSRC_HOME/alive\"; sleep 1; done" & w=$!; (exit 0) & gone=$!; wait "$gone"
+  ps() { case "$*" in *lstart=*) [ -e "$OSRC_HOME/asked" ] || { : > "$OSRC_HOME/asked"; command ps "$@"; } ;; *) command ps "$@" ;; esac; }
+  while [ ! -s "$OSRC_HOME/alive" ]; do sleep 0.2; done; _osrc_hub_guard "$w" "$gone" 60' >/dev/null 2>&1
+still "$H" && no "mute: an orphan runs on when ps gives no answer" || ok "an orphan is ended even when ps gives no answer"
 
 # Each caller removes the dead lock a little later than the one before: a remover that does not look again
 # deletes the lock an earlier one has just made.

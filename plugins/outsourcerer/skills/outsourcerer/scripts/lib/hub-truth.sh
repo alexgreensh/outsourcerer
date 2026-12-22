@@ -340,11 +340,13 @@ _osrc_hub_end_tree() { # <pid>: TERM the tree, then KILL what is left, also a ch
   for p in $all; do for p in $p $(_descendants "$p"); do kill -KILL "$p" 2>/dev/null; done; done
 }
 _osrc_hub_guard() { # <worker-pid> <caller-pid> <max-secs> [lock-dir]: end the worker's whole tree when it is time
-  local w="$1" me="$2" end=$(( $(date +%s) + $3 )) lk="${4:-}" p="" ws; ws="$(LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null)"
+  local w="$1" me="$2" end=$(( $(date +%s) + $3 )) lk="${4:-}" p="" ws now; ws="$(LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null)"
   while kill -0 "$w" 2>/dev/null; do
     if ! kill -0 "$me" 2>/dev/null || [ "$(date +%s)" -ge "$end" ]; then
       # Not a reused pid. By start time: an orphan's new parent is not always 1 (systemd --user, containers).
-      [ "$(LC_ALL=C ps -o lstart= -p "$w" 2>/dev/null)" != "$ws" ] || _osrc_hub_end_tree "$w"
+      # No answer from ps (a full process table, Git Bash) is no proof of reuse: the worker is still ended.
+      now="$(LC_ALL=C ps -o lstart= -p "$w" 2>/dev/null)"
+      if [ -z "$ws" ] || [ -z "$now" ] || [ "$now" = "$ws" ]; then _osrc_hub_end_tree "$w"; fi
       return 0
     fi
     if [ -n "$lk" ]; then { IFS= read -r p < "$lk/pid"; } 2>/dev/null; [ "$p" != "$me" ] || touch "$lk" 2>/dev/null; fi
