@@ -309,11 +309,12 @@ _osrc_hub_group() {
 
 # ---- 5. single-flight export ----------------------------------------------------------------------
 # cmd_hub_export [--project <slug>] -> SCHEMA docs JSON on stdout (_osrc_hub_export_run, lib/hub.sh).
-# Single-flight per argument set: a second caller reuses the export already running.
+# One export at a time per argument set: a second caller reuses the one already running.
 cmd_hub_export() {
   local k="all" a
   for a in "$@"; do _osrc_hub_slug_ok "$a" && k="p-$a"; done
-  _osrc_hub_single_flight "$k.f${OSRC_HUB_FAST:-0}${OSRC_HUB_REFRESH:-0}" _osrc_hub_export_run "$@"
+  # "Check plans" asks the plans themselves, so it never settles for an export that does not.
+  _osrc_hub_single_flight "$k.f${OSRC_HUB_FAST:-0}${OSRC_HUB_REFRESH:-0}${OSRC_HUB_CHECK_PLANS:+p}" _osrc_hub_export_run "$@"
 }
 
 # _osrc_hub_flight_dir -> this copy's own lock folder. Two installed versions share one state home; with
@@ -332,17 +333,30 @@ _osrc_hub_flight_dir() {
 # slower still (35 at once, load 400). The leader's work runs in its own process with a guard beside it
 # (_osrc_hub_guard), so it ends after OSRC_HUB_EXPORT_MAX (600) s, and within seconds of its caller's death.
 # OSRC_HUB_EXPORT_REUSE=<s>: a finished result no older than that will do (the supervise tick).
+_osrc_hub_born() { LC_ALL=C ps -o pid=,lstart= -p "$(printf '%s,' "$@" | sed 's/,$//')" 2>/dev/null | awk '{ $1 = $1; print }'; }   # "<pid> <start time>" each
 _osrc_hub_end_tree() { # <pid>: TERM the tree, then KILL what is left, also a child whose parent went first
-  local all p rev=""; all="$1 $(_descendants "$1")"
+  local all p rev="" was now; all="$1 $(_descendants "$1")"
   for p in $all; do rev="$p $rev"; done
+  was="$(_osrc_hub_born $all)"
   for p in $rev; do kill -TERM "$p" 2>/dev/null; done
   sleep 2
-  for p in $all; do for p in $p $(_descendants "$p"); do kill -KILL "$p" 2>/dev/null; done; done
+  # Not a pid that ended and now belongs to another program. No answer from ps proves nothing: then all of them.
+  now="$(_osrc_hub_born $all)"
+  for p in $all; do
+    if [ -n "$was" ] && [ -n "$now" ]; then
+      grep -qxF -- "$(grep "^$p " <<<"$was")" <<<"$(grep "^$p " <<<"$now")" || continue
+    fi
+    kill -KILL $(_descendants "$p") "$p" 2>/dev/null
+  done
 }
-_osrc_hub_guard() { # <worker-pid> <caller-pid> <max-secs> [lock-dir]: end the worker's whole tree when it is time
-  local w="$1" me="$2" end=$(( $(date +%s) + $3 )) lk="${4:-}" p="" ws now; ws="$(LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null)"
+# _osrc_hub_guard <worker-pid> <caller-pid> <max-secs> [lock-dir]: end the worker's whole tree when it is time:
+# over its limit, or its caller is gone. OSRC_HUB_CALLER_PID is the program behind that caller (the page's
+# server): its death ends the export too. A pid not alive at the start is not one this shell can judge.
+_osrc_hub_guard() {
+  local w="$1" me="$2" end=$(( $(date +%s) + $3 )) lk="${4:-}" p="" ws now top="${OSRC_HUB_CALLER_PID:-}"; ws="$(LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null)"
+  case "$top" in ''|*[!0-9]*) top="$me" ;; esac; kill -0 "$top" 2>/dev/null || top="$me"
   while kill -0 "$w" 2>/dev/null; do
-    if ! kill -0 "$me" 2>/dev/null || [ "$(date +%s)" -ge "$end" ]; then
+    if ! kill -0 "$me" 2>/dev/null || ! kill -0 "$top" 2>/dev/null || [ "$(date +%s)" -ge "$end" ]; then
       # Not a reused pid. By start time: an orphan's new parent is not always 1 (systemd --user, containers).
       # No answer from ps (a full process table, Git Bash) is no proof of reuse: the worker is still ended.
       now="$(LC_ALL=C ps -o lstart= -p "$w" 2>/dev/null)"
@@ -358,35 +372,44 @@ _osrc_hub_flight_sweep() { # <dir>: old temp files and results, and the folders 
   find "$1" -maxdepth 1 -type f -name '*.json' -mtime +1 -exec rm -f {} + 2>/dev/null
   # Each export renames into its own folder, so one in use stays fresh.
   find "${1%/*}" -mindepth 1 -maxdepth 1 -type d -name 'v[0-9]*' -mtime +7 -exec rm -rf {} + 2>/dev/null
+  # Versions before 0.19 kept their results beside those folders.
+  find "${1%/*}" -mindepth 1 -maxdepth 1 -type f -name '*.json*' -mtime +7 -exec rm -f {} + 2>/dev/null
   return 0
 }
+_osrc_hub_guarded() { # <lock-dir or ""> <cmd...>: the command in its own process, with a guard and a time limit
+  local lk="$1" max="${OSRC_HUB_EXPORT_MAX:-600}" me w beat rc; shift
+  case "$max" in ''|*[!0-9]*|0) max=600 ;; esac
+  me="$(exec sh -c 'echo $PPID')"
+  ( "$@" ) & w=$!
+  _osrc_hub_guard "$w" "$me" "$max" "$lk" </dev/null >/dev/null 2>&1 & beat=$!
+  while :; do wait "$w" 2>/dev/null; rc=$?; kill -0 "$w" 2>/dev/null || break; done   # a trapped signal ends `wait` early
+  [ "$rc" -le 128 ] || echo "hub export: stopped before it finished (it may run for ${max} s, OSRC_HUB_EXPORT_MAX)" >&2
+  # An ended export: its guard is still busy with the children, so let it finish (2 s).
+  [ "$rc" -gt 128 ] || kill "$beat" 2>/dev/null; wait "$beat" 2>/dev/null   # reap it, or bash 3.2 prints "Terminated" into the export
+  return "$rc"
+}
 _osrc_hub_single_flight() {
-  local key="$1" d; d="$(_osrc_hub_flight_dir)"; local lk out start pid rc age me m m0 seen=0 beat miss=0
-  local wait="${OSRC_HUB_EXPORT_WAIT:-180}" stale="${OSRC_HUB_EXPORT_STALE:-60}" reuse="${OSRC_HUB_EXPORT_REUSE:-0}" max="${OSRC_HUB_EXPORT_MAX:-600}" w; shift
+  local key="$1" d; d="$(_osrc_hub_flight_dir)"; local lk out start pid rc age me m m0 seen=0 miss=0
+  local wait="${OSRC_HUB_EXPORT_WAIT:-180}" stale="${OSRC_HUB_EXPORT_STALE:-60}" reuse="${OSRC_HUB_EXPORT_REUSE:-0}"; shift
   case "$wait" in ''|*[!0-9]*) wait=180 ;; esac; case "$stale" in ''|*[!0-9]*) stale=60 ;; esac
   lk="$d/$key.lock"; out="$d/$key.json"; start="$(date +%s)"
-  { [ ! -L "$OSRC_HOME/hub" ] && [ ! -L "${d%/*}" ] && [ ! -L "$d" ] && mkdir -p "$d" 2>/dev/null; } || { "$@"; return; }
-  case "$reuse" in ''|*[!0-9]*) reuse=0 ;; esac; case "$max" in ''|*[!0-9]*|0) max=600 ;; esac
+  { [ ! -L "$OSRC_HOME/hub" ] && [ ! -L "${d%/*}" ] && [ ! -L "$d" ] && mkdir -p "$d" 2>/dev/null; } || { _osrc_hub_guarded "" "$@"; return; }
+  case "$reuse" in ''|*[!0-9]*) reuse=0 ;; esac
   if [ "$reuse" -gt 0 ] && [ -s "$out" ] && [ $(( start - $(_osrc_hub_mt "$out") )) -le "$reuse" ]; then cat "$out"; return 0; fi
   me="$(exec sh -c 'echo $PPID')"   # this (sub)shell's pid; bash 3.2 has no BASHPID
   m0="$(_osrc_hub_mt "$out")"
   while :; do
     # First, on every pass: with the folder gone no lock can ever be made, and the takeover below would
     # otherwise retry forever at full speed.
-    [ -d "$d" ] || { "$@"; return; }
+    [ -d "$d" ] || { _osrc_hub_guarded "" "$@"; return; }
     # A follower reuses the result written after it arrived: one that changed since then, even while the
     # next leader runs, or one from this second once the lock is gone.
     if [ "$seen" = 1 ] && [ -f "$out" ]; then m="$(_osrc_hub_mt "$out")"
       if [ "$m" != "$m0" ] || { [ ! -d "$lk" ] && [ "$m" -ge "$start" ]; }; then cat "$out"; return 0; fi
     fi
-    if _osrc_atomic_mkdir "$lk"; then
-      printf '%s\n' "$me" > "$lk/pid" 2>/dev/null
-      ( "$@" ) > "$out.$me" & w=$!
-      _osrc_hub_guard "$w" "$me" "$max" "$lk" </dev/null >/dev/null 2>&1 & beat=$!
-      while :; do wait "$w" 2>/dev/null; rc=$?; kill -0 "$w" 2>/dev/null || break; done   # a trapped signal ends `wait` early
-      [ "$rc" -le 128 ] || echo "hub export: stopped before it finished (it may run for ${max} s, OSRC_HUB_EXPORT_MAX)" >&2
-      # An ended export: its guard is still busy with the children, so let it finish (2 s).
-      [ "$rc" -gt 128 ] || kill "$beat" 2>/dev/null; wait "$beat" 2>/dev/null   # reap it, or bash 3.2 prints "Terminated" into the export
+    # Never over another pid: a caller that stood still for 10 s between the two steps may have lost the lock.
+    if _osrc_atomic_mkdir "$lk" && { ( set -C; printf '%s\n' "$me" > "$lk/pid" ) 2>/dev/null || { rmdir "$lk" 2>/dev/null; false; }; }; then
+      rc=0; _osrc_hub_guarded "$lk" "$@" > "$out.$me" || rc=$?
       [ "$rc" = 0 ] && [ -s "$out.$me" ] && mv -f "$out.$me" "$out" 2>/dev/null
       [ "$(cat "$lk/pid" 2>/dev/null)" = "$me" ] && rm -rf "$lk" 2>/dev/null   # a lock taken over is not ours
       if [ -f "$out.$me" ]; then [ "$rc" -gt 128 ] || cat "$out.$me"; rm -f "$out.$me"; else cat "$out"; fi
@@ -396,10 +419,12 @@ _osrc_hub_single_flight() {
     # No lock made and none there: it was just released, or it cannot be made at all (folder not writable,
     # disk full, no safe mkdir). After a few tries this caller exports without one instead of waiting out the clock.
     if [ -d "$lk" ]; then miss=0
-    else miss=$((miss + 1)); [ "$miss" -lt 5 ] || { "$@"; return; }; sleep 0.2 2>/dev/null || sleep 1; continue; fi
+    else miss=$((miss + 1)); [ "$miss" -lt 5 ] || { _osrc_hub_guarded "" "$@"; return; }; sleep 0.2 2>/dev/null || sleep 1; continue; fi
     pid="$(cat "$lk/pid" 2>/dev/null)"; age=$(( $(date +%s) - $(_osrc_hub_mt "$lk") ))
     if [ "$age" -gt "$stale" ] || { [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; } || { [ -z "$pid" ] && [ "$age" -gt 10 ]; }; then
       if [ -n "$pid" ]; then m="$stale"; else m=10; fi
+      # A leader that is still there may just have woken with the computer: it refreshes its lock within 2 s.
+      if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then sleep 5; [ $(( $(date +%s) - $(_osrc_hub_mt "$lk") )) -gt "$stale" ] || continue; fi
       _osrc_lock_break "$lk" "$pid" "$m" || { sleep 0.2 2>/dev/null || sleep 1; continue; }   # another waiter was first
       { [ -z "$pid" ] || kill -0 "$pid" 2>/dev/null; } || rm -f "$out.$pid" 2>/dev/null
       [ ! -d "$lk" ] || sleep 0.2 2>/dev/null || sleep 1; continue

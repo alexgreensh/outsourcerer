@@ -198,10 +198,10 @@ rm -f "$OSRC_HOME/runs"; sf 3
 echo junk > "$FL/all.f00.json.99999"; ago 120 "$FL/all.f00.json.99999"
 # A SIGKILLed leader whose pid now belongs to a long-lived process ($$): the lock is old, so it is taken over.
 mkdir -p "$lk"; echo "$$" > "$lk/pid"; ago 2 "$lk"
-rm -f "$OSRC_HOME/runs"; t0="$(date +%s)"; OSRC_HUB_EXPORT_WAIT=8 sf 4
+rm -f "$OSRC_HOME/runs"; t0="$(date +%s)"; OSRC_HUB_EXPORT_WAIT=40 sf 4   # a live pid gets a few seconds to renew its lock first
 [ ! -e "$FL/all.f00.json.99999" ] && ok "an hour-old temp file of a reused pid is swept" || no "temp file of a reused pid leaked"
-[ "$(cat "$TMP/sf.4")" = '{"run":1}' ] && [ ! -d "$lk" ] && [ $(( $(date +%s) - t0 )) -lt 6 ] \
-  && ok "a stale lock with a reused live pid is taken over at once and cleared" || no "reused pid: $(cat "$TMP/sf.4") lock=$([ -d "$lk" ] && echo left) took $(( $(date +%s) - t0 ))s"
+[ "$(cat "$TMP/sf.4")" = '{"run":1}' ] && [ ! -d "$lk" ] && [ $(( $(date +%s) - t0 )) -lt 25 ] \
+  && ok "a stale lock with a reused live pid is taken over within seconds, long before the wait runs out, and cleared" || no "reused pid: $(cat "$TMP/sf.4") lock=$([ -d "$lk" ] && echo left) took $(( $(date +%s) - t0 ))s"
 rm -rf "$lk"
 # Back-to-back leaders: a follower takes the first result written after it arrived.
 mkdir -p "$lk"; echo "$$" > "$lk/pid"

@@ -113,7 +113,9 @@ rm -rf "$LK"; mkdir -p "$LK"; printf '%s %s\n' "$DEAD" deadtok > "$LK/owner"
 _osrc_phone_lock && [ "$(cut -d' ' -f2 "$LK/owner")" != deadtok ] && ok "a dead holder's lock is taken over at once" || bad "M9: dead holder not taken over: $(cat "$LK/owner" 2>/dev/null)"
 mine="$(cut -d' ' -f2 "$LK/owner" 2>/dev/null)"
 # B judged the OLD (dead) owner stale before we took over; its takeover must not touch our lock.
-type _osrc_phone_takeover >/dev/null 2>&1 && _osrc_phone_takeover deadtok >/dev/null 2>&1 && bad "B took a lock that was no longer the stale one"
+( eval "real_mv() $(type _osrc_phone_mv | sed 1,2d | sed '1s/^/{\
+/')"; _osrc_phone_mv() { echo "$1" >> "$TMP/moved"; real_mv "$@"; }; _osrc_phone_takeover deadtok ) >/dev/null 2>&1 && bad "B took a lock that was no longer the stale one"
+[ ! -s "$TMP/moved" ] && ok "and never moves it, so a third contender cannot slip in" || bad "M9: the new holder's lock was moved: $(cat "$TMP/moved")"
 [ "$(cut -d' ' -f2 "$LK/owner" 2>/dev/null)" = "$mine" ] && [ -n "$mine" ] && ok "a contender that judged the old owner stale cannot steal the new holder's lock" || bad "M9: ABA steal: $(cat "$LK/owner" 2>/dev/null)"
 ( _OSRC_PHONE_TOKEN=othertok; _osrc_phone_unlock )
 [ "$(cut -d' ' -f2 "$LK/owner" 2>/dev/null)" = "$mine" ] && ok "another holder's unlock leaves our lock alone" || bad "M9: foreign unlock removed our lock"

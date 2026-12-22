@@ -35,9 +35,9 @@ _osrc_phone_say() { local u; u="$(_osrc_phone_url)" || return 0; printf 'Mission
 # The per-user lock is a directory born with an `owner` file ("<pid> <token>"): it is built under a
 # unique name and renamed into place, so no contender ever sees a fresh lock without its owner.
 # Takeover only of a stale lock: owner pid dead, or no owner and older than 2 min, or older than
-# OSRC_MC_LOCK_MAX_MIN (30; a recycled pid). The stale dir is renamed to a unique name (one
-# contender wins), and the winner checks it moved the very owner it judged stale; a contender that
-# grabbed a newer holder's lock puts it back. Unlock removes the lock only while it holds our token.
+# OSRC_MC_LOCK_MAX_MIN (30; a recycled pid). One contender at a time may take over (lock.break), and it
+# reads the owner again first, so a newer holder's lock is never touched, not even for a moment.
+# Unlock removes the lock only while it holds our token.
 _osrc_phone_mv() { # <src> <dst>: one rename(2), refused when <dst> exists (never moves INTO a dir)
   { [ -e "$2" ] || [ -L "$2" ]; } && return 1
   if command -v perl >/dev/null 2>&1; then
@@ -61,13 +61,15 @@ _osrc_phone_stale() { # <lock dir> <owner line or empty>
   [ -n "$(find "$1" -maxdepth 0 -mmin +2 2>/dev/null)" ]
 }
 _osrc_phone_takeover() { # <token judged stale, or - for no owner>: 0 when that stale lock is gone
-  local d lk x got; d="$(_osrc_phone_dir)"; lk="$d/lock"
-  x="$d/lock.stale.$(exec sh -c 'echo $PPID').$RANDOM$RANDOM"
-  _osrc_phone_mv "$lk" "$x" || return 1
-  got="$(_osrc_phone_owner "$x")"; got="${got#* }"; [ -n "$got" ] || got=-
-  if [ "$got" = "$1" ]; then rm -rf "$x"; return 0; fi
-  _osrc_phone_mv "$x" "$lk" || rm -rf "$x"   # not the stale one: hand it back
-  return 1
+  local lk b x got rc=1; lk="$(_osrc_phone_dir)/lock"; b="$lk.break"
+  if ! _osrc_atomic_mkdir "$b"; then   # a takeover needs far less than a minute: an older one was killed
+    [ -z "$(find "$b" -maxdepth 0 -mmin +1 2>/dev/null)" ] || rmdir "$b" 2>/dev/null; return 1
+  fi
+  got="$(_osrc_phone_owner "$lk")"; got="${got#* }"; [ -n "$got" ] || got=-
+  if [ "$got" = "$1" ]; then
+    x="$lk.stale.$RANDOM$RANDOM"; _osrc_phone_mv "$lk" "$x" && rm -rf "$x" && rc=0
+  fi
+  rmdir "$b" 2>/dev/null; return "$rc"
 }
 _osrc_phone_lock() { # take the per-user lock; sets _OSRC_PHONE_TOKEN
   local d lk me tok tok_old t own; d="$(_osrc_phone_dir)"; lk="$d/lock"
