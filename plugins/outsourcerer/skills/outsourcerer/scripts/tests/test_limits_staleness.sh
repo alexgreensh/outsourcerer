@@ -143,11 +143,11 @@ case "$(jq -r '.[0].note' <<<"$o")" in *"Live check failed"*) bad "healthy older
 # rendered from rows the real export (_osrc_hub_limits) builds out of a fixture state.
 if command -v node >/dev/null 2>&1; then
   rm -f "$OSRC_HOME/hub/probes/codex.json"
-  vis() { _osrc_hub_limits | node "$HERE/hub_limits_row.js" | awk -F '\t' '$1 == "codex" { print $2 "|" $3 }'; }
+  vis() { _osrc_hub_limits | node "$HERE/hub_limits_row.js" | awk -F '\t' '$1 == "codex" { print $2 "|" $3 "|" $4 }'; }
   eval "_osrc_meter_windows() { printf 'codexwk\t40\t$RESET\t10800\n'; }"; v="$(vis)"
-  [ "$v" = "unknown|60% left, checked 3 h ago" ] && ok "page row: a 3 h old reading shows its age, not free room" || bad "page row hides the age: $v"
+  case "$v" in "No reading|0|"*"60% left, checked 3 h ago"*) true ;; *) false ;; esac && ok "page row: a 3 h old reading shows its age, not free room" || bad "page row hides the age: $v"
   eval "_osrc_meter_windows() { printf 'codexwk\t96\t$RESET\t120\n'; }"; v="$(vis)"
-  case "$v" in "out|4% left, LOW: stop routing here") ok "page row: 4% left shows LOW" ;; *) bad "page row hides LOW: $v" ;; esac
+  case "$v" in "Nearly out|1|"*"4% left"*"Nearly out"*) ok "page row: 4% left reads nearly out, not out" ;; *) bad "page row hides LOW: $v" ;; esac
 else echo "SKIP: node not installed (page row checks)"; fi
 
 # 15. the `lane summary` text table keeps its columns: LEFT is short and the marker fits.

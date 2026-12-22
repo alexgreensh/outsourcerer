@@ -72,8 +72,9 @@
 
     function section(p, lanes, band) {
       const by = {}; GROUPS.forEach(([k]) => { by[k] = []; });
-      lanes.forEach((l) => { const s = stage(l); by[s !== 'done' && band(p, l) === 'you' ? 'you' : s].push(l); });
-      GROUPS.forEach(([k]) => { by[k] = join(by[k]); });
+      // What waits on you comes first whatever its status says: a finished job can still need your verdict.
+      lanes.concat(p.jobsWaiting || []).forEach((l) => by[band(p, l) === 'you' ? 'you' : stage(l)].push(l));
+      GROUPS.forEach(([k]) => { if (k !== 'you') by[k] = join(by[k]); });   // each waiting one keeps its row, so rows and count agree
       const sec = el('section', 'work'); sec.append(el('h2', null, 'The work'));
       const n = (k) => by[k].length, line = [n('work') && n('work') + ' being built', n('review') && n('review') + ' in review', n('wait') && n('wait') + ' not moving yet', n('done') && n('done') + ' finished'].filter(Boolean).join(', ');
       if (line) sec.append(el('p', 'sub', line + '.'));

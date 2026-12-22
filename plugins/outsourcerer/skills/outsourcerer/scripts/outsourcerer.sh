@@ -62,8 +62,8 @@
 #   lease claim|release|list <path>  File leases between lanes. Both are DATA, never permission. references/lanes.md.
 #   team score|record|budget       One team score per plan/fleet: tests passed on handed-in
 #                                  shas minus a token-cost penalty. `fleet status` prints it.
-#   hub export|serve [--port N]    Mission Control: SCHEMA project docs as JSON (export), or the
-#                                  same page served on 127.0.0.1 behind a token (serve). See references/hub.md.
+#   hub export|limits|serve        Mission Control: project docs or plan limits as JSON, or the page on 127.0.0.1 (serve [--port N]). references/hub.md
+#   boost "<prompt>" | -           Expert words that fit a vague prompt, for you or an agent to rewrite it with. Local, no model. references/prompt-boost.md
 #   cleanup [<id> [--force]]       Manifest dry run over $OSRC_HOME/created.jsonl (SAFE/ASK verdicts);
 #                                  --apply deletes SAFE only, --ack acknowledges ASK; <id> removes a
 #                                  job/fanout git worktree (conservative, unchanged).

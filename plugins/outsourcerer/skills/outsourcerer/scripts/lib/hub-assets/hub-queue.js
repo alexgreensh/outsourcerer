@@ -14,7 +14,8 @@
     make(id, key, label, body, def, el, ic) {
       const det = el('details', 'mc-fold'), s = el('summary'), ch = ic('chevron-right'), F = window.OSRC_HUB_FOLD;
       det.id = id; det.open = F.get(key, def); ch.setAttribute('class', 'chev'); s.append(ch, el('span', null, label)); det.append(s, body);
-      det.addEventListener('toggle', () => { F.set(key, det.open); if (!det.open && det.getBoundingClientRect && det.getBoundingClientRect().top < 0) det.scrollIntoView({ block: 'start' }); });
+      // Drawing a fold open fires toggle too: only a change is the user's choice, so a default can still move on.
+      det.addEventListener('toggle', () => { if (det.open !== F.get(key, def)) F.set(key, det.open); if (!det.open && det.getBoundingClientRect && det.getBoundingClientRect().top < 0) det.scrollIntoView({ block: 'start' }); });
       return det;
     },
   };
@@ -27,7 +28,7 @@
     function split(projects) {
       const now = [], older = [];
       projects.forEach((p) => openDecs(p).forEach((d) => {
-        (h.decOld(p, d) ? older : now).push({ p, d });   // two days unconfirmed: folded, never dropped
+        (h.decOld(p, d) ? older : now).push({ p, d });   // a week unconfirmed: folded, never dropped
       }));
       return { now: now.sort(h.cmpDec), older: older.sort(h.cmpDec) };
     }
@@ -47,8 +48,10 @@
       const ch = ic('chevron-right'); ch.setAttribute('class', 'chev');
       b.append(t, m, ch); li.append(b);
       b.addEventListener('click', () => {
-        openKey = isOpen ? '' : k; h.render();
-        const n = document.getElementById('tp-' + k); if (n) n.focus({ preventScroll: true });
+        // The question open above this one closes and everything moves up: keep the clicked row under the pointer.
+        const at = b.getBoundingClientRect().top; openKey = isOpen ? '' : k; h.render();
+        const n = document.getElementById('tp-' + k); if (!n) return;
+        n.focus({ preventScroll: true }); window.scrollBy({ top: n.getBoundingClientRect().top - at, behavior: 'instant' });
       });
       if (isOpen) {
         const body = el('div', 'qbody'); const c = ctx.decCard && ctx.decCard(p, d); if (c) body.append(c);
@@ -82,13 +85,13 @@
       const ns = shipped || !window.OSRC_HUB_ATTN || !window.OSRC_HUB_ATTN.stuck ? 0 : window.OSRC_HUB_ATTN.stuck(p);
       const head = el('div', 'pr-head'); head.append(el('span', 'dot ' + (ds + ns ? 'waiting' : shipped ? 'shipped' : n ? 'ok' : p.status || 'building')), nm);   // same dot as the sidebar
       if (ds) head.append(el('span', 'pr-q', ds + (ds === 1 ? ' question' : ' questions')));
-      if (ns) head.append(el('span', 'pr-q', ns + (ns === 1 ? ' stuck agent' : ' stuck agents')));
+      if (ns) head.append(el('span', 'pr-q', ns + (ns === 1 ? ' agent waiting on you' : ' agents waiting on you')));
       main.append(head);
       if (p.tagline) main.append(el('p', 'pt-tag', p.tagline));
-      if (p.next && !shipped) { const x = el('p', 'pt-next'); x.append(el('b', null, 'Next'), el('span', null, p.next)); main.append(x); }
+      if (p.next && !shipped && !h.cardStale(p)) { const x = el('p', 'pt-next'); x.append(el('b', null, 'Next'), el('span', null, p.next)); main.append(x); }
       h.notes(p).forEach((x) => main.append(x));
       const side = el('div', 'pr-side');
-      const top = el('div', 'pr-top'); top.append(el('span', 'pr-st', shipped ? 'Shipped' : p.status === 'paused' ? 'Paused' : n ? n + (n === 1 ? ' agent working' : ' agents working') : 'No agents working'));
+      const top = el('div', 'pr-top'); top.append(el('span', 'pr-st', shipped ? 'Shipped' : p.exportError ? 'Could not be read' : p.status === 'paused' ? 'Paused' : n ? n + (n === 1 ? ' agent working' : ' agents working') : 'No agents working'));
       if (h.hasPct(p) && !(shipped && p.pct < 100)) top.append(el('span', 'pct', p.pct + '%'));   // shipped at 73% says two things at once
       side.append(top); if (h.hasPct(p) && !shipped) side.append(h.bar(p));
       const st = h.stamp(p), se = shipped ? '' : h.shipEta(p.eta); if (se) side.append(el('span', 'pr-eta', se)); if (st) side.append(st);

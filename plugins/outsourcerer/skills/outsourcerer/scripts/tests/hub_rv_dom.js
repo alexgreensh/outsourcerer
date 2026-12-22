@@ -66,7 +66,7 @@ async function f33() {
   const since = 1800000000 - 600;
   const P = alive(() => Promise.resolve(res({ generated_at: since - 60, projects: [], export_error: 'export failed', export_error_since: since })));
   await P.window.fetch('/api/projects'); await tick(); await tick(); P.clock.t += 3000; P.paint();
-  ok(P.text() === 'Not live: export failing since ' + hhmm(since * 1000) + ' · lane data from 11 min ago', 'F33: a failing export reads "Not live: export failing since HH:MM" (got: ' + P.text() + ')');
+  ok(P.text() === 'Not live: export failing since ' + hhmm(since * 1000) + ' (export failed) · lane data from 11 min ago', 'F33: a failing export says since when and why (got: ' + P.text() + ')');
   ok(P.cls() === 'al-warn', 'F33: the strip is a warning');
   const Q = alive(() => Promise.resolve(res({ generated_at: 1800000000, projects: [] })));
   await Q.window.fetch('/api/projects'); await tick(); await tick(); Q.clock.t += 2000; Q.paint();

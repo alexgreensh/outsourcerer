@@ -111,7 +111,8 @@ return TIMELIKE.test(et) ? 'Ships ' + et : '';
     return null;
   }
   // One rule for "still waiting on you", shared by the headline, the sidebar, the tab title and the queue.
-  function decOld(p, d) { const x = decStaleInfo(p, d); return !!x && x.hours >= 48; }   // age decides, never the project's status: a shipped project can ask something new
+  // A week without a word folds a question under "older"; two days hid real ones over a weekend.
+  function decOld(p, d) { const x = decStaleInfo(p, d); return !!x && x.hours >= 168; }   // age decides, never the project's status: a shipped project can ask something new
   // A leading emoji draws wider than the space it is given, so it sits in its own box.
   function nameInto(n, text, el) {
     const m = /^(\p{Extended_Pictographic}\S*)\s+(.+)$/u.exec(String(text || ''));
@@ -248,51 +249,15 @@ return TIMELIKE.test(et) ? 'Ships ' + et : '';
     const hasPct = (x) => typeof (x && x.pct) === 'number' && isFinite(x.pct);
 
     // ---- Live lanes ----------------------------------------------------------------------------
-    // Every running card and rail entry lists its live lanes: name, model, what it is doing and for how long.
-    // Export gives state (screen/job truth), startedAt and activeAt (epochs); old exports only had status.
-    const LST = { working: 'working', approval: 'waiting for approval', question: 'asked a question', idle: 'idle',
-      limit: 'hit a plan limit', failed: 'failed', unknown: 'state unknown' };
-    const ended = (l) => { const g = window.OSRC_HUB_STAGE ? window.OSRC_HUB_STAGE({ status: l.status }) : ''; return g === 'done' || g === 'failed' || l.state === 'done'; };   // any spelling (hub-work.js)
-    function laneState(l) {
-      if (l.state && LST[l.state]) return l.state;
-      const s = String(l.status || '').toLowerCase();
-      return s === 'idle' ? 'idle' : s === 'blocked' ? 'approval' : s === 'building' || !s ? 'working' : 'unknown';
-    }
+    const ended = (l) => { const g = window.OSRC_HUB_STAGE ? window.OSRC_HUB_STAGE(l) : ''; return g === 'done' || g === 'failed' || l.state === 'done'; };   // any spelling (hub-work.js)
     const liveLanes = (p) => (p.lanes || []).filter((l) => !ended(l));
-    function dur(sec) {
-      if (!(sec >= 0)) return '';
-      const m = Math.floor(sec / 60), h = Math.floor(m / 60), d = Math.floor(h / 24);
-      return m < 1 ? 'under a minute' : h < 1 ? m + ' min' : d < 1 ? h + ' h ' + (m % 60) + ' min' : d + ' d ' + (h % 24) + ' h';
-    }
-    function hhmm(t) { return localStamp(t * 1000); }
-    // How long: a working lane counts from its start, a waiting or idle one from its last activity.
-    function laneFor(l, st) {
-      const t = st === 'working' ? (l.startedAt || l.activeAt) : (l.activeAt || l.startedAt);
-      return t ? dur(Date.now() / 1000 - t) : '';
-    }
-    function laneList(p, compact) {
-      const ls = liveLanes(p); if (!ls.length) return null;
-      const ul = el('ul', compact ? 'rlanes' : 'pt-lanes'); ul.setAttribute('aria-label', 'Live lanes in ' + p.name);
-      ls.forEach((l) => {
-        const st = laneState(l), how = laneFor(l, st);
-        const li = el('li', 'ln-' + st); li.id = (compact ? 'rl-' : 'pl-') + p.id + '-' + l.id;
-        const ps = window.OSRC_HUB_PROOF ? window.OSRC_HUB_PROOF.stamp(l) : '';
-        const txt = LST[st] + (how ? ', ' + how : '') + (ps ? ' · ' + ps : '');
-        li.append(el('span', 'lnd'), el('span', 'lnn', l.short || l.id));
-        if (!compact && l.model) li.append(el('span', 'lnm mono', l.model));
-        li.append(el('span', 'lns', txt));
-        li.title = [l.short || l.id, l.model, txt, l.startedAt ? 'started ' + hhmm(l.startedAt) : '', l.activeAt ? 'last activity ' + hhmm(l.activeAt) : ''].filter(Boolean).join(' · ');
-        ul.append(li);
-      });
-      return ul;
-    }
 
     // ---- Home: the first screen. One glance answers "what needs me". --------------------------
     const cmpDec = (a, b) => (decStaleInfo(a.p, a.d) ? 1 : 0) - (decStaleInfo(b.p, b.d) ? 1 : 0) || byWeight(a.d, b.d);
     function isQuiet(p) {
       if (!p || p.status === 'shipped') return false;
-      const hasLive = p.liveLanes == null ? liveLanes(p).length > 0 : p.liveLanes > 0;
-      if (hasLive) return false;
+      if (p.exportError || agents(p) > 0) return false;   // a project that could not be read is not a quiet one
+      const AT = window.OSRC_HUB_ATTN; if (AT && AT.stuck && AT.stuck(p)) return false;
       if (openDecs(p).some((d) => !decOld(p, d))) return false;
       const limH = (typeof p.staleHours === 'number' && isFinite(p.staleHours)) ? p.staleHours : 24;
       const rep = Date.parse(p.reportedAt || '');
@@ -338,7 +303,7 @@ return TIMELIKE.test(et) ? 'Ships ' + et : '';
       const PF = window.OSRC_HUB_PROOF; if (PF) PF.tileLines(p, { el, ic }).filter((n) => n.classList.contains('stop')).forEach((n) => out.push(n));
       return out;
     }
-    const Q = typeof window.OSRC_HUB_QUEUE === 'function' ? window.OSRC_HUB_QUEUE(ctx, { decStale: decStaleInfo, decOld, nameInto, cmpDec, ageSpan, hasPct, shipEta, agents, bar: barOf, stamp: stampOf, notes: notesOf, render: () => renderHome() }) : null;
+    const Q = typeof window.OSRC_HUB_QUEUE === 'function' ? window.OSRC_HUB_QUEUE(ctx, { decStale: decStaleInfo, decOld, nameInto, cmpDec, ageSpan, hasPct, cardStale: cardStaleInfo, shipEta, agents, bar: barOf, stamp: stampOf, notes: notesOf, render: () => renderHome() }) : null;
 
     // One quiet line of readings under the headline. No reading, no entry (never a placeholder number).
     function vitals(running) {
@@ -349,44 +314,26 @@ return TIMELIKE.test(et) ? 'Ships ' + et : '';
       return ul.children.length ? ul : null;
     }
 
-    // ---- Also running: other Claude Code sessions working now. Read-only, no actions. --------------
-    const ALSO_ST = { working: 'Working', waiting: 'Waiting on you' };
-    function alsoRunning() {
-      const rows = ctx.also || []; if (!rows.length) return null;
-      const sec = el('section'); sec.append(el('h2', null, 'Also running'));
-      const ul = el('ul', 'also'); ul.setAttribute('aria-label', 'Other Claude Code sessions');
-      rows.forEach((r) => {
-        const li = el('li'); li.id = 'also-' + r.key;
-        const st = ALSO_ST[r.state] || (r.idleMin >= 1 ? 'Idle ' + (r.idleMin >= 60 ? Math.floor(r.idleMin / 60) + ' h ' + (r.idleMin % 60) + ' min' : r.idleMin + ' min') : 'Idle, just now');
-        // "<Project> · <title>": the project in bold, the session's own title after it.
-        const nm = el('span', 'an'); const p0 = r.project && r.name.indexOf(r.project + ' · ') === 0 ? r.project : '';
-        if (p0) nm.append(el('b', null, p0), document.createTextNode(r.name.slice(p0.length))); else nm.append(el('b', null, r.name));
-        li.append(el('span', 'dot ' + (r.state === 'working' ? 'ok' : r.state === 'waiting' ? 'waiting' : '')), nm, el('span', 'am', r.model || ''), el('span', 'as ' + (r.state || ''), st));
-        li.title = [r.name, r.model, st].filter(Boolean).join(' · ');
-        ul.append(li);
-      });
-      sec.append(ul); return sec;
-    }
-
     const away = typeof window.OSRC_HUB_AWAY === 'function' ? window.OSRC_HUB_AWAY({ el, nameInto, ageSpan, go: (id) => ctx.go(id), render: () => { if (!ctx.current) renderHome(); } }) : null;
     function renderHome() {
       let awaySec = null;
       const projects = ctx.projects, db = ctx.db, go = ctx.go;
       const main = $('main'); main.replaceChildren();   // no hide(): an open card re-anchors after the render (keepHover)
       const live = projects.filter((p) => p.status !== 'shipped');
-      const running = live.filter((p) => p.liveLanes == null ? liveLanes(p).length > 0 : p.liveLanes > 0);
+      const running = live.filter((p) => agents(p) > 0);
       const shipped = projects.filter((p) => p.status === 'shipped');
       const q = Q ? Q.split(projects) : { now: [], older: [] }, all = q.now;
       const ph = el('header', 'ph home');
       const AT = window.OSRC_HUB_ATTN, held = projects.filter((p) => AT && AT.stuck && AT.stuck(p) > 0), nHeld = held.reduce((a, p) => a + AT.stuck(p), 0);
       const waitingOn = new Set(all.map((x) => x.p.id).concat(held.map((p) => p.id))).size, nWait = all.length + nHeld;
-      const parts = [all.length ? all.length + (all.length === 1 ? ' decision' : ' decisions') : '', nHeld ? nHeld + (nHeld === 1 ? ' agent that needs an answer to go on' : ' agents that need an answer to go on') : ''].filter(Boolean).join(' and ');
+      const parts = [all.length ? all.length + (all.length === 1 ? ' decision' : ' decisions') : '', nHeld ? nHeld + (nHeld === 1 ? ' agent' : ' agents') : ''].filter(Boolean).join(' and ');
       const err = ctx.pullErr, oldKey = /HTTP 40[13]/.test(err || '');   // a key from an older hub is not "hub down"
       const head = !projects.length ? (oldKey ? 'This tab is from an older Mission Control' : err ? 'Cannot reach the local hub' : db ? 'Nothing is running right now' : 'Sign in to see your projects')
         : nHeld ? nWait + (nWait === 1 ? ' thing waits on you' : ' things wait on you') : all.length ? all.length + (all.length === 1 ? ' decision waits on you' : ' decisions wait on you') : running.length ? 'Nothing is waiting on you' : 'Nothing is running right now';
       const sub = !projects.length ? (oldKey ? 'Its key no longer opens the data. Press Reopen below, or run "outsourcerer mc".' : err ? 'Is hub serve running? (' + err + ')' : db ? 'This page fills in by itself the moment a Claude Code session hands work to Outsourcerer.' : 'Open this board on claude.ai while signed in.')
-        : nHeld ? parts.charAt(0).toUpperCase() + parts.slice(1) + ', across ' + waitingOn + (waitingOn === 1 ? ' project.' : ' projects.') : all.length ? 'Across ' + waitingOn + (waitingOn === 1 ? ' project.' : ' projects.') : running.length ? 'Everything is moving.' : live.length ? 'No lanes are working.' : 'Everything you started has shipped.';
-      ph.append(el('h1', null, head), el('p', 'lede', sub));
+        : nHeld ? parts.charAt(0).toUpperCase() + parts.slice(1) + ', across ' + waitingOn + (waitingOn === 1 ? ' project.' : ' projects.') : all.length ? 'Across ' + waitingOn + (waitingOn === 1 ? ' project.' : ' projects.') : running.length ? 'Everything is moving.' : live.length ? 'No agents are working.' : 'Everything you started has shipped.';
+      const nOld = projects.length ? q.older.length : 0, more = nOld ? ' ' + nOld + (nOld === 1 ? ' older question is' : ' older questions are') + ' folded below.' : '';
+      ph.append(el('h1', null, head), el('p', 'lede', sub + more));
       if (!projects.length && db && !err) {   // an empty page says how to start, never a blank
         const how = el('div', 'empty-how');
         const a = el('p', null, 'To start one, ask Claude Code to outsource a task, for example “outsource the test fixes to Codex”.');
@@ -410,6 +357,6 @@ return TIMELIKE.test(et) ? 'Ships ' + et : '';
       ctx.staleCheck(); paint();
     }
 
-    return { renderHome, refreshBtn, setShipped, utoast, doneBtn, sumLine, hasPct, laneList, localStamp, freshText, projFresh, etaAsOf, sessionStamp };
+    return { renderHome, refreshBtn, setShipped, utoast, doneBtn, sumLine, hasPct, agents, localStamp, freshText, projFresh, etaAsOf, sessionStamp };
   };
 })();

@@ -26,7 +26,7 @@ const wk = (left, goneH) => ({ k: 'claude7d', label: 'Week', left, renews_at: (n
 ok(P.pace(wk(50, 84), now).tone === 'lb-ok', 'half used at half time is on pace');
 ok(Math.round(P.pace(wk(50, 84), now).even) === 50, 'the tick sits where even use would be', P.pace(wk(50, 84), now).even);
 ok(P.pace(wk(30, 50), now).tone === 'lb-low', 'a plan that will run out days early says so');
-ok(/^At this pace, empty on \w{3}$/.test(P.says(wk(30, 50), P.pace(wk(30, 50), now))), 'and names the day', P.says(wk(30, 50), P.pace(wk(30, 50), now)));
+ok(/^At this pace, empty (on \w{3}|by (tomorrow )?\d\d:\d\d)$/.test(P.says(wk(30, 50), P.pace(wk(30, 50), now))), 'and names the day', P.says(wk(30, 50), P.pace(wk(30, 50), now)));
 ok(P.pace(wk(14, 140), now).tone === 'lb-ok', 'little left close to the reset is no alarm');
 ok(P.pace(wk(90, 5), now).tone === 'lb-ok', 'nothing is projected from the first tenth of a window');
 ok(P.pace(wk(8, 160), now).tone === 'lb-out' && /^Nearly out until /.test(P.says(wk(8, 160), P.pace(wk(8, 160), now))), 'under 10% reads nearly out, with when it comes back');
@@ -46,9 +46,17 @@ ok(rs.length === 2 && /Antigravity · Gemini/.test(rs[0].textContent) && /70%/.t
 ok(P.rows({ id: 'x', windows: {} }, el, () => el('span')) === null, 'a plan with no meter draws no tank');
 ok(rs[1].all('lbar')[0].attrs['aria-label'] === '20% left', 'a screen reader hears the percent');
 
+const W = { ok: 'Working', out: 'Out', unknown: 'No reading' };
+ok(P.word({ state: 'out', windows: { a: { label: 'Week', left: 9 } } }, W) === 'Nearly out' && P.word({ state: 'out', windows: { a: { label: 'Week', left: 0 } } }, W) === 'Out', '"Out" only when nothing is left');
+ok(P.word({ state: 'out', cap: '40%', windows: { a: { label: 'Week', left: 60 } } }, W) === 'Out', 'your own cap stops a plan that still has room');
+ok(P.windows(old, el) === null, 'the hover card draws no bar for an old reading either');
+const late = new Date(now); late.setDate(late.getDate() + 1); late.setHours(2, 10, 0, 0);
+ok(P.says({ k: 'claude5h', left: 0, renews_at: late.getTime() / 1000 }, { tone: 'lb-out' }) === 'Used up until tomorrow 02:10', 'a time after midnight says tomorrow', P.says({ k: 'claude5h', left: 0, renews_at: late.getTime() / 1000 }, { tone: 'lb-out' }));
 const mk = (key, def) => F.make('f', key, '3 finished', el('div'), def, el, () => el('svg'));
 const d = mk('k1', false); ok(d.open === false && d.children[0].tagName === 'summary' && d.children[0].children.length === 2, 'the whole heading row is the fold button');
 d.open = true; d.on.toggle(); ok(mk('k1', false).open === true, 'an opened fold stays open after a refresh');
 d.open = false; d.top = -300; d.on.toggle(); ok(d.scrolled === 1, 'closing from far down brings the heading back into view');
 d.open = false; d.top = 40; d.on.toggle(); ok(d.scrolled === 1, 'closing one in view does not move the page');
+const e = mk('k2', true); e.on.toggle(); ok(!('k2' in store), 'drawing a fold open is not the user choosing it');
+e.open = false; e.on.toggle(); ok(store.k2 === '0', 'closing it is');
 process.exit(fail ? 1 : 0);

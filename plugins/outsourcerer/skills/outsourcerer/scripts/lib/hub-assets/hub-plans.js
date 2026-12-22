@@ -35,7 +35,10 @@
     const out = at - h * 36e5 + (gone / (used / 100)) * h * 36e5;   // when it would hit zero at this rate
     return used / gone > 110 && at - out > h * 36e5 * 0.1 ? { tone: 'lb-low', even, out } : { tone: 'lb-ok', even };
   }
-  const dayOf = (ms, h) => { const d = new Date(ms); return h <= 24 ? two(d.getHours()) + ':' + two(d.getMinutes()) : DAY[d.getDay()]; };
+  // A clock time for today and tomorrow, else the weekday.
+  const clock = (ms) => { const d = new Date(ms); return two(d.getHours()) + ':' + two(d.getMinutes()); };
+  const inDays = (ms) => { const a = new Date(), b = new Date(ms); return Math.round((new Date(b.getFullYear(), b.getMonth(), b.getDate()) - new Date(a.getFullYear(), a.getMonth(), a.getDate())) / 864e5); };
+  const dayOf = (ms) => { const k = inDays(ms); return k <= 0 ? clock(ms) : k === 1 ? 'tomorrow ' + clock(ms) : DAY[new Date(ms).getDay()]; };
   // A plan is one or more tanks. Windows over the same models (5 hours and week) are one tank, and the one with
   // least left is what stops you, so only that one is drawn; Antigravity's two model groups are two tanks.
   function tanks(l) {
@@ -52,10 +55,15 @@
   }
   // The sentence under a tank: only when something is wrong, so a healthy plan stays two short lines.
   function says(w, p) {
-    const h = HOURS(w), at = Number(w.renews_at) * 1000;
-    if (p.tone === 'lb-out') return (w.left <= 0 ? 'Used up' : 'Nearly out') + (at > Date.now() ? ' until ' + dayOf(at, h) : '');
-    if (p.out && p.out < at) return 'At this pace, empty ' + (h <= 24 ? 'by ' : 'on ') + dayOf(p.out, h);
+    const at = Number(w.renews_at) * 1000;
+    if (p.tone === 'lb-out') return (w.left <= 0 ? 'Used up' : 'Nearly out') + (at > Date.now() ? ' until ' + dayOf(at) : '');
+    if (p.out && p.out < at) return 'At this pace, empty ' + (inDays(p.out) <= 1 ? 'by ' : 'on ') + dayOf(p.out);
     return '';
+  }
+  // The one word for a plan. "Out" only when nothing is left or your own cap stopped it: 10% left is nearly out.
+  function word(l, words) {
+    const n = tanks(l).map((w) => w.left).filter((x) => typeof x === 'number');
+    return l.state === 'out' && !l.cap && n.length && Math.min(...n) > 0 ? 'Nearly out' : words[l.state || 'ok'] || l.state;
   }
   const left = (w) => { const n = document.createElement('span'), u = document.createElement('span'); n.className = 'lfn'; n.textContent = Math.round(w.left) + '%'; u.className = 'lfu'; u.textContent = ' left'; n.append(u); return n; };
   // Sidebar: name and percent on one line, the bar and its reset on the next.
@@ -64,7 +72,7 @@
     if (l && l.state === 'unknown') return null;
     const ts = tanks(l).filter((w) => typeof w.left === 'number'); if (!ts.length) return null;
     return ts.map((w, i) => {
-      const p = pace(w), t = el('span', 'tank'), nm = el('span', 'nm'); nm.append(name(i), el('span', 'nmt', i ? w.name : (l.name || l.id) + (w.name ? ' · ' + w.name : '')));
+      const p = pace(w), t = el('span', 'tank'), nm = el('span', 'nm'); nm.append(name(i), el('span', 'nmt', (l.name || l.id) + (w.name ? ' · ' + w.name : '')));
       const r = when(w); t.append(nm, left(w), bar(w, p), el('span', 'lwr', r ? r.replace(/^(today|tomorrow) · /, (m, d) => (d === 'today' ? '' : 'tomorrow ')) : w.span));
       const s = says(w, p); if (s) t.append(el('span', 'lsay', s));
       return t;
@@ -72,7 +80,7 @@
   }
   // Hover card: every window of the plan, each with its bar and reset.
   function windows(l, el) {
-    const ws = list(l);
+    const ws = l && l.state === 'unknown' ? [] : list(l);   // too old to trust: its age in words, no bar
     if (!ws.length) return l && l.short ? el('span', 'lwhy', l.short) : null;
     const box = el('span', 'lwins');
     ws.forEach((w) => {
@@ -106,5 +114,5 @@
     const timer = setInterval(check, 300000);
     return () => clearInterval(timer);
   }
-  window.OSRC_HUB_PLANS = { windows, rows, tanks, pace, says, list, renew, startChecks };
+  window.OSRC_HUB_PLANS = { windows, rows, word, tanks, pace, says, list, renew, startChecks };
 })();

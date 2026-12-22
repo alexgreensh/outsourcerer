@@ -2,7 +2,8 @@
 # test_hub_states.sh: every status word a board can write means the same thing to the export (hub-truth.sh dcat,
 # lattn, dnow; attention.sh attn_hub) and to the page (hub-work.js stage). No network, no writes.
 set -u
-export HOME="$(mktemp -d "${TMPDIR:-/tmp}/osrc-states.XXXXXX")"; trap 'rm -rf "$HOME"' EXIT
+. "$(dirname "${BASH_SOURCE[0]}")/lib_scratch.sh" || exit 1
+export HOME="$(mktemp -d "${TMPDIR%/}/osrc-states.XXXXXX")"; trap 'rm -rf "$HOME"' EXIT
 S="$(cd "$(dirname "$0")/.." && pwd)"
 command -v node >/dev/null 2>&1 || { echo "SKIP: node not installed"; exit 0; }
 . "$S/lib/hub-truth.sh"; . "$S/lib/attention.sh"

@@ -1,6 +1,5 @@
 /* Mission Control: the question queue, project rows, folds and a sidebar that cannot move sideways.
    Loaded after hub-mc3.css. Yellow means "needs you" and nothing else; progress is ink. */
-
 /* ---- sidebar: one column, never wider than itself ---- */
 .rail-mid { overflow-x: hidden; overflow-x: clip; min-width: 0; }
 .rail-mid > *, .llist, .plist, .lrow > * { min-width: 0; max-width: 100%; }
@@ -8,10 +7,8 @@
 .lrow .lf { white-space: normal; max-width: 9em; }
 .pbtn .rq { min-width: 24px; height: 24px; padding: 0 7px; border-radius: 999px; background: var(--hi); color: var(--on-hi); border: 1.5px solid var(--hi-line); font-size: .8rem; font-weight: 700; line-height: 21px; text-align: center; }
 .proj { padding: 2px 6px; }
-
 /* a leading emoji draws about a quarter wider than its advance */
 .nemo { display: inline-block; min-width: 1.35em; margin-inline-end: .2em; }
-
 /* ---- headline and readings ---- */
 .ph.home { gap: 6px; }
 .ph.home h1 { font-size: clamp(2rem, 3.6vw, 2.75rem); letter-spacing: -.02em; }
@@ -19,7 +16,6 @@
 .vitals li { display: inline-flex; gap: 5px; align-items: baseline; }
 .vitals b { font-weight: 700; }
 .vitals .low b { color: var(--down); background: var(--down-bg); border-radius: 6px; padding: 0 6px; }
-
 /* ---- the queue: each question once, answered in place ---- */
 .queue { background: none; border: 0; box-shadow: none; padding: 0; gap: 14px; }
 .queue h2 { font-size: 1.15rem; }
@@ -40,7 +36,6 @@
 /* the card's own frame and question line are already drawn by the row it opened from */
 .qbody .dec { background: none; border: 0; box-shadow: none; padding: 0; }
 .qbody .dec > .q, .qbody .dec > .tags { display: none; }
-
 /* ---- folds: one look, one builder (OSRC_HUB_FOLD.make), the whole row is the button ---- */
 .mc-fold > summary { list-style: none; display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 4px 12px 4px 8px; margin: 0; border-radius: 12px; font-weight: 600; font-size: 1rem; cursor: pointer; user-select: none; -webkit-user-select: none; }
 .mc-fold > summary::-webkit-details-marker { display: none; }
@@ -53,7 +48,6 @@
 .rail .lfold { min-height: 36px; margin: 0; padding: 0; background: none; }
 .rail .lfold::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
 .rail #checkplans, .rail #lstamp .rfr { position: relative; z-index: 1; }
-
 /* ---- project rows ---- */
 .prows { border: 1.5px solid var(--edge); border-radius: 16px; background: var(--card); overflow: hidden; }
 .prow { display: grid; grid-template-columns: minmax(0, 1fr) 230px; gap: 8px 32px; padding: 16px 18px; cursor: pointer; }
@@ -73,7 +67,6 @@
 .pr-top .pct { font-weight: 700; }
 .prow .bar { height: 8px; border-width: 1px; }
 .prow .bar > span { background: var(--ink); border-right: 0; }
-
 @media (max-width: 1100px) { .prow { grid-template-columns: minmax(0, 1fr) 180px; gap: 8px 20px; } }
 @media (max-width: 700px) {
   .prow { grid-template-columns: minmax(0, 1fr); }
@@ -81,7 +74,6 @@
 }
 @media (hover: none) { .mc-fold > summary { min-height: 44px; } }
 @media (prefers-reduced-motion: no-preference) { .queue .chev, .mc-fold .chev { transition: transform .15s ease-out; } }
-
 /* ---- project page: one summary strip, then the questions ---- */
 .ph:not(.home) h1 { font-size: clamp(1.8rem, 3.2vw, 2.5rem); letter-spacing: -.02em; }
 .stats { gap: 0; border: 1.5px solid var(--edge); border-radius: 16px; background: var(--card); overflow: hidden; }
@@ -94,13 +86,11 @@
 .stat .bar { height: 8px; border-width: 1px; } .stat .bar > span { background: var(--ink); border-right: 0; }
 .mc-fold.decided ul { margin: 0 0 8px; padding-inline-start: 30px; max-width: 80ch; }
 @media (max-width: 860px) { .stats > .card.stat + .card.stat { border-inline-start: 0; border-top: 1.5px solid var(--edge); } }
-
 /* plan reading: number by the name, its caveat underneath */
 .lrow .lf:has(.lfn) { display: contents; } .lrow .lfc { display: none; }
 .lrow .lfn { font-family: var(--mono); font-size: .95rem; font-weight: 700; text-align: right; }
 .lrow .lfd { grid-column: 2 / 4; font-size: .82rem; font-weight: 600; line-height: 1.3; }
 .qt .tp-stale { font-size: .84rem; font-weight: 500; }
-
 /* ---- project page: the work, one row per track (hub-work.js) ---- */
 .work { display: flex; flex-direction: column; gap: 14px; }
 .wgroup h3 { margin: 6px 0 8px; font-size: 1.05rem; font-weight: 600; }
@@ -120,24 +110,23 @@
 .work .chip { background: var(--thumb); color: var(--ink); border-color: var(--edge); }
 .w-pct { font-weight: 700; font-size: .92rem; font-variant-numeric: tabular-nums; }
 @media (max-width: 700px) { .wrow { grid-template-columns: minmax(0, 1fr); padding: 12px 14px; } .w-side { justify-content: flex-start; flex-wrap: wrap; } }
-
 /* ---- Home: what moved while you were away (hub-away.js) ---- */
 .away { border: 1.5px solid var(--edge); border-radius: 16px; background: var(--card); padding: 14px 18px; display: flex; flex-direction: column; gap: 8px; }
 .away-h { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .away-h h2 { font-size: 1.05rem; margin: 0; } .away-t { font-size: .88rem; } .away-h .hcact { margin-inline-start: auto; }
 .away ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .away li { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline; } .away li .pt-name { font-size: 1rem; padding: 2px 0; }
-
 /* the flow strip: where the work is now is a fact, not a call to action, so it is not yellow */
 .node.now { background: var(--card); border-color: var(--edge); box-shadow: inset 0 -5px 0 var(--ink); }
-
 /* ---- plans as tanks (hub-plans.js): name and percent, then the bar and its reset ---- */
 :root { --dot-low: #c77700; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --dot-low: #f2a93b; } }
 :root[data-theme="dark"], :root[data-osrc-theme="dark"] { --dot-low: #f2a93b; }
 :root[data-osrc-theme="light"] { --dot-low: #c77700; }
-#plans { flex: none; display: flex; flex-direction: column; gap: 2px; min-width: 0; max-height: 52%; border-top: 1.5px solid var(--line); padding-top: 8px; }
-#plans .llist { overflow-y: auto; min-height: 0; gap: 0; scrollbar-width: thin; }
+#plans { flex: none; display: flex; flex-direction: column; gap: 2px; min-width: 0; border-top: 1.5px solid var(--line); padding-top: 8px; }
+#plans .llist { gap: 0; }
+/* one scroll for the whole sidebar: projects and plans never scroll apart */
+@media (min-width: 861px) { .rail { overflow-x: hidden; overflow-y: auto; scrollbar-width: thin; } .rail-mid { flex: 1 0 auto; overflow: visible; } }
 .lrow { grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; padding: 5px 6px; border-radius: 10px; }
 .lrow.has-tank { display: flex; flex-direction: column; gap: 7px; }
 .tank { display: grid; grid-template-columns: minmax(0, 1fr) 1.9em 4.3em; gap: 3px 6px; align-items: center; width: 100%; }
@@ -151,7 +140,6 @@
 #hc .lwins { display: flex; flex-direction: column; gap: 10px; margin: 8px 0; }
 #hc .lwin { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 12px; align-items: center; font-size: .85rem; }
 #hc .lwl { font-weight: 600; } #hc .lbar { grid-column: 1 / -1; } #hc .lwr { grid-column: 1 / -1; font-size: .8rem; }
-
 /* ---- room: a tighter sidebar, and Home in two columns when the window is wide ---- */
 @media (min-width: 861px) { .rail { top: var(--alive-h, 0px); height: calc(100dvh - var(--alive-h, 0px)); } }
 .mc-fold, .wgroup { scroll-margin-top: var(--alive-h, 0px); }
@@ -163,12 +151,12 @@
 .credits { gap: 4px; padding-top: 8px; font-size: .82rem; }
 .credits .star { font-size: .8rem; padding: 2px 10px; }
 @media (min-width: 1280px) {
-  .main:has(> .ph.home):has(> .queue) { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); grid-template-rows: repeat(5, auto) 1fr; gap: 0 32px; align-items: start; }
-  .main:has(> .ph.home):has(> .queue) > * { grid-column: 2; margin-bottom: 24px; }
-  .main:has(> .ph.home):has(> .queue) > .ph.home { grid-column: 1 / -1; }
-  .main:has(> .ph.home):has(> .queue) > .queue { grid-column: 1; grid-row: 2 / span 5; }
-  .main:has(> .queue) .prow { grid-template-columns: minmax(0, 1fr); gap: 8px; }
-  .main:has(> .queue) .pr-side .bar { width: 100%; }
+  .main:has(> .ph.home):has(> .queue:not(.calm)) { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); grid-template-rows: repeat(5, auto) 1fr; gap: 0 32px; align-items: start; }
+  .main:has(> .ph.home):has(> .queue:not(.calm)) > * { grid-column: 2; margin-bottom: 24px; }
+  .main:has(> .ph.home):has(> .queue:not(.calm)) > .ph.home { grid-column: 1 / -1; }
+  .main:has(> .ph.home):has(> .queue:not(.calm)) > .queue { grid-column: 1; grid-row: 2 / span 5; }
+  .main:has(> .queue:not(.calm)) .prow { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .main:has(> .queue:not(.calm)) .pr-side .bar { width: 100%; }
 }
 body { margin: 0; }
 .main h2 { font-size: 1.15rem; }
@@ -178,3 +166,6 @@ body { margin: 0; }
 .qitem.is-open .qa { display: none; }
 #hc .lwk { font-size: .78rem; line-height: 1.35; }
 .app { min-height: calc(100dvh - var(--alive-h, 0px)); }
+.decs > :only-child { max-width: none; } .decs > :only-child > p { max-width: 80ch; }
+.main .rfr, .rail #checkplans { min-height: 28px; }
+#scount .rq { display: inline-block; min-width: 20px; padding: 0 6px; border-radius: 999px; background: var(--hi); color: var(--on-hi); text-align: center; }

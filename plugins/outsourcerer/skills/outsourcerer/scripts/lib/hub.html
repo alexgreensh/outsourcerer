@@ -64,7 +64,6 @@ button { font: inherit; color: inherit; }
 :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; box-shadow: 0 0 0 6px var(--hi); }
 .mark { background: none; padding: 0; }
 .lg { stroke: var(--ink); } .lg-body { fill: var(--blob); } .lg-hi { fill: var(--hi); } .lg-eye { fill: var(--eye); }
-
 .rail { color: var(--ink); background: var(--card); border-right: 1.5px solid var(--edge); display: flex; flex-direction: column; gap: 16px; padding-block: 18px 14px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: 16px; position: sticky; top: 0; height: 100vh; height: 100dvh; overflow: hidden; }
 .rail-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex: none; }
 .rail-mid { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; margin-inline: -6px; padding-inline: 6px; scrollbar-width: thin; }
@@ -103,12 +102,9 @@ button { font: inherit; color: inherit; }
 .dot { width: 12px; height: 12px; border-radius: 50%; border: 1.5px solid var(--edge); background: var(--card); }
 .dot.building { background: var(--thumb); }
 .dot.waiting { background: var(--hi); }
-.dot.shipped { background: var(--dot-ok); border-color: var(--dot-ok); }
+.dot.shipped { background: none; border-color: var(--dot-ok); }
 .dot.paused { border-style: dashed; }
-.dlist { list-style: none; margin: 0; padding: 0 0 0 22px; display: flex; flex-direction: column; gap: 2px; }
-.dbtn { min-height: 36px; display: flex; gap: 8px; align-items: center; background: none; border: 0; padding: 4px 6px; border-radius: 8px; cursor: pointer; text-align: left; width: 100%; font-size: .9rem; }
-.dbtn span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dbtn:hover, .pbtn:hover { background: color-mix(in srgb, var(--ink) 9%, transparent); }
+.pbtn:hover { background: color-mix(in srgb, var(--ink) 9%, transparent); }
 .pri { flex: none; display: inline-flex; align-items: center; font-family: var(--mono); font-weight: 700; font-size: .75rem; padding: 1px 8px; border-radius: 999px; border: 1.5px solid var(--edge); background: var(--card); }
 .p-critical { background: var(--down-bg); color: var(--down); border-color: var(--down); }
 .p-high { background: var(--hi); color: var(--on-hi); border-color: var(--ink); }
@@ -120,13 +116,11 @@ button { font: inherit; color: inherit; }
 .star .cnt { font-family: var(--mono); border-left: 1.5px solid var(--edge); padding-left: 8px; }
 .social { display: flex; gap: 14px; align-items: center; }
 .social a { display: inline-flex; padding: 8px; margin: -8px 0; }
-@media (hover: none) { .pt-name, .lfold, .dbtn, .social a, .tgl button { min-height: 44px; } }
+@media (hover: none) { .pt-name, .lfold, .social a, .tgl button { min-height: 44px; } }
 .social a:hover { transform: translateY(-1px); }
-.theme-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .tgl { flex: none; display: inline-flex; border: 1.5px solid var(--edge); border-radius: 999px; overflow: hidden; }
 .tgl button { display: inline-flex; align-items: center; gap: 6px; border: 0; background: var(--card); padding: 6px 9px; cursor: pointer; font-size: .85rem; font-weight: 600; }
 .tgl button[aria-pressed="true"] { background: var(--hi); color: var(--on-hi); }
-
 .main { padding-block: 32px 64px; padding-left: clamp(16px, 3vw, 48px); padding-right: max(clamp(16px, 3vw, 48px), env(safe-area-inset-right, 0px)); display: flex; flex-direction: column; gap: 28px; min-width: 0; width: 100%; max-width: 1600px; }
 .ph { display: flex; flex-direction: column; gap: 10px; }
 .ph h1 { margin: 0; font-weight: 700; font-size: clamp(2rem, 4.5vw, 3rem); line-height: 1.1; text-wrap: balance; }
@@ -145,7 +139,6 @@ button { font: inherit; color: inherit; }
 .stamp-top { margin: 0; align-self: flex-start; display: inline-flex; align-items: center; gap: 8px; font-family: var(--mono); font-weight: 700; font-size: .95rem; padding: 4px 12px; border: 1.5px solid var(--edge); border-radius: 999px; background: var(--card); }
 .stamp-top.stale { background: var(--down-bg); color: var(--down); border-color: var(--down); }
 .chip { display: inline-flex; align-items: center; gap: 5px; font-size: .8rem; font-weight: 600; padding: 2px 10px; border-radius: 999px; border: 1.5px solid var(--edge); white-space: nowrap; background: var(--card); }
-.plats { display: inline-flex; gap: 4px; margin-left: 6px; font-size: 14px; vertical-align: -0.1em; }
 .wt { display: inline-flex; align-items: center; gap: 5px; font-family: var(--mono); font-weight: 700; font-size: .78rem; padding: 2px 10px; border-radius: 999px; border: 1.5px solid var(--edge); }
 .w-crit { background: var(--down-bg); color: var(--down); border-color: var(--down); }
 .w-high { background: var(--hi); color: var(--on-hi); }
@@ -206,15 +199,11 @@ section > h2 { margin: 0; font-size: 1.5rem; font-weight: 600; text-wrap: balanc
 .refs a:hover { border-color: var(--ink); background: var(--hi); color: var(--on-hi); }
 .refs svg { width: 11px; height: 11px; }
 .where { font-family: var(--mono); font-size: .8rem; overflow-wrap: anywhere; }
-
 .open { display: inline-flex; align-items: center; gap: 6px; font-family: var(--mono); font-size: .75rem; font-weight: 700; padding: 3px 10px; border-radius: 999px; border: 1.5px solid var(--edge); background: var(--card); cursor: pointer; white-space: nowrap; }
 .open:hover { background: var(--hi); color: var(--on-hi); }
 .open.ok { background: var(--up-bg); color: var(--up); border-color: var(--up); }
 .toast { position: fixed; z-index: 30; left: 50%; transform: translateX(-50%); bottom: calc(20px + env(safe-area-inset-bottom, 0px)); max-width: calc(100vw - 32px); color: var(--ink); background: var(--card); border: 1.5px solid var(--edge); border-radius: 14px; padding: 10px 14px; box-shadow: 4px 4px 0 var(--shadow); display: flex; flex-direction: column; gap: 6px; }
 .toast code { font-family: var(--code); font-size: .85rem; background: var(--thumb); padding: 4px 8px; border-radius: 8px; user-select: all; overflow-wrap: anywhere; }
-.ring { width: 44px; height: 44px; }
-.ring .bg { stroke: var(--track); } .ring .fg { stroke: var(--ink); }
-.ring text { font-family: var(--mono); font-size: 11px; font-weight: 700; fill: var(--ink); }
 .s-merged, .s-done { background: var(--up-bg); color: var(--up); border-color: var(--up); }
 .s-review { background: var(--hi-soft); }
 .s-building { background: var(--thumb); }
@@ -257,52 +246,21 @@ a.pill svg { width: 13px; height: 13px; }
 .home-btn .hn { margin-left: auto; }
 .prline { position: relative; display: flex; align-items: center; }
 .prline .pbtn { flex: 1 1 auto; min-width: 0; }
-.chk, .back { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 999px; border: 1.5px solid var(--edge); background: var(--card); color: var(--ink); cursor: pointer; padding: 0; }
-.chk:hover, .chk:focus-visible { background: var(--up-bg); color: var(--up); border-color: var(--up); }
+.back { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 999px; border: 1.5px solid var(--edge); background: var(--card); color: var(--ink); cursor: pointer; padding: 0; }
 .back:hover, .back:focus-visible { background: var(--hi); color: var(--on-hi); }
 .toppri { display: flex; flex-direction: column; gap: 12px; background: var(--hi-soft); border-color: var(--hi-line); }
 .toppri h2 { margin: 0; font-size: 1.3rem; font-weight: 700; line-height: 1.25; display: flex; align-items: center; gap: 10px; }
-.tplist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
-.tprow { display: grid; grid-template-columns: 4.25rem minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 10px 0; border-top: 1.5px solid var(--hi-line); }
-.tprow > .pri { justify-self: start; }   /* fixed pill column: every name starts on one edge */
-.tprow:first-child { border-top: 0; padding-top: 2px; }
-.tpq { display: flex; flex-direction: row; flex-wrap: wrap; gap: 0 8px; align-items: baseline; min-width: 0; }
-.tpn { font-weight: 700; font-size: 1rem; }
-.tpt { font-weight: 500; line-height: 1.35; }
-.tprow .go { padding: 6px 16px; white-space: nowrap; }
-.ptiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; } /* cards size to content, no tall blank boxes */
-.ptiles.one { grid-template-columns: minmax(0, 1fr); }
-.ptile { display: flex; flex-direction: column; gap: 12px; cursor: pointer; }
-.ptile:hover { border-color: var(--ink); box-shadow: 4px 4px 0 var(--shadow); }
-.ptile.paused { border-style: dashed; }
-.pt-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .pt-name { background: none; border: 0; padding: 6px 0; margin: 0; font-weight: 700; font-size: 1.3rem; line-height: 1.2; cursor: pointer; text-align: left; min-width: 0; }
 .pt-tag { text-align: left; margin: 0; font-size: .95rem; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.pt-prog { display: grid; grid-template-columns: minmax(0, 1fr) 4rem; gap: 12px; align-items: center; } /* fixed pct + meta tracks: every tile's bar is the same length */
-.ptile .bar > span { background: var(--ink); } /* yellow means "needs you", progress is not a call to action */
-.ptile.waits { border-color: var(--hi-line); }
-.ptile.hl { border-color: var(--ink); box-shadow: 4px 4px 0 var(--shadow); }
-.pt-top5 { font-weight: 600; font-size: .9rem; margin: 0; }
-.pt-prog .pt-meta { grid-column: 1 / -1; } .pt-prog.nopct { grid-template-columns: minmax(0, 1fr); } /* no reported progress, no bar */
+.prow.hl { background: var(--thumb); }
 .ph.home h1 { font-size: 2rem; }
-.pt-prog .pct { font-family: var(--mono); font-weight: 700; font-size: 1.4rem; line-height: 1; }
-.pt-meta { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; font-size: .9rem; }   /* the stamp gets its own row at every width */
-.pt-meta > span { display: inline-flex; align-items: center; gap: 6px; }
-.pt-meta .lst.stale { border-radius: 12px; } /* a pill on one line, a rounded box if a narrow tile wraps it */
-.pt-decs { list-style: none; margin: 0; padding: 10px 0 0; border-top: 1.5px solid var(--line); display: flex; flex-direction: column; gap: 2px; }
-.pt-decs .dbtn { padding: 6px 8px; font-size: .95rem; } .pt-lanes, .rlanes { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; } .pt-lanes { padding-top: 10px; border-top: 1.5px solid var(--line); } .pt-lanes li, .rlanes li { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto; column-gap: 8px; align-items: center; font-size: .88rem; } .pt-lanes .lnn, .rlanes .lnn { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .pt-lanes .lnm { grid-column: 2; grid-row: 2; font-size: .78rem; font-weight: 500; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .pt-lanes .lns, .rlanes .lns { justify-self: end; text-align: right; font-size: .8rem; white-space: nowrap; } .pt-lanes .lnd, .rlanes .lnd { width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid currentColor; background: transparent; } .ln-working .lnd { background: currentColor; } .ln-approval .lnd, .ln-question .lnd, .ln-limit .lnd { background: var(--hi); } .ln-failed .lnd { background: var(--dot-out); border-color: var(--dot-out); } .ln-idle .lnd, .ln-unknown .lnd { border-style: dashed; } .ln-approval .lns, .ln-question .lns, .ln-limit .lns, .ln-failed .lns { font-weight: 700; } .rlanes { padding: 0 6px 4px 28px; } .rlanes li { grid-template-columns: 8px minmax(0, 1fr); font-size: .78rem; } .rlanes .lnd { width: 8px; height: 8px; } .rlanes .lns { grid-column: 2; justify-self: start; text-align: left; font-weight: 500; } /* live lanes on cards and in the rail */
 .pt-more { align-self: flex-start; background: none; border: 0; padding: 4px 8px; font-weight: 600; font-size: .9rem; cursor: pointer; border-radius: 8px; text-decoration: underline; text-underline-offset: 3px; }
 .pt-more:hover { background: var(--thumb); }
-.pt-none { margin: 0; padding-top: 10px; border-top: 1.5px solid var(--line); display: inline-flex; align-items: center; gap: 8px; font-weight: 500; }
 .st-wait { background: var(--hi); color: var(--on-hi); }
 .st-paused { border-style: dashed; }
 .st-shipped { background: var(--up-bg); color: var(--up); border-color: var(--up); }
 .utoast { flex-direction: row; align-items: center; gap: 14px; }
 .utoast button { font-weight: 700; background: var(--hi); color: var(--on-hi); border: 1.5px solid var(--edge); border-radius: 999px; padding: 4px 14px; cursor: pointer; }
-@media (max-width: 720px) { .ptiles { grid-template-columns: minmax(0, 1fr); } }
-.tprow .chev { display: none; width: 20px; height: 20px; }
-@media (max-width: 520px) { .tprow { min-height: 44px; cursor: pointer; } .tprow { position: relative; } .tprow .go { position: absolute; width: 1px; height: 1px; padding: 0; border: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; } .tprow:focus-within { outline: 3px solid var(--focus); outline-offset: 2px; border-radius: 8px; } .tprow .chev { display: inline-flex; } }
-.tprow .go.ghost { background: var(--card); color: var(--ink); }
 .rfr { display: inline-flex; align-items: center; gap: 4px; margin-left: 8px; font: inherit; font-size: .75rem; font-weight: 700; padding: 1px 9px; border-radius: 999px; border: 1.5px solid currentColor; background: var(--card); color: inherit; cursor: pointer; white-space: nowrap; vertical-align: middle; }
 .rfr:hover:not(:disabled) { background: var(--hi); color: var(--on-hi); border-color: var(--edge); }
 .rfr:disabled { cursor: default; opacity: .85; }
@@ -311,7 +269,6 @@ a.pill svg { width: 13px; height: 13px; }
 .ph .hcact { margin-top: 0; }
 @media (hover: none) { .ph .hcact { min-height: 44px; } }
 .hcact:hover, .hcact:focus-visible { background: var(--up-bg); color: var(--up); border-color: var(--up); }
-
 @media (max-width: 860px) {
   .app { display: flex; flex-direction: column; }
   .rail, .rail-mid { display: contents; }
@@ -325,9 +282,9 @@ a.pill svg { width: 13px; height: 13px; }
   .stats, .lanes, .decs, .themes { grid-template-columns: 1fr; }
   /* on Home the headline and the top-priority bar come before the rail list; the rest of Home follows it. */
   .app:has(.ph.home) .main { display: contents; --mi: clamp(16px, 3vw, 48px); } .app:has(.ph.home) .main > * { order: 3; margin-inline: var(--mi); }
-  .app:has(.ph.home) .main > .ph.home { order: 1; margin-top: 24px; } .app:has(.ph.home) .main > .toppri { order: 1; margin-top: 16px; } .app:has(.ph.home) .main > .glance { order: 1; margin-top: 16px; }
+  .app:has(.ph.home) .main > .ph.home { order: 1; margin-top: 24px; } .app:has(.ph.home) .main > .toppri { order: 1; margin-top: 16px; }
   .app:has(.ph.home) .rail-mid > h2:first-of-type, .app:has(.ph.home) .rail-mid > .plist, .app:has(.ph.home) .rail-mid > #shipwrap, .app:has(.ph.home) .rail-mid > .home-btn { order: 2; }
-  .app:has(.ph.home) .main > :nth-child(1 of :not(.ph, .toppri, .glance)) { border-top: 1.5px solid var(--edge); margin: 16px 0 0; padding: 32px var(--mi) 0; }
+  .app:has(.ph.home) .main > :nth-child(1 of :not(.ph, .toppri)) { border-top: 1.5px solid var(--edge); margin: 16px 0 0; padding: 32px var(--mi) 0; }
   .app:has(.ph.home) .main > :last-child { margin-bottom: 40px; } .app:has(.ph.home) .main > .foot { margin-top: 16px; }
   .app:has(.ph.home) #plans { order: 4; } .app:has(.ph.home) .credits { order: 5; }
 }
@@ -421,7 +378,7 @@ a.pill svg { width: 13px; height: 13px; }
   const byWeight = (a, b) => ORDER.indexOf(a.weight) - ORDER.indexOf(b.weight);
   const pri = (w) => el('span', 'pri p-' + String(w || 'Medium').toLowerCase(), w || 'Medium');
   const STATUS_TXT = { building: 'Building', waiting: 'Waiting on you', review: 'In review', shipped: 'Shipped', paused: 'Paused', idle: 'Between lanes' };
-  const stPill = (p) => { const w = openNow(p).length; return el('span', 'pill' + (w ? ' st-wait' : p.status === 'paused' || p.status === 'shipped' ? ' st-' + p.status : ''), w ? 'Waiting on you' : STATUS_TXT[p.status] || 'Building'); };   // tile and hover card share one pill
+  const stPill = (p) => { const w = openNow(p).length + stuckIn(p); return el('span', 'pill' + (w ? ' st-wait' : p.status === 'paused' || p.status === 'shipped' ? ' st-' + p.status : ''), w ? 'Waiting on you' : STATUS_TXT[p.status] || 'Building'); };   // tile and hover card share one pill
   let projects = [], answers = {}, limits = [], also = [], alsoSig = '', db = null, current = null, canWrite = null, firstPull = true, sigP = '', sigA = '', sigL = '', composing = false, pending = false, A = null;  // drafts: hub-decide.js; A: hub-attn.js
   // ---- data adapter: artifact db (window.claude) or local API (hub serve) ----
   let mode = 'none', pullErr = '', unsubs = [];
@@ -529,15 +486,6 @@ a.pill svg { width: 13px; height: 13px; }
     [u1, u2, u3].forEach((u) => { if (typeof u === 'function') unsubs.push(u); });
   }
 
-  function ring(p) {
-    const svg = document.createElementNS(NS, 'svg'); svg.setAttribute('viewBox', '0 0 44 44'); svg.setAttribute('class', 'ring'); svg.setAttribute('aria-hidden', 'true');
-    const C = 2 * Math.PI * 18;
-    const mk = (a) => { const c = document.createElementNS(NS, 'circle'); for (const k in a) c.setAttribute(k, a[k]); svg.appendChild(c); };
-    mk({ cx: 22, cy: 22, r: 18, fill: 'none', class: 'bg', 'stroke-width': 6 });
-    mk({ cx: 22, cy: 22, r: 18, fill: 'none', class: 'fg', 'stroke-width': 6, 'stroke-dasharray': (C * (p || 0) / 100) + ' ' + C, transform: 'rotate(-90 22 22)', 'stroke-linecap': 'round' });
-    const tx = document.createElementNS(NS, 'text'); tx.setAttribute('x', 22); tx.setAttribute('y', 26); tx.setAttribute('text-anchor', 'middle'); tx.textContent = typeof p === 'number' ? p : '–'; svg.appendChild(tx);
-    return svg;
-  }
   let hc = null, pinned = null, owner = null, closeT = null;
   // Fix: cards vanished before the pointer reached their links. The card now takes the pointer,
   // closes only after 250 ms away from both trigger and card, and a pinned card survives page scroll.
@@ -593,6 +541,13 @@ a.pill svg { width: 13px; height: 13px; }
   // The icons the board uses (STATUS_ICON/FLOW_ICON/ic()/data-lucide), inlined
   // from lucide-static@0.469.0 so the page needs no script request.
   const ICONS = {
+    'octagon-alert': '<path d="M12 16h.01"/><path d="M12 8v4"/><path d="M15.312 2a2 2 0 0 1 1.414.586l4.688 4.688A2 2 0 0 1 22 8.688v6.624a2 2 0 0 1-.586 1.414l-4.688 4.688a2 2 0 0 1-1.414.586H8.688a2 2 0 0 1-1.414-.586l-4.688-4.688A2 2 0 0 1 2 15.312V8.688a2 2 0 0 1 .586-1.414l4.688-4.688A2 2 0 0 1 8.688 2z"/>',
+    'lock': '<rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
+    'coins': '<circle cx="8" cy="8" r="6"/><path d="M18.09 10.37A6 6 0 1 1 10.34 18"/><path d="M7 6h1v4"/><path d="m16.71 13.88.7.71-2.82 2.82"/>',
+    'calendar': '<path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/>',
+    'cloud': '<path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/>',
+    'users': '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+    'shield-check': '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/>',
     'check': '<path d="M20 6 9 17l-5-5"/>',
     'wrench': '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>',
     'octagon-x': '<path d="m15 9-6 6"/><path d="M2.586 16.726A2 2 0 0 1 2 15.312V8.688a2 2 0 0 1 .586-1.414l4.688-4.688A2 2 0 0 1 8.688 2h6.624a2 2 0 0 1 1.414.586l4.688 4.688A2 2 0 0 1 22 8.688v6.624a2 2 0 0 1-.586 1.414l-4.688 4.688a2 2 0 0 1-1.414.586H8.688a2 2 0 0 1-1.414-.586z"/><path d="m9 9 6 6"/>',
@@ -676,7 +631,11 @@ a.pill svg { width: 13px; height: 13px; }
     nums.forEach((n) => { const a = el('a'); a.href = 'https://github.com/' + repo + '/issues/' + n.slice(1); a.target = '_blank'; a.rel = 'noopener'; a.title = 'Open ' + n + ' on GitHub'; a.append(ghSvg(), document.createTextNode(n)); a.addEventListener('click', (e) => e.stopPropagation()); box.appendChild(a); });
     return box;
   }
-  const openDecs = (p) => (p.decisions || []).filter((d) => d.status !== 'done' && d.status !== 'note' && (d.q || d.short) && !answers[(d.owner || p.id) + '--' + d.id]).sort(byWeight);
+  // A saved answer belongs to the question it was given to. Boards reuse ids (D1 again next week), so a stored
+  // question that reads differently is another question, and that one is still open.
+  const same = (a, b) => { const n = (s) => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim(); return n(a) === n(b); };
+  const answerOf = (p, d) => { const a = answers[(d.owner || p.id) + '--' + d.id]; return a && (!a.question || same(a.question, d.q)) ? a : null; };
+  const openDecs = (p) => (p.decisions || []).filter((d) => d.status !== 'done' && d.status !== 'note' && (d.q || d.short) && !answerOf(p, d)).sort(byWeight);
   const stuckIn = (p) => { const AT = window.OSRC_HUB_ATTN; return AT && AT.stuck ? AT.stuck(p) : 0; };
   const openNow = (p) => { const C = window.OSRC_HUB_CLEAN; return openDecs(p).filter((d) => !(C && C.decOld && C.decOld(p, d))); };   // the same count everywhere
 
@@ -692,6 +651,7 @@ a.pill svg { width: 13px; height: 13px; }
     const nOpen = projects.reduce((a, p) => a + openNow(p).length + stuckIn(p), 0); const hn = $('hcount'); hn.replaceChildren();
     if (nOpen) { const top = projects.some((p) => openNow(p).some((d) => d.weight === 'Critical' || d.weight === 'High')); const t = el('span', 'pri ' + (top ? 'p-high' : 'p-medium'), String(nOpen)); t.title = nOpen + (nOpen === 1 ? ' thing waits' : ' things wait') + ' on you'; hn.append(t); }
     $('shipwrap').hidden = !done.length; $('scount').textContent = done.length ? String(done.length) : '';
+    { const nd = done.reduce((a, p) => a + openNow(p).length + stuckIn(p), 0); if (nd) { const t = el('span', 'rq', String(nd)); t.title = nd + ' waiting on you'; $('scount').append(' ', t); } }   // a closed fold still says so
     if (current !== shipFor) { shipFor = current; if (done.some((p) => p.id === current)) FO.set('mc-shipped-open', true); }   // opens once on arrival, then the fold is the user's
     const sopen = shipOpen(); $('sfold').setAttribute('aria-expanded', String(sopen)); slist.hidden = !sopen;
     if (projects.length && !live.length) list.appendChild(el('p', null, 'Nothing building right now.'));
@@ -700,7 +660,7 @@ a.pill svg { width: 13px; height: 13px; }
       const box = el('div', 'proj' + (current === p.id ? ' on' : ''));
       const b = el('button', 'pbtn'); b.type = 'button'; b.id = 'p-' + p.id;
       if (current === p.id) b.setAttribute('aria-current', 'true');
-      const nw = openNow(p).length + stuckIn(p); b.append(el('span', 'dot ' + (nw ? 'waiting' : p.status !== 'shipped' && p.liveLanes > 0 ? 'ok' : (p.status || 'building'))), (window.OSRC_HUB_CLEAN ? window.OSRC_HUB_CLEAN.nameInto(el('span', 'nm'), p.name, el) : el('span', 'nm', p.name)), nw ? el('span', 'rq', String(nw)) : el('span', 'mono', pctOk(p) && p.status !== 'shipped' ? p.pct + '%' : ''));   // questions live in Home's queue; the rail counts them
+      const nw = openNow(p).length + stuckIn(p); b.append(el('span', 'dot ' + (nw ? 'waiting' : p.status !== 'shipped' && (H ? H.agents(p) : p.liveLanes) > 0 ? 'ok' : (p.status || 'building'))), (window.OSRC_HUB_CLEAN ? window.OSRC_HUB_CLEAN.nameInto(el('span', 'nm'), p.name, el) : el('span', 'nm', p.name)), nw ? el('span', 'rq', String(nw)) : el('span', 'mono', pctOk(p) && p.status !== 'shipped' ? p.pct + '%' : ''));   // questions live in Home's queue; the rail counts them
       if (nw) b.setAttribute('aria-label', p.name + ', ' + nw + ' waiting on you');
       b.addEventListener('click', () => { hide(); go(p.id); });
       const line = el('div', 'prline'); line.appendChild(b);
@@ -729,8 +689,9 @@ a.pill svg { width: 13px; height: 13px; }
     sv.setAttribute('aria-hidden', 'true'); w.appendChild(sv); return w;
   }
   // Folded by default: show only subscriptions with room; the choice is remembered per browser.
-  const FO = window.OSRC_HUB_FOLD; let shipFor = null;
-  const plansShown = () => (FO ? FO.get('mc-plans-shown', true) : true);   // the header folds the whole list
+  const mem = {}, FO = window.OSRC_HUB_FOLD || { get: (k, d) => (k in mem ? mem[k] : !!d), set(k, v) { mem[k] = v; }, make(id, key, label, body) { const x = el('details'); x.append(el('summary', null, label), body); return x; } };
+  let shipFor = null;
+  const plansShown = () => FO.get('mc-plans-shown', true);   // the header folds the whole list
   { const b = $('lfold'); if (b) b.addEventListener('click', (e) => { e.stopPropagation(); FO.set('mc-plans-shown', !plansShown()); renderLimits(); paint(); }); }
   function shipOpen() { return FO.get('mc-shipped-open'); }
   { const b = $('sfold'); if (b) b.addEventListener('click', (e) => { e.stopPropagation(); FO.set('mc-shipped-open', !shipOpen()); renderRail(); }); }
@@ -754,22 +715,22 @@ a.pill svg { width: 13px; height: 13px; }
     const fb = $('lfold'); if (fb) { const ps = typeof plansShown === 'function' ? plansShown() : true; fb.setAttribute('aria-expanded', String(ps)); box.hidden = !ps; }
     const at = Math.max(plansChecked, ...limits.map((l) => Date.parse(l.updatedAt || '') || 0));
     const localHM = (ms) => (H && H.localStamp ? H.localStamp(ms) : new Date(ms).toTimeString().slice(0, 5));
-    const ls = $('lstamp'), hm = at > 0 ? localHM(at) : ''; ls.replaceChildren(); const lchecking = $('checkplans') && $('checkplans').dataset.state === 'checking'; if (hm && !lchecking) { ls.append(el('span', 'lstt', hm)); ls.title = 'Plans checked ' + hm; }   // short, one line; while a check runs the button's 'Checking…' is the one state
+    const ls = $('lstamp'), hm = at > 0 ? localHM(at) : ''; ls.replaceChildren(); const lchecking = $('checkplans') && $('checkplans').dataset.state === 'checking'; if (hm && !lchecking) { ls.append(el('span', 'lstt', 'checked ' + hm)); ls.title = 'Plans checked ' + hm; }   // short, one line; while a check runs the button's 'Checking…' is the one state
     ls.dataset.at = at > 0 ? new Date(at).toISOString() : ''; ls.dataset.live = '1'; ls.dataset.rk = 'limits'; staleCheck();
     limits.forEach((l) => {   // every plan, always: a plan that is out is the one worth seeing
-      const st = l.state || 'ok';
+      const st = l.state || 'ok', PW = window.OSRC_HUB_PLANS, say = PW && PW.word ? PW.word(l, LSTATE) : LSTATE[st] || st;
       const r = el('button', 'lrow'); r.type = 'button'; r.id = 'lim-' + l.id;
       const nm = el('span', 'nm'); nm.append(hlogo(l), el('span', 'nmt', l.name || l.id)); const billing = l.billing || (l.paid ? 'metered' : 'subscription'); const subs = /^subscription/i.test(l.left || ''); let tag = null; if ((billing === 'metered' && !subs && !/^pay per use$/i.test(l.left || '')) || (billing === 'unknown' && !l.plan_seen)) { tag = el('span', 'paidtag', billing === 'metered' ? 'pay per use' : 'plan not confirmed'); tag.title = billing === 'metered' ? 'Billed per use. Outsourcerer asks before every run.' : 'Outsourcerer could not confirm a plan login, so it asks before every run.'; }
-      const PW = window.OSRC_HUB_PLANS, tk = PW && PW.rows ? PW.rows(l, el, (i) => (i ? el('span', 'hlogo') : hlogo(l))) : null;   // one tank per model pool: what is left, and its reset
+      const tk = PW && PW.rows ? PW.rows(l, el, (i) => (i ? el('span', 'hlogo') : hlogo(l))) : null;   // one tank per model pool: what is left, and its reset
       if (tk) { r.classList.add('has-tank'); r.append(...tk); const cv = String(l.left || '').split(', ').slice(1).join(', '); if (cv && !/^LOW/.test(cv)) r.append(el('span', 'lsay', cv)); }
       else r.append(nm, leftEl(String(l.left || LSTATE[st] || '').split(' · ')[0]));   // engine notes after the number stay in the hover card
       const wl = !tk && PW && PW.windows ? PW.windows(l, el, ic) : null;
       if (tag) { const tg = el('span', 'tags'); tg.append(tag); r.append(tg); }
       if (wl) r.append(wl); else if (l.renews && !tk) { const rn = el('span', 'rn'); rn.append(ic('rotate-ccw'), document.createTextNode((st === 'ok' || st === 'low' ? 'Renews ' : 'Back ') + l.renews)); r.append(rn); }
-      r.setAttribute('aria-label', (l.name || l.id) + ': ' + (LSTATE[st] || st) + (l.left ? ', ' + l.left : '') + (l.renews ? ', renews ' + l.renews : ''));
+      r.setAttribute('aria-label', (l.name || l.id) + ': ' + say + (l.left ? ', ' + l.left : '') + (l.renews ? ', renews ' + l.renews : ''));
       pop(r, (c) => {
         const ht = el('div', 'ht'); ht.append(hlogo(l), document.createTextNode(l.name || l.id)); c.append(ht);
-        const row = el('div', 'row'); row.append(el('span', 'chip', LSTATE[st] || st)); if (l.left && !tk) row.append(el('span', 'mono', l.left)); c.append(row);   // with bars below, each says its own percent and reset
+        const row = el('div', 'row'); row.append(el('span', 'chip', say)); if (l.left && !tk) row.append(el('span', 'mono', l.left)); c.append(row);   // with bars below, each says its own percent and reset
         if (l.models && !tk) c.append(el('p', null, 'Models: ' + l.models));
         if (l.cap) c.append(el('p', null, 'Your cap: ' + l.cap));
         if (l.renews && !tk) c.append(el('p', null, 'Renews ' + l.renews + '.')); { const w2 = PW && PW.windows ? PW.windows(l, el, ic) : null; if (w2) c.append(w2); }
@@ -792,7 +753,7 @@ a.pill svg { width: 13px; height: 13px; }
     main.replaceChildren();
     const ph = el('header', 'ph');
     const meta = el('div', 'meta');
-    meta.append(el('span', 'pill', STATUS_TXT[p.status] || 'Building'));
+    meta.append(stPill(p));
     if (p.repo) { const a = el('a', 'pill'); a.href = 'https://github.com/' + p.repo; a.target = '_blank'; a.rel = 'noopener'; a.append(ghSvg(), document.createTextNode(p.repo)); meta.append(a); }
     const h1 = window.OSRC_HUB_CLEAN ? window.OSRC_HUB_CLEAN.nameInto(el('h1'), p.name, el) : el('h1', null, String(p.name));
     (p.extraLinks || []).forEach((x) => { if (!x.url || !/^https:\/\//i.test(String(x.url))) return; const k = el('a', 'board-link', x.t); k.href = x.url; k.target = '_blank'; k.rel = 'noopener'; meta.append(k); });
@@ -800,6 +761,7 @@ a.pill svg { width: 13px; height: 13px; }
     // Freshness stamp + stale hero line: hub-home.js projFresh ('Updated' = the session's last report, never export time).
     ph.append(h1, el('p', 'lede', p.tagline || ''), meta);
     if (H && H.projFresh) H.projFresh(p, ph); else if (p.updated) { const st = el('p', 'stamp-top'); st.dataset.rk = 'project:' + p.id; st.dataset.at = p.updatedAt || ''; st.dataset.live = p.status === 'shipped' ? '' : '1'; st.append(ic('clock'), el('span', null, 'Updated ' + ((H && H.localStamp && Date.parse(p.updatedAt || '')) ? H.localStamp(Date.parse(p.updatedAt)) : p.updated))); ph.prepend(st); }
+    if (p.exportError) ph.append(el('p', 'pt-stale', 'This project could not be read, so what is below may be missing or old. ' + p.exportError));
     main.appendChild(ph);
     staleCheck();   // stamp must be in the DOM for querySelectorAll to find it
 
@@ -812,7 +774,7 @@ a.pill svg { width: 13px; height: 13px; }
     if (p.eta || p.freeze) { const s2 = card(!p.eta || !window.OSRC_HUB_CLEAN || window.OSRC_HUB_CLEAN.timelike(p.eta) ? key('rocket', 'Release goes live') : key('circle-dot', 'Working toward')); if (p.eta) s2.append(el('span', 'mid', p.eta));
       if (p.freeze) { const fz = el('span'); fz.append(ic('snowflake'), document.createTextNode(' Code freeze '), el('b', 'mono', p.freeze)); s2.append(fz); } if (p.etaNote && !p.boardTracks) s2.append(el('span', null, p.etaNote)); const ao = H && H.etaAsOf ? H.etaAsOf(p) : ''; if (ao) s2.append(el('span', 'eta-asof', ao)); }   // a board keeps its plan in the Live step's card; stale card dates the release text
     if (p.next && !p.boardTracks) card(key('arrow-right', 'Next step')).append(el('span', null, p.next));
-    const nq = openNow(p).length, ns = stuckIn(p), nOld = ds.length - nq; card(key('hand', 'Waiting on you'), nq + ns ? ' wait' : '').append(el('span', 'big', String(nq + ns)), el('span', null, nq + ns ? [nq && nq + (nq === 1 ? ' decision' : ' decisions'), ns && ns + (ns === 1 ? ' stuck agent' : ' stuck agents')].filter(Boolean).join(', ') + ', see below' : nOld ? 'Only ' + nOld + (nOld === 1 ? ' older question' : ' older questions') : 'Nothing needs you'));
+    const nq = openNow(p).length, ns = stuckIn(p), nOld = ds.length - nq; card(key('hand', 'Waiting on you'), nq + ns ? ' wait' : '').append(el('span', 'big', String(nq + ns)), el('span', null, nq + ns ? [nq && nq + (nq === 1 ? ' decision' : ' decisions'), ns && ns + (ns === 1 ? ' agent' : ' agents')].filter(Boolean).join(', ') + ', see below' : nOld ? 'Only ' + nOld + (nOld === 1 ? ' older question' : ' older questions') : 'Nothing needs you'));
     if (stats.style && stats.style.setProperty) stats.style.setProperty('--cols', String(cards.length === 4 ? 2 : cards.length)); if (p.boardTracks && cards.length === 3) stats.classList.add('board3');
     cards.forEach((c) => stats.append(c)); main.appendChild(stats);
 
@@ -827,9 +789,9 @@ a.pill svg { width: 13px; height: 13px; }
       }
       const rules = (p.decisions || []).filter((d) => d.status === 'note' && d.q);   // stated on the board, nothing to answer
       if (rules.length) { const ul = el('ul'); rules.forEach((d) => ul.appendChild(el('li', 'dli', d.q))); sec.append(foldAs('mc-rules-' + p.id, 'Ground rules (' + rules.length + ')', ul)); }
-      const done = (p.decisions || []).filter((d) => d.status === 'done' || answers[(d.owner || p.id) + '--' + d.id]);
+      const done = (p.decisions || []).filter((d) => d.status === 'done' || answerOf(p, d));
       if (done.length) {
-        const ul = el('ul'); done.forEach((d) => { const a = answers[(d.owner || p.id) + '--' + d.id]; const li = el('li', 'dli'); li.append(tags(d), el('span', null, (d.q || d.short) + (a ? ' You said: ' + (a.choice || a.note) : d.answer ? ' You said: ' + d.answer : ''))); ul.appendChild(li); });
+        const ul = el('ul'); done.forEach((d) => { const a = answerOf(p, d); const li = el('li', 'dli'); li.append(tags(d), el('span', null, (d.q || d.short) + (a ? ' You said: ' + (a.choice || a.note) : d.answer ? ' You said: ' + d.answer : ''))); ul.appendChild(li); });
         sec.append(foldAs('mc-done-' + p.id, 'Already decided (' + done.length + ')', ul));
       }
       main.appendChild(sec);
@@ -837,7 +799,7 @@ a.pill svg { width: 13px; height: 13px; }
     };
     if (ds.length) decSec();
 
-    const lanes = p.lanes || [];
+    const lanes = p.lanes || [], waitJobs = p.jobsWaiting || [];
     const openBtn = (q, l) => {
       const ob = el('button', 'open', 'Open session'); ob.type = 'button'; ob.id = 'open-' + q.id + '-' + l.id; ob.title = 'Copies the command that shows this delegate in your terminal';
       ob.addEventListener('click', (e) => { e.stopPropagation(); hide(); openSession(ob, l.session); }); return ob;
@@ -851,8 +813,8 @@ a.pill svg { width: 13px; height: 13px; }
       { t: 'Live', match: ['shipped'], w: p.eta || 'Not set', d: 'Released to users.' }
     ];
     if (lanes.length && !p.boardTracks) {   // humans only. No board = no job names; plain counts and the next step
-      const FN = /^(approved|failed|stopped|idle)$/i, nf = lanes.filter((l) => FN.test(l.status || '') || (window.OSRC_HUB_STAGE && window.OSRC_HUB_STAGE(l) === 'done')).length, nw = lanes.length - nf; const sec = el('section'), c = el('div', 'card'); sec.append(el('h2', null, 'What is happening')); c.append(el('p', null, (nw ? nw + (nw === 1 ? ' piece of work is running' : ' pieces of work are running') : 'Nothing is running right now') + (nf ? ', ' + nf + ' finished.' : '.'))); if (p.next) c.append(el('p', null, 'Next: ' + p.next)); c.append(el('p', 'sub', 'The orchestrator has not published its board yet, so the work is not named here.')); sec.append(c); main.appendChild(sec); if (A) main.appendChild(A.bands(p, lanes));
-    } else if (lanes.length) {
+      const SG = window.OSRC_HUB_STAGE || (() => 'work'), nf = lanes.filter((l) => /^(done|failed)$/.test(SG(l))).length, nw = H ? H.agents(p) : lanes.length - nf; const sec = el('section'), c = el('div', 'card'); sec.append(el('h2', null, 'What is happening')); c.append(el('p', null, (nw ? nw + (nw === 1 ? ' piece of work is running' : ' pieces of work are running') : 'Nothing is running right now') + (nf ? ', ' + nf + ' finished.' : '.'))); if (p.next) c.append(el('p', null, 'Next: ' + p.next)); c.append(el('p', 'sub', 'The orchestrator has not published its board yet, so the work is not named here.')); sec.append(c); main.appendChild(sec); if (A) main.appendChild(A.bands(p, lanes));
+    } else if (lanes.length || waitJobs.length) {
       const sec = el('section'); sec.append(el('h2', null, 'How a fix gets to your users'), el('p', 'sub', 'Numbers show how many tracks sit at each step right now.'));
       const row = el('div', 'flow'); const sc = el('div', 'flow-scroll'); sc.appendChild(row);
       const sm = (s) => (Array.isArray(s && s.match) ? s.match : []);
@@ -888,6 +850,8 @@ a.pill svg { width: 13px; height: 13px; }
     try { if (location.hash !== '#' + pid) history.replaceState(null, '', '#' + pid); } catch (e) {}
     renderRail(); renderMain();
     if (did) { const c = document.getElementById('dec-' + did); if (c) { const f = c.closest('details'); if (f) f.open = true; c.scrollIntoView({ behavior: 'smooth', block: 'center' }); c.classList.add('flash'); setTimeout(() => c.classList.remove('flash'), 1600); } }
+    // On a phone the sidebar sits above the page, so the top of the window is not the top of the project.
+    else if (window.matchMedia && window.matchMedia('(max-width: 860px)').matches) $('main').scrollIntoView({ block: 'start' });
     else window.scrollTo({ top: 0 });
   }
   function goHome() {
@@ -915,6 +879,9 @@ a.pill svg { width: 13px; height: 13px; }
     get current() { return current; }, get canWrite() { return canWrite; }, set canWrite(v) { canWrite = v; },
   }) : null;
   const D = typeof window.OSRC_HUB_DECIDE === 'function' ? window.OSRC_HUB_DECIDE({ el, ic, tags, flush: (f) => flush(f), get db() { return db; } }) : null; A = typeof window.OSRC_HUB_ATTN === 'function' ? window.OSRC_HUB_ATTN({ el, openDecs }) : null;
+
+  if (['FOLD', 'CLEAN', 'HOME', 'PLANS', 'WORK', 'ATTN', 'DECIDE', 'PROOF', 'AWAY'].some((k) => !window['OSRC_HUB_' + k]))
+    $('plist').before(el('p', 'pt-stale', 'Part of this page did not load, so some of it is missing. Reload it; if this stays, reinstall Outsourcerer.'));
 
   (async () => {
     const timer = setTimeout(() => { if (!projects.length) { renderRail(); if (db) renderMain(); } }, 10000);

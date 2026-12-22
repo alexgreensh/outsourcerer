@@ -8,6 +8,8 @@
   const LABEL = { approval: 'approval held', question: 'question open', proof: 'proof stopped', review: 'review has no verdict',
     stalled: 'stalled after a nudge', limit: 'limit hit', ready: 'ready for review', failed: 'failed', finished: 'finished', working: 'working', waiting: 'not moving yet' };
   const bandOf = (a) => (YOU.includes(a) ? 'you' : BACK.includes(a) ? 'back' : 'work');
+  // Everything that can wait: a board's tracks, plus the jobs under it that no track names (jobsWaiting).
+  const all = (p) => (p.lanes || []).concat(p.jobsWaiting || []);
   const HEADLINE = 'something is waiting on you', STEADY_MS = 1000, NOTE_KEY = 'osrc-hub-notify';
 
   // Lanes move band only once their new band held for one more export (a flicker never reshuffles the page).
@@ -19,7 +21,7 @@
       const g = projects.map((p) => p.exported_at || 0).join(','); let moved = false;
       if (g !== gen) {
         gen = g; const live = {};
-        projects.forEach((p) => (p.lanes || []).forEach((l) => {
+        projects.forEach((p) => all(p).forEach((l) => {
           const k = p.id + '\n' + l.id, b = bandOf(l.attention), s = st[k]; live[k] = 1;
           if (!s) st[k] = { band: b, cand: null };
           else if (b === s.band) s.cand = null;
@@ -29,7 +31,7 @@
       }
       const items = {}, fresh = [];
       projects.forEach((p) => {
-        (p.lanes || []).forEach((l) => { if (band(p, l) === 'you') items['l:' + p.id + '--' + l.id] = p; });
+        all(p).forEach((l) => { if (band(p, l) === 'you') items['l:' + p.id + '--' + l.id] = p; });
         openDecs(p).forEach((d) => { items['d:' + (d.owner || p.id) + '--' + d.id] = p; });
       });
       if (prev) Object.keys(items).forEach((k) => { if (!prev[k] && !fresh.includes(items[k])) fresh.push(items[k]); });
@@ -73,7 +75,7 @@
       g.beginPath(); g.arc(50, 14, 12, 0, 2 * Math.PI); g.fillStyle = '#e5484d'; g.fill(); g.lineWidth = 3; g.strokeStyle = '#ffffff'; g.stroke();
       icon.href = c.toDataURL('image/png');
     }
-    window.OSRC_HUB_ATTN.stuck = (p) => (p.lanes || []).filter((l) => tr.band(p, l) === 'you').length;   // Home and the sidebar badge count these too
+    window.OSRC_HUB_ATTN.stuck = (p) => all(p).filter((l) => tr.band(p, l) === 'you').length;   // Home and the sidebar badge count these too
     function refresh(projects) {
       // The number Home says: open questions that are still fresh, plus agents that cannot go on without an answer.
       const C = window.OSRC_HUB_CLEAN, fresh = (p) => openDecs(p).filter((d) => !(C && C.decOld && C.decOld(p, d)));

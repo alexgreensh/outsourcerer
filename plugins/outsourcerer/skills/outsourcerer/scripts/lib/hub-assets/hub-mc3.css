@@ -1,18 +1,8 @@
-/* Mission Control styles (glance strip, Also running, next step, finished lanes, empty state).
+/* Mission Control styles (next step, finished lanes, empty state).
    Lives outside hub.html so the page stays under the 1,000-line rule; served by `hub serve` from
    /assets/hub-mc3.css (style-src 'self'). Tokens come from hub.html :root. */
-/* An odd last tile spans the row, so a 2-column grid never leaves an orphan cell. */
-.ptiles > .ptile:last-child:nth-child(odd) { grid-column: 1 / -1; }
-.glance { display: grid; grid-template-columns: repeat(var(--cols, 3), minmax(0, 1fr)); gap: 16px; margin: 0; padding: 0; list-style: none; }
-.glance li { display: flex; flex-direction: column; gap: 4px; padding: 16px 18px; border: 1.5px solid var(--edge); border-radius: 16px; background: var(--card); box-shadow: 3px 3px 0 var(--shadow); min-width: 0; }
-.glance li.hot { background: var(--hi); color: var(--on-hi); }
-.glance .gv { font-weight: 700; font-size: 1.9rem; line-height: 1.1; font-variant-numeric: tabular-nums; }
-.glance .gl { font-weight: 600; font-size: .95rem; }
-.glance .gs { font-size: .85rem; font-weight: 600; }
-@media (max-width: 720px) { .glance { grid-template-columns: minmax(0, 1fr); gap: 10px; } .glance li { display: grid; grid-template-columns: minmax(3.2em, auto) minmax(0, 1fr); column-gap: 14px; row-gap: 0; padding: 12px 16px; align-items: center; } .glance .gv { grid-row: span 2; font-size: 1.6rem; white-space: nowrap; } }
 .pt-next { margin: 0; font-size: .95rem; font-weight: 500; display: flex; gap: 8px; align-items: baseline; }
 .pt-next b { font-weight: 700; white-space: nowrap; }
-.pt-ended { margin: 0; font-size: .85rem; font-weight: 500; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .also { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; border: 1.5px solid var(--edge); border-radius: 16px; background: var(--card); overflow: hidden; }
 .also li { display: grid; grid-template-columns: 12px minmax(0, 1fr) auto auto; gap: 4px 14px; align-items: center; padding: 12px 18px; font-size: .92rem; }
 .also li + li { border-top: 1.5px solid var(--line); }
@@ -26,10 +16,7 @@
 .empty-how { margin: 0; display: flex; flex-direction: column; gap: 8px; font-size: 1rem; }
 .empty-how code { font-family: var(--code); font-size: .9rem; background: var(--thumb); border-radius: 6px; padding: 2px 6px; }
 /* Phone (orchestrator review): a top-priority row stacks, pill on its own line, question full width, chevron right. */
-@media (max-width: 520px) { .tprow { grid-template-columns: minmax(0, 1fr) auto; row-gap: 6px; } .tprow > .pri { grid-column: 1; grid-row: 1; } .tprow .tpq { grid-column: 1; grid-row: 2; } .tprow .chev { grid-column: 2; grid-row: 1 / span 2; align-self: center; } }
 /* Phone: a lane name wraps to two lines instead of truncating; its state gets its own line under it. */
-@media (max-width: 720px) { .pt-lanes li { grid-template-columns: 10px minmax(0, 1fr); align-items: start; } .pt-lanes .lnd { margin-top: .35em; } .pt-lanes .lnn { white-space: normal; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; } .pt-lanes .lnm { grid-column: 2; grid-row: auto; } .pt-lanes .lns { grid-column: 2; justify-self: start; text-align: left; white-space: normal; } }
-@media (max-width: 720px) { .rlanes .lnn { white-space: normal; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; } }
 /* A stale stamp is a neutral outline pill; red reads as an error. */
 .lst.stale, .stamp-top.stale { color: var(--ink); background: transparent; border: 1.5px solid color-mix(in srgb, currentColor 45%, transparent); }
 /* "Your plans" stays on one line at sidebar width. The stamp text ellipsizes before it wraps, and the
@@ -44,12 +31,6 @@
 #lstamp .rfr svg { width: 13px; height: 13px; }
 @media (hover: none) { #lstamp .rfr { min-height: 28px; min-width: 28px; justify-content: center; } }
 /* The plans tile lists every checked plan, lowest first. */
-.glance li.gplans { gap: 6px; }
-.glance .gp { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 10px; align-items: baseline; }
-.glance .gpn { font-weight: 700; font-size: .95rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.glance .gpv { font-weight: 700; font-size: 1.15rem; font-variant-numeric: tabular-nums; }
-.glance .gpr { grid-column: 1 / -1; }
-@media (max-width: 720px) { .glance li.gplans { display: flex; } }
 /* Lane history and the project timeline. Finished is green, failed red, the rest neutral. */
 .hx-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; border: 1.5px solid var(--edge); border-radius: 16px; background: var(--card); overflow: hidden; }
 .hx-list li { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto auto; gap: 4px 12px; align-items: center; padding: 10px 16px; font-size: .92rem; }
@@ -61,7 +42,6 @@
 .hx-finished > svg, .hx-finished > i { color: var(--dot-ok); }
 .hx-failed > svg, .hx-failed > i { color: var(--dot-out); }
 .hx-fold { margin-top: 10px; }
-.ptile .hx-fold .hx-list li { padding: 8px 12px; font-size: .85rem; }
 .hx-sum { border: 0; background: none; padding: 0; font: inherit; font-size: .85rem; font-weight: 600; text-align: left; text-decoration: underline; cursor: pointer; color: inherit; }
 .hx-note { margin: 0 0 10px; font-size: .9rem; }
 .hx section { margin-top: 28px; }
@@ -75,35 +55,20 @@
 .lbar.lb-out .lbf { background: var(--dot-out); }
 .lrow .lwhy { grid-column: 2 / 4; font-size: .78rem; line-height: 1.3; font-weight: 500; overflow-wrap: anywhere; }
 .lrow .tags .paidtag { white-space: nowrap; }
-.glance .gpv.gpt { font-size: .95rem; } /* A word value (Free · no limit, Pay per use) sits under the percentages, not over them */
 .pt-proof { margin: 0; font-size: .85rem; font-weight: 500; display: flex; align-items: center; gap: 6px; }
 .pt-proof.stop { font-weight: 700; }
 .pt-proof-lines { margin: 2px 0 0; padding: 6px 8px; font-size: .75rem; line-height: 1.35; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--thumb); border-radius: 6px; max-height: 6.5em; overflow: hidden; }
 /* "Things need you" tile: each decision is a link to its card; the tile opens the most urgent one. */
-.glance li.gclick { cursor: pointer; }
-.glance li.gclick:hover { box-shadow: 5px 5px 0 var(--shadow); transform: translate(-1px, -1px); }
-.glance .gneed { margin: 8px 0 0; display: flex; flex-direction: column; gap: 6px; }
-.glance .gnd { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; text-align: left; font: inherit; font-size: .9rem; font-weight: 600; color: inherit; background: rgba(255, 255, 255, .55); border: 1.5px solid currentColor; border-radius: 10px; padding: 6px 10px; cursor: pointer; }
-.glance .gnd:hover, .glance .gnd:focus-visible { box-shadow: 2px 2px 0 currentColor; }
-.glance .gndt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.glance .gchore { margin-top: 10px; padding-top: 8px; border-top: 1.5px dashed currentColor; display: flex; flex-direction: column; gap: 2px; }
-.glance .gchh { font-size: .8rem; font-weight: 700; }
-.glance .gch { font: inherit; font-size: .82rem; text-align: left; color: inherit; background: none; border: 0; padding: 2px 0; cursor: pointer; }
-.glance .gch:hover { text-decoration: underline; }
-@media (max-width: 720px) { .glance li.gneedt { display: flex; flex-direction: column; } }
 .dec .dwhy, .dec .drec { margin: 0; font-size: .95rem; line-height: 1.45; }
 @media (min-width: 861px) { .stats.board3 { grid-template-columns: 1.4fr 1fr 1fr; } }
 /* Stale card/decision notes and collapsed Quiet fold (neutral, never red or italic). */
 .pt-stale { margin: 0; font-size: .88rem; font-weight: 600; color: var(--ink); }
 .tp-stale { flex-basis: 100%; font-size: .84rem; font-weight: 600; color: var(--ink); margin-top: 2px; }
-.tprow.stale { opacity: .88; }
 .dec-stale { margin: 4px 0 0; font-size: .84rem; font-weight: 600; color: var(--ink); display: block; }
 .eta-asof { display: block; font-size: .82rem; font-weight: 600; color: var(--line); margin-top: 2px; }
 .quiet-fold { margin-top: 8px; }
-.quiet-fold > .ptiles { margin-top: 12px; }
 /* hub-attn.js: three lane bands, the keys help, the key target. */
 .bands .band-you { background: var(--hi-soft); }
-.bands .attn { display: block; margin-top: 4px; font-size: .8rem; }
 .bands .band-work { margin: 12px 0 0; }
 [data-wait]:focus { outline: 3px solid var(--hi-line); outline-offset: 2px; }
 .kb-help { position: fixed; right: 16px; bottom: 16px; z-index: 60; max-width: min(340px, calc(100vw - 32px)); display: flex; flex-direction: column; gap: 8px; }

@@ -24,7 +24,7 @@ _sg_board_unnamed() { jq -r --argjson h "$(_sg_pr_heads)" "$_SG_UNNAMED_JQ" "$1"
 # qstate: how one written-down question stands: done, note (a ground rule, nothing to answer) or wait. The page
 # (lib/hub_board.sh) and the stale-question check below read it the same way. "Pending" is not an answer.
 _OSRC_QUESTION_JQ='
-def qtext: [.q, .question, .title, .name, .short, .what, .text, .decision] | map(select(type == "string" and test("\\S"))) | first // "";
+def qtext: [.q, .question, .title, .name, .short, .what, .text, .decision] | map(if type == "number" then tostring else . end | select(type == "string" and test("\\S"))) | first // "";
 def qnorm: ascii_downcase | gsub("\\s+"; " ") | sub("^ "; "") | sub(" $"; "");
 def qans: [.a, .answer] | map(select(type == "string" and test("\\S") and (test("^\\s*(pending|tbd|waiting|none|open|n/?a|[?.-]+)\\s*$"; "i") | not))) | first // "";
 def qstate: ((.status // "") | tostring | ascii_downcase) as $st

@@ -55,9 +55,7 @@ grep -q "Mark done, move to Shipped" "$JS" && grep -q "Move back to running" "$J
 grep -q "H.doneBtn(p, 'hdone-' + p.id)" "$PAGE" && grep -q "meta.append(k)" "$PAGE" && ok "Mark done also in the project page header (a button, in the tab order)" || bad "header Mark done missing"
 grep -q "@media (hover: none) { .ph .hcact { min-height: 44px; } }" "$PAGE" && ok "header button is a 44px touch target" || bad "header button touch size missing"
 grep -q ".app:has(.ph.home) .main > .ph.home { order: 1;" "$PAGE" && grep -q ".app:has(.ph.home) .main > .toppri { order: 1;" "$PAGE" && ok "phone Home puts the headline and top-priority bar above the rail list" || bad "phone Home order missing"
-grep -q "min-width: 1200px) { .pt-prog" "$PAGE" && bad "the tile stamp still shares the bar row at 1200px+" || { grep -q ".pt-meta { display: flex; flex-direction: column;" "$PAGE" && ok "tile stamp on its own row at every width" || bad "pt-meta is not a column"; }
-grep -q ".tprow { display: grid; grid-template-columns: 4.25rem minmax(0, 1fr) auto;" "$PAGE" && ok "fixed pill column in the top-priority rows" || bad "pill column not fixed"
-grep -q "row.append(stPill(p)" "$PAGE" && grep -q "' st-wait'" "$PAGE" && grep -q 'openNow(p).length; return el' "$PAGE" && ok "the status pill says waiting only for a question Home still counts" || bad "hover pill differs from the tile"
+grep -q "row.append(stPill(p)" "$PAGE" && grep -q "' st-wait'" "$PAGE" && grep -qF 'openNow(p).length + stuckIn(p); return el' "$PAGE" && ok "the status pill says waiting for the questions and agents Home counts" || bad "hover pill differs from the tile"
 grep -q "}, 6000);" "$JS" && grep -q "'Undo'" "$JS" && ok "Undo toast, 6 s" || bad "Undo toast missing"
 miss=""; for i in layout-grid hand arrow-right circle-check chevron-right rotate-ccw refresh-cw clock pause rocket check; do
   grep -q "^    '$i': '<" "$PAGE" || miss="$miss $i"

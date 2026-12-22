@@ -312,7 +312,6 @@ _osrc_disk_keepalive() { # <jd> <paused|resumed>
     >> "$1/out.log" 2>/dev/null || true
 }
 
-_osrc_disk_terminal_status() { _osrc_job_ended "${1:-}"; }
 
 # _osrc_disk_busy_pids -> " pid pid " of processes a SIGSTOP must not freeze: owners of an
 # Outsourcerer mkdir lock (*.lock/owner under OSRC_HOME, leading pid) and git commands under two
@@ -360,7 +359,7 @@ _osrc_disk_stop_rec() {
 # 4 deferred to the next tick (a process holds a lock or runs git).
 _osrc_disk_pause_job() {
   local jd="$1" pid="" spid did sid grp=0 own c q st=""
-  read -r st 2>/dev/null < "$jd/status"; _osrc_disk_terminal_status "$st" && return 1
+  read -r st 2>/dev/null < "$jd/status"; _osrc_job_ended "$st" && return 1
   _osrc_disk_rec_taken "$jd/disk-paused" && return 1
   read -r pid 2>/dev/null < "$jd/pid"; case "$pid" in ''|*[!0-9]*) return 1 ;; esac
   kill -0 "$pid" 2>/dev/null || return 1
@@ -551,7 +550,7 @@ _osrc_disk_record_sweep() {
   while IFS= read -r r; do
     [ -n "$r" ] || continue
     case "$r" in */disk-paused)
-      _osrc_disk_terminal_status "$(cat "${r%/disk-paused}/status" 2>/dev/null)" && { _osrc_disk_resume_rec "$r"; continue; } ;;
+      _osrc_job_ended "$(cat "${r%/disk-paused}/status" 2>/dev/null)" && { _osrc_disk_resume_rec "$r"; continue; } ;;
     esac
     alive=0
     while IFS='|' read -r tag a b c d; do
@@ -778,7 +777,7 @@ _osrc_disk_fleet_live() {
   local jd pid r st
   _osrc_disk_any_paused && return 0
   for jd in "$OSRC_JOBS"/*/; do
-    st=""; pid=""; read -r st 2>/dev/null < "$jd/status"; _osrc_disk_terminal_status "$st" && continue
+    st=""; pid=""; read -r st 2>/dev/null < "$jd/status"; _osrc_job_ended "$st" && continue
     read -r pid 2>/dev/null < "$jd/pid"
     case "$pid" in ''|*[!0-9]*) [ "$st" = launching ] && return 0; continue ;; esac
     kill -0 "$pid" 2>/dev/null && return 0

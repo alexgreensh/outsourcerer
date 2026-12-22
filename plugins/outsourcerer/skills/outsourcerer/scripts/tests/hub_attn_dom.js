@@ -149,6 +149,11 @@ ok(ws.querySelectorAll('h3').map((h) => h.textContent).join('|') === 'Waiting on
 ok(ws.querySelectorAll('[data-wait]').length === 1 && /waiting for your approval/.test(ws.textContent), 'a stuck track says why and is reachable with n / p');
 ok(/2 pieces: Speed, Plan/.test(ws.textContent) && !/95%/.test(ws.textContent) && ws.querySelectorAll('.chip').length === 1, 'one track in two pieces is one row; no percent on finished work; no chip that repeats its group');
 
+const wj = { id: 'pj', exported_at: 1, lanes: [L('t', 'Track', 'building')], jobsWaiting: [L('j1', 'Port it', 'Blocked', { attention: 'question' }), L('j2', 'Port it', 'Blocked', { attention: 'question' })] };
+A.refresh([wj]); ok(doc.title === '(' + (2 + decs.length) + ') Mission Control' && win.OSRC_HUB_ATTN.stuck(wj) === 2, 'jobs that wait under a board count in the title and on its card');
+const wy = W.section(wj, wj.lanes.concat(L('r', 'Verdict', 'done', { attention: 'review' })), (p, l) => win.OSRC_HUB_ATTN.internals.bandOf(l.attention));
+ok(/Waiting on you \(3\)/.test(wy.textContent) && wy.querySelectorAll('[data-wait]').length === 3 && !/Finished/.test(wy.textContent), 'they get rows, and finished work that needs a verdict is not folded away');
+
 const wt = W.section({ id: 'p', themes: [{ k: '', t: 'Everything' }, { t: 'No key' }] }, [L('t1', 'Plain', 'building'), L('t2', 'Odd', 'building', { theme: 'gone' })], () => 'work');
 ok(/Being built \(2\)/.test(wt.textContent) && /Plain/.test(wt.textContent) && /Odd/.test(wt.textContent), 'a theme with an empty or missing key loses no track');
 

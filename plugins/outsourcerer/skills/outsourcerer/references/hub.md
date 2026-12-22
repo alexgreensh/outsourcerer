@@ -18,7 +18,7 @@ project untouched for 45+ minutes shows "not updated for N min"; a shipped one
 never alarms.
 
 The document also carries a top-level `limits` array — the rows behind the rail's
-"Lanes and limits" panel — built from L7's meter sources. A row exists only for a
+"Your plans" panel, built from L7's meter sources. A row exists only for a
 lane detected for this user: installed AND logged in (the meter artifacts are
 themselves login evidence; CLIs are probed with `command -v`, the OpenRouter key
 with `OPENROUTER_API_KEY`/`~/.env`). Undetected lanes are simply absent. Gemini
@@ -49,14 +49,14 @@ then `$HOME/.claude/token-optimizer/rate-limits.json` for the Claude windows
 (`codexage` marks a stale reading — a floor, not a measurement — so the row goes
 to `unknown`).
 
-In the page, the panel is folded by default: its header is a disclosure button
-and folded it lists only rows with room (`ok`/`low`) plus a
-"Show N more (out or not checked)" button; the choice is remembered per browser
-in `localStorage`. Rows open a detail card (models, cap, renews, note, source,
-checked-at) on click/Enter/Space — no hover cards. The header stamp reads
-"Checked HH:MM" from the newest row `updated` and shares the project's stale
-alarm: the newest `updatedAt` of `ok`/`low` rows over 45 minutes turns it red
-with "not updated for N min".
+In the page the panel is "Your plans", at the end of the sidebar, open by default and folded by its whole
+header. Every plan is listed, spent ones included. Each is one bar of what is left (`lib/hub-assets/hub-plans.js`):
+windows over the same models share a bar and the tightest one counts; separate model pools get a bar each.
+The tick marks where steady use would be. A plan heading for empty before its reset says when ("At this pace,
+empty on Thu"). Under 10% reads "Nearly out"; "Out" means 0% left or your own cap stopped it. An `unknown` row
+says how old its reading is and draws no bar. Click a plan for all its windows, models, cap and source. The
+header reads "checked HH:MM", and the same 45-minute stale alarm applies. `hub limits` prints only these rows
+(`{generated_at, limits}`) without building the projects; `hub serve` polls it every `OSRC_HUB_LIMITS_SECS` (15).
 
 Projects with `status: "shipped"` move out of "Running now" into a folded
 "Shipped" section below it (hidden when empty, state remembered in
@@ -70,9 +70,9 @@ display. The built-in builder below is the fallback when spend.sh is absent.
 ## Home, Mark done, Refresh
 
 The page opens on **Home** (no hash or `#home`; the logo and the rail's Home entry go
-back to it, a `#<slug>` hash still deep-links a project): "N decisions wait on you /
-Across M projects.", a top-priority bar of every Critical/High decision, then a 2x2 tile
-per running project. The Home code lives in `lib/hub-assets/hub-home.js` (served from
+back to it, a `#<slug>` hash still deep-links a project): how many questions and
+agents wait on you, those questions as a list you answer in place, then one row per running project. Questions
+nobody confirmed for a week fold under "older". The Home code lives in `lib/hub-assets/hub-home.js` (served from
 `/assets/hub-home.js`, `script-src 'self'`) so `hub.html` stays under 1,000 lines; if it
 fails to load the page falls back to the old project-first view. Decision cards and
 their drafts live in `lib/hub-assets/hub-decide.js` the same way. Polls and snapshots
@@ -154,8 +154,8 @@ To publish it as an artifact (on `EVENT mc-sync`, or the first time), the orches
    `shippedBy:"user"` keeps its status fields (rule above).
 3. Reads `answers` and `refresh` on every heartbeat; after acting on a decision, marks
    it done; after re-reading a refresh target, deletes its `refresh/` doc.
-4. Publishes `assets/hub-home.js` and `assets/hub-decide.js` next to the page (with the
-   fonts) when it publishes `hub.html` itself.
+4. Publishes every file in `lib/hub-assets` (fonts included) as `assets/<name>` next to the page
+   when it publishes `hub.html` itself.
 
 Answer docs are `<owner-session>--<decision-id>` with `{project: <owner-session>, choice, note, at}`.
 The owner is the session that asked: on a card that merges several sessions (one project), each
@@ -179,19 +179,27 @@ Each export gives every lane one `attention` value, from signals it already has 
 questions itself). The order, most urgent first:
 
 1. `approval`: the lane's screen holds a permission prompt.
-2. `question`: the lane asks a question.
+2. `question`: the lane asks a question, or its job stopped as blocked and says why.
 3. `proof`: the lane is stopped after its failed proof rounds.
 4. `review`: the review of the lane has no readable verdict.
 5. `stalled`: the lane stalled and the nudge did not help.
 6. `limit`: the lane hit a usage limit.
-7. `ready`: handed in, or finished without a done marker, and nobody has checked it.
+7. `ready`: handed in, finished without a done marker, or unverified: nobody has checked it.
 8. `failed`: the lane failed.
 9. `working`: the lane is working.
 10. `waiting`: nobody is on it: idle, queued, planned, parked, paused or blocked on something that is not you.
 11. `finished`: done, merged or canceled.
 
 Boards write statuses in their own words. Case never matters, and a word followed by a comma counts
-("Merged, main green"), so `done`, `Landed` and `Checked and merged` are all finished.
+("Merged, main green"), so `done`, `Landed` and `Checked and merged` are all finished. `error` and `timed out`
+are failed, `stopped` is finished, "blocked by ..." and "waiting for ..." are `waiting`.
+
+**What counts as waiting on you**, the same on Home, the sidebar, the project page and the tab title: open
+questions asked or confirmed in the last week, plus agents at 1 to 6. A note, an answered question and a rule
+never count. An answer belongs to its question: when a board reuses an id for a new question, the new one is open.
+When a project has a board, the page shows the board's tracks; a job under it that waits on you goes to its
+track, or into the project's `jobsWaiting` list when no track names it, so it is never hidden. A project whose
+record cannot be read carries `exportError` and says so on its card.
 
 Each lane also gets `attentionState`, the words `fleet ls` prints plus `waiting` (lib/attention.sh):
 `needs-you` (1, 2, 4, 6), `stuck` (3, 5, 8), `working` (9), `waiting` (10), and for 7 and 11 `done-verified` when a
