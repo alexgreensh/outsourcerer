@@ -28,46 +28,42 @@ _osrc_fp_root() {
   (cd "$top" && pwd -P)
 }
 
-# _osrc_fp_unq <text> -> trimmed, with one pair of surrounding "..." or '...' removed.
-_osrc_fp_unq() {
-  local v="$1"
-  v="${v#"${v%%[![:space:]]*}"}"; v="${v%"${v##*[![:space:]]}"}"
-  case "$v" in \"*\") v="${v#\"}"; v="${v%\"}" ;; \'*\') v="${v#\'}"; v="${v%\'}" ;; esac
-  printf '%s' "$v"
-}
-
 # _osrc_fp_profile -> every "section<TAB>key<TAB>value" in the repo profile (OSRC_FACTORY_PROFILE, else
 # <repo>/.outsourcerer.toml under OSRC_FACTORY_ROOT or the current folder). Nothing when absent.
 # Keys may be bare or quoted ("npm test"); a trailing "# comment" after an unquoted value is dropped.
+# One awk pass: the reader runs on every plan run, gate check and brief, so it never forks per line.
 _osrc_fp_profile() {
-  local file="${OSRC_FACTORY_PROFILE:-}" root line sec="" k v
+  local file="${OSRC_FACTORY_PROFILE:-}" root
   if [ -z "$file" ]; then
     root="$(_osrc_fp_root "${OSRC_FACTORY_ROOT:-.}")" || return 0
     file="$root/.outsourcerer.toml"
   fi
   [ -f "$file" ] || return 0
-  while IFS= read -r line || [ -n "$line" ]; do
-    line="$(printf '%s' "$line" | tr -d '\r')"
-    line="${line#"${line%%[![:space:]]*}"}"
-    case "$line" in
-      ''|\#*) continue ;;
-      \[*\]*) sec="${line#\[}"; sec="${sec%%\]*}"; sec="$(printf '%s' "$sec" | tr -d '[:space:]')"; continue ;;
-      *=*) ;;
-      *) continue ;;
-    esac
-    case "$line" in
-      \"*) k="${line#\"}"; k="${k%%\"*}"; v="${line#\"$k\"}" ;;
-      *) k="${line%%=*}"; v="${line#"$k"}" ;;
-    esac
-    v="${v#"${v%%[![:space:]]*}"}"; v="${v#=}"; v="${v#"${v%%[![:space:]]*}"}"
-    case "$v" in
-      \"*) v="${v#\"}"; v="${v%%\"*}" ;;
-      \'*) v="${v#\'}"; v="${v%%\'*}" ;;
-      *) v="${v%%#*}" ;;
-    esac
-    k="$(_osrc_fp_unq "$k")"; v="$(_osrc_fp_unq "$v")"
-    [ -n "$k" ] && printf '%s\t%s\t%s\n' "$sec" "$k" "$v"
-  done < "$file"
+  awk '
+    function lt(s) { sub(/^[[:space:]]+/, "", s); return s }
+    # trimmed, with one pair of surrounding "..." or '"'"'...'"'"' removed
+    function unq(s, c) {
+      s = lt(s); sub(/[[:space:]]+$/, "", s); c = substr(s, 1, 1)
+      if (length(s) >= 2 && (c == "\"" || c == "\047") && substr(s, length(s)) == c) s = substr(s, 2, length(s) - 2)
+      return s
+    }
+    {
+      line = $0; gsub(/\r/, "", line); line = lt(line); c = substr(line, 1, 1)
+      if (line == "" || c == "#") next
+      if (c == "[" && index(substr(line, 2), "]")) {
+        sec = substr(line, 2); sec = substr(sec, 1, index(sec, "]") - 1); gsub(/[[:space:]]/, "", sec); next
+      }
+      if (!index(line, "=")) next
+      if (c == "\"") {
+        k = substr(line, 2); q = index(k, "\"")
+        if (q) { k = substr(k, 1, q - 1); v = substr(line, q + 2) } else v = line
+      } else { q = index(line, "="); k = substr(line, 1, q - 1); v = substr(line, q) }
+      v = lt(v); if (substr(v, 1, 1) == "=") v = substr(v, 2); v = lt(v); c = substr(v, 1, 1)
+      if (c == "\"" || c == "\047") { v = substr(v, 2); q = index(v, c); if (q) v = substr(v, 1, q - 1) }
+      else { q = index(v, "#"); if (q) v = substr(v, 1, q - 1) }
+      k = unq(k); v = unq(v)
+      if (k != "") printf "%s\t%s\t%s\n", sec, k, v
+    }' "$file"
 }
 
 # _osrc_fp_get <section> <key> -> the value, else nothing.
