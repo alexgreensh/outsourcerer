@@ -13,6 +13,7 @@ set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"; SRC="$HERE/../outsourcerer.sh"
 command -v jq >/dev/null || { echo "SKIP: jq required"; exit 0; }
 TMP="$(mktemp -d "${TMPDIR%/}/.test-job-slots.XXXXXX")" || { echo "FAIL: no scratch dir" >&2; exit 1; }
+export HOME="$TMP/home"; mkdir -p "$HOME"
 trap 'touch "$TMP/stop"; sleep 1; rm -rf "$TMP"' EXIT
 pass=0; fail=0
 ok(){ echo "PASS: $1"; pass=$((pass+1)); }
@@ -73,6 +74,11 @@ home break; L="$OSRC_HOME/lock"; mkdir -p "$L"; echo 99998 > "$L/pid"; PS=""
 for i in 1 2 3 4 5; do ( lib _osrc_lock_break "$L" 99998 60 && echo x >> "$OSRC_HOME/broke" ) & PS="$PS $!"; done; wait $PS
 [ "$(grep -c x "$OSRC_HOME/broke" 2>/dev/null)" = 1 ] && [ ! -e "$L" ] && [ ! -e "$L.break" ] && ok "five waiters, one dead lock: one of them removes it" || no "break: $(ls "$OSRC_HOME" | tr '\n' ' ')"
 mkdir -p "$L"; echo $$ > "$L/pid"; ! lib _osrc_lock_break "$L" 99998 60 && [ "$(cat "$L/pid" 2>/dev/null)" = $$ ] && ok "the live lock that took its place stays" || no "break: a live lock was removed"
+
+home row; export OSRC_JOBS_MAX=2
+OSRC_JOBS="$J" bash -c '. "$0" >/dev/null 2>&1; OSRC_JOBS="$OSRC_HOME/jobs"; for i in 1 2 3 4; do mkdir -p "$OSRC_JOBS/r$i"; _supervise "$OSRC_JOBS/r$i" 60 120 300 -- bash "$TMP/work.sh" "r$i" 0; done' "$SRC" >/dev/null 2>&1 & RP=$!
+await '[ "$(grep -c . "$OSRC_HOME/order" 2>/dev/null)" = 4 ]' 300 && ok "one process running four jobs in a row, cap 2, never waits for itself" || { no "jobs in a row: $(tr '\n' ' ' < "$OSRC_HOME/order")"; kill "$RP" 2>/dev/null; }
+wait "$RP" 2>/dev/null
 
 home off; export OSRC_JOBS_MAX=0; job x 1; wait "$JP"
 [ -e "$OSRC_HOME/order" ] && [ ! -e "$OSRC_HOME/job-slots" ] && ok "OSRC_JOBS_MAX=0 turns the cap off" || no "off"

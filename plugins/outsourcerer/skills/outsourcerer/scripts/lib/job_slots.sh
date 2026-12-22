@@ -70,6 +70,9 @@ _osrc_slots_wait() {
   case "${OUTSOURCERER_DEPTH:-0}" in 0|'') ;; *) return 0 ;; esac
   [ ! -L "$d" ] && _mkdir_private "$d" 2>/dev/null && [ -d "$d" ] || return 0
   _osrc_slots_count "$d/run.$id"; [ "$_OSRC_SLOTS_N" = 0 ] || return 0   # a second attempt of the same job
+  # A process runs one job at a time, so a slot it still holds is from a job that ended. Kept, a process that
+  # ran as many jobs as the cap waited for itself forever.
+  local f p; for f in "$d"/run.*; do p=""; { read -r p; } 2>/dev/null < "$f"; [ "$p" != "$$" ] || rm -f "$f"; done
   t="$d/wait.$(date +%s).$id"
   _osrc_slots_mark "$$" > "$t" 2>/dev/null || return 0
   while ! _osrc_slots_try "$d" "$t" "$id" "$cap"; do

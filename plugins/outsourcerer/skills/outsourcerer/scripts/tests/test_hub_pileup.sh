@@ -19,6 +19,7 @@ set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"; SRC="${OSRC_TEST_SRC:-$HERE/../outsourcerer.sh}"
 command -v jq >/dev/null || { echo "SKIP: jq required"; exit 0; }
 TMP="$(mktemp -d "${TMPDIR%/}/.test-hub-pileup.XXXXXX")" || { echo "FAIL: no scratch dir" >&2; exit 1; }
+export HOME="$TMP/home"; mkdir -p "$HOME"
 trap 'touch "$TMP/stop"; rm -rf "$TMP"' EXIT
 pass=0; fail=0
 ok(){ echo "PASS: $1"; pass=$((pass+1)); }
