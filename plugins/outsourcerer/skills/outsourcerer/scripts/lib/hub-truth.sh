@@ -332,12 +332,19 @@ _osrc_hub_flight_dir() {
 # slower still (35 at once, load 400). The leader's work runs in its own process with a guard beside it
 # (_osrc_hub_guard), so it ends after OSRC_HUB_EXPORT_MAX (600) s, and within seconds of its caller's death.
 # OSRC_HUB_EXPORT_REUSE=<s>: a finished result no older than that will do (the supervise tick).
+_osrc_hub_end_tree() { # <pid>: TERM the tree, then KILL what is left, also a child whose parent went first
+  local all p rev=""; all="$1 $(_descendants "$1")"
+  for p in $all; do rev="$p $rev"; done
+  for p in $rev; do kill -TERM "$p" 2>/dev/null; done
+  sleep 2
+  for p in $all; do for p in $p $(_descendants "$p"); do kill -KILL "$p" 2>/dev/null; done; done
+}
 _osrc_hub_guard() { # <worker-pid> <caller-pid> <max-secs> [lock-dir]: end the worker's whole tree when it is time
-  local w="$1" me="$2" end=$(( $(date +%s) + $3 )) lk="${4:-}" p="" pp
+  local w="$1" me="$2" end=$(( $(date +%s) + $3 )) lk="${4:-}" p="" ws; ws="$(LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null)"
   while kill -0 "$w" 2>/dev/null; do
     if ! kill -0 "$me" 2>/dev/null || [ "$(date +%s)" -ge "$end" ]; then
-      pp="$(ps -o ppid= -p "$w" 2>/dev/null | tr -d ' ')"   # still ours (or orphaned), not a reused pid
-      case "$pp" in "$me"|1) _kill_tree "$w" ;; esac
+      # Not a reused pid. By start time: an orphan's new parent is not always 1 (systemd --user, containers).
+      [ "$(LC_ALL=C ps -o lstart= -p "$w" 2>/dev/null)" != "$ws" ] || _osrc_hub_end_tree "$w"
       return 0
     fi
     if [ -n "$lk" ]; then { IFS= read -r p < "$lk/pid"; } 2>/dev/null; [ "$p" != "$me" ] || touch "$lk" 2>/dev/null; fi
@@ -376,7 +383,8 @@ _osrc_hub_single_flight() {
       _osrc_hub_guard "$w" "$me" "$max" "$lk" </dev/null >/dev/null 2>&1 & beat=$!
       while :; do wait "$w" 2>/dev/null; rc=$?; kill -0 "$w" 2>/dev/null || break; done   # a trapped signal ends `wait` early
       [ "$rc" -le 128 ] || echo "hub export: stopped before it finished (it may run for ${max} s, OSRC_HUB_EXPORT_MAX)" >&2
-      kill "$beat" 2>/dev/null; wait "$beat" 2>/dev/null   # reap it, or bash 3.2 prints "Terminated" into the export
+      # An ended export: its guard is still busy with the children, so let it finish (2 s).
+      [ "$rc" -gt 128 ] || kill "$beat" 2>/dev/null; wait "$beat" 2>/dev/null   # reap it, or bash 3.2 prints "Terminated" into the export
       [ "$rc" = 0 ] && [ -s "$out.$me" ] && mv -f "$out.$me" "$out" 2>/dev/null
       [ "$(cat "$lk/pid" 2>/dev/null)" = "$me" ] && rm -rf "$lk" 2>/dev/null   # a lock taken over is not ours
       if [ -f "$out.$me" ]; then [ "$rc" -gt 128 ] || cat "$out.$me"; rm -f "$out.$me"; else cat "$out"; fi
@@ -389,8 +397,9 @@ _osrc_hub_single_flight() {
     else miss=$((miss + 1)); [ "$miss" -lt 5 ] || { "$@"; return; }; sleep 0.2 2>/dev/null || sleep 1; continue; fi
     pid="$(cat "$lk/pid" 2>/dev/null)"; age=$(( $(date +%s) - $(_osrc_hub_mt "$lk") ))
     if [ "$age" -gt "$stale" ] || { [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; } || { [ -z "$pid" ] && [ "$age" -gt 10 ]; }; then
-      [ "$(cat "$lk/pid" 2>/dev/null)" = "$pid" ] || continue   # another waiter took it over first
-      rm -rf "$lk" 2>/dev/null; { [ -z "$pid" ] || kill -0 "$pid" 2>/dev/null; } || rm -f "$out.$pid" 2>/dev/null
+      if [ -n "$pid" ]; then m="$stale"; else m=10; fi
+      _osrc_lock_break "$lk" "$pid" "$m" || { sleep 0.2 2>/dev/null || sleep 1; continue; }   # another waiter was first
+      { [ -z "$pid" ] || kill -0 "$pid" 2>/dev/null; } || rm -f "$out.$pid" 2>/dev/null
       [ ! -d "$lk" ] || sleep 0.2 2>/dev/null || sleep 1; continue
     fi
     if [ $(( $(date +%s) - start )) -ge "$wait" ]; then

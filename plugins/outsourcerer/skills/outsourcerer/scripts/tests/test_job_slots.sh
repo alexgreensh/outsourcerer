@@ -6,6 +6,8 @@
 #   order    the job that waited longest goes first;
 #   wait     a waiting job reads as launching, says why, is not called stillborn, and `cancel` stops it;
 #   crash    a killed job's slot is free again;  nested: a job started inside a job never waits;
+#   zone     a job started under another TZ keeps its slot;  cost: one ps per look, however many wait;
+#   break    a left-behind lock is removed once, and never the live lock that took its place;
 #   off      OSRC_JOBS_MAX=0, and a folder that cannot be used, never hold a job back.
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"; SRC="$HERE/../outsourcerer.sh"
@@ -54,6 +56,23 @@ wait "$B" "$C"
 [ "$(grep -xE 'b|c' "$OSRC_HOME/order" | tr -d '\n')" = bc ] && ok "a killed job's slot is freed, and the longest waiter goes first" || no "order: $(tr '\n' ' ' < "$OSRC_HOME/order")"
 [ -z "$(cat "$J/b/progress" 2>/dev/null)" ] && ok "the waiting note is gone once it runs" || no "note left: $(cat "$J/b/progress")"
 : > "$OSRC_HOME/go"
+
+home zone; export OSRC_JOBS_MAX=1
+TZ=UTC job z1 6; Z=$JP; await '[ -e "$OSRC_HOME/on.z1" ]' || no "zone: first job never started"
+TZ=Asia/Tokyo job z2 1; wait "$Z" "$JP"
+[ "$(sort -n "$OSRC_HOME/peak" | tail -1)" = 1 ] && ok "a job started under another TZ keeps its slot" || no "zone: $(sort -n "$OSRC_HOME/peak" | tail -1) ran at once, cap 1"
+
+home cost; mkdir -p "$OSRC_HOME/job-slots" "$TMP/bin"
+printf '#!/bin/sh\necho x >> "$TMP/ps.n"\nPATH="${PATH#*:}" exec ps "$@"\n' > "$TMP/bin/ps"; chmod +x "$TMP/bin/ps"
+PATH="$TMP/bin:$PATH" bash -c '. "$0" >/dev/null 2>&1; S="$OSRC_HOME/job-slots"
+  for i in 1 2 3 4 5 6 7 8; do { echo $$; LC_ALL=C command ps -o lstart= -p $$; } > "$S/wait.10$i.w$i"; done; echo $$ > "$S/wait.2000.me"
+  : > "$TMP/ps.n"; _osrc_slots_try "$S" "$S/wait.2000.me" me 4' "$SRC"
+n="$(grep -c x "$TMP/ps.n")"; [ "$n" -le 2 ] && ok "one look behind eight waiters launches ps $n time(s)" || no "cost: $n ps launches for one look"
+
+home break; L="$OSRC_HOME/lock"; mkdir -p "$L"; echo 99998 > "$L/pid"; PS=""
+for i in 1 2 3 4 5; do ( lib _osrc_lock_break "$L" 99998 60 && echo x >> "$OSRC_HOME/broke" ) & PS="$PS $!"; done; wait $PS
+[ "$(grep -c x "$OSRC_HOME/broke" 2>/dev/null)" = 1 ] && [ ! -e "$L" ] && [ ! -e "$L.break" ] && ok "five waiters, one dead lock: one of them removes it" || no "break: $(ls "$OSRC_HOME" | tr '\n' ' ')"
+mkdir -p "$L"; echo $$ > "$L/pid"; ! lib _osrc_lock_break "$L" 99998 60 && [ "$(cat "$L/pid" 2>/dev/null)" = $$ ] && ok "the live lock that took its place stays" || no "break: a live lock was removed"
 
 home off; export OSRC_JOBS_MAX=0; job x 1; wait "$JP"
 [ -e "$OSRC_HOME/order" ] && [ ! -e "$OSRC_HOME/job-slots" ] && ok "OSRC_JOBS_MAX=0 turns the cap off" || no "off"

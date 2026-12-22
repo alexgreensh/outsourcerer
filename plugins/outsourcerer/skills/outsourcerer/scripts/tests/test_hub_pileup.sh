@@ -6,6 +6,9 @@
 #   crowd    six callers behind one slow export: one export runs, the others say so and stop (rc 75);
 #   limit    an export over OSRC_HUB_EXPORT_MAX is ended with its children, and its lock is released;
 #   orphan   a killed caller takes its export's children with it;
+#   immune   a child that ignores TERM is ended too;
+#   adopted  an orphan whose new parent is not pid 1 (systemd --user) is ended too;
+#   herd     waiters that all find a dead leader's lock start one export, not one each;
 #   leader   a long-lived caller (the supervise loop) survives the limit and can export again;
 #   reuse    a supervise tick takes a recent result instead of making another; a normal export does not;
 #   tick     a tick behind a slow export steps aside without an error and asks again sooner.
@@ -62,6 +65,27 @@ for sig in TERM KILL; do
   sleep 7; still "$H" && no "$sig: the killed caller's export is still running" || ok "a caller killed with $sig takes its export's children with it"
   wait "$P" 2>/dev/null
 done
+
+H="$TMP/immune"; mkdir -p "$H"
+OSRC_HUB_EXPORT_MAX=2 caller "$H" '_osrc_hub_export_run() { bash -c "trap \"\" TERM; while [ ! -e \"$TMP/stop\" ]; do date +%s > \"$OSRC_HOME/alive\"; sleep 1; done"; }; cmd_hub_export' >/dev/null 2>&1
+[ -s "$H/alive" ] || no "immune: the child never started"
+sleep 3; still "$H" && no "immune: a child that ignores TERM outlives the limit" || ok "a child that ignores TERM is ended with the export"
+
+H="$TMP/adopted"; mkdir -p "$H"
+caller "$H" 'bash -c "while [ ! -e \"$TMP/stop\" ]; do date +%s > \"$OSRC_HOME/alive\"; sleep 1; done" & w=$!; (exit 0) & gone=$!; wait "$gone"
+  ps() { case "$*" in *"ppid= -p $w"*) echo 4242 ;; *) command ps "$@" ;; esac; }
+  while [ ! -s "$OSRC_HOME/alive" ]; do sleep 0.2; done; _osrc_hub_guard "$w" "$gone" 60' >/dev/null 2>&1
+still "$H" && no "adopted: an orphan with a new parent other than pid 1 runs on" || ok "an orphan is ended whoever its new parent is"
+
+# Each caller removes the dead lock a little later than the one before: a remover that does not look again
+# deletes the lock an earlier one has just made.
+H="$TMP/herd"; mkdir -p "$H"
+caller "$H" 'd="$(_osrc_hub_flight_dir)"; mkdir -p "$d/all.f00.lock"; echo 99998 > "$d/all.f00.lock/pid"'; kill -0 99998 2>/dev/null && no "herd: pid 99998 is alive here"
+PS=""
+for i in 1 2 3 4; do ( LAG=$i caller "$H" '_osrc_hub_export_run() { : > "$OSRC_HOME/on.$$"; ls "$OSRC_HOME" | grep -c "^on\." >> "$OSRC_HOME/peak"; sleep 4; rm -f "$OSRC_HOME/on.$$"; echo "{}"; }
+  rm() { case "$*" in "-rf "*all.f00.lock) [ -e "$OSRC_HOME/slow.$$" ] || { : > "$OSRC_HOME/slow.$$"; sleep "$LAG"; } ;; esac; command rm "$@"; }
+  cmd_hub_export' >/dev/null 2>&1 ) & PS="$PS $!"; done; wait $PS
+[ "$(sort -n "$H/peak" | tail -1)" = 1 ] && ok "four waiters behind a dead leader: one export at a time" || no "herd: $(sort -n "$H/peak" | tail -1) exports at once"
 
 H="$TMP/reuse"
 caller "$H" 'SECS=1; cmd_hub_export >/dev/null; OSRC_HUB_EXPORT_REUSE=120 cmd_hub_export > "$OSRC_HOME/o"' 2>/dev/null
