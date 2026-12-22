@@ -88,7 +88,7 @@ if on F54; then
   mkdir -p "$TMP/nogit"; printf 'echo ran > "%s/f54.ran"; exit 0\n' "$TMP" > "$TMP/nogit/gate.sh"
   # A Latin-1 byte in a comment, and a path with "=" in it: awk stopped at the first and read the second as an assignment.
   mkdir -p "$TMP/a=b"; printf '# caf\351\n[factory]\ncheck = "make test"\n' > "$TMP/a=b/p.toml"
-  r="$(LC_ALL=en_US.UTF-8 OSRC_FACTORY_PROFILE="$TMP/a=b/p.toml" _osrc_fp_get factory check 2>&1)"
+  r="$(LC_ALL=en_US.UTF-8 OSRC_FACTORY_PROFILE="$TMP/a=b/p.toml" _osrc_fp_get factory check 2>/dev/null)"
   [ "$r" = "make test" ] && ok "a profile with a Latin-1 comment, in a folder with = in its name, is read" || bad "profile bytes: $r"
   printf '[factory]\ngate = "gate.sh"\n' > "$TMP/p54.toml"
   r="$(OSRC_FACTORY_ROOT="$TMP/nogit" OSRC_FACTORY_PROFILE="$TMP/p54.toml" gate "$TMP/nogit")"

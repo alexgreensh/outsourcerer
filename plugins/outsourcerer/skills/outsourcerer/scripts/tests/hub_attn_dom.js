@@ -168,6 +168,8 @@ ok(/Being built \(2\)/.test(wt.textContent) && /Plain/.test(wt.textContent) && /
 const fl = [{ t: 'Build', match: ['building', 'queued'] }, { t: 'Review', match: ['review', 'fixing review'] }, { t: 'Merged', match: ['merged'] }, { t: 'Freeze', match: [] }, 'Live'];
 const fs5 = win.OSRC_HUB_WORK.steps(fl, [L('1', 'A', 'building'), L('2', 'A', 'building'), L('3', 'B', 'parked'), L('4', 'C', 'Fixing review'), L('5', 'D', 'Checked and merged'), L('6', 'E', 'done')]).map((g) => g.length).join(',');
 ok(fs5 === '2,1,2,0,0', 'the flow strip counts each track once and drops none: ' + fs5);
+const avg = win.OSRC_HUB_WORK.avg, three = [L('1', 'A'), L('2', 'B'), L('3', 'C')];
+ok(avg({ boardTracks: 3, lanes: three }) === 'Average across 3 work tracks' && avg({ boardTracks: 2, lanes: three }) === 'Average across the 2 tracks of the newest board' && avg({ boardTracks: 1, lanes: [three[0]] }) === 'Average across 1 work track', 'a card merged from two boards says whose tracks the percentage counts');
 
 vm.runInContext(fs.readFileSync(path.join(dir, 'hub-away.js'), 'utf8'), sb);
 const pj = (s, pct, done) => ({ id: 'x', name: 'Garden app', status: s, pct, lanes: Array.from({ length: done }, (_, i) => L('d' + i, 'd', 'done')) });

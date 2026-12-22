@@ -104,6 +104,11 @@ _osrc_hub_job_state() {
       case "$rc" in 0) st='done?' ;; ''|*[!0-9]*) : ;; *) st=failed ;; esac
     fi ;;
   esac
+  # No state was ever written, no process of its own is left and nothing moved for ten minutes: it is not working.
+  case "$st" in ''|'?')
+    if [ -n "$(find "$jd" -maxdepth 0 -type d -mmin +10 2>/dev/null)" ] && ! _osrc_job_pid_alive "$jd" "$(cat "$jd/pid" 2>/dev/null)" \
+      && ! kill -0 "$(cat "$jd/supervisor_pid" 2>/dev/null || echo x)" 2>/dev/null; then st=interrupted; fi ;;
+  esac
   # Still launching because every job slot is taken (lib/job_slots.sh): nothing is being built yet.
   [ "$st" != launching ] || ! _osrc_slots_queued "$id" || st=queued
   printf '%s' "$st"

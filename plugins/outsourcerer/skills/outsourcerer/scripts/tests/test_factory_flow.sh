@@ -3,6 +3,7 @@
 # The task store (Track B) and done contract / land (Track C) are SHIMMED here, in the test only,
 # against the contract's function names and data model. Jobs are fake job dirs (status files),
 # never real model calls.
+. "$(dirname "${BASH_SOURCE[0]}")/lib_sigint.sh" && _osrc_sigint_restore "$@"   # started in the background: INT is ignored
 set -uo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -567,13 +568,14 @@ out="$( cmd_plan_run c3 --interval 1 2>&1 )"; rc=$?
 mkplan l1 't1||scout|1'; echo running > "$TMP/outcomes/t1"
 mkdir -p "$OSRC_HOME/plans/l1/run.lock"; echo "99999 Mon Jan  1 00:00:00 2001" > "$OSRC_HOME/plans/l1/run.lock/owner"
 eval "_saved_pid_identity() $(declare -f _pid_start_identity | tail -n +2)"
-( _pid_start_identity() { if [ "${1:-}" = 99999 ] && [ ! -f "$TMP/b-slept" ]; then touch "$TMP/b-slept"; sleep 2; fi; _saved_pid_identity "$@"; }
+# B judges the owner dead, then waits until A has taken the lock and ticked: events, not sleeps, so load changes nothing.
+_until() { local n="$1"; shift; while [ "$n" -gt 0 ]; do "$@" 2>/dev/null && return 0; sleep 0.1; n=$((n - 1)); done; return 1; }
+( _pid_start_identity() { if [ "${1:-}" = 99999 ] && [ ! -f "$TMP/b-slept" ]; then touch "$TMP/b-slept"; _until 600 grep -q tick "$TMP/A.out"; fi; _saved_pid_identity "$@"; }
   cmd_plan_run l1 --interval 1 --max-minutes 1 > "$TMP/B.out" 2>&1 ) & BPID=$!
-sleep 0.5
-( cmd_plan_run l1 --interval 30 --max-minutes 1 > "$TMP/A.out" 2>&1 ) & APID=$!
-sleep 4
-na="$(grep -c 'tick' "$TMP/A.out")"; nb="$(grep -c 'tick' "$TMP/B.out")"
+_until 600 test -f "$TMP/b-slept"
+( cmd_plan_run l1 --interval 30 --max-minutes 5 > "$TMP/A.out" 2>&1 ) & APID=$!
 wait "$BPID" 2>/dev/null; echo $? > "$TMP/B.rc"
+na="$(grep -c 'tick' "$TMP/A.out")"; nb="$(grep -c 'tick' "$TMP/B.out")"
 [ "$(cat "$TMP/B.rc" 2>/dev/null)" = 4 ] && [ "$na" -ge 1 ] && [ "$nb" = 0 ] && ok "a slow stale-lock stealer never deletes a fresh lock (one driver only)" || bad "two drivers: A ticks=$na B ticks=$nb B rc=$(cat "$TMP/B.rc" 2>/dev/null)"
 # --- 15. SIGTERM interrupts the sleep at once and releases the lock
 t_term=$(date +%s); kill -TERM "$APID" 2>/dev/null; wait "$APID" 2>/dev/null; echo $? > "$TMP/A.rc"; t_term=$(( $(date +%s) - t_term ))

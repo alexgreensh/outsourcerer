@@ -94,4 +94,7 @@
     return { section };
   };
   window.OSRC_HUB_WORK.steps = steps;
+  // The percentage is the newest board's. A card merged from several sessions lists more tracks than that board has.
+  window.OSRC_HUB_WORK.avg = (p) => 'Average across ' + ((p.lanes || []).length > p.boardTracks ? 'the ' + p.boardTracks + ' track' + (p.boardTracks === 1 ? '' : 's') + ' of the newest board'
+    : p.boardTracks + ' work track' + (p.boardTracks === 1 ? '' : 's'));
 })();

@@ -11,7 +11,7 @@ W='merged|Checked and merged|Landed|shipped|released|live|done|finished|complete
 W="$W|unverified|paused|in review|Round 6 in review|review|reviewed|approved|ready|ready to merge|ready for review|handed in"
 W="$W|fixing|fixing review|reviewing|blocked|idle|queued|planned|todo|to do|waiting|parked|not started|on hold|building|running|working||Merged, main green"
 W="$W|done?|stopped|interrupted|error|timed out|timeout|wedged|killed|rejected|permission-blocked|can't check|Done!|Waiting on review|Blocked by CI|parked until Monday"
-W="$W|Merged to main|Done (PR #82)|Shipped in 0.19|Blocked - needs Alex|Failed to start|Done — all green|  Done  |Live in 2 hours|Ready to start"
+W="$W|Merged to main|Done (PR #82)|Shipped in 0.19|Blocked - needs Sam|Failed to start|Done — all green|  Done  |Live in 2 hours|Ready to start"
 W="$W|Can’t check|Merged #12|Shipped v2|Released v0.20.0|Failed 2 tests|Aborted|Skipped|Done 2 of 5|Merged 3 of 5"
 # A job's own state next to a word that says something else: the page follows the export.
 W="$W|In review+failed|Building+failed|Blocked+done|Building+done|Queued+idle|Fixing review+done"

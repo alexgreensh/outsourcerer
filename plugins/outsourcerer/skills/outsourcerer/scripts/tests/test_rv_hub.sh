@@ -105,6 +105,11 @@ if on F37; then
   [ "$s1" = 'done?' ] && [ "$s2" = Unverified ] && ok "F37: exit 0 before reconcile reads Unverified, never Done first" || no "F37: state $s1, status $s2"
   mkjob f37b running '' 3
   [ "$(lib _osrc_hub_job_state f37b)" = failed ] && ok "F37: a non-zero exit still reads failed" || no "F37: rc 3 reads $(lib _osrc_hub_job_state f37b)"
+  # A job folder without any recorded state: working only while something of it lives or it is minutes old.
+  for j in f37c f37d f37e; do mkdir -p "$OSRC_HOME/jobs/$j"; echo 999999 > "$OSRC_HOME/jobs/$j/pid"; echo 999999 > "$OSRC_HOME/jobs/$j/supervisor_pid"; done
+  echo $$ > "$OSRC_HOME/jobs/f37e/supervisor_pid"; touch -t 202601010000 "$OSRC_HOME/jobs/f37c" "$OSRC_HOME/jobs/f37e"
+  s1="$(lib _osrc_hub_job_state f37c)/$(lib _osrc_hub_job_state f37d)/$(lib _osrc_hub_job_state f37e)"
+  [ "$s1" = 'interrupted//' ] && ok "F37: an old job folder with no state and no process is interrupted; a new one or a live one is not" || no "F37: folders with no state read $s1"
 fi
 
 if on F38; then

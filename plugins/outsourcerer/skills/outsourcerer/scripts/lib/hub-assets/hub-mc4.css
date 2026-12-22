@@ -142,7 +142,7 @@
 #hc .lwl { font-weight: 600; } #hc .lbar { grid-column: 1 / -1; } #hc .lwr { grid-column: 1 / -1; font-size: .8rem; }
 /* ---- room: a tighter sidebar, and Home in two columns when the window is wide ---- */
 @media (min-width: 861px) { .rail { top: var(--alive-h, 0px); height: calc(100dvh - var(--alive-h, 0px)); } }
-.mc-fold, .wgroup { scroll-margin-top: var(--alive-h, 0px); }
+.mc-fold, .wgroup, #main { scroll-margin-top: var(--alive-h, 0px); }
 .rail { gap: 10px; padding-block: 14px 10px; }
 .rail-mid { gap: 8px; }
 .plist { gap: 1px; }
