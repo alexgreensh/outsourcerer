@@ -9,6 +9,14 @@
 # and the PR from the GitHub cache the history pass already keeps (lib/hub-history.sh). This file
 # never calls the network: a repo with no cache simply shows no PR yet.
 
+# _osrc_lane_id <lane-json> -> sets _OSRC_LID. The builders write the id first, so it is read off the text
+# with no fork; any other shape asks jq.
+_osrc_lane_id() {
+  local re='^\{"id":"([A-Za-z0-9._-]+)"'
+  if [[ "$1" =~ $re ]]; then _OSRC_LID="${BASH_REMATCH[1]}"
+  else _OSRC_LID="$(jq -r '.id // ""' <<<"$1" 2>/dev/null)"; fi
+}
+
 # _osrc_hub_lane_label <lane-code|provider> [vehicle] -> sets _OSRC_LL to a human lane name. No fork.
 _osrc_hub_lane_label() {
   case "${1:-}" in

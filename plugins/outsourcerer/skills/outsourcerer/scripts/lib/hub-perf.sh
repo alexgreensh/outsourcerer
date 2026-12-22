@@ -31,6 +31,7 @@ _osrc_hub_memo_begin() {
   local s1; s1=$(( $(date +%s) - 1 ))
   touch -t "$(date -r "$s1" '+%Y%m%d%H%M.%S' 2>/dev/null || date -d "@$s1" '+%Y%m%d%H%M.%S' 2>/dev/null)" "$d/start" 2>/dev/null || : > "$d/start"
   _OSRC_HUB_MEMO="$d"; _OSRC_HUB_MEMO_SAVED=""
+  _OSRC_STAT_GNU=1; stat -c %Y / >/dev/null 2>&1 || _OSRC_STAT_GNU=0   # which stat this machine has, asked once
   # The registry, validated once with ONE jq (the stock reader spawns a jq per line, ~1-3 s a read under
   # load, and every lane read it 3+ times). Same rules: an unparsable line stops the read; it is an error
   # (rc 1) unless it is an unterminated final line (a write in flight), which is dropped.
@@ -200,7 +201,7 @@ _osrc_hub_lane_state() {
 # _osrc_hub_lane_live_fields <lane-json> [id] -> the lane with state/startedAt/activeAt added.
 _osrc_hub_lane_live_fields() {
   local lane="$1" id="${2:-}" ls age=""
-  [ -n "$id" ] || id="$(jq -r '.id // ""' <<<"$lane" 2>/dev/null)"
+  [ -n "$id" ] || { _osrc_lane_id "$lane"; id="$_OSRC_LID"; }
   _osrc_hub_slug_ok "$id" && ls="$(_osrc_hub_lane_state "$id")" || { printf '%s' "$lane"; return 0; }
   # The screen came from the cache, a minute or more old (lib/hub-fast.sh _osrc_hub_scr_get): say so.
   [ -n "${_OSRC_HUB_MEMO:-}" ] && [ -f "$_OSRC_HUB_MEMO/scrage/$id" ] && IFS= read -r age < "$_OSRC_HUB_MEMO/scrage/$id"

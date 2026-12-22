@@ -18,6 +18,7 @@ _osrc_hub_slug_ok() { case "${1:-}" in ''|.*|*[!A-Za-z0-9._-]*) return 1 ;; esac
 
 # _osrc_hub_sanitize_note <text> -> one line, $HOME -> ~, capped.
 _osrc_hub_note() {
+  case "${1:-}" in *$'\n'*|*$'\t'*|*"$HOME"*) ;; *) [ "${#1}" -gt 80 ] || { printf '%s' "${1:-}"; return 0; } ;; esac   # nothing to clean: no fork
   printf '%s' "${1:-}" | tr '\n\t' '  ' | sed "s|$HOME|~|g" | cut -c1-160
 }
 
@@ -57,7 +58,7 @@ _osrc_hub_review_map() {
 }
 
 # _osrc_hub_review_verdict <lane> <map-json> -> verdict or empty
-_osrc_hub_review_verdict() { jq -r --arg l "$1" '.[$l] // ""' <<<"$2" 2>/dev/null; }
+_osrc_hub_review_verdict() { case "$2" in *"\"$1\""*) ;; *) return 0 ;; esac; jq -r --arg l "$1" '.[$l] // ""' <<<"$2" 2>/dev/null; }
 
 # _osrc_hub_done_state <id> -> "done" | "" (uses osrc_done_state when defined). Inside an export the
 # memo answers check:/pr: contracts from their last verdict (lib/hub-perf.sh): no probe on the clock.
@@ -102,15 +103,14 @@ _osrc_hub_lane_job() { # <id> -> lane json or nothing
   local st meta verb prov model lane cwd wt br task_ref reason note ds
   st="$(_osrc_hub_job_state "$id")"
   meta="$jd/meta.json"
-  prov="$(jq -r '.provider // ""' "$meta" 2>/dev/null)"
-  model="$(jq -r '.model // ""' "$meta" 2>/dev/null)"
-  lane="$(jq -r '.lane // .provider // ""' "$meta" 2>/dev/null)"; _OSRC_LL=""; type _osrc_hub_lane_label >/dev/null 2>&1 && _osrc_hub_lane_label "$lane"
-  verb="$(jq -r '.verb // ""' "$meta" 2>/dev/null)"
-  wt="$(jq -r '.worktree // ""' "$meta" 2>/dev/null)"
-  br="$(jq -r '.branch // ""' "$meta" 2>/dev/null)"
-  task_ref="$(cat "$jd/task_ref" 2>/dev/null | head -1)"
+  # One read of the launch record, not one per field (six forks per job, a hundred jobs per export).
+  IFS=$'\x1f' read -r prov model lane verb wt br <<EOF
+$(jq -r '[(.provider // ""), (.model // ""), (.lane // .provider // ""), (.verb // ""), (.worktree // ""), (.branch // "")] | map(tostring | gsub("[\n\r\u001f]"; " ")) | join("\u001f")' "$meta" 2>/dev/null)
+EOF
+  _OSRC_LL=""; type _osrc_hub_lane_label >/dev/null 2>&1 && _osrc_hub_lane_label "$lane"
+  task_ref=""; [ ! -f "$jd/task_ref" ] || IFS= read -r task_ref < "$jd/task_ref"
   [ -f "$jd/worktree.json" ] && { wt="${wt:-$(jq -r '.path // ""' "$jd/worktree.json" 2>/dev/null)}"; br="${br:-$(jq -r '.branch // ""' "$jd/worktree.json" 2>/dev/null)}"; }
-  reason="$(head -1 "$jd/reason" 2>/dev/null)"
+  reason=""; [ ! -f "$jd/reason" ] || IFS= read -r reason < "$jd/reason"
   ds="$(_osrc_hub_done_state "$id")"
   if [ "$ds" = done ]; then st=done; else case "$st:$reason" in done:exited-0-without-OSRC-DONE*) st='done?' ;; esac; fi   # a verified contract wins; exit 0 alone is no proof
   _osrc_hub_paused "$id" "$st" && st=paused
@@ -471,7 +471,7 @@ _osrc_hub_mt() {
   [ "${#ex[@]}" -gt 0 ] || { printf '0'; return 0; }
   # ONE stat for the whole list (a fork per path was ~480 forks per export). GNU first: GNU `stat -f`
   # is filesystem status. A path that vanished since the -e test only drops its own line.
-  out="$(stat -c %Y "${ex[@]}" 2>/dev/null)"; [ -n "$out" ] || out="$(stat -f %m "${ex[@]}" 2>/dev/null)"
+  out=""; [ "${_OSRC_STAT_GNU:-1}" = 0 ] || out="$(stat -c %Y "${ex[@]}" 2>/dev/null)"; [ -n "$out" ] || out="$(stat -f %m "${ex[@]}" 2>/dev/null)"
   for m in $out; do [ "$m" -gt "$b" ] 2>/dev/null && b="$m"; done
   printf '%s' "$b"
 }

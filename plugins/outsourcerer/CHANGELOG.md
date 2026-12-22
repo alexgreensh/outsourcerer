@@ -17,6 +17,7 @@ All notable changes to the Outsourcerer plugin are documented here.
 - **`cancel` cancels.** A job canceled while it was still launching ran anyway. Job endings are now read by one rule everywhere, so a finished-but-unchecked job says so.
 - **Two installed versions no longer share an export.** One could print the other's result after waiting for it. An export waiting on a lock folder that vanished no longer spins forever.
 - **Every command starts faster on a busy history.** The unwatched-job check started two processes per job ever kept.
+- **Mission Control refreshes with a third less work.** An export read each job's launch record six times and asked twice for every file date. It now reads each once.
 - **Locks hold on Ubuntu 26.04.** Its `mkdir` can report success for a folder that already exists, so two processes could both win a claim, including the cash cap's. Every claim now uses a helper that has one winner, and a test refuses a bare `mkdir` claim.
 
 ## 0.19.1
