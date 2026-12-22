@@ -267,9 +267,13 @@ out="$(perl -e 'alarm 30; exec @ARGV' bash -c 'export OSRC_SOURCED=1; . "$0" >/d
   cmd_supervise --session sessH --loop' "$SRC" 2>/dev/null)"; rc=$?
 [ "$rc" = 0 ] && [ "$(grep -c '^EVENT done all' <<<"$out")" = 1 ] && ok "--loop ends on done all (no hot spin while a lane has no turn yet)" || no "rc=$rc, $(grep -c '^EVENT done all' <<<"$out") done-all lines"
 fresh 13b; job R5 sessP
-"$SRC" supervise --session sessP --loop > "$TMP/pa" 2>&1 & a=$!; PIDS="$PIDS $a"; sleep 2.5
-"$SRC" supervise --session sessP --loop > "$TMP/pb" 2>&1 & b=$!; PIDS="$PIDS $b"; sleep 4
-"$SRC" supervise --session sessP > "$TMP/pc" 2>&1 & c=$!; PIDS="$PIDS $c"; sleep 4
+"$SRC" supervise --session sessP --loop > "$TMP/pa" 2>&1 & a=$!; PIDS="$PIDS $a"
+# Wait for the events, not a fixed time: on a loaded machine arming alone can take longer than any guess.
+seq_up() { until_s 60 "[ -f '$OSRC_HOME/supervise/sessP/armseq.$1' ]"; }
+until_s() { local e=$(( $(date +%s) + $1 )); until eval "$2"; do [ "$(date +%s)" -lt "$e" ] || return 1; sleep 0.2; done; }
+seq_up "$a"
+"$SRC" supervise --session sessP --loop > "$TMP/pb" 2>&1 & b=$!; PIDS="$PIDS $b"; seq_up "$b"; until_s 60 "! kill -0 $a 2>/dev/null"
+"$SRC" supervise --session sessP > "$TMP/pc" 2>&1 & c=$!; PIDS="$PIDS $c"; seq_up "$c"; until_s 60 "! kill -0 $b 2>/dev/null"; sleep 3   # 3 s more: nobody comes back
 ! kill -0 "$a" 2>/dev/null && ! kill -0 "$b" 2>/dev/null && kill -0 "$c" 2>/dev/null \
   && [ "$(grep -c superseded "$TMP/pa")" = 1 ] && [ "$(grep -c superseded "$TMP/pb")" = 1 ] && ! grep -q superseded "$TMP/pc" \
   && ok "two --loop arms and a plain supervise: each older one is superseded once and stays gone (no ping-pong)" \
