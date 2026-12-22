@@ -546,11 +546,11 @@ sleep 3
 m1="$(stat -c %Y "$EXPORT_JSON" 2>/dev/null || stat -f %m "$EXPORT_JSON")"
 [ "$m0" = "$m1" ] && ok "no state change -> refresh loop skips the export" \
   || bad "refresh re-exported unchanged state ($m0 -> $m1)"
-# Wait for the mtime to move (the export subprocess can take several seconds
-# under nice on a loaded machine); a loop that never fires still fails.
-wait_mtime() {  # <file> <baseline> -> 0 when mtime != baseline within ~24s
-  local i b="$2"
-  for i in $(seq 1 96); do
+# Wait for the mtime to move (the export subprocess can take several seconds under nice on a loaded machine, and
+# the loop rests twice as long as the last export ran before the next one); a loop that never fires still fails.
+wait_mtime() {  # <file> <baseline> -> 0 when mtime != baseline within 120 s
+  local b="$2" end=$((SECONDS + 120))
+  while [ $SECONDS -lt $end ]; do
     [ "$(stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null)" != "$b" ] && return 0
     sleep 0.25
   done; return 1
@@ -565,14 +565,15 @@ cleanup_srv
 # even when state changes; a poll wakes it again.
 # serve prints its URL before the startup export (MC-8): wait for that export to land, or it would be
 # counted as the loop exporting while idle.
-m_pre="$(stat -f %m "$EXPORT_JSON" 2>/dev/null || stat -c %Y "$EXPORT_JSON")"; sleep 1.1
+m_pre="$(stat -c %Y "$EXPORT_JSON" 2>/dev/null || stat -f %m "$EXPORT_JSON")"; sleep 1.1; t6=$SECONDS
 OSRC_HUB_REFRESH_SECS=1 OSRC_HUB_IDLE_SECS=2 OSRC_HOME="$OSRC_HOME" \
   bash "$SRC" hub serve --port "$PORT2" --no-open >"$TMP/serve6.log" 2>&1 &
 SRV=$!
 URL6="$(wait_url "$TMP/serve6.log")"
 [ -n "$URL6" ] || { bad "idle-stop serve did not start"; echo "RESULTS: $pass pass $fail fail"; exit 1; }
 wait_mtime "$EXPORT_JSON" "$m_pre" || bad "idle-stop serve: the startup export never landed"
-sleep 3                                  # now past the 2s idle window, nothing polled
+# Now past the 2s idle window, nothing polled, and past the loop's rest after an export (twice its run time).
+sleep $((3 + 2 * (SECONDS - t6)))
 echo still-running > "$OSRC_HOME/jobs/job-x/status"   # state changes while idle
 m3="$(stat -c %Y "$EXPORT_JSON" 2>/dev/null || stat -f %m "$EXPORT_JSON")"
 sleep 2.5

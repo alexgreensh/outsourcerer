@@ -76,7 +76,7 @@ grep -q '"target":"L7.DONE"' "$(_sv_lanes)/events.jsonl" && grep -q '"target":"L
 case "$SV_WT" in *" L400.DONE"*) ok "SV_WT still lists the folder's hand-in targets" ;; *) no "SV_WT lost targets: [${SV_WT:0:80}]" ;; esac
 fp="$(_sv_fp "$W/L7.DONE")"; [ "$fp" = "$(cat "$(_sv_wstate "$id" "$W/L7.DONE")")" ] && ok "the stored fingerprint matches _sv_fp exactly" || no "fingerprint drift: [$fp] vs [$(cat "$(_sv_wstate "$id" "$W/L7.DONE")")]"
 # A same-second, same-size rewrite with new content still fires (content hash in the fingerprint).
-m="$(stat -f %m "$W/L20.DONE" 2>/dev/null || stat -c %Y "$W/L20.DONE")"; echo DONE > "$W/L20.DONE"
+m="$(stat -c %Y "$W/L20.DONE" 2>/dev/null || stat -f %m "$W/L20.DONE")"; echo DONE > "$W/L20.DONE"
 touch -t "$(date -r "$m" +%Y%m%d%H%M.%S 2>/dev/null || date -d "@$m" +%Y%m%d%H%M.%S)" "$W/L20.DONE"
 _sv_observe_watch "$id" supervise S
 grep -q '"target":"L20.DONE"' "$(_sv_lanes)/events.jsonl" && ok "same mtime and size, new content: still a re-hand-in" || no "content-only rewrite missed"
