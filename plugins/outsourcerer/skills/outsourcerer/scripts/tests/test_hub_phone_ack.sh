@@ -120,6 +120,13 @@ mine="$(cut -d' ' -f2 "$LK/owner" 2>/dev/null)"
 ( _OSRC_PHONE_TOKEN=othertok; _osrc_phone_unlock )
 [ "$(cut -d' ' -f2 "$LK/owner" 2>/dev/null)" = "$mine" ] && ok "another holder's unlock leaves our lock alone" || bad "M9: foreign unlock removed our lock"
 _osrc_phone_unlock; [ ! -e "$LK" ] && ok "our own unlock releases it" || bad "own unlock: $(ls -a "$LK")"
+# A record of what was sent that cannot be read confirms nothing, and says so.
+cp "$D/acked.json" "$TMP/acked.was" 2>/dev/null; had="$(cat "$D/base.pending.json" 2>/dev/null)"
+for broken in '{"id":' '{}'; do printf '%s' "$broken" > "$D/base.pending.json"; rm -f "$PAY"
+  msg="$(_osrc_phone_ack "" 2>&1)" && bad "an unreadable record was confirmed: $msg"
+  case "$msg" in *unreadable*"nothing was confirmed"*) cmp -s "$D/acked.json" "$TMP/acked.was" && ok "an unreadable record ($broken) is refused, the baseline stays" || bad "baseline moved" ;; *) bad "unreadable record: $msg" ;; esac
+done
+rm -f "$D/base.pending.json"; [ -z "$had" ] || printf '%s' "$had" > "$D/base.pending.json"
 # An ownerless (pre-owner, or crashed mid-create) lock still ages out after 2 min.
 mkdir -p "$LK"; touch -t 202001010000 "$LK"
 _osrc_phone_lock && ok "an ownerless lock older than 2 min is taken over" || bad "ownerless old"

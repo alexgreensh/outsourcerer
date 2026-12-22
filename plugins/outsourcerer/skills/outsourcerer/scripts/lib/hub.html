@@ -388,7 +388,7 @@ a.pill svg { width: 13px; height: 13px; }
     opts.headers = Object.assign({ 'X-Hub-Token': TOKEN }, opts.headers || {});
     // A stalled hub must never hang a send or a poll: abort ordinary polls after 15 s.
     // A manual refresh or plans check may wait for the export it started.
-    const ac = new AbortController(), t = setTimeout(() => ac.abort(), path === '/api/refresh?plans' ? 315000 : path === '/api/refresh' ? 630000 : 15000); opts.signal = ac.signal;
+    const ac = new AbortController(), t = setTimeout(() => ac.abort(), path.startsWith('/api/refresh') ? 645000 : 15000); opts.signal = ac.signal;
     return fetch(path, opts).then((r) => {
       if (!r.ok) throw new Error('HTTP ' + r.status);
       return r.json();

@@ -125,7 +125,7 @@ import hub_server as h
 T = os.environ["TMP"]
 def mode(m): open(T + "/page/mode", "w").write(m)
 def look():
-    hub.last_state_mtime = -1.0
+    hub.last_state_mtime = -1.0; hub.inline_after = 0   # no rest between looks: test_hub_slow.sh covers it
     d, err = hub._projects_snapshot()
     return "%d:%s" % (len(d["projects"]), err)
 hub = h.Hub(T + "/page", T + "/engine", T + "/page/hub.html", "t"); hub.first_export.set()

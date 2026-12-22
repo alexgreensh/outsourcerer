@@ -76,7 +76,7 @@ grep -qF "if (s === sigP && !firstPull && !pullErr) {" "$PAGE" && grep -qF "if (
 grep -q "if (A && !firstPull) A.refresh(projects)" "$PAGE" && ok "attention tracker starts at the first real pull" || bad "attention tracker armed by an empty first render"
 grep -q "function keepHover" "$PAGE" && grep -q "target._hb = build" "$PAGE" && ok "an open hover card re-anchors across re-renders" || bad "hover re-anchor missing"
 grep -q "grown.has(p.id)" "$JS" && grep -q "grown.has(p.id)" "$PAGE" && ok "bars animate once, not on every re-render" || bad "bars re-grow on every render"
-grep -Fq "path === '/api/refresh' ? 630000 : 15000" "$PAGE" && grep -q "'Not sent, try again'" "$DEC" \
+grep -Fq "path.startsWith('/api/refresh') ? 645000 : 15000" "$PAGE" && grep -q "'Not sent, try again'" "$DEC" \
   && ok "api() aborts after 15 s and the card says Not sent, try again" || bad "api timeout missing"
 grep -q "renderRail(); pollRender();" "$PAGE" && ! grep -q "^    if (composing || (D && D.busy())) { pending = true; return; }" "$PAGE" \
   && ok "only poll-driven renders wait for a send; navigation never does" || bad "renderMain still holds navigation"

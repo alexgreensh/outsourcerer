@@ -146,6 +146,7 @@ _osrc_phone_ack() {
   _osrc_phone_lock || { echo "hub link: another session holds the lock, try again" >&2; return 1; }
   if [ ! -f "$pend" ] || [ -L "$pend" ]; then _osrc_phone_unlock; echo "Nothing to confirm: no unpublished phone payload."; return 0; fi
   cur="$(jq -r '.id // empty' "$pend" 2>/dev/null)"
+  [ -n "$cur" ] || { _osrc_phone_unlock; echo "hub link synced: $pend is unreadable, so nothing was confirmed; the next mc-sync event sends everything again" >&2; return 1; }
   if [ -n "$1" ] && [ "$1" != "$cur" ]; then
     _osrc_phone_unlock
     printf 'hub link synced: payload %s was superseded by %s; publish %s, then hub link synced %s\n' "$1" "${cur:-?}" "$d/payload.json" "${cur:-}" >&2

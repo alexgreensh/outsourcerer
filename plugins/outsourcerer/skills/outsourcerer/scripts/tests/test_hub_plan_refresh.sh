@@ -26,11 +26,12 @@ from hub_server import Hub
 hub = Hub(os.environ["OSRC_HOME"], "", "hub.html", "test")
 budget = inspect.signature(hub.run_export).parameters["timeout"].default
 page = Path("hub.html").read_text()
-assert int(re.search(r"'/api/refresh\?plans' \? (\d+)", page)[1]) > budget * 1000
+# Both refreshes (plain and ?plans) wait on the page a little longer than the server allows an export.
+assert int(re.search(r"startsWith\('/api/refresh'\) \? (\d+)", page)[1]) > budget * 1000
 hub.fresh_export = Mock()
 hub.export_lock = Mock()
 hub._export = Mock()
-with patch("hub_server.time.monotonic", side_effect=[10, 14, 17, 19]):
+with patch("hub_server.time.monotonic", side_effect=[10, 14, 17, 18, 19, 20]):
     hub.run_export(timeout=20, force=True, check_plans=True)
 hub.fresh_export.wait.assert_called_once_with(20)
 hub.export_lock.acquire.assert_called_once_with(timeout=16)
