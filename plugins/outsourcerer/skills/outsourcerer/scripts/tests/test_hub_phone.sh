@@ -74,6 +74,7 @@ _sv_tick "$SV" $((NOW + 60)) >/dev/null 2>&1
 # time (an orchestrator going working -> idle is a genuine change), which would make the checks racy.
 H="$SV/hub.json"; edit() { jq "$1" "$H" > "$TMP/h" && mv "$TMP/h" "$H"; }
 cp "$TMP/first.json" "$H"   # the rate-cap tick re-exported at real time; edit the baseline's own export
+cmd_hub link synced >/dev/null   # the orchestrator published the first payload and acks it: the baseline moves
 edit '.generated_at += 400 | .projects |= map(.exported_at = "later" | .updated = "Fri 11 Dec, 23:59" | .cardAgeMin = 99 | .reportedAt = "2099-01-01T00:00:00Z")
       | .limits |= map(.age_s = 9 | .checked_at = 1 | .updatedAt = "x")'
 _osrc_phone_sync_tick "$SV" $((NOW + 400))
@@ -82,6 +83,7 @@ edit '.projects |= map(if .id == "sess-b" then .summary = "second" | .pct = 70 e
 _osrc_phone_sync_tick "$SV" $((NOW + 800))
 [ "$(nev)" = 2 ] && jq -e '.full == false and ([.projects[].id] == ["sess-b"]) and .limits == null' "$PAY" >/dev/null \
   && ok "a real change sends only the changed doc, not limits that did not change" || bad "diff: $(nev) $(jq -c '{full,ids:[.projects[].id],l:(.limits|type)}' "$PAY" 2>/dev/null)"
+cmd_hub link synced >/dev/null
 # A project that leaves the export (shipped and pruned, or its card gone) is listed for deletion.
 edit '.projects |= map(select(.id != "sess-b"))'
 _osrc_phone_sync_tick "$SV" $((NOW + 1200))

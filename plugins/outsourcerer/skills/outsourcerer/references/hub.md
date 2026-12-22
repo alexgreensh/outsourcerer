@@ -139,8 +139,17 @@ orchestrator in every session writes to that one and never makes a second.
   loses `history`, then lanes past 20, then its board, and finally becomes a stub
   `{id,name,status,pct,next,summary,truncated:true}`. `limits` is null when unchanged. Shipped
   projects leave the export after 7 days, so they arrive in `removed`. The first sync after a pin
-  (or `--clear`) is `full`. The baseline moves when the event is written, so a payload the
-  orchestrator never published is only re-sent once those docs change again.
+  (or `--clear`) is `full`. Each payload carries a `sync` id. The baseline moves only when the
+  orchestrator confirms it published, with `hub link synced <id>`: until then the tick writes the
+  new baseline to `base.pending.json` and every later payload is diffed against the last confirmed
+  one, so it carries every unpublished change and `removed` id. An unconfirmed payload with nothing
+  new is not re-announced for `OSRC_MC_SYNC_RENAG_MIN` (30) minutes, then is announced once more.
+  An ack naming an older id (a newer payload superseded it) is refused. A `base.json` that does not
+  parse is moved to `base.json.corrupt` and that tick sends a full sync that says so.
+- **The lock.** One `hub/mc-sync/lock` directory per user, born with an `owner` file (pid and a
+  unique token). It is taken over only when its owner pid is dead, it has no owner and is older than
+  2 minutes, or it is older than `OSRC_MC_LOCK_MAX_MIN` (30); the takeover renames it aside and
+  checks it moved the owner it judged stale. Unlock removes it only while it still holds our token.
 
 To publish it as an artifact (on `EVENT mc-sync`, or the first time), the orchestrator:
 
@@ -156,6 +165,8 @@ To publish it as an artifact (on `EVENT mc-sync`, or the first time), the orches
    it done; after re-reading a refresh target, deletes its `refresh/` doc.
 4. Publishes every file in `lib/hub-assets` (fonts included) as `assets/<name>` next to the page
    when it publishes `hub.html` itself.
+5. After the payload's writes all landed, runs `hub link synced <id>` (the id in the event's NEXT
+   and the payload's `sync`). Without it the next payload re-sends these changes.
 
 Answer docs are `<owner-session>--<decision-id>` with `{project: <owner-session>, choice, note, at}`.
 The owner is the session that asked: on a card that merges several sessions (one project), each

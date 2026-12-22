@@ -195,13 +195,13 @@ _ALL_SUITES="$_ALL_SUITES test_sigint_ignored_start"
 _ALL_SUITES="$_ALL_SUITES test_lane_coord test_send_lock_wait test_rv_watch"   # file leases + inbox --wait; concurrent sends wait for the ledger lock
 _ALL_SUITES="$_ALL_SUITES test_rv_disk"   # 0.18.0 release review: cleanup <id> content safety, disk pause records
 _ALL_SUITES="$_ALL_SUITES test_rv_hub test_rv_factory"   # release review pass 2 (F32-F58): Mission Control truth, hub token, factory verdicts, landing, gates, plan start
-_ALL_SUITES="$_ALL_SUITES test_notify"   # lane needs-you/done reaches the person: dedupe, cap, quiet hours, channels
+_ALL_SUITES="$_ALL_SUITES test_notify test_notify_paths"   # lane needs-you/done reaches the person: dedupe, cap, quiet hours, channels
 _ALL_SUITES="$_ALL_SUITES test_plumbing_lanes_plans"   # ship-task Devin rung, --provider alias table, plan start reruns, current plan per owner
 _ALL_SUITES="$_ALL_SUITES test_naming_aliases"   # friendly aliases (checkin, spend, advisors, connect, supervise --install, autopilot/ask-first) reach the same handler
 _ALL_SUITES="$_ALL_SUITES test_first_run"   # install-cli launcher (resolution, never overwrite) + one-time first-run hello
 _ALL_SUITES="$_ALL_SUITES test_retry_search"   # retries search, not repeat: Tried already + start from the best attempt
 _ALL_SUITES="$_ALL_SUITES test_swarm"   # swarm hygiene: lane msg defaults to all, independent candidates, cross-family judges
-_ALL_SUITES="$_ALL_SUITES test_hub_phone"   # Mission Control on the phone: hub link pin, EVENT mc-sync, payload caps
+_ALL_SUITES="$_ALL_SUITES test_hub_phone test_hub_phone_ack"   # Mission Control on the phone: hub link pin, EVENT mc-sync, payload caps; baseline moves only on hub link synced, owned lock (M9/M10)
 _ALL_SUITES="$_ALL_SUITES test_conformance_zero_suites test_devin_probe_ratelimit"   # a filter selecting no suite fails; doctor + sibling probe know the free-model rate limit
 _ALL_SUITES="$_ALL_SUITES test_devin_mcp_reap test_devin_harvest test_sendq_races"   # D8 + D21 sendq races (torture); D8: Devin jobs get a lean MCP home (only --with mcp= servers)
 # test_devin_harvest (torture H12): overlay harvest keeps symlinks, never clobbers concurrent user edits, keeps Devin config.json writes

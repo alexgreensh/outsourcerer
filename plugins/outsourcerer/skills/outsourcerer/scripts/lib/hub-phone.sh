@@ -6,7 +6,8 @@
 # The supervise tick calls _osrc_phone_sync_tick: when the export changed and the last sync is older
 # than OSRC_MC_SYNC_MIN (5) minutes, it writes a capped payload (changed docs only) and appends ONE
 # `mc-sync` wake event for the session whose tick won the per-user lock. The orchestrator then
-# publishes the payload with if_version writes (the page and the data tool live on its side).
+# publishes the payload with if_version writes (the page and the data tool live on its side), then
+# acks with `hub link synced <id>`; only the ack moves the baseline (base.pending.json -> base.json).
 # Sourced by outsourcerer.sh's lib loader; bash 3.2 safe.
 
 _osrc_phone_dir() { printf '%s/hub/mc-sync' "$OSRC_HOME"; }
@@ -30,20 +31,74 @@ _osrc_phone_off() { [ "${OSRC_MC_SYNC:-1}" = 0 ] || [ -f "$(_osrc_phone_dir)/off
 # _osrc_phone_say: the one-line phone link, when one is pinned (hub report, mc).
 _osrc_phone_say() { local u; u="$(_osrc_phone_url)" || return 0; printf 'Mission Control on your phone: %s\n' "$u"; }
 
-_osrc_phone_lock() { # take the per-user lock; a lock older than 120 s (a killed holder) is taken over
-  local lk; lk="$(_osrc_phone_dir)/lock"
-  _osrc_atomic_mkdir "$lk" && return 0
-  [ -n "$(find "$lk" -maxdepth 0 -mmin +2 2>/dev/null)" ] || return 1
-  rm -rf "$lk" 2>/dev/null; _osrc_atomic_mkdir "$lk"
+# The per-user lock is a directory born with an `owner` file ("<pid> <token>"): it is built under a
+# unique name and renamed into place, so no contender ever sees a fresh lock without its owner.
+# Takeover only of a stale lock: owner pid dead, or no owner and older than 2 min, or older than
+# OSRC_MC_LOCK_MAX_MIN (30; a recycled pid). The stale dir is renamed to a unique name (one
+# contender wins), and the winner checks it moved the very owner it judged stale; a contender that
+# grabbed a newer holder's lock puts it back. Unlock removes the lock only while it holds our token.
+_osrc_phone_mv() { # <src> <dst>: one rename(2), refused when <dst> exists (never moves INTO a dir)
+  { [ -e "$2" ] || [ -L "$2" ]; } && return 1
+  if command -v perl >/dev/null 2>&1; then
+    perl -e 'exit 1 if -e $ARGV[1] || -l $ARGV[1]; rename($ARGV[0], $ARGV[1]) or exit 1' "$1" "$2" 2>/dev/null; return $?
+  fi
+  if command -v python3 >/dev/null 2>&1; then
+    python3 -I -c 'import os,sys
+if os.path.lexists(sys.argv[2]): sys.exit(1)
+os.rename(sys.argv[1], sys.argv[2])' "$1" "$2" 2>/dev/null; return $?
+  fi
+  mv "$1" "$2" 2>/dev/null
 }
-_osrc_phone_unlock() { rm -rf "$(_osrc_phone_dir)/lock" 2>/dev/null; }
+_osrc_phone_owner() { [ -f "$1/owner" ] && [ ! -L "$1/owner" ] && head -c 200 "$1/owner" 2>/dev/null | head -1; }
+_osrc_phone_stale() { # <lock dir> <owner line or empty>
+  local pid maxm; maxm="$(_osrc_phone_num "${OSRC_MC_LOCK_MAX_MIN:-}" 30)"
+  [ -n "$(find "$1" -maxdepth 0 -mmin +"$maxm" 2>/dev/null)" ] && return 0
+  if [ -n "$2" ]; then
+    pid="$(_osrc_phone_num "${2%% *}" '')"; [ -n "$pid" ] || return 0
+    kill -0 "$pid" 2>/dev/null && return 1; return 0
+  fi
+  [ -n "$(find "$1" -maxdepth 0 -mmin +2 2>/dev/null)" ]
+}
+_osrc_phone_takeover() { # <token judged stale, or - for no owner>: 0 when that stale lock is gone
+  local d lk x got; d="$(_osrc_phone_dir)"; lk="$d/lock"
+  x="$d/lock.stale.$(exec sh -c 'echo $PPID').$RANDOM$RANDOM"
+  _osrc_phone_mv "$lk" "$x" || return 1
+  got="$(_osrc_phone_owner "$x")"; got="${got#* }"; [ -n "$got" ] || got=-
+  if [ "$got" = "$1" ]; then rm -rf "$x"; return 0; fi
+  _osrc_phone_mv "$x" "$lk" || rm -rf "$x"   # not the stale one: hand it back
+  return 1
+}
+_osrc_phone_lock() { # take the per-user lock; sets _OSRC_PHONE_TOKEN
+  local d lk me tok tok_old t own; d="$(_osrc_phone_dir)"; lk="$d/lock"
+  me="$(exec sh -c 'echo $PPID')"; tok="$me.$RANDOM$RANDOM.$(date +%s)"; t="$d/lock.new.$tok"
+  ( umask 077; _osrc_atomic_mkdir "$t" && printf '%s %s\n' "$me" "$tok" > "$t/owner" ) 2>/dev/null || { rm -rf "$t"; return 1; }
+  if ! _osrc_phone_mv "$t" "$lk" && ! { [ ! -e "$lk" ] && _osrc_phone_mv "$t" "$lk"; }; then   # once more if it just went
+    own="$(_osrc_phone_owner "$lk")"; tok_old="${own#* }"; [ -n "$own" ] || tok_old=-
+    _osrc_phone_stale "$lk" "$own" && _osrc_phone_takeover "$tok_old" && _osrc_phone_mv "$t" "$lk" || { rm -rf "$t"; return 1; }
+  fi
+  _OSRC_PHONE_TOKEN="$tok"
+}
+_osrc_phone_unlock() {
+  local d lk x got; d="$(_osrc_phone_dir)"; lk="$d/lock"
+  [ -n "${_OSRC_PHONE_TOKEN:-}" ] || return 0
+  got="$(_osrc_phone_owner "$lk")"
+  if [ "${got#* }" = "$_OSRC_PHONE_TOKEN" ]; then
+    x="$d/lock.rel.$_OSRC_PHONE_TOKEN"
+    if _osrc_phone_mv "$lk" "$x"; then
+      got="$(_osrc_phone_owner "$x")"
+      if [ "${got#* }" = "$_OSRC_PHONE_TOKEN" ]; then rm -rf "$x"; else _osrc_phone_mv "$x" "$lk" || rm -rf "$x"; fi
+    fi
+  fi
+  _OSRC_PHONE_TOKEN=
+}
 _osrc_phone_prep() { # make the hub/mc-sync folder, refusing symlinks on the way
   local h="$OSRC_HOME/hub" d; d="$(_osrc_phone_dir)"
   [ ! -L "$h" ] && [ ! -L "$d" ] || { echo "hub link: $d or its parent is a symlink, refusing" >&2; return 1; }
   mkdir -p "$d" 2>/dev/null && chmod 700 "$d" 2>/dev/null; [ -d "$d" ]
 }
 
-# cmd_hub_link [<url> | off | on | --clear | --force <url>]: print, pin, or switch phone sync off/on.
+# cmd_hub_link [<url> | off | on | synced [<id>] | --clear | --force <url>]: print, pin, ack a published
+# payload, or switch phone sync off/on.
 cmd_hub_link() {
   local force=0 u cur f tmp; f="$(_osrc_phone_url_file)"
   [ "${1:-}" = --force ] && { force=1; shift; }
@@ -58,7 +113,8 @@ cmd_hub_link() {
   [ ! -L "$f" ] || { echo "hub link: $f is a symlink, refusing" >&2; return 1; }
   case "$u" in
     --clear) _osrc_phone_lock || { echo "hub link: another session holds the lock, try again" >&2; return 1; }
-             rm -f "$f" "$(_osrc_phone_dir)/base.json"; _osrc_phone_unlock; echo "Phone artifact unpinned."; return 0 ;;
+             rm -f "$f" "$(_osrc_phone_dir)"/base*.json "$(_osrc_phone_dir)/payload.json"; _osrc_phone_unlock; echo "Phone artifact unpinned."; return 0 ;;
+    synced) _osrc_phone_ack "${2:-}"; return $? ;;
     off|on) [ "$u" = off ] && : > "$(_osrc_phone_dir)/off" || rm -f "$(_osrc_phone_dir)/off"
             echo "Mission Control phone sync is $u."; return 0 ;;
     *) _osrc_phone_url_ok "$u" || { echo "hub link: '$u' is not a claude.ai artifact link (https://claude.ai/artifact/<id>)" >&2; return 1; } ;;
@@ -72,9 +128,28 @@ cmd_hub_link() {
   fi
   if [ "$cur" = "$u" ]; then _osrc_phone_unlock; printf 'Already pinned: %s\n' "$u"; return 0; fi
   tmp="$f.tmp.$$"; ( umask 077; printf '%s\n' "$u" > "$tmp" ) && mv -f "$tmp" "$f" || { rm -f "$tmp"; _osrc_phone_unlock; echo "hub link: could not write $f" >&2; return 1; }
-  rm -f "$(_osrc_phone_dir)/base.json" "$(_osrc_phone_dir)/off"   # a new artifact starts empty: the next sync sends every doc
+  rm -f "$(_osrc_phone_dir)"/base*.json "$(_osrc_phone_dir)/payload.json" "$(_osrc_phone_dir)/off"   # a new artifact starts empty: the next sync sends every doc
   _osrc_phone_unlock
   printf 'Pinned. %s\n' "$(_osrc_phone_say)"
+}
+
+# _osrc_phone_ack [<sync id>] (hub link synced): the orchestrator published payload.json, so its
+# baseline (base.pending.json) becomes THE baseline. Until then every tick diffs against the last
+# acked one, so nothing an unpublished payload carried is lost. An id that is not the pending one
+# (a newer payload superseded it) is refused: publish the newer payload and ack that.
+_osrc_phone_ack() {
+  local d pend cur; d="$(_osrc_phone_dir)"; pend="$d/base.pending.json"
+  case "$1" in *[!0-9]*) echo "hub link synced: '$1' is not a sync id (the number in the mc-sync NEXT)" >&2; return 1 ;; esac
+  _osrc_phone_lock || { echo "hub link: another session holds the lock, try again" >&2; return 1; }
+  if [ ! -f "$pend" ] || [ -L "$pend" ]; then _osrc_phone_unlock; echo "Nothing to confirm: no unpublished phone payload."; return 0; fi
+  cur="$(jq -r '.id // empty' "$pend" 2>/dev/null)"
+  if [ -n "$1" ] && [ "$1" != "$cur" ]; then
+    _osrc_phone_unlock
+    printf 'hub link synced: payload %s was superseded by %s; publish %s, then hub link synced %s\n' "$1" "${cur:-?}" "$d/payload.json" "${cur:-}" >&2
+    return 1
+  fi
+  mv -f "$pend" "$d/base.json" && rm -f "$d/payload.json"; _osrc_phone_unlock
+  echo "Phone sync confirmed (payload ${cur:-?}); the next payload diffs from here."
 }
 
 # _osrc_phone_payload <export.json> <base.json|-> <out> <full 0|1>: the capped sync payload.
@@ -130,15 +205,27 @@ _osrc_phone_sync_tick() {
     _osrc_phone_unlock; return 0
   fi
   [ "$last" -eq 0 ] || [ $(( now - last )) -ge $(( mins * 60 )) ] || { _osrc_phone_unlock; return 0; }
-  pay="$d/payload.json"
-  local full=0; [ -f "$d/base.json" ] || full=1
-  _osrc_phone_payload "$dir/hub.json" "$d/base.json" "$pay" "$full" || { _osrc_phone_unlock; return 0; }
-  n="$(jq '.projects | length' "$pay")"; r="$(jq '.removed | length' "$pay")"; l="$(jq '.limits != null' "$pay")"
-  if [ "$n" = 0 ] && [ "$r" = 0 ] && [ "$l" = false ]; then rm -f "$pay"; _osrc_phone_unlock; return 0; fi
-  jq -c '._base' "$pay" > "$d/base.json.tmp.$$" && mv -f "$d/base.json.tmp.$$" "$d/base.json"
-  jq -c 'del(._base)' "$pay" > "$pay.tmp.$$" && mv -f "$pay.tmp.$$" "$pay"
-  printf '%s\n' "$now" > "$d/last"
-  _sv_append mc-sync phone "$n project doc(s), $r removed$([ "$l" = true ] && printf ', limits') changed since the last phone sync" \
-    "publish $pay to $url with if_version writes (references/hub.md, On the phone)" supervise "$sid"
+  pay="$d/payload.json"; local base="$d/base.json" pend="$d/base.pending.json" nxt="$d/payload.next.json" full=0 note='' renag
+  if [ -f "$base" ] && ! jq -e 'type == "object"' "$base" >/dev/null 2>&1; then
+    mv -f "$base" "$base.corrupt" 2>/dev/null || rm -f "$base"
+    note='; the last baseline was unreadable (moved to base.json.corrupt), so this is a full sync'
+  fi
+  [ -f "$base" ] || full=1
+  _osrc_phone_payload "$dir/hub.json" "$base" "$nxt" "$full" || { rm -f "$nxt"; _osrc_phone_unlock; return 0; }
+  n="$(jq '.projects | length' "$nxt")"; r="$(jq '.removed | length' "$nxt")"; l="$(jq '.limits != null' "$nxt")"
+  # Back to the acked baseline: nothing to publish, and an unpublished payload is moot.
+  if [ "$n" = 0 ] && [ "$r" = 0 ] && [ "$l" = false ]; then rm -f "$nxt" "$pay" "$pend"; _osrc_phone_unlock; return 0; fi
+  # The same changes as the unacked payload already announced: no repeat wake inside
+  # OSRC_MC_SYNC_RENAG_MIN (30), then one reminder in case that wake was lost.
+  renag="$(_osrc_phone_num "${OSRC_MC_SYNC_RENAG_MIN:-}" 30)"
+  if [ -f "$pay" ] && [ -f "$pend" ] && [ $(( now - last )) -lt $(( renag * 60 )) ] \
+     && jq -n -e --slurpfile a "$pend" --slurpfile b "$nxt" '($a[0] | {p, l}) == $b[0]._base' >/dev/null 2>&1; then
+    rm -f "$nxt"; _osrc_phone_unlock; return 0
+  fi
+  jq -c --argjson id "$now" '._base + {id: $id}' "$nxt" > "$pend.tmp.$$" && mv -f "$pend.tmp.$$" "$pend"
+  jq -c --argjson id "$now" 'del(._base) + {sync: $id}' "$nxt" > "$pay.tmp.$$" && mv -f "$pay.tmp.$$" "$pay"
+  rm -f "$nxt"; printf '%s\n' "$now" > "$d/last"
+  _sv_append mc-sync phone "$n project doc(s), $r removed$([ "$l" = true ] && printf ', limits') changed since the last confirmed phone sync$note" \
+    "publish $pay to $url with if_version writes, then $self hub link synced $now (references/hub.md, On the phone)" supervise "$sid"
   _osrc_phone_unlock
 }

@@ -981,7 +981,7 @@ cmd_hub() {
     limits) shift; type cmd_hub_limits >/dev/null 2>&1 || die "hub limits: lib/hub-limits.sh is missing"; cmd_hub_limits "$@" ;;
     link) shift; type cmd_hub_link >/dev/null 2>&1 || die "hub link: lib/hub-phone.sh is missing"; cmd_hub_link "$@" ;;
     report) shift; type cmd_hub_report >/dev/null 2>&1 || die "hub report: lib/hub-report.sh is missing"; cmd_hub_report "$@" ;;
-    *) die "hub: export [--project SLUG] | serve [--port N] [--no-open] [--new-token] | report --status/--pct/--eta/--next/--name/--ask/--done-ask | link [<url>|off|on|--clear]" ;;
+    *) die "hub: export [--project SLUG] | serve [--port N] [--no-open] [--new-token] | report --status/--pct/--eta/--next/--name/--ask/--done-ask | link [<url>|off|on|synced [<id>]|--clear]" ;;
   esac
 }
 
