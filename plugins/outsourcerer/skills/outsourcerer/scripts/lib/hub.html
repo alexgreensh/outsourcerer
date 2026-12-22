@@ -422,6 +422,7 @@ a.pill svg { width: 13px; height: 13px; }
     let timer = null, seq = 0; const applied = {};
     const stopPlans = window.OSRC_HUB_PLANS?.startChecks($('checkplans'), async () => {
       const data = await api('/api/refresh?plans', { method: 'POST' });
+      if (data.busy) throw new Error('busy');   // another export has the turn: the button offers Retry, the old time stays
       plansChecked = data.exported_at * 1000;
       await pull('limits', data); renderLimits();
     });
@@ -464,7 +465,7 @@ a.pill svg { width: 13px; height: 13px; }
         }
         if (/^refresh\//.test(path)) {
           // Refresh on a stale stamp: re-export now (POST /api/refresh), then re-pull.
-          return { set() { return api('/api/refresh', { method: 'POST' }).then((data) => { sigP = ''; return Promise.all([pull('projects', data), pull('limits', data)]); }); } };
+          return { set() { return api('/api/refresh', { method: 'POST' }).then((data) => { sigP = ''; return Promise.all([pull('projects', data), pull('limits', data)]).then(() => data); }); } };
         }
         return {
           set(obj) {

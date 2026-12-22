@@ -226,10 +226,12 @@ return TIMELIKE.test(et) ? 'Ships ' + et : '';
     async function askRefresh(key, rb) {
       asked[key] = Date.now(); rb.disabled = true; rb.replaceChildren(ic('refresh-cw'), document.createTextNode('Refreshing…')); paint();
       const [kind, id] = key.split(':');
-      try { await ctx.db.doc('refresh/' + key.replace(':', '--')).set({ kind, id: id || '', at: new Date().toISOString() }); }
+      let got = null;
+      try { got = await ctx.db.doc('refresh/' + key.replace(':', '--')).set({ kind, id: id || '', at: new Date().toISOString() }); }
       catch (e) { delete asked[key]; ctx.staleCheck(); utoast('Refresh failed. Try again.'); if (rb.isConnected) { rb.disabled = false; rb.replaceChildren(ic('refresh-cw'), document.createTextNode('Not sent, try again')); paint(); } return; }
       if (ctx.mode === 'local') {
         delete asked[key]; ctx.staleCheck();
+        if (got && got.busy) { utoast('Still reading the current state. This page updates when it is done.'); return; }
         const still = document.querySelector('[data-rk="' + key + '"].stale');
         utoast(still ? 'Refreshed just now. No newer build activity.' : 'Refreshed just now.');
       }

@@ -13,7 +13,7 @@ mkdir -p "$TMP/bin" "$TMP/panes" "$TMP/home"
 ln -s "$SCRIPT_DIR/fake-bin/tmux-files-next" "$TMP/bin/tmux"; export FAKE_TMUX_FILES="$SCRIPT_DIR/fake-bin/tmux-files"
 export HOME="$TMP/home" PATH="$TMP/bin:$PATH" FAKE_TMUX_DIR="$TMP/panes" OSRC_HEARTBEAT_DISABLED=1 OSRC_BLIND_TURN_GUARD=0 OSRC_STREAM=1
 export OSRC_CLAUDE_PROJECTS_DIR="$TMP/projects" OSRC_CLAUDE_SESSIONS_DIR="$TMP/ccsessions" OSRC_MC_AUTO_OPEN=0 OSRC_WATCH_NOTIFY=0
-unset TMUX TMUX_PANE CLAUDE_CODE_SESSION_ID OSRC_WATCH_DELIVER_CMD OSRC_SUPERVISE_REMIND
+unset TMUX TMUX_PANE CLAUDE_CODE_SESSION_ID OSRC_WATCH_DELIVER_CMD OSRC_SUPERVISE_REMIND OSRC_CARD_GUARD OSRC_CARD_STALE_MIN
 export OSRC_SUPERVISE_POLL=1 OSRC_SUPERVISE_CONFIRM=0 OSRC_SUPERVISE_SETTLE=0 OSRC_SUPERVISE_TICK_SECS=86400
 pass=0; fail=0
 ok(){ echo "PASS: $1"; pass=$((pass+1)); }
@@ -142,9 +142,11 @@ desk lib osrc_mc_auto_open 2>/dev/null; [ ! -s "$OSRC_HOME/opened.log" ] && ok "
 bash -c "sleep 300; : hub_server.py --osrc-home $OSRC_HOME --engine $TMP/gone/outsourcerer.sh" & op=$!; PIDS="$PIDS $op"; sleep 0.2
 printf '{"pid":%s,"port":8772,"ver":"0.0.1"}\n' "$op" > "$OSRC_HOME/hub/serve.json"
 lib _osrc_mc_hub_live >/dev/null && ok "our own hub process is live" || no "fake hub not recognised"
-e="$(desk lib osrc_mc_auto_open 2>&1)"; sleep 0.3
-! grep -q 8772 "$OSRC_HOME/opened.log" 2>/dev/null && ! kill -0 "$op" 2>/dev/null && grep -q 'older code' <<<"$e" \
-  && ok "auto-open replaces a hub running older code instead of opening it (as mc does)" || no "auto-open opened old code: [$e] opened=$(cat "$OSRC_HOME/opened.log" 2>/dev/null)"
+desk lib osrc_mc_auto_open 2>/dev/null; sleep 0.3
+! grep -q 8772 "$OSRC_HOME/opened.log" 2>/dev/null && kill -0 "$op" 2>/dev/null \
+  && ok "auto-open never opens a hub running older code, and stops nothing within 2 min of the last start" || no "auto-open and old code: opened=$(cat "$OSRC_HOME/opened.log" 2>/dev/null)"
+e="$(lib _osrc_mc_hub_reuse 8772 2>&1)"; rc=$?; sleep 0.3
+[ "$rc" = 1 ] && ! kill -0 "$op" 2>/dev/null && grep -q 'older code' <<<"$e" && ok "mc replaces it, and says why" || no "mc kept old code: rc=$rc [$e]"
 bash -c "sleep 300; : hub_server.py --osrc-home $OSRC_HOME" & wp=$!; PIDS="$PIDS $wp"; sleep 0.2; kill -STOP "$wp"
 printf '{"pid":%s,"port":8773}\n' "$wp" > "$OSRC_HOME/hub/serve.json"
 e="$(lib _osrc_mc_hub_reuse "" 2>&1)"; rc=$?; sleep 0.3

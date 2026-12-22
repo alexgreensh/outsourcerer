@@ -18,7 +18,8 @@ async function main() {
   const db = vm.runInNewContext(adapter + '\nmakeLocalDb()', state);
   const seen = [];
   db.collection('projects').onSnapshot(s => seen.push(s.docs[0].id));
-  await db.doc('refresh/project--demo').set();
+  const got = await db.doc('refresh/project--demo').set();
+  assert.equal(got.projects[0].id, 'fresh');   // the caller sees the answer, a busy one included
   release({ projects: [{ id: 'old' }] });
   await new Promise(setImmediate);
   assert.equal(posts, 1);
