@@ -38,25 +38,61 @@ _osrc_job_outcome() {
 # _osrc_job_cancel_requested <job-dir> -> 0 once `cancel` was asked for. A marker, not the status word:
 # the worker overwrites the word when it starts, which is how a job canceled while launching ran anyway.
 _osrc_job_cancel_requested() { [ -f "$1/cancel-requested" ]; }
-_osrc_job_mark_canceled() { echo canceled > "$1/status"; printf 'canceled:operator\n' > "$1/reason" 2>/dev/null || true; }
+_osrc_job_mark_canceled() { echo canceled > "$1/status" || return 1; printf 'canceled:operator\n' > "$1/reason" 2>/dev/null || true; }
+# _osrc_job_group_left <job-dir> -> 0 when a live member of the job's process group is left.
+_osrc_job_group_left() {
+  ps -axo pgid=,stat= 2>/dev/null | awk -v g="$(tr -d '[:space:]' < "$1/pgid" 2>/dev/null)" '$1 == g && $2 !~ /^Z/ { f = 1 } END { exit !f }'
+}
 
+# _osrc_job_pid_alive <job-dir> <pid> -> 0 while the job's own process still runs: not a zombie, and not
+# another program that was given the same pid later.
+_osrc_job_pid_alive() {
+  local rc=0
+  case "${2:-}" in ''|*[!0-9]*) return 1 ;; esac
+  kill -0 "$2" 2>/dev/null || return 1
+  case "$(ps -o stat= -p "$2" 2>/dev/null)" in *Z*) return 1 ;; esac
+  _pid_start_file_match "$2" "$1/pid_start" || rc=$?
+  [ "$rc" != 1 ]
+}
+
+# cmd_cancel <id>: rc 0 once the job is stopped (or had already ended), 1 when it could not be stopped.
 cmd_cancel() {
   local id="${1:-}"; [ -n "$id" ] || die "cancel needs a job id"
   local jd="$OSRC_JOBS/$id"; [ -d "$jd" ] || die "no such job: $id"
-  # A job that already ended keeps its ending: canceling a finished job used to relabel its result.
-  local st; st="$(_reconcile_status "$id" 2>/dev/null)"
+  local st pid now ended=0 guess=0 left=0 rc=0; st="$(_reconcile_status "$id" 2>/dev/null)"
+  # A launch with no process after its grace time reads as failed, but that is a guess: the worker may still
+  # come up. No pid, no exit code and the "stillborn" note say it is the guess, so it is canceled like a live one.
+  if [ "$st" = failed ] && [ ! -e "$jd/pid" ] && [ ! -e "$jd/exit" ]; then
+    case "$(head -c 9 "$jd/error" 2>/dev/null)" in stillborn) guess=1 ;; esac
+  fi
+  [ "$guess" = 1 ] || ! _osrc_job_ended "$st" || ended=1
   # Marker first, then the pid: _supervise writes the pid, then reads the marker, so one of the two
-  # always sees the other and a job canceled while it launches cannot start (lib/job_state.sh).
-  _osrc_job_ended "$st" || : > "$jd/cancel-requested"
-  local pid; pid="$(cat "$jd/pid" 2>/dev/null)"
-  [ -n "$pid" ] && _kill_job "$jd" "$pid"
-  if _osrc_job_ended "$st"; then echo "$id had already ended ($st); its result is unchanged"
-  else _osrc_job_mark_canceled "$jd"; echo "canceled $id"; fi
+  # always sees the other and a job canceled while it launches cannot start.
+  if [ "$ended" = 0 ] && ! { : > "$jd/cancel-requested"; } 2>/dev/null; then
+    echo "could not cancel $id: its folder cannot be written ($jd), so it may still be running" >&2; return 1
+  fi
+  pid="$(cat "$jd/pid" 2>/dev/null)"
+  if [ -n "$pid" ]; then _kill_job "$jd" "$pid" || left=1; fi   # _kill_job never signals a pid that now belongs to another program
   _osrc_disk_resume_rec "$jd/disk-paused" 2>/dev/null   # disk-paused: SIGCONT so the TERM lands and the supervisor reaps
+  now="$(cat "$jd/status" 2>/dev/null)"
+  if [ "$ended" = 1 ]; then echo "$id had already ended ($st); its result is unchanged"
+  elif [ -n "$pid" ] && _osrc_job_pid_alive "$jd" "$pid"; then
+    echo "could not cancel $id: process $pid is still running after the kill" >&2; return 1
+  elif [ "$guess" = 0 ] && [ "$now" != canceled ] && [ "$now" != interrupted ] && _osrc_job_ended "$now"; then
+    # It finished by itself while cancel was on its way: a real ending is kept.
+    rm -f "$jd/cancel-requested" 2>/dev/null; echo "$id ended by itself first ($now); its result is unchanged"
+  elif ! _osrc_job_mark_canceled "$jd" 2>/dev/null; then
+    echo "stopped $id, but its status could not be written ($jd)" >&2; rc=1
+  elif [ "$left" = 1 ] && [ -s "$jd/pgid" ] && _osrc_job_group_left "$jd"; then
+    printf 'kill-survivors-remain\n' >> "$jd/reason" 2>/dev/null
+    echo "canceled $id, but some of its processes are still running (group $(cat "$jd/pgid" 2>/dev/null))" >&2; rc=1
+  else echo "canceled $id"; fi
   # DISCLOSED limitation: Cline's hub/spoke topology can detach spokes outside this job's tree, which
   # _kill_tree may not reach; warn so the operator can check for survivors.
   local _clane; _clane="$(jq -r '.lane // .provider // ""' "$jd/meta.json" 2>/dev/null)"
   case "$_clane" in
     cline) echo "  warning: Cline uses detached hub/spoke processes — a spoke may survive this cancel. Check with: pgrep -fl cline" >&2 ;;
   esac
+  return "$rc"
 }
+_OSRC_LIBEND_JOBSTATE=1   # last line: the loader proves this lib loaded whole (_osrc_spend_libs_ok)

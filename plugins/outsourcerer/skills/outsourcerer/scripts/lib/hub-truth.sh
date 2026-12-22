@@ -304,8 +304,15 @@ _osrc_hub_flight_dir() {
 # whose leader died, or one not refreshed for OSRC_HUB_EXPORT_STALE (60) s whatever pid it records (a
 # SIGKILLed leader's pid can be reused), is taken over along with the leader's temp file;
 # after OSRC_HUB_EXPORT_WAIT (180) s the caller runs its own export, so a lock never blocks for good.
+_osrc_hub_flight_sweep() { # <dir>: old temp files and results, and the folders of versions no longer in use
+  find "$1" -maxdepth 1 -type f -name '*.json.*' -mmin +60 -exec rm -f {} + 2>/dev/null
+  find "$1" -maxdepth 1 -type f -name '*.json' -mtime +1 -exec rm -f {} + 2>/dev/null
+  # Each export renames into its own folder, so one in use stays fresh.
+  find "${1%/*}" -mindepth 1 -maxdepth 1 -type d -name 'v[0-9]*' -mtime +7 -exec rm -rf {} + 2>/dev/null
+  return 0
+}
 _osrc_hub_single_flight() {
-  local key="$1" d; d="$(_osrc_hub_flight_dir)"; local lk out start pid rc age me m m0 seen=0 beat
+  local key="$1" d; d="$(_osrc_hub_flight_dir)"; local lk out start pid rc age me m m0 seen=0 beat miss=0
   local wait="${OSRC_HUB_EXPORT_WAIT:-180}" stale="${OSRC_HUB_EXPORT_STALE:-60}"; shift
   case "$wait" in ''|*[!0-9]*) wait=180 ;; esac; case "$stale" in ''|*[!0-9]*) stale=60 ;; esac
   lk="$d/$key.lock"; out="$d/$key.json"; start="$(date +%s)"
@@ -330,14 +337,17 @@ _osrc_hub_single_flight() {
       [ "$rc" = 0 ] && [ -s "$out.$me" ] && mv -f "$out.$me" "$out" 2>/dev/null
       [ "$(cat "$lk/pid" 2>/dev/null)" = "$me" ] && rm -rf "$lk" 2>/dev/null   # a lock taken over is not ours
       if [ -f "$out.$me" ]; then cat "$out.$me"; rm -f "$out.$me"; else cat "$out"; fi
+      _osrc_hub_flight_sweep "$d"
       return "$rc"
     fi
+    # No lock made and none there: it was just released, or it cannot be made at all (folder not writable,
+    # disk full, no safe mkdir). After a few tries this caller exports without one instead of waiting out the clock.
+    if [ -d "$lk" ]; then miss=0
+    else miss=$((miss + 1)); [ "$miss" -lt 5 ] || { "$@"; return; }; sleep 0.2 2>/dev/null || sleep 1; continue; fi
     pid="$(cat "$lk/pid" 2>/dev/null)"; age=$(( $(date +%s) - $(_osrc_hub_mt "$lk") ))
     if [ "$age" -gt "$stale" ] || { [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; } || { [ -z "$pid" ] && [ "$age" -gt 10 ]; }; then
+      [ "$(cat "$lk/pid" 2>/dev/null)" = "$pid" ] || continue   # another waiter took it over first
       rm -rf "$lk" 2>/dev/null; { [ -z "$pid" ] || kill -0 "$pid" 2>/dev/null; } || rm -f "$out.$pid" 2>/dev/null
-      find "$d" -name "$key.json.*" -mmin +60 -exec rm -f {} + 2>/dev/null
-      # Folders of versions no longer in use (each export renames into its own, so a live one stays fresh).
-      find "${d%/*}" -mindepth 1 -maxdepth 1 -type d -name 'v[0-9]*' -mtime +7 -exec rm -rf {} + 2>/dev/null
       [ ! -d "$lk" ] || sleep 0.2 2>/dev/null || sleep 1; continue
     fi
     seen=1; sleep 0.4 2>/dev/null || sleep 1

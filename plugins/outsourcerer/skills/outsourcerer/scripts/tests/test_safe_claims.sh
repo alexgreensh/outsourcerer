@@ -47,6 +47,27 @@ calls _state_jsonl_read "$T/reg.jsonl"
 odd=""
 for x in null false ''; do { head -1 "$T/reg.jsonl"; printf '%s\n' "$x"; tail -1 "$T/reg.jsonl"; } > "$T/v.jsonl"; calls _state_jsonl_read "$T/v.jsonl"; [ "$rc" = 1 ] || odd="$odd[$x]"; done
 [ -z "$odd" ] && ok "null, false and empty records are still refused" || no "accepted: $odd"
+# A registry that cannot be read is an error, not an empty list: compaction writes back what it read.
+( cat() { [ "${1:-}" = "$T/reg.jsonl" ] && return 1; command cat "$@"; }; _state_jsonl_read "$T/reg.jsonl" > "$T/out" 2> "$T/err" ); rc=$?
+[ "$rc" != 0 ] && [ ! -s "$T/out" ] && grep -q 'cannot be read' "$T/err" && ok "an unreadable registry is an error" || no "unreadable: rc=$rc"
+cp "$T/reg.jsonl" "$T/comp.jsonl"
+( OSRC_SESSION_REGISTRY="$T/comp.jsonl"; cat() { [ "${1:-}" = "$T/comp.jsonl" ] && return 1; command cat "$@"; }; _session_registry_compact ) >/dev/null 2>&1
+cmp -s "$T/reg.jsonl" "$T/comp.jsonl" && ok "compaction leaves the registry alone when it cannot read it" || no "compaction changed it: $(wc -l < "$T/comp.jsonl") lines left"
+# The session index for detached workers: published whole or not at all.
+( OSRC_SESSION_REGISTRY="$T/reg.jsonl"; _state_jsonl_read() { return 1; }; _osrc_hub_regidx_ensure ); rc=$?
+[ "$rc" != 0 ] && [ ! -e "$OSRC_HOME/hub/cache/regidx" ] && ok "a failed read never becomes the session index" || no "regidx after a failed read: rc=$rc"
+printf 'half' > "$OSRC_HOME/hub/cache/regidx.$$.777"
+( OSRC_SESSION_REGISTRY="$T/reg.jsonl"; _osrc_hub_regidx_ensure ); [ "$(wc -l < "$OSRC_HOME/hub/cache/regidx" | tr -d ' ')" = 61 ] && [ -f "$OSRC_HOME/hub/cache/regidx.$$.777" ] \
+  && ok "another worker's unfinished index is left alone" || no "regidx: $(wc -l < "$OSRC_HOME/hub/cache/regidx") lines"
+# An export lock that cannot be made costs a second, not three minutes.
+s0=$(date +%s); out="$( _osrc_atomic_mkdir() { return 1; }; _osrc_hub_single_flight k1 echo hello )"; s1=$(( $(date +%s) - s0 ))
+[ "$out" = hello ] && [ "$s1" -lt 20 ] && ok "with no lock possible the export still runs, at once" || no "no-lock export: '$out' after ${s1}s"
+# Plans: only an array is an answer, and a failed read keeps the last good one.
+lf="$T/limits.json"; out="$( _osrc_hub_limits() { echo '[{"id":"x","note":"read error last time"}]'; }; _osrc_hub_limits_write "$lf" )"
+case "$out" in *'"x"'*) ok "a plan whose note says error is still shown" ;; *) no "blanked: $out" ;; esac
+out="$( _osrc_hub_limits() { echo '{"error":"boom"}'; }; _osrc_hub_limits_write "$lf" )"
+case "$out$(cat "$lf")" in *'"x"'*'"x"'*) ok "a failed plans read keeps the last good plans" ;; *) no "lost: $out / $(cat "$lf")" ;; esac
+
 OSRC_SESSION_REGISTRY="$T/reg.jsonl"
 calls _session_registry_last_event nobody; [ "$n" = 0 ] && [ "$rc" = 0 ] && [ ! -s "$T/out" ] && ok "a lane that is not in the registry costs no jq" || no "absent lane: $n jq rc=$rc"
 calls _session_registry_last_event s7; [ "$(jq -r .ts "$T/out")" = 7 ] && [ "$n" = 2 ] && ok "a registered lane is found in two jq, whatever the registry size" || no "present lane: $n jq $(cat "$T/out")"

@@ -5,13 +5,16 @@ the same thing (visual hierarchy, freshness SLO), and an agent that gets the exa
 `boost` finds those words; the agent does the rewrite.
 
 ```
-outsourcerer.sh boost "make the dashboard look better, cards go stale"
-outsourcerer.sh boost - < brief.md          # long prompts
-outsourcerer.sh boost --field ui,testing "..."   # only these fields
+outsourcerer.sh boost - < brief.md                       # the user's words, saved with your file tool
+outsourcerer.sh boost --field ui,testing - < brief.md    # only these fields
+outsourcerer.sh boost "make the dashboard look better"   # a short line you typed yourself
 outsourcerer.sh boost --list                # every word, by field
 ```
 
 It runs locally, costs nothing and calls no model.
+
+Never put text somebody else wrote inside the command itself. A quote, a backtick or `$( )` in it would run in
+your shell. Save it to a file and pass the file.
 
 ## When to use it
 
@@ -43,5 +46,22 @@ task and compare the results against the same check.
 
 The method is adapted from the `reframe` and `sharpen` skills in pstack by Lauren Tan (MIT, Copyright (c) 2026 Lauren
 Tan, github.com/cursor/plugins). Many terms come from Lauren's list and those it started: product-words by Cheng Chen
-(github.com/sorrycc/product-words, CC BY 4.0, adapted), swyx, Kevin Liu, Suhas Darsi and Superlinear. Definitions and
+(github.com/sorrycc/product-words, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), adapted), swyx, Kevin Liu, Suhas Darsi and Superlinear. Definitions and
 asks here are rewritten.
+
+pstack's licence, for the parts adapted from it:
+
+> MIT License. Copyright (c) 2026 Lauren Tan
+>
+> Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+> documentation files (the "Software"), to deal in the Software without restriction, including without limitation the
+> rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to
+> permit persons to whom the Software is furnished to do so, subject to the following conditions:
+>
+> The above copyright notice and this permission notice shall be included in all copies or substantial portions of the
+> Software.
+>
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
+> WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+> COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+> OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.

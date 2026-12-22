@@ -39,6 +39,31 @@ for st in done 'done?' failed blocked; do
   [ "$(cat "$J/e1/status")" = "$st" ] && ok "canceling a job that ended as $st keeps its result" || bad "$st became $(cat "$J/e1/status")"
 done
 
+# A launch slower than the grace time reads as failed, but its worker can still come up.
+mk g1 launching; echo $(( $(date +%s) - 60 )) > "$J/g1/started_at"; out="$(cmd_cancel g1)"
+( _supervise "$J/g1" 60 120 300 -- sh -c "$WORK" ) >/dev/null 2>&1
+[ "$out" = "canceled g1" ] && [ ! -f "$J/g1/RAN" ] && [ "$(cat "$J/g1/status")" = canceled ] \
+  && ok "canceling a slow launch stops it for good" || bad "slow launch: '$out' status=$(cat "$J/g1/status") ran=$([ -f "$J/g1/RAN" ] && echo yes)"
+# The recorded pid now belongs to another program: it must survive, for an ended and for a live job.
+sleep 60 & other=$!
+for st in done running; do
+  mk r1 "$st"; rm -f "$J/r1/cancel-requested"; echo "$other" > "$J/r1/pid"; echo 'Mon Jan 1 00:00:00 2001' > "$J/r1/pid_start"; cmd_cancel r1 >/dev/null 2>&1
+  kill -0 "$other" 2>/dev/null && ok "cancel of a $st job never kills a program that reused its pid" || bad "cancel of a $st job killed a stranger"
+done
+kill "$other" 2>/dev/null; wait "$other" 2>/dev/null
+if [ "$(id -u)" != 0 ]; then
+  mk w1 running; chmod 500 "$J/w1"; out="$(cmd_cancel w1 2>&1)"; rc=$?; chmod 700 "$J/w1"
+  [ "$rc" = 1 ] && case "$out" in "could not cancel w1"*) true ;; *) false ;; esac && ok "a cancel that cannot be recorded says so" || bad "unwritable: rc=$rc $out"
+fi
+# The kill does not land / the job finishes by itself while cancel is on its way.
+sleep 60 & keep=$!
+mk k1 running; echo "$keep" > "$J/k1/pid"; out="$(_kill_job() { return 1; }; cmd_cancel k1 2>&1)"; rc=$?
+[ "$rc" = 1 ] && [ "$(cat "$J/k1/status")" = running ] && case "$out" in *"still running"*) true ;; *) false ;; esac \
+  && ok "a job that survives the kill is not called canceled" || bad "survivor: rc=$rc $(cat "$J/k1/status") $out"
+kill "$keep" 2>/dev/null; wait "$keep" 2>/dev/null
+mk f1 running; echo 999999 > "$J/f1/pid"; out="$(_reconcile_status() { echo running; }; _kill_job() { echo done > "$1/status"; }; cmd_cancel f1 2>&1)"
+[ "$(cat "$J/f1/status")" = done ] && ok "a job that finished first keeps its result" || bad "late finish: $(cat "$J/f1/status") $out"
+
 echo "=== one meaning per state ==="
 for st in done 'done?' failed blocked permission-blocked timeout wedged interrupted canceled; do _osrc_job_ended "$st" || bad "$st not ended"; done
 for st in launching running 'stalled?' 'exploring?' no-progress-writes '?' donex; do _osrc_job_ended "$st" && bad "$st reads ended"; done

@@ -156,7 +156,7 @@ map(if (type == "object") | not then .
     | if (.used | type) == "number" then
         (if (.checked_at | type) == "number" then (($now - .checked_at) | if . < 0 then 0 else . end) else null end) as $age
         | (if $age != null then . + {age_s: $age} else . end)
-        | if $age != null and $age > $stale then . + {stale: true, left: "\(.left), checked \(ago($now - $age)) ago"}
+        | if $age != null and ($age > $stale or .stale == true) then . + {stale: true, left: "\(.left), checked \(ago($now - $age)) ago"}
             | if .state == "ok" or .state == "low" then .state = "unknown" else . end
           elif (100 - .used) <= $ll then . + {low: true, left: "\(.left), LOW: stop routing here"}
           else . end

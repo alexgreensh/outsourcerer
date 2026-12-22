@@ -95,7 +95,7 @@
     let text, cls = '';
     if (S.dead) { text = 'Not live (' + S.err + ')'; cls = 'al-warn'; }
     else if (S.err) { text = 'Not live: ' + S.err + ' · ' + good; cls = 'al-warn'; }
-    else if (S.exportErr) { text = 'Not live: export failing since ' + hhmm(S.errSince || t) + (S.exportedAt ? ' · lane data from ' + ago(t - S.exportedAt) + ' ago' : ''); cls = 'al-warn'; }
+    else if (S.exportErr) { text = 'Not live: export failing since ' + hhmm(S.errSince || t) + ' (' + S.exportErr.split('\n')[0].slice(0, 140) + ')' + (S.exportedAt ? ' · lane data from ' + ago(t - S.exportedAt) + ' ago' : ''); cls = 'al-warn'; }
     else if (S.warming) { text = 'Starting: showing the last saved state' + (S.exportedAt ? ' from ' + ago(t - S.exportedAt) + ' ago' : '') + ' until the first export finishes'; cls = 'al-slow'; }
     else if (slow >= 10000) { text = 'Waiting for Mission Control (' + ago(slow) + ') · ' + good; cls = 'al-slow'; }
     else if (S.lastGood) { text = 'Live · updated ' + ago(t - S.lastGood) + ' ago' + (S.exportedAt && t - S.exportedAt > 300000 ? ' · lane data from ' + ago(t - S.exportedAt) + ' ago' : ''); }

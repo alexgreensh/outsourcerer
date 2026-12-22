@@ -141,6 +141,7 @@ _supervise() {
   fi
   local t0 last_size=0 last_change now size idle age _jcwd="" _idmt=""
   t0=$(date +%s); last_change=$t0
+  rm -f "$jd/pid_start" 2>/dev/null   # an earlier run's start time would call this new process a stranger
   echo "$pid" > "$jd/pid"
   # Persist the SUPERVISOR's own pid + start-time too. If this watchdog process is killed
   # but the delegate it spawned is orphaned and keeps running, none of the stall/timeout/print-mode

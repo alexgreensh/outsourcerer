@@ -299,15 +299,19 @@ _osrc_hub_limits_inputs() {
 }
 _osrc_hub_limits_write() { # <file> : compute and store atomically
   local out; out="$(_osrc_hub_limits 2>/dev/null)"
-  case "$out" in ''|*'error'*) out='[]' ;; esac
-  jq -e 'arrays' >/dev/null 2>&1 <<<"$out" || out='[]'
+  # Only an array is an answer (a plan's own note may well contain the word "error"). A failed read keeps the
+  # last good plans, each with its own age, and is tried again after the usual wait.
+  if ! jq -e 'arrays' >/dev/null 2>&1 <<<"$out"; then
+    if jq -c 'arrays' "$1" 2>/dev/null | grep -q .; then touch "$1" 2>/dev/null; jq -c . "$1"; return 0; fi
+    out='[]'
+  fi
   printf '%s\n' "$out" > "$1.$$" 2>/dev/null && mv -f "$1.$$" "$1" 2>/dev/null; rm -f "$1.$$" 2>/dev/null
   printf '%s' "$out"
 }
 _osrc_hub_limits_cached() {
   local f="$OSRC_HOME/hub/limits-cache.json" ttl="${OSRC_HUB_LIMITS_TTL:-60}" age changed p lk
   if [ "${OSRC_HUB_FAST:-0}" != 1 ] || ! mkdir -p "$OSRC_HOME/hub" 2>/dev/null || [ -L "$f" ]; then
-    local out; out="$(_osrc_hub_limits 2>/dev/null)"; case "$out" in ''|*'error'*) out='[]' ;; esac; printf '%s' "$out"; return 0
+    local out; out="$(_osrc_hub_limits 2>/dev/null)"; jq -e 'arrays' >/dev/null 2>&1 <<<"$out" || out='[]'; printf '%s' "$out"; return 0
   fi
   if [ "${OSRC_HUB_CHECK_PLANS:-0}" = 1 ]; then _osrc_hub_limits_write "$f"; return; fi
   case "$ttl" in ''|*[!0-9]*) ttl=60 ;; esac

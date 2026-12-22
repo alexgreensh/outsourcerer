@@ -339,10 +339,7 @@ class Hub:
         data = self._with_status(data)
         self._safe_write("", "export.json", data)
         with self.lock:
-            self.cache = data
-            self.cache_ts = time.time()
-            self.export_error = ""
-            self.export_error_at = 0
+            self.cache = data   # one project only: a failing full export stays failing, and stays due
         self.last_state_mtime = self.state_mtime()
         self._prev_scan = self._scan
         return data
@@ -398,8 +395,9 @@ class Hub:
         with self.lock:
             self.cache = data
             self.cache_ts = time.time()
-            self.export_error = ""
-            self.export_error_at = 0
+            was, self.export_error, self.export_error_at = self.export_error, "", 0
+        if was:
+            print("hub: export works again", file=sys.stderr, flush=True)
         self.last_state_mtime = self.state_mtime()
         self._prev_scan = self._scan
         return data
@@ -445,8 +443,11 @@ class Hub:
 
     def note_error(self, e):
         with self.lock:
-            self.export_error = str(e)[:300]
+            msg, seen = str(e)[:300], self.export_error
+            self.export_error = msg
             self.export_error_at = self.export_error_at or int(time.time())
+        if msg != seen:   # once per reason, not once per try
+            print("hub: export failing: " + msg, file=sys.stderr, flush=True)
 
     def load_saved(self):
         """Warm start: serve the last export.json this hub wrote while the first export runs, so a

@@ -82,7 +82,7 @@ When the user hasn't named a model, run `advise`: it scores live benchmarks agai
 
 ## Boost a prompt
 
-When the user says "boost this prompt" (or "sharpen", "magic words"), or a request is vague about quality or proof and you are about to brief another agent from it, run `boost "<their words>"`. It prints the few expert words that fit and the rewriting rules: keep every request, deeper not bigger, show the user what you added. No model call. `references/prompt-boost.md`.
+When the user says "boost this prompt" (or "sharpen", "magic words"), or a request is vague about quality or proof and you are about to brief another agent from it, write their words to a temporary file with your file tool and run `boost - < <file>` (never paste them into the command: a quote or `$( )` in them would run). It prints the few expert words that fit and the rewriting rules: keep every request, deeper not bigger, show the user what you added. No model call. `references/prompt-boost.md`.
 
 ## The verbs (verb = permission mode)
 

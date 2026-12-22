@@ -31,6 +31,9 @@ cmd_boost() {
       --max) max="${1:-}"; [ $# -gt 0 ] && shift; case "$max" in ''|*[!0-9]*|0) die "boost: --max needs a number above 0" ;; esac ;;
       --field|--fields) fields="${1:-}"; [ $# -gt 0 ] && shift; [ -n "$fields" ] || die "boost: --field needs a name (see: boost --list)" ;;
       --json) json=1 ;;
+      -h|--help) printf '%s\n' 'boost: expert words that fit a prompt, plus the rules for rewriting it. Runs locally, calls no model.' \
+          '  boost "make the dashboard look better"   boost - < brief.md   (use the file form for text you did not write)' \
+          '  --field ui,testing  only these fields    --max N  how many words    --json    --list  every word by field'; return 0 ;;
       --list) awk -F '|' '!/^#/ && NF >= 5 { if (!($1 in s)) o[++n] = $1; s[$1] = s[$1] (s[$1] == "" ? "" : ", ") $2 } END { for (i = 1; i <= n; i++) print o[i] ": " s[o[i]] }' "$_OSRC_BOOST_WORDS"; return 0 ;;
       -) text="$(cat)" ;;
       --) text="$text${text:+ }$*"; break ;;
@@ -40,7 +43,7 @@ cmd_boost() {
   done
   case "$text" in *[![:space:]]*) ;; *) die "boost: give the prompt, e.g. boost \"make the dashboard look better\", or pipe it: boost - < brief.md" ;; esac
   for a in $(printf '%s' "$fields" | tr ',' ' '); do
-    grep -q "^$a|" "$_OSRC_BOOST_WORDS" || die "boost: no field '$a' (fields: $(awk -F '|' '!/^#/ && NF >= 5 && !s[$1]++ { printf "%s%s", (n++ ? ", " : ""), $1 }' "$_OSRC_BOOST_WORDS"))"
+    awk -F '|' -v f="$a" '$1 == f { ok = 1 } END { exit !ok }' "$_OSRC_BOOST_WORDS" || die "boost: no field '$a' (fields: $(awk -F '|' '!/^#/ && NF >= 5 && !s[$1]++ { printf "%s%s", (n++ ? ", " : ""), $1 }' "$_OSRC_BOOST_WORDS"))"
   done
   picks="$(printf '%s\n' "$text" | _boost_pick "$max" "$fields")"
   if [ "$json" = 1 ]; then

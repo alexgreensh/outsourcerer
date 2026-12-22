@@ -6345,7 +6345,8 @@ _state_jsonl_read() {
   [ ! -L "$file" ] || { echo "ERROR: unsafe state path" >&2; return 1; }
   have jq || return 1
   # Every line valid (the normal case): one jq for the whole file, not one per line. Else, line by line below.
-  snap="$(cat "$file" 2>/dev/null; printf x)"; snap="${snap%x}"
+  # A file that cannot be read is an error, never an empty one: compaction rewrites the registry from this.
+  snap="$(cat "$file" 2>/dev/null && printf x)" || { echo "ERROR: state file cannot be read" >&2; return 1; }; snap="${snap%x}"
   printf '%s' "$snap" | jq -Rne 'all(inputs; try (fromjson | . != null and . != false) catch false)' >/dev/null 2>&1 && { printf '%s' "$snap" | awk 1; return 0; }
   complete=$(wc -l < "$file" 2>/dev/null | tr -d ' ')
   case "$complete" in ''|*[!0-9]*) return 1 ;; esac
@@ -9752,6 +9753,8 @@ _kill_process_group() { # <pgid> <root-pid>
 _kill_job() {
   local jd="${1:-}" pid="${2:-}" pgid="" _live_pgid=""
   case "$pid" in ''|*[!0-9]*) return 0 ;; esac
+  # The job's recorded pid now belongs to another program (pid reuse): nothing of ours is left to kill.
+  if [ -n "$jd" ] && [ -f "$jd/pid_start" ] && [ "$(cat "$jd/pid" 2>/dev/null)" = "$pid" ]; then _pid_start_file_match "$pid" "$jd/pid_start" || [ $? -ne 1 ] || return 0; fi
   [ -n "$jd" ] && [ -f "$jd/pgid" ] && pgid="$(cat "$jd/pgid" 2>/dev/null | tr -d '[:space:]')"
   case "$pgid" in ''|*[!0-9]*) pgid="" ;; esac
   if [ -n "$pgid" ]; then
@@ -9760,12 +9763,9 @@ _kill_job() {
     # long-finished job (cmd_cleanup can be called days later) may hold a PGID that the
     # OS has since recycled into an unrelated group — killing `-PGID` then hits an
     # innocent process group. Verify the live process's PGID matches the record; if the
-    # PID is dead, has a different PGID, or ps is unavailable, fall back to the tree
-    # walk (which is harmless on a dead PID). This collapses the recycling risk to
-    # "both the PID and its PGID were recycled together", which requires the group
-    # leader to be reborn in the same group.
+    # PID is dead, has a different PGID, or ps is unavailable: fall back to the tree walk.
     _live_pgid="$(ps -o pgid= -p "$pid" 2>/dev/null | tr -d ' ')"
-    case "$_live_pgid" in ''|*[!0-9]*) pgid="" ;; *[!0-9]*) pgid="" ;; esac
+    case "$_live_pgid" in ''|*[!0-9]*) pgid="" ;; esac
     [ -n "$pgid" ] && [ "$_live_pgid" = "$pgid" ] || pgid=""
   fi
   if [ -n "$pgid" ]; then
@@ -10754,7 +10754,7 @@ run_job() {
     rm -f "$jd/setup" 2>/dev/null || true
     printf 'worktree-required-unavailable\n' > "$jd/reason" 2>/dev/null || true
     echo 1 > "$jd/exit" 2>/dev/null || true
-    echo failed > "$jd/status"
+    if _osrc_job_cancel_requested "$jd"; then _osrc_job_mark_canceled "$jd"; else echo failed > "$jd/status"; fi
     return 1
   fi
   rm -f "$jd/setup" 2>/dev/null || true   # setup finished; normal launch-grace applies from here
@@ -10771,7 +10771,7 @@ run_job() {
       printf "[outsourcerer] job %s did not start: you excluded '%s' (exclude list entry: %s). Pick another model with -m, or allow it again with: %s exclude rm %s\n" "$id" "$_jm" "$EXCL_HIT" "$0" "$EXCL_HIT" | tee -a "$jd/out.log" >&2
       printf 'excluded-model:%s\n' "$_jm" > "$jd/reason" 2>/dev/null || true
       echo 1 > "$jd/exit" 2>/dev/null || true
-      echo failed > "$jd/status"
+      if _osrc_job_cancel_requested "$jd"; then _osrc_job_mark_canceled "$jd"; else echo failed > "$jd/status"; fi
       return 1
     fi
   fi

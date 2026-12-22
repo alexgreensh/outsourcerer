@@ -377,18 +377,20 @@ _osrc_hub_worker_unlock() { _osrc_hub_worker_beat "$1" 2>/dev/null && rm -rf "$1
 # outlives the export. The export's own index goes with its memo dir, so a detached worker used to re-parse
 # the whole registry once per lane it looked at. Keyed by the registry's mtime and size.
 _osrc_hub_regidx_ensure() {
-  local r="${OSRC_SESSION_REGISTRY:-}" c="$OSRC_HOME/hub/cache/regidx" key have_key=""
+  local r="${OSRC_SESSION_REGISTRY:-}" c="$OSRC_HOME/hub/cache/regidx" key have_key="" tmp rows
   _OSRC_HUB_REGIDX=""
   [ -f "$r" ] && [ ! -L "$r" ] && [ ! -L "$c" ] && have jq || return 1
   key="#$(_osrc_hub_mt "$r").$(wc -c < "$r" 2>/dev/null | tr -d ' ')"
   [ -f "$c" ] && IFS= read -r have_key 2>/dev/null < "$c"
   if [ "$have_key" != "$key" ]; then
     mkdir -p "$OSRC_HOME/hub/cache" 2>/dev/null
-    { printf '%s\n' "$key"
-      _state_jsonl_read "$r" 2>/dev/null | jq -rs '[.[] | select(type == "object" and (.session_id | type) == "string" and (.session_id | test("^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")))]
-        | group_by(.session_id)[] | "\(.[0].session_id)\t\(sort_by(.ts // "") | last | tojson)"' 2>/dev/null
-    } > "$c.$$.${RANDOM}" 2>/dev/null
-    for key in "$c.$$."*; do [ -f "$key" ] && mv -f "$key" "$c" 2>/dev/null; done
+    # Own temp file, and published only when the read and the jq both worked: a half-written or empty index
+    # has a valid key and would stand until the registry changes.
+    tmp="$c.$$.${RANDOM}${RANDOM}"
+    if rows="$(set -o pipefail; _state_jsonl_read "$r" 2>/dev/null | jq -rs '[.[] | select(type == "object" and (.session_id | type) == "string" and (.session_id | test("^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")))]
+        | group_by(.session_id)[] | "\(.[0].session_id)\t\(sort_by(.ts // "") | last | tojson)"' 2>/dev/null)"
+    then { printf '%s\n' "$key"; [ -z "$rows" ] || printf '%s\n' "$rows"; } > "$tmp" 2>/dev/null && mv -f "$tmp" "$c" 2>/dev/null; rm -f "$tmp" 2>/dev/null
+    else return 1; fi
   fi
   [ -s "$c" ] && _OSRC_HUB_REGIDX="$c"
 }
@@ -429,19 +431,15 @@ _osrc_hub_scr_flush_wanted() {
     # Queued done-contract probes (lib/hub-perf.sh): the real reader spawns/refreshes each verdict cache.
     # One probe worker at a time (.dlock + its pid): with slow check: commands and exports every 25-30 s,
     # workers piled up and ran the same check side by side. A busy worker means skip: the next export
-    # queues the ids again. A lock whose pid is gone is a killed worker's and is broken.
-    local dl="$OSRC_HOME/hub/cache/scr/.dlock" op="" got=0
-    if _osrc_atomic_mkdir "$dl"; then got=1
-    else
-      IFS= read -r op 2>/dev/null < "$dl/pid"
-      case "$op" in ''|*[!0-9]*) ;; *) kill -0 "$op" 2>/dev/null || { rm -rf "$dl"; _osrc_atomic_mkdir "$dl" && got=1; } ;; esac
-    fi
-    if [ "$got" = 1 ]; then
-      sh -c 'echo "$PPID"' > "$dl/pid" 2>/dev/null   # this worker's pid (bash 3.2 has no BASHPID)
+    # queues the ids again. A dead worker's lock is taken over, and so is one with no beat for 30 min (a
+    # check: may be slow): a lock left without a pid, or whose pid was reused, stopped every later probe.
+    local dl="$OSRC_HOME/hub/cache/scr/.dlock"
+    if _osrc_hub_worker_lock "$dl" 1800; then
       while read -r id; do
+        _osrc_hub_worker_beat "$dl" || break
         [ -n "$id" ] && _osrc_hub_rawosrc_done_state "$id" >/dev/null 2>&1
       done < "$dwf" 2>/dev/null
-      rm -rf "$dl" 2>/dev/null
+      _osrc_hub_worker_unlock "$dl"
     fi
     rm -f "$wf" "$dwf" 2>/dev/null
   ) </dev/null >/dev/null 2>&1 &
