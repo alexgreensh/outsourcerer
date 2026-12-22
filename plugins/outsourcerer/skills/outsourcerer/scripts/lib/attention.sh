@@ -53,11 +53,11 @@ osrc_attn_fleet() {
   local pm rm='{}'
   pm="$(osrc_attn_proof_map)"; [ -n "$pm" ] || pm='{}'
   type _osrc_hub_review_map >/dev/null 2>&1 && rm="$(_osrc_hub_review_map 2>/dev/null)"; [ -n "$rm" ] || rm='{}'
-  jq -c --argjson pm "$pm" --argjson rm "$rm" "$_OSRC_ATTN_JQ"'
-    .items |= map((.job_id // .session_id // "") as $k
+  printf '%s\n' "$1" "$pm" "$rm" | jq -cs "$_OSRC_ATTN_JQ"'
+    .[1] as $pm | .[2] as $rm | .[0] | .items |= map((.job_id // .session_id // "") as $k
       | (if $k != "" and $pm[$k] then {proof: $pm[$k]} else {} end) as $p
       | (if $k != "" and $rm[$k] then {verdict: $rm[$k]} else {} end) as $v
-      | . + {attention: (. + $p + $v | attn_fleet)})' <<<"$1" 2>/dev/null || printf '%s' "$1"
+      | . + {attention: (. + $p + $v | attn_fleet)})' 2>/dev/null || printf '%s' "$1"
 }
 
 # _fleet_ls_group <snapshot-json> <owner> <heading>: one fleet table. The ATTENTION column is the item's

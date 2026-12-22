@@ -131,7 +131,7 @@
 .lrow.has-tank { display: flex; flex-direction: column; gap: 7px; }
 .tank { display: grid; grid-template-columns: minmax(0, 1fr) 1.9em 4.3em; gap: 3px 6px; align-items: center; width: 100%; }
 .tank .nm { grid-column: 1 / 3; font-size: .92rem; min-width: 0; }
-.tank .nmt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tank .nmt { white-space: normal; line-height: 1.25; }
 .tank .lfn { text-align: end; white-space: nowrap; }
 .tank .lfu { font-weight: 400; font-size: .85em; }
 .lrow .lsay { grid-column: 1 / -1; font-size: .78rem; font-weight: 600; line-height: 1.3; text-align: start; }
@@ -167,5 +167,5 @@ body { margin: 0; }
 #hc .lwk { font-size: .78rem; line-height: 1.35; }
 .app { min-height: calc(100dvh - var(--alive-h, 0px)); }
 .decs > :only-child { max-width: none; } .decs > :only-child > p { max-width: 80ch; }
-.main .rfr, .rail #checkplans { min-height: 28px; }
+.main .rfr, .rail #checkplans { min-height: 28px; } .rail #checkplans { padding-inline: 7px; } #lstamp { font-size: .7rem; }
 #scount .rq { display: inline-block; min-width: 20px; padding: 0 6px; border-radius: 999px; background: var(--hi); color: var(--on-hi); text-align: center; }

@@ -6,7 +6,7 @@
 _OSRC_BOOST_WORDS="${_OSRC_BOOST_WORDS:-$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)/boost-words.txt}"
 
 # _boost_pick <max> <fields-csv> : prompt on stdin -> "field|term|meaning|ask" lines, best first.
-# A trigger counts at the start of a word ("animat" finds "animation"). A word needs a trigger of its own, or its field
+# A trigger counts at the start of a word ("animat" finds "animation"); up to 3 letters, only as a whole word ("ci", not "city"). A word needs a trigger of its own, or its field
 # asked for by name; ties keep the file's order, and one field gives at most three words, so a UI prompt still
 # hears about tests.
 _boost_pick() {
@@ -15,7 +15,8 @@ _boost_pick() {
     FNR == 1 { t = tolower(t); gsub(/[^a-z0-9]+/, " ", t); t = " " t " "; want = "," tolower(want) "," }
     /^#/ || NF < 5 { next }
     { named = index(want, "," $1 ","); if (want != ",," && !named) next
-      s = named ? 1 : 0; k = split($5, g, ","); for (i = 1; i <= k; i++) if (index(t, " " g[i])) s += 2
+      if ($1 == "game" && !named && t !~ / (game|platformer|player)/) next   # "make the button jump out" is no game
+      s = named ? 1 : 0; k = split($5, g, ","); for (i = 1; i <= k; i++) if (index(t, " " g[i] (length(g[i]) > 3 ? "" : " "))) s += 2
       if (s) { n++; sc[n] = s; f[n] = $1; row[n] = $1 "|" $2 "|" $3 "|" $4 } }
     END { cap = (want == ",,") ? 3 : max
       for (c = 0; c < max; c++) { b = 0
@@ -29,7 +30,7 @@ cmd_boost() {
   while [ $# -gt 0 ]; do a="$1"; shift
     case "$a" in
       --max) max="${1:-}"; [ $# -gt 0 ] && shift; case "$max" in ''|*[!0-9]*|0) die "boost: --max needs a number above 0" ;; esac ;;
-      --field|--fields) fields="${1:-}"; [ $# -gt 0 ] && shift; [ -n "$fields" ] || die "boost: --field needs a name (see: boost --list)" ;;
+      --field|--fields) fields="${1:-}"; [ $# -gt 0 ] && shift; case "$fields" in *[a-zA-Z]*) ;; *) false ;; esac || die "boost: --field needs a name (see: boost --list)" ;;
       --json) json=1 ;;
       -h|--help) printf '%s\n' 'boost: expert words that fit a prompt, plus the rules for rewriting it. Runs locally, calls no model.' \
           '  boost "make the dashboard look better"   boost - < brief.md   (use the file form for text you did not write)' \

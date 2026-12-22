@@ -11,9 +11,10 @@
     set(k, v) { mem[k] = !!v; try { localStorage.setItem(k, v ? '1' : '0'); } catch (e) {} },
     // The one fold of the page. Its whole header row is the button, and the header stays at the top of the window
     // while its content scrolls, so a long fold closes from anywhere; closing brings the header back into view.
+    // (the header has an id so keyboard focus survives the redraw)
     make(id, key, label, body, def, el, ic) {
       const det = el('details', 'mc-fold'), s = el('summary'), ch = ic('chevron-right'), F = window.OSRC_HUB_FOLD;
-      det.id = id; det.open = F.get(key, def); ch.setAttribute('class', 'chev'); s.append(ch, el('span', null, label)); det.append(s, body);
+      det.id = id; s.id = id + '-head'; det.open = F.get(key, def); ch.setAttribute('class', 'chev'); s.append(ch, el('span', null, label)); det.append(s, body);
       // Drawing a fold open fires toggle too: only a change is the user's choice, so a default can still move on.
       det.addEventListener('toggle', () => { if (det.open !== F.get(key, def)) F.set(key, det.open); if (!det.open && det.getBoundingClientRect && det.getBoundingClientRect().top < 0) det.scrollIntoView({ block: 'start' }); });
       return det;
@@ -22,7 +23,7 @@
 
   window.OSRC_HUB_QUEUE = function (ctx, h) {
     const { el, ic, openDecs } = ctx, F = window.OSRC_HUB_FOLD;
-    let openKey = null;   // null: the first question is open; '': the user closed them all
+    const opened = {};   // the reader's own choice per question; until then the first one is open
     const keyOf = ({ p, d }) => (d.owner || p.id) + '-' + d.id;
 
     function split(projects) {
@@ -48,8 +49,8 @@
       const ch = ic('chevron-right'); ch.setAttribute('class', 'chev');
       b.append(t, m, ch); li.append(b);
       b.addEventListener('click', () => {
-        // The question open above this one closes and everything moves up: keep the clicked row under the pointer.
-        const at = b.getBoundingClientRect().top; openKey = isOpen ? '' : k; h.render();
+        // Only the clicked question moves: closing another one above it would pull the page from under the pointer.
+        const at = b.getBoundingClientRect().top; opened[k] = !isOpen; h.render();
         const n = document.getElementById('tp-' + k); if (!n) return;
         n.focus({ preventScroll: true }); window.scrollBy({ top: n.getBoundingClientRect().top - at, behavior: 'instant' });
       });
@@ -67,9 +68,9 @@
 
     function queue(q, title) {
       const all = q.now.concat(q.older); if (!all.length) return null;
-      const known = openKey && all.some((x) => keyOf(x) === openKey);
-      const cur = openKey === '' ? '' : known ? openKey : q.now.length ? keyOf(q.now[0]) : '';
-      const list = (xs) => { const ul = el('ul', 'qlist'); xs.forEach((x) => ul.append(item(x, keyOf(x) === cur))); return ul; };
+      const first = q.now.length ? keyOf(q.now[0]) : '', isOpen = (k) => (k in opened ? opened[k] : k === first);
+      if (first && !(first in opened)) opened[first] = true;   // it stays open when a more urgent one arrives above it
+      const list = (xs) => { const ul = el('ul', 'qlist'); xs.forEach((x) => ul.append(item(x, isOpen(keyOf(x))))); return ul; };
       const sec = el('section', 'toppri queue' + (q.now.length ? '' : ' calm'));
       if (q.now.length) { const t = el('h2', null, title); t.id = 'tp-h'; sec.setAttribute('aria-labelledby', 'tp-h'); sec.append(t, list(q.now)); }
       if (q.older.length) sec.append(fold('older-fold', 'mc-older-open', q.older.length + (q.older.length === 1 ? ' older question, may be settled already' : ' older questions, may be settled already'), list(q.older), false));

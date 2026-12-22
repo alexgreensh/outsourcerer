@@ -397,11 +397,11 @@ a.pill svg { width: 13px; height: 13px; }
   // A poll that brings the same data re-renders nothing (exported_at is ignored), but the band tracker still sees the new export.
   const sig = (snap) => JSON.stringify(snap.docs.map((d) => [d.id, d.data()]), (k, v) => (k === 'exported_at' || k === 'summaryAt' ? undefined : v));
   function applyProjects(snap) {
-    const s = sig(snap); if (s === sigP && !firstPull && !pullErr) { const ex = {}; snap.docs.forEach((d) => { ex[d.id] = d.data().exported_at; }); projects.forEach((p) => { if (ex[p.id] !== undefined) p.exported_at = ex[p.id]; }); if (A && A.refresh(projects).moved) pollRender(); return; } sigP = s;
+    const s = sig(snap); if (s === sigP && !firstPull && !pullErr) { const ex = {}; snap.docs.forEach((d) => { ex[d.id] = d.data().exported_at; }); projects.forEach((p) => { if (ex[p.id] !== undefined) p.exported_at = ex[p.id]; }); if (A && A.refresh(projects).moved) { renderRail(); pollRender(); } return; } sigP = s;
     pullErr = '';
     projects = snap.docs.map((d) => Object.assign({ id: d.id }, d.data())).map((p) => (window.OSRC_HUB_CLEAN ? OSRC_HUB_CLEAN.project(p) : p)).filter((p) => p.status !== 'archived').sort((a, b) => (a.order || 99) - (b.order || 99));
     if (firstPull) { current = pickStart(); firstPull = false; } else if (current && !projects.some((p) => p.id === current)) current = null;
-    renderRail(); if (A) A.refresh(projects); pollRender();   // the title counts even while a render is held
+    if (A) A.refresh(projects); renderRail(); pollRender();   // count first: the sidebar shows the same number; the title counts even while a render is held
   }
   function applyLimits(snap) {
     const s = sig(snap); if (s === sigL) return; sigL = s;
@@ -715,13 +715,13 @@ a.pill svg { width: 13px; height: 13px; }
     const fb = $('lfold'); if (fb) { const ps = typeof plansShown === 'function' ? plansShown() : true; fb.setAttribute('aria-expanded', String(ps)); box.hidden = !ps; }
     const at = Math.max(plansChecked, ...limits.map((l) => Date.parse(l.updatedAt || '') || 0));
     const localHM = (ms) => (H && H.localStamp ? H.localStamp(ms) : new Date(ms).toTimeString().slice(0, 5));
-    const ls = $('lstamp'), hm = at > 0 ? localHM(at) : ''; ls.replaceChildren(); const lchecking = $('checkplans') && $('checkplans').dataset.state === 'checking'; if (hm && !lchecking) { ls.append(el('span', 'lstt', 'checked ' + hm)); ls.title = 'Plans checked ' + hm; }   // short, one line; while a check runs the button's 'Checking…' is the one state
+    const ls = $('lstamp'), hm = at > 0 ? localHM(at) : ''; ls.replaceChildren(); const lchecking = $('checkplans') && $('checkplans').dataset.state === 'checking'; if (hm && !lchecking) { ls.append(el('span', 'lstt', 'at ' + hm)); ls.title = 'Plans checked ' + hm; }   // short, one line; while a check runs the button's 'Checking…' is the one state
     ls.dataset.at = at > 0 ? new Date(at).toISOString() : ''; ls.dataset.live = '1'; ls.dataset.rk = 'limits'; staleCheck();
     limits.forEach((l) => {   // every plan, always: a plan that is out is the one worth seeing
       const st = l.state || 'ok', PW = window.OSRC_HUB_PLANS, say = PW && PW.word ? PW.word(l, LSTATE) : LSTATE[st] || st;
       const r = el('button', 'lrow'); r.type = 'button'; r.id = 'lim-' + l.id;
       const nm = el('span', 'nm'); nm.append(hlogo(l), el('span', 'nmt', l.name || l.id)); const billing = l.billing || (l.paid ? 'metered' : 'subscription'); const subs = /^subscription/i.test(l.left || ''); let tag = null; if ((billing === 'metered' && !subs && !/^pay per use$/i.test(l.left || '')) || (billing === 'unknown' && !l.plan_seen)) { tag = el('span', 'paidtag', billing === 'metered' ? 'pay per use' : 'plan not confirmed'); tag.title = billing === 'metered' ? 'Billed per use. Outsourcerer asks before every run.' : 'Outsourcerer could not confirm a plan login, so it asks before every run.'; }
-      const tk = PW && PW.rows ? PW.rows(l, el, (i) => (i ? el('span', 'hlogo') : hlogo(l))) : null;   // one tank per model pool: what is left, and its reset
+      const tk = PW && PW.rows ? PW.rows(l, el, () => hlogo(l)) : null;   // one tank per model pool: what is left, and its reset
       if (tk) { r.classList.add('has-tank'); r.append(...tk); const cv = String(l.left || '').split(', ').slice(1).join(', '); if (cv && !/^LOW/.test(cv)) r.append(el('span', 'lsay', cv)); }
       else r.append(nm, leftEl(String(l.left || LSTATE[st] || '').split(' · ')[0]));   // engine notes after the number stay in the hover card
       const wl = !tk && PW && PW.windows ? PW.windows(l, el, ic) : null;

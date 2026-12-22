@@ -61,4 +61,22 @@ out="$(lib _osrc_hub_apply_board '{"decisions":[],"lanes":[]}' "$b")"
 t "a rule is a note, a title with ? is a question, pending is not an answer" '[.decisions[] | "\(.id)=\(.status)"] == ["R=note","T=wait","P=wait","A=done","O=note","S=done"] and (.decisions[2] | has("answer") | not)' "$out"
 old="$(lib eval 'jq -r --argjson lim 60 --argjson now "$(date +%s)" "$_OSRC_QUESTION_JQ $_SG_OLD_JQ"' <<<"$(jq '.board.decisions | map(. + {askedAt:"2020-01-01T00:00:00Z"})' <<<"$b")")"
 [ "$old" = "T (Ship on Friday?), P (Price?)" ] && ok "the stop guard asks only about what the page calls open" || no "stale questions: $old"
+# A board keeps the finished jobs that still need a verdict, and a merged card keeps its board whichever session leads.
+now="$(date +%s)"; D='{"id":"p","liveLanes":0,"decisions":[],"lanes":[{"id":"j1","short":"j1","status":"Done","state":"done","ended":true,"reviewNeedsYou":{"item":"r1"}},{"id":"j2","short":"j2","status":"Done","state":"done","ended":true,"proof":{"stopped":true}},{"id":"j3","short":"j3","status":"Done","state":"done","ended":true}]}'
+C='{"board":{"freeze":"Thu","tasks":[{"id":"T1","short":"One","status":"Building","pct":40}]}}'
+bd="$(lib _osrc_hub_apply_board "$D" "$C")"; out="$(lib _osrc_hub_truth "$bd" "$now")"
+t "finished work that needs a verdict shows under a board, settled work does not" '[.jobsWaiting[] | "\(.id)=\(.attention)"] == ["j1=review","j2=proof"]' "$out"
+for at in 9 1; do
+  A='{"id":"s1","projectKey":"k","orchestrators":[{"id":"s1","lastAt":'$at'}],"liveLanes":1,"decisions":[],"lanes":[]}'
+  B="$(lib _osrc_hub_apply_board '{"id":"s2","projectKey":"k","orchestrators":[{"id":"s2","lastAt":5}],"liveLanes":1,"decisions":[],"lanes":[]}' "$C")"
+  t "the board stays on the card (other session active at $at)" '.[0] | .boardTracks == 1 and .freeze == "Thu" and .pct == 40' "$(lib _osrc_hub_group "[$A,$B]")"
+done
+# Runs without an owner: real counts, and one that waits keeps the card.
+sleep 60 & sp=$!; mkdir -p "$OSRC_HOME/jobs"
+for i in 1 2 3; do mkdir -p "$OSRC_HOME/jobs/un$i"; echo running > "$OSRC_HOME/jobs/un$i/status"; echo $sp > "$OSRC_HOME/jobs/un$i/pid"; echo '{}' > "$OSRC_HOME/jobs/un$i/meta.json"; done
+mkdir -p "$OSRC_HOME/jobs/un4"; echo permission-blocked > "$OSRC_HOME/jobs/un4/status"; echo '{}' > "$OSRC_HOME/jobs/un4/meta.json"
+t "three runs without an owner count as three" '.sessionsNow == 3 and .liveLanes == 1' "$(lib _osrc_hub_unowned_project "$now" 10:00)"
+rm -rf "$OSRC_HOME"/jobs/un[123]; kill $sp 2>/dev/null
+t "one that waits on you is on the page by itself" '[.projects[] | select(.id == "unowned") | .lanes[].attention] == ["approval"]' "$(lib cmd_hub_export)"
+lib eval 'OSRC_HUB_FAST=1 _osrc_hub_unowned_has_live' && ok "the live page keeps it too" || no "the fast check drops a waiting run"
 printf 'RESULT: %s passed, %s failed\n' "$pass" "$fail"; [ "$fail" = 0 ]

@@ -23,10 +23,11 @@ _osrc_hub_jcat() { printf '%s\n' "$@" | jq -cs 'add // []'; }
 # dcount: lanes -> counts and the lanes worth naming. A lane's category comes from its status
 # (review verdicts and done contracts are already folded in) and its live state.
 _OSRC_HUB_DERIVE_JQ='
-# dword: the status word a board wrote, in any case, alone or before a comma ("Merged, main green").
+# dword: the status word a board wrote, in any case, alone or before a comma, bracket or dash
+# ("Merged, main green", "Done (PR 82)"), or "Merged to main".
 # lib/hub-assets/hub-work.js stage() is the same rule on the page.
-def dword: (.status // "" | tostring | ascii_downcase | ltrimstr(" ") | sub("^round [0-9]+ "; "")
-  | [match("^((checked and merged|merged|done\\?|done|landed|shipped|released|live|finished|completed?|cancell?ed|closed|stopped|interrupted|failed|errored|error|timed out|timeout|wedged|crashed|killed|rejected|unverified|paused|can\u0027t check|in review|review|reviewed|approved|ready to merge|ready for review|ready|handed in|permission-blocked|blocked|idle|queued|planned|to ?do|waiting|parked|not started|on hold)(?=$|[,.;:!])|(blocked|waiting|parked|paused|on hold)(?= (on|by|for|until) ))").string][0]) // "";
+def dword: (.status // "" | tostring | ascii_downcase | gsub("^\\s+|\\s+$"; "") | sub("^round [0-9]+ "; "")
+  | [match("^((checked and merged|merged|done\\?|done|landed|shipped|released|live|finished|completed?|cancell?ed|closed|stopped|interrupted|failed|errored|error|timed out|timeout|wedged|crashed|killed|rejected|unverified|paused|can\u0027t check|in review|review|reviewed|approved|ready to merge|ready for review|ready|handed in|permission-blocked|blocked|idle|queued|planned|to ?do|waiting|parked|not started|on hold)(?=$|[,.;:!]| [(\u2013\u2014-])|(blocked|waiting|parked|paused|on hold)(?= (on|by|for|until) )|(checked and merged|merged|landed|shipped|released|done|finished|completed?|closed|failed|crashed)(?= (to|in) ))").string][0]) // "";
 def dcat: dword as $w | if $w | IN("merged", "checked and merged", "landed", "shipped", "released", "live") then "merged"
   elif ($w | IN("failed", "errored", "error", "timed out", "timeout", "wedged", "crashed", "killed", "rejected")) or .state == "failed" then "failed"
   elif $w | IN("canceled", "cancelled", "closed", "stopped", "interrupted") then "canceled"
@@ -283,6 +284,10 @@ _osrc_hub_group() {
                  | if $user == "user" then . else del(.status) end)
         + ($rep | {reported, reportedAt, pct, eta, etaNote, next, summary, summaryAt, cardStale, cardAgeMin}
                 + (if $user == "user" then {} else {status} end) | with_entries(select(.value != null)))
+        # The board comes from the newest session that has one, also when another session leads the card.
+        + ([$m[] | select((.boardTracks // 0) > 0)] | if length == 0 then {} else max_by(.boardUpdated // "")
+            | {boardTracks, flow, themes, freeze, boardUpdated, pctSource} + (if .pctSource == "board" then {pct} else {} end)
+            | with_entries(select(.value != null)) end)
         + {members: [$m[].id],
            lanes: [$m[] | .id as $o | .lanes[]? | . + {orch: $o}],
            decisions: [$m[] | .id as $o | .decisions[]? | . + {owner: $o}],

@@ -11,6 +11,7 @@ W='merged|Checked and merged|Landed|shipped|released|live|done|finished|complete
 W="$W|unverified|paused|in review|Round 6 in review|review|reviewed|approved|ready|ready to merge|ready for review|handed in"
 W="$W|fixing|fixing review|reviewing|blocked|idle|queued|planned|todo|to do|waiting|parked|not started|on hold|building|running|working||Merged, main green"
 W="$W|done?|stopped|interrupted|error|timed out|timeout|wedged|killed|rejected|permission-blocked|can't check|Done!|Waiting on review|Blocked by CI|parked until Monday"
+W="$W|Merged to main|Done (PR #82)|Shipped in 0.19|Blocked - needs Alex|Failed to start|Done — all green|  Done  |Live in 2 hours|Ready to start"
 # A job's own state next to a word that says something else: the page follows the export.
 W="$W|In review+failed|Building+failed|Blocked+done|Building+done|Queued+idle|Fixing review+done"
 out="$(jq -rn --arg w "$W" "$_OSRC_HUB_DERIVE_JQ $_OSRC_ATTN_JQ"' $w | split("|")[] | split("+") | {status: .[0], state: (.[1] // "")} | . as $l

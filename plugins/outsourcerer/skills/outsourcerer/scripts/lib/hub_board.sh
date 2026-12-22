@@ -88,7 +88,7 @@ _osrc_hub_apply_board() {
         + (if ($nums | length) > 0 then {pct:($nums | add / length | round), pctSource:"board"} else {pctSource:"report"} end)
         + (if ($stops | length) > 0 then {proofStops:$stops} else {} end)
         # Tracks replace the jobs as lanes: keep what _osrc_hub_truth needs to say which job waits on a person.
-        + {_jobs: [$jobs[] | select((.ended // false) | not)
+        + {_jobs: [$jobs[] | select(((.ended // false) | not) or (.proof.stopped? // false) == true or .reviewNeedsYou != null)
             | {id, short, status, state, session, model, note, repo, branch, startedAt, activeAt, stateAgeMin, proof, reviewNeedsYou} | with_entries(select(.value != null))]}
         + (if ($b.themes | type) == "array" and ($b.themes | length) > 0 then {themes:$b.themes} else {} end)
         + (if $brel != "" then {eta:$brel} else {} end)

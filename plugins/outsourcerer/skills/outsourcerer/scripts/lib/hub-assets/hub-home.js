@@ -86,7 +86,8 @@
       const firstSeg = String(o.name).split(' · ').find((x) => x && !isPromptTitle(x) && !idlike(x));
       o.name = (o.folder && sentenceCase(o.folder)) || (firstSeg && sentenceCase(firstSeg)) || 'Orchestrator session';
     }
-    if (Array.isArray(o.lanes)) o.lanes = o.lanes.map((l) => (idlike(l.short) || !l.short ? Object.assign({}, l, { short: l.model ? 'Lane · ' + l.model : 'Lane' }) : l));
+    // unnamed: several lanes can get this same name, and they are still different work (join in hub-work.js).
+    ['lanes', 'jobsWaiting'].forEach((k) => { if (Array.isArray(o[k])) o[k] = o[k].map((l) => (idlike(l.short) || !l.short ? Object.assign({}, l, { unnamed: true, short: l.model ? 'Lane · ' + l.model : 'Lane' }) : l)); });
     if (cardStaleInfo(o, nowMs)) { o.cardStale = true; delete o.next; }
     return o;
   }

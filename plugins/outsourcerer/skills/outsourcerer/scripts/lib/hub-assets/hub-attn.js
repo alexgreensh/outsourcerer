@@ -10,6 +10,8 @@
   const bandOf = (a) => (YOU.includes(a) ? 'you' : BACK.includes(a) ? 'back' : 'work');
   // Everything that can wait: a board's tracks, plus the jobs under it that no track names (jobsWaiting).
   const all = (p) => (p.lanes || []).concat(p.jobsWaiting || []);
+  // Two sessions on one card can both have a T1, so a lane's key names its session (same key as in hub-work.js).
+  const keyOf = (p, l) => p.id + '--' + (l.orch && l.orch !== p.id ? l.orch + '--' : '') + l.id;
   const HEADLINE = 'something is waiting on you', STEADY_MS = 1000, NOTE_KEY = 'osrc-hub-notify';
 
   // Lanes move band only once their new band held for one more export (a flicker never reshuffles the page).
@@ -22,7 +24,7 @@
       if (g !== gen) {
         gen = g; const live = {};
         projects.forEach((p) => all(p).forEach((l) => {
-          const k = p.id + '\n' + l.id, b = bandOf(l.attention), s = st[k]; live[k] = 1;
+          const k = keyOf(p, l), b = bandOf(l.attention), s = st[k]; live[k] = 1;
           if (!s) st[k] = { band: b, cand: null };
           else if (b === s.band) s.cand = null;
           else if (s.cand === b) { s.band = b; s.cand = null; moved = true; } else s.cand = b;
@@ -31,14 +33,14 @@
       }
       const items = {}, fresh = [];
       projects.forEach((p) => {
-        all(p).forEach((l) => { if (band(p, l) === 'you') items['l:' + p.id + '--' + l.id] = p; });
+        all(p).forEach((l) => { if (band(p, l) === 'you') items['l:' + keyOf(p, l)] = p; });
         openDecs(p).forEach((d) => { items['d:' + (d.owner || p.id) + '--' + d.id] = p; });
       });
       if (prev) Object.keys(items).forEach((k) => { if (!prev[k] && !fresh.includes(items[k])) fresh.push(items[k]); });
       prev = items;
       return { count: Object.keys(items).length, fresh, moved };
     }
-    const band = (p, l) => { const s = st[p.id + '\n' + l.id]; return s ? s.band : bandOf(l.attention); };
+    const band = (p, l) => { const s = st[keyOf(p, l)]; return s ? s.band : bandOf(l.attention); };
     return { update, band };
   }
 

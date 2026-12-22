@@ -154,6 +154,14 @@ A.refresh([wj]); ok(doc.title === '(' + (2 + decs.length) + ') Mission Control' 
 const wy = W.section(wj, wj.lanes.concat(L('r', 'Verdict', 'done', { attention: 'review' })), (p, l) => win.OSRC_HUB_ATTN.internals.bandOf(l.attention));
 ok(/Waiting on you \(3\)/.test(wy.textContent) && wy.querySelectorAll('[data-wait]').length === 3 && !/Finished/.test(wy.textContent), 'they get rows, and finished work that needs a verdict is not folded away');
 
+const tw = { id: 'm1', exported_at: 1, lanes: [L('T1', 'One', 'Building', { orch: 'm1' }), L('T1', 'Two', 'Building', { orch: 'm2', attention: 'approval' })] };
+A.refresh([tw]); ok(win.OSRC_HUB_ATTN.stuck(tw) === 1 && doc.title === '(' + (1 + decs.length) + ') Mission Control', 'two sessions that both have a T1: the one that waits still counts');
+const tws = W.section(tw, tw.lanes, (p, l) => win.OSRC_HUB_ATTN.internals.bandOf(l.attention)), twr = tws.querySelectorAll('li');
+ok(/Waiting on you \(1\)/.test(tws.textContent) && new Set(twr.map((x) => x.id)).size === 2, 'and each has its own row');
+ok(twr.some((x) => /Two, Building, waiting for your approval/.test(x.attrs['aria-label'])), 'a screen reader hears why a row waits');
+const un = W.section({ id: 'u' }, ['a', 'b', 'c'].map((i) => L(i, 'Lane · opus', 'building', { unnamed: true })), () => 'work');
+ok(/Being built \(3\)/.test(un.textContent), 'three lanes without a name are three rows, not one');
+
 const wt = W.section({ id: 'p', themes: [{ k: '', t: 'Everything' }, { t: 'No key' }] }, [L('t1', 'Plain', 'building'), L('t2', 'Odd', 'building', { theme: 'gone' })], () => 'work');
 ok(/Being built \(2\)/.test(wt.textContent) && /Plain/.test(wt.textContent) && /Odd/.test(wt.textContent), 'a theme with an empty or missing key loses no track');
 

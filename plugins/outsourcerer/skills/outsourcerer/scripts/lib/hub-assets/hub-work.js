@@ -6,7 +6,8 @@
    review counts as working there (an agent is on it) and stays with the reviews here. */
 (function () {
   'use strict';
-  const END = '(?=$|[,.;:!])', ON = /^(blocked|waiting|parked|paused|on hold) (on|by|for|until) .*/;   // "Blocked by CI" is blocked
+  const END = '(?=$|[,.;:!]| [(\u2013\u2014-])', ON = /^(blocked|waiting|parked|paused|on hold) (on|by|for|until) .*/;   // "Blocked by CI" is blocked
+  const TO = /^(checked and merged|merged|landed|shipped|released|done|finished|completed?|closed|failed|crashed) (to|in) .*/;   // "Merged to main"
   const RULE = [
     ['done', new RegExp('^(checked and merged|merged|done|landed|shipped|released|live|finished|completed?|cancell?ed|closed|stopped|interrupted)' + END)],
     ['failed', new RegExp('^(failed|errored|error|timed out|timeout|wedged|crashed|killed|rejected)' + END)],
@@ -16,7 +17,7 @@
   const SAYS = { finished: 'done', failed: 'failed', ready: 'review', waiting: 'wait' };
   // stage(lane) -> done | failed | wait | review | work.
   function stage(l) {
-    const s = String((l && l.status) || '').trim().toLowerCase().replace(/^round \d+ /, '').replace(ON, '$1');
+    const s = String((l && l.status) || '').trim().toLowerCase().replace(/^round \d+ /, '').replace(ON, '$1').replace(TO, '$1');
     const says = SAYS[l && l.attention]; if (says) return says;
     for (const [k, r] of RULE) if (r.test(s)) return k;
     return 'work';
@@ -32,7 +33,7 @@
   // One track run as several pieces (plan, build, speed, review) is one row that names its pieces.
   function join(xs) {
     const seen = new Map();
-    xs.forEach((l) => { const k = l.session ? l.id : [l.short, l.status, l.pct].join('\n'); if (seen.has(k)) seen.get(k).push(l); else seen.set(k, [l]); });
+    xs.forEach((l) => { const k = [l.orch].concat(l.session || l.unnamed ? l.id : [l.short, l.status, l.pct]).join('\n'); if (seen.has(k)) seen.get(k).push(l); else seen.set(k, [l]); });
     return [...seen.values()].map((ls) => (ls.length < 2 ? ls[0] : Object.assign({}, ls[0], { pieces: ls })));
   }
 
@@ -52,8 +53,8 @@
     const { el, chip, refs, fold, pctOk } = ctx;
 
     function row(p, l, g) {
-      const li = el('li', 'wrow g-' + g); li.id = 'lane-' + p.id + '-' + l.id; li.tabIndex = 0;
-      if (g === 'you') { li.dataset.wait = 'l:' + p.id + '--' + l.id; li.tabIndex = -1; }
+      const li = el('li', 'wrow g-' + g); const key = p.id + '--' + (l.orch && l.orch !== p.id ? l.orch + '--' : '') + l.id; li.id = 'lane-' + key; li.tabIndex = 0;
+      if (g === 'you') { li.dataset.wait = 'l:' + key; li.tabIndex = -1; }
       const st = String(l.status || (g === 'work' ? 'Building' : '')), long = st.length > 22;   // a sentence is a note, not a label
       const main = el('div', 'w-main'), nm = el('span', 'w-nm', l.short || l.id); main.append(nm);
       const rf = refs(l.repo || p.repo, [l.issues, l.prs].filter(Boolean).join(' ')); if (rf) nm.append(rf);
@@ -66,7 +67,7 @@
       if (st && !long && !PLAIN.test(st)) side.append(chip(st.charAt(0).toUpperCase() + st.slice(1)));
       if (l.session && g !== 'done') side.append(ctx.openBtn(p, l));
       li.append(main, side); ctx.detail(li, l);
-      li.setAttribute('aria-label', (l.short || l.id) + (st ? ', ' + st : ''));
+      li.setAttribute('aria-label', [l.short || l.id, st, g === 'you' && WHY[l.attention]].filter(Boolean).join(', '));
       return li;
     }
 

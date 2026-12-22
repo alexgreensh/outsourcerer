@@ -51,6 +51,13 @@ for st in done running; do
   kill -0 "$other" 2>/dev/null && ok "cancel of a $st job never kills a program that reused its pid" || bad "cancel of a $st job killed a stranger"
 done
 kill "$other" 2>/dev/null; wait "$other" 2>/dev/null
+# An ended job with no start time on record: its pid may be anyone's by now.
+sleep 60 & other=$!; mk r2 done; echo "$other" > "$J/r2/pid"; rm -f "$J/r2/pid_start"; cmd_cancel r2 >/dev/null 2>&1
+kill -0 "$other" 2>/dev/null && ok "cancel of an ended job without a start time kills nothing" || bad "an ended job without pid_start: a stranger was killed"
+# Its main process is gone, a child in its group is not: cancel says so.
+mk c1 interrupted; echo 999999 > "$J/c1/pid"; ps -o pgid= -p "$other" | tr -d ' ' > "$J/c1/pgid"; out="$(cmd_cancel c1 2>&1)"; rc=$?
+[ "$rc" = 1 ] && case "$out" in *"still running"*) kill -0 "$other" 2>/dev/null ;; *) false ;; esac && ok "a child left behind is reported, not killed" || bad "left-behind child: rc=$rc $out"
+kill "$other" 2>/dev/null; wait "$other" 2>/dev/null
 if [ "$(id -u)" != 0 ]; then
   mk w1 running; chmod 500 "$J/w1"; out="$(cmd_cancel w1 2>&1)"; rc=$?; chmod 700 "$J/w1"
   [ "$rc" = 1 ] && case "$out" in "could not cancel w1"*) true ;; *) false ;; esac && ok "a cancel that cannot be recorded says so" || bad "unwritable: rc=$rc $out"

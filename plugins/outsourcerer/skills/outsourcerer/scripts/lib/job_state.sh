@@ -60,7 +60,7 @@ cmd_cancel() {
   local id="${1:-}"; [ -n "$id" ] || die "cancel needs a job id"
   case "$id" in .|..|*/*) die "not a job id: $id" ;; esac
   local jd="$OSRC_JOBS/$id"; [ -d "$jd" ] || die "no such job: $id"
-  local st pid now ended=0 guess=0 left=0 rc=0; st="$(_reconcile_status "$id" 2>/dev/null)"
+  local st pid now ended=0 guess=0 left=0 rc=0 warn=0; st="$(_reconcile_status "$id" 2>/dev/null)"
   # A launch with no process after its grace time reads as failed, but that is a guess: the worker may still
   # come up. No pid, no exit code and the "stillborn" note say it is the guess, so it is canceled like a live one.
   if [ "$st" = failed ] && [ ! -e "$jd/pid" ] && [ ! -e "$jd/exit" ]; then
@@ -73,8 +73,12 @@ cmd_cancel() {
     echo "could not cancel $id: its folder cannot be written ($jd), so it may still be running" >&2; return 1
   fi
   pid="$(cat "$jd/pid" 2>/dev/null)"
-  if [ -n "$pid" ]; then _kill_job "$jd" "$pid" || left=1; fi   # _kill_job never signals a pid that now belongs to another program
+  # _kill_job never signals a pid that now belongs to another program. An ended job's pid is likely reused, so
+  # there the start time must be on record and match; no record means no signal.
+  if [ -n "$pid" ] && { [ "$ended" = 0 ] || _pid_start_file_match "$pid" "$jd/pid_start"; }; then _kill_job "$jd" "$pid" || left=1; fi
   _osrc_disk_resume_rec "$jd/disk-paused" 2>/dev/null   # disk-paused: SIGCONT so the TERM lands and the supervisor reaps
+  # Its main process can be gone while a child in its group lives on. Say so; never kill on the number alone.
+  if [ -s "$jd/pgid" ] && _osrc_job_group_left "$jd"; then sleep 0.3; _osrc_job_group_left "$jd" && warn=1; fi
   now="$(cat "$jd/status" 2>/dev/null)"
   if [ "$ended" = 1 ]; then echo "$id had already ended ($st); its result is unchanged"
   elif [ -n "$pid" ] && _osrc_job_pid_alive "$jd" "$pid"; then
@@ -84,10 +88,13 @@ cmd_cancel() {
     rm -f "$jd/cancel-requested" 2>/dev/null; echo "$id ended by itself first ($now); its result is unchanged"
   elif ! _osrc_job_mark_canceled "$jd" 2>/dev/null; then
     echo "stopped $id, but its status could not be written ($jd)" >&2; rc=1
-  elif [ "$left" = 1 ] && [ -s "$jd/pgid" ] && _osrc_job_group_left "$jd"; then
+  elif [ "$warn" = 1 ]; then warn=0
     printf 'kill-survivors-remain\n' >> "$jd/reason" 2>/dev/null
     echo "canceled $id, but some of its processes are still running (group $(cat "$jd/pgid" 2>/dev/null))" >&2; rc=1
   else echo "canceled $id"; fi
+  if [ "$warn" = 1 ]; then
+    echo "  warning: something in its process group $(cat "$jd/pgid" 2>/dev/null) is still running, probably a child it left behind. Look: ps -axo pid,pgid,command | awk '\$2 == $(cat "$jd/pgid" 2>/dev/null)'" >&2; rc=1
+  fi
   # DISCLOSED limitation: Cline's hub/spoke topology can detach spokes outside this job's tree, which
   # _kill_tree may not reach; warn so the operator can check for survivors.
   local _clane; _clane="$(jq -r '.lane // .provider // ""' "$jd/meta.json" 2>/dev/null)"

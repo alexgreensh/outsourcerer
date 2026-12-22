@@ -522,6 +522,10 @@ EOF
     id="${jd%/}"; id="${id##*/}"
     case "$_nl$claimed" in *"$_nl$id$_nl"*) continue ;; esac
     st=""; [ -f "$jd/status" ] && IFS= read -r st 2>/dev/null < "$jd/status" || true
+    # Stopped in the last day and waiting for a person: that keeps the card as much as a running job does.
+    case "$st" in *blocked) [ -n "$(find "$jd" -maxdepth 0 -mtime -1 2>/dev/null)" ] && return 0 ;; esac
+    [ -f "$OSRC_HOME/proof/$id/rounds.json" ] && grep -q '"stopped": *true' "$OSRC_HOME/proof/$id/rounds.json" 2>/dev/null \
+      && [ -n "$(find "$jd" -maxdepth 0 -mtime -1 2>/dev/null)" ] && return 0
     _osrc_job_ended "$st" && continue
     if [ -s "$jd/exit" ]; then
       IFS= read -r rc 2>/dev/null < "$jd/exit" || rc=""

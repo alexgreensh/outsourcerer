@@ -550,6 +550,11 @@ _osrc_hub_project_mtime() {
   date -u -r "$best" '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || date -u -d "@$best" '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || printf ''
 }
 
+# _osrc_hub_lane_seen <lane-json> <id> -> the lane with its live state and proof, as an owned lane gets them.
+_osrc_hub_lane_seen() {
+  local l="$1"; ! type _osrc_hub_lane_live_fields >/dev/null 2>&1 || l="$(_osrc_hub_lane_live_fields "$l" "$2")"
+  ! type osrc_proof_hub_lane >/dev/null 2>&1 || l="$(osrc_proof_hub_lane "$l")"; printf '%s' "${l:-$1}"
+}
 # _osrc_hub_unowned_project -> project doc for targets no owner session claims
 # (jobs launched without CLAUDE_CODE_SESSION_ID, remote lanes added the same way).
 _osrc_hub_unowned_project() {
@@ -570,7 +575,7 @@ _osrc_hub_unowned_project() {
     [ -f "$rf" ] || continue
     id="$(basename "$rf" .json)"
     case "$_nl$claimed$_nl" in *"$_nl$id$_nl"*) continue ;; esac   # no grep per dir
-    lane="$(_osrc_hub_lane_remote "$id")" && [ -n "$lane" ] && lanes="$(_osrc_hub_jcat "$lanes" "[$lane]")"
+    lane="$(_osrc_hub_lane_remote "$id")" && [ -n "$lane" ] && lanes="$(_osrc_hub_jcat "$lanes" "[$(_osrc_hub_lane_seen "$lane" "$id")]")"
   done
   # Unowned job dirs (recent or live only — ancient done dirs are gc's job, not the hub's).
   local jd st mt now_s
@@ -582,16 +587,16 @@ _osrc_hub_unowned_project() {
     st="$(cat "$jd/status" 2>/dev/null || echo '?')"
     mt="$(stat -c %Y "$jd" 2>/dev/null || stat -f %m "$jd" 2>/dev/null || echo 0)"
     _osrc_job_ended "$st" && [ $(( now_s - ${mt:-0} )) -ge 86400 ] && continue
-    lane="$(_osrc_hub_lane_job "$id")" && [ -n "$lane" ] && lanes="$(_osrc_hub_jcat "$lanes" "[$lane]")"
+    lane="$(_osrc_hub_lane_job "$id")" && [ -n "$lane" ] && lanes="$(_osrc_hub_jcat "$lanes" "[$(_osrc_hub_lane_seen "$lane" "$id")]")"
   done
   [ "$lanes" != "[]" ] || return 0
   local upda live=0 act
   for id in $(jq -r '.[].id' <<<"$lanes"); do act="$(_osrc_hub_lane_activity "$id")"; [ "${act##* }" = 1 ] && live=1; done
   upda="$(_osrc_hub_project_mtime unowned 0 "$live")"
   jq -c --arg id unowned --arg name "Unowned runs" --argjson order 999 --arg upd "$upd" \
-    --arg upda "$upda" --argjson live "$live" --argjson now "$now" --argjson decs '[]' '. as $lanes |
+    --arg upda "$upda" --argjson live "$live" --argjson now "$now" --argjson decs '[]' "${_OSRC_HUB_DERIVE_JQ:-def dnow: false;}"' . as $lanes |
     {id:$id, name:$name, order:$order, updated:$upd, exported_at:$now, lanes:$lanes, decisions:$decs,
-     tagline:"Runs launched without an owning orchestrator session.", liveLanes:$live, status:(if $live == 1 then "building" else "idle" end)}
+     tagline:"Runs launched without an owning orchestrator session.", liveLanes:$live, sessionsNow:([$lanes[] | select(dnow)] | length), status:(if $live == 1 then "building" else "idle" end)}
     + (if $upda=="" then {} else {updatedAt:$upda} end)' <<<"$lanes"
 }
 
@@ -833,8 +838,9 @@ _osrc_hub_export_run() {
   fi
   if [ -z "$proj" ]; then
     local uj; uj="$(_osrc_hub_unowned_project "$now" "$upd")"
+    [ -z "$uj" ] || ! type _osrc_hub_truth_safe >/dev/null 2>&1 || uj="$(_osrc_hub_truth_safe "$uj" "$now")"   # each lane's attention
     [ -z "$uj" ] || uj="$(_osrc_hub_status_override unowned "$uj")"
-    [ -n "$uj" ] && jq -e '.liveLanes > 0' >/dev/null 2>&1 <<<"$uj" && projects="$(_osrc_hub_jcat "$projects" "[$uj]")"
+    [ -n "$uj" ] && jq -e '.liveLanes > 0 or any(.lanes[]; .attention | IN("approval", "question", "proof", "review", "stalled", "limit"))' >/dev/null 2>&1 <<<"$uj" && projects="$(_osrc_hub_jcat "$projects" "[$uj]")"
   elif [ "$found" = 0 ]; then
     echo "hub export: no project '$proj' (slugs: owners/*, hub/decisions/*.json, hub/projects/*.json)" >&2
   fi
