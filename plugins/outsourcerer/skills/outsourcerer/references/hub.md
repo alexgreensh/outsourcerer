@@ -55,7 +55,7 @@ windows over the same models share a bar and the tightest one counts; separate m
 The tick marks where steady use would be. A plan heading for empty before its reset says when ("At this pace,
 empty on Thu"). Under 10% reads "Nearly out"; "Out" means 0% left or your own cap stopped it. An `unknown` row
 says how old its reading is and draws no bar. Click a plan for all its windows, models, cap and source. The
-header reads "checked HH:MM", and the same 45-minute stale alarm applies. `hub limits` prints only these rows
+header reads "at HH:MM", and the same 45-minute stale alarm applies. `hub limits` prints only these rows
 (`{generated_at, limits}`) without building the projects; `hub serve` polls it every `OSRC_HUB_LIMITS_SECS` (15).
 
 Projects with `status: "shipped"` move out of "Running now" into a folded
