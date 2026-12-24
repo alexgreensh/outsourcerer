@@ -248,20 +248,32 @@ _ws_channel() { # <sid> -> custom | tmux
   [ -n "$p" ] && have tmux && _ws_pane_ok "$1" "$p" && { printf tmux; return 0; }
   return 1
 }
+# Type the wake into the pane and prove it landed. Caller holds the endpoint mutation lock.
+_ws_type() { # <pane> <message>
+  local p="$1" msg="$2" cap base bhist snip rc
+  cap="$(_osrc_screen_capture "$p")" || return 4   # with colours: a greyed-out placeholder is an empty composer
+  _osrc_screen_analyze_text cc <<<"$cap"; base="$OSRC_SCR_STATE"
+  # Only into an empty composer of an idle session: never over the user's typing or a prompt.
+  [ "${OSRC_SCR_COMPOSER_FOUND:-0}" = 1 ] && [ -z "$(printf '%s' "$OSRC_SCR_COMPOSER" | tr -d ' \t\n')" ] || return 5
+  case "$base" in idle|composer|limit|done) ;; *) return 5 ;; esac
+  snip="$(printf '%s' "$msg" | cut -c1-24)"; bhist="$(_osrc_scr_history_count "$snip")"
+  tmux send-keys -t "$p" -l -- "$msg" || return 1
+  _osrc_keys_enter_ok "$p" cc || return 5   # a menu opened while typing: Enter would answer it
+  tmux send-keys -t "$p" Enter || return 1
+  _osrc_send_verify_screen "$p" cc "$snip" "$base" "$bhist" 0; rc=$?
+  # A menu over the unsent wake: wipe the text, so the menu can be answered; the wake is retried.
+  [ "$rc" != 5 ] || _osrc_composer_unblock_locked "$p" cc 0
+  return "$rc"
+}
 _ws_send() { # <channel> <sid> <dir> <wake-file>: rc 0 only with proof the session got it
-  local ch="$1" sid="$2" s="$3" w="$4" msg p cap base bhist snip
+  local ch="$1" sid="$2" s="$3" w="$4" msg p rc
   msg="$(cat "$s/msg")"
   case "$ch" in
     custom) OSRC_WAKE_SESSION="$sid" OSRC_WAKE_EVENT="$(cat "$w")" sh -c "$OSRC_WATCH_DELIVER_CMD" osrc-watch "$msg" < "$w" ;;
     tmux)
-      p="$(cat "$s/pane")"; cap="$(tmux capture-pane -p -t "$p" 2>/dev/null)" || return 4
-      _osrc_screen_analyze_text cc <<<"$cap"; base="$OSRC_SCR_STATE"
-      # Only into an empty composer of an idle session: never over the user's typing or a prompt.
-      [ "${OSRC_SCR_COMPOSER_FOUND:-0}" = 1 ] && [ -z "$(printf '%s' "$OSRC_SCR_COMPOSER" | tr -d ' \t\n')" ] || return 5
-      case "$base" in idle|composer|limit|done) ;; *) return 5 ;; esac
-      snip="$(printf '%s' "$msg" | cut -c1-24)"; bhist="$(_osrc_scr_history_count "$snip")"
-      tmux send-keys -t "$p" -l -- "$msg" && tmux send-keys -t "$p" Enter || return 1
-      _osrc_send_verify_screen "$p" cc "$snip" "$base" "$bhist" 0 ;;
+      p="$(cat "$s/pane")"; _endpoint_mutation_lock "$p" || return 5
+      _ws_type "$p" "$msg"; rc=$?
+      _endpoint_mutation_unlock "$(printf '%s' "$p" | cksum | awk '{print $1}')"; return "$rc" ;;
     *) return 1 ;;
   esac
 }

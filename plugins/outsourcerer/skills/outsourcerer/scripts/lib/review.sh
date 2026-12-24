@@ -71,9 +71,11 @@ _osrc_review_send() { # <session> <one-line message>
   fi
   tmux has-session -t "=$s" 2>/dev/null || return 1
   probe="$(printf '%s' "$m" | cut -c1-24)"
+  _osrc_keys_ok "$s" || return 1   # an open prompt would take the keys
   tmux send-keys -t "$s" -l -- "$m" || return 1
   sleep "${OSRC_REVIEW_SEND_PAUSE:-0.3}"
   for i in 1 2; do
+    _osrc_keys_enter_ok "$s" || return 1   # a menu opened: Enter would answer it
     tmux send-keys -t "$s" Enter || return 1
     sleep "${OSRC_REVIEW_SEND_PAUSE:-0.3}"
     tail_text="$(tmux capture-pane -p -t "$s" 2>/dev/null | grep -v '^[[:space:]]*$' | tail -n 8)"

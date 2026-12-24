@@ -204,7 +204,7 @@ _OSRC_LIBEND_SPENDPATHS=1   # last line: the loader proves this lib loaded whole
 # ids on the visible pane with the mark's copy, which covers a full history and a frame repainted
 # on the same rows.
 _osrc_dv_model_verify() {
-  local pane="$1" want seen="" ids i prev mark="${3:-}"
+  local pane="$1" want seen="" ids i prev undone="" mark="${3:-}"
   want="$(printf '%s' "${2:-}" | tr '[:upper:]' '[:lower:]')"
   ids="$(_catalog_load dv 2>/dev/null | tr '[:upper:]' '[:lower:]')"
   for i in 1 2 3; do
@@ -221,12 +221,16 @@ _osrc_dv_model_verify() {
   if [ -z "$seen" ]; then
     # Unreadable: put the pane back on the model the session record names, so the record (which the
     # send, cap and watcher gates judge) never trails a model the pane may be running.
-    [ -n "$prev" ] && _session_model_restore_devin "$pane" "$prev" >/dev/null 2>&1
-    echo "ERROR: session model: could not read which model the Devin picker selected, so the switch to $2 is UNVERIFIED${prev:+ and was undone (back to $prev)} (a fuzzy match can land on a paid sibling). Check now:  $0 session read   and stop the session if it shows another model." >&2
+    # An open prompt stops the way back too: say so, never "undone".
+    if [ -n "$prev" ]; then
+      if _session_model_restore_devin "$pane" "$prev" >/dev/null 2>&1; then undone=" and was undone (back to $prev)"; else undone=" and could NOT be undone (back to $prev)"; fi
+    fi
+    echo "ERROR: session model: could not read which model the Devin picker selected, so the switch to $2 is UNVERIFIED${undone} (a fuzzy match can land on a paid sibling). Check now:  $0 session read   and stop the session if it shows another model." >&2
     return 1
   fi
   echo "ERROR: session model: the Devin picker selected $seen, not $2 (the model the spend gate judged).${prev:+ Switching back to $prev.} Re-run with the exact id:  $0 session model <id>" >&2
-  [ -n "$prev" ] && _session_model_restore_devin "$pane" "$prev" >/dev/null 2>&1
+  [ -z "$prev" ] || _session_model_restore_devin "$pane" "$prev" >/dev/null 2>&1 ||
+    echo "ERROR: session model: switching back to $prev did not go through; the session may still run $seen." >&2
   return 1
 }
 # _osrc_dv_pane_id <ids> -> the last catalog id (lowercase) on the last 3 non-blank lines of stdin.
