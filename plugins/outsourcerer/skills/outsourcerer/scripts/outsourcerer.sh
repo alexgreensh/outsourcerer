@@ -2789,9 +2789,9 @@ _codex_image_available() {
   _OSRC_CODEX_IMG=0
   have codex || return 1
   local out
-  out="$(codex login status 2>&1)" || return 1
+  out="$(_timeout 10 codex login status 2>&1)" || return 1
   grep -qi "logged in" <<<"$out" || return 1
-  out="$(codex features list 2>&1)" || return 1
+  out="$(_timeout 10 codex features list 2>&1)" || return 1
   # Here-strings, not pipelines: a feature list longer than the pipe buffer makes
   # `printf | grep -q` take grep's early-exit SIGPIPE (141) under pipefail, a false miss.
   grep -qi "image_generation" <<<"$out" || return 1

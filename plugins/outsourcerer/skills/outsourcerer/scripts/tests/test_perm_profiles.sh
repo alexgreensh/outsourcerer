@@ -20,8 +20,8 @@
 #   * scripts/lib/*.sh loads when outsourcerer.sh is invoked THROUGH A SYMLINK
 #     (LOADER.md: $SCRIPT_DIR points at the link's dir, not the real one).
 #
-# Deterministic: no engine needs to be installed for the flag-matrix assertions; adapter
-# checks SKIP when the lane's CLI is absent. OSRC_HOME is scratch. No tmux.
+# Deterministic: the adapter checks run against fake CLIs whose --help prints what each adapter looks
+# for, so they run on every machine. OSRC_HOME is scratch. No tmux.
 # Run: bash test_perm_profiles.sh
 set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"; SRC="$SCRIPT_DIR/../outsourcerer.sh"
@@ -178,7 +178,14 @@ case "$_warn" in *"[perm] note"*|*"only applies to interactive"*) ok "_consume_f
 _warn="$( parse_model --perm safe 2>&1 >/dev/null )"
 case "$_warn" in *"only applies to interactive"*) no "parse_model wrongly warns on --perm" ;; *) ok "parse_model does not warn (session start honors --perm)" ;; esac
 
-# ---------- 6. adapter integration (skip when lane CLI absent) ----------------------
+# ---------- 6. adapter integration (fake CLIs, first on PATH) -----------------------
+mkdir -p "$HOME/.local/bin"
+fake_cli() { printf '#!/bin/sh\n[ "$1" = --help ] || exit 99\nprintf "%s\\n"\n' "$2" > "$HOME/.local/bin/$1"; chmod +x "$HOME/.local/bin/$1"; }
+fake_cli codex '--model <MODEL>'
+fake_cli agy '--model <model>'
+fake_cli droid 'interactive mode default\nexec non-interactive\n--auto low medium high'
+fake_cli cursor-agent 'Start in chat mode\n-p, --print  non-interactive\n--model <model>'
+export PATH="$HOME/.local/bin:$PATH"
 # Prints SESSION_LAUNCH one-arg-per-line from a subshell so die() can't kill the test.
 _launch() { # <provider> -> raw argv lines on stdout, rc on $?
   ( PERM_PROFILE="$PERM_UNDER_TEST" PROVIDER="$1" MODEL_EXPLICIT=0 MODEL="" EFFORT="" \
@@ -188,34 +195,32 @@ _launch() { # <provider> -> raw argv lines on stdout, rc on $?
 }
 
 PERM_UNDER_TEST=safe
-if have codex; then
+{
   _l="$(_launch codex)" || _l=""
   if [ -n "$_l" ]; then
     printf '%s\n' "$_l" > "$TMP/l-cx-safe.txt"
     ck "cx safe -> --approve-for-me in launch" "$TMP/l-cx-safe.txt" "--approve-for-me"
     nck "cx safe drops -s workspace-write (conflicts)" "$TMP/l-cx-safe.txt" "workspace-write"
   else no "cx safe: adapter produced no launch (see $TMP/launch.err)"; fi
-else echo "SKIP: codex not installed"; fi
+}
 
 PERM_UNDER_TEST=default
-if have codex; then
+{
   _l="$(_launch codex)" || _l=""
   if [ -n "$_l" ]; then
     printf '%s\n' "$_l" > "$TMP/l-cx-def.txt"
     ck "cx default keeps -s workspace-write" "$TMP/l-cx-def.txt" "workspace-write"
     nck "cx default has no --approve-for-me" "$TMP/l-cx-def.txt" "--approve-for-me"
   else no "cx default: adapter produced no launch"; fi
-else echo "SKIP: codex not installed"; fi
+}
 
 # Execute the short pane command with the environment tmux would give its shell.
-mkdir -p "$HOME/.local/bin"
 cat > "$HOME/.local/bin/claude" <<'FAKE'
 #!/bin/sh
 if [ "$1" = --help ]; then echo '  --model <model>'; exit 0; fi
 printf '%s\n' "$@"
 FAKE
 chmod +x "$HOME/.local/bin/claude"
-export PATH="$HOME/.local/bin:$PATH"
 if (
   PROVIDER=claude PERM_PROFILE=safe SESSION_NAME=test MODEL_EXPLICIT=1 MODEL=claude-fable-5-2 EFFORT=""
   _session_launch_adapter claude || exit 1
@@ -237,7 +242,7 @@ PYTEST
 ); then ok "safe Fable pane executes the complete policy argv"; else no "safe Fable pane argv"; fi
 
 PERM_UNDER_TEST=safe
-if have claude; then
+{
   _l="$(_launch cc)" || _l=""
   if [ -n "$_l" ]; then
     printf '%s\n' "$_l" > "$TMP/l-cc-safe.txt"
@@ -246,59 +251,55 @@ if have claude; then
     ck "cc safe launch has --settings" "$TMP/l-cc-safe.txt" "--settings"
     ck "cc safe launch keeps claude binary" "$TMP/l-cc-safe.txt" "claude"
   else no "cc safe: adapter produced no launch"; fi
-else echo "SKIP: claude not installed"; fi
+}
 
 PERM_UNDER_TEST=default
-if have claude; then
+{
   _l="$(_launch cc)" || _l=""
   if [ -n "$_l" ]; then
     printf '%s\n' "$_l" > "$TMP/l-cc-def.txt"
     nck "cc default has no --allowedTools" "$TMP/l-cc-def.txt" "--allowedTools"
     nck "cc default has no --settings" "$TMP/l-cc-def.txt" "--settings"
   else no "cc default: adapter produced no launch"; fi
-else echo "SKIP: claude not installed"; fi
+}
 
 PERM_UNDER_TEST=safe; GMVEH=agy
-if have agy; then
+{
   _l="$(_launch gemini)" || _l=""
   if [ -n "$_l" ]; then
     printf '%s\n' "$_l" > "$TMP/l-gm-safe.txt"
     ck "gm/agy safe -> --mode auto" "$TMP/l-gm-safe.txt" "auto"
     ck "gm/agy safe keeps agy binary" "$TMP/l-gm-safe.txt" "agy"
   else no "gm safe: adapter produced no launch"; fi
-else echo "SKIP: agy not installed"; fi
+}
 
 PERM_UNDER_TEST=safe
-if have droid; then
-  mkdir -p "$TMP/droid-stub"
-  printf '#!/bin/sh\n[ "$1" = --help ] || exit 99\nprintf "interactive mode default\\nexec non-interactive\\n--auto low medium high\\n"\n' > "$TMP/droid-stub/droid"
-  chmod +x "$TMP/droid-stub/droid"
-  _safe="$(PATH="$TMP/droid-stub:$PATH" _launch droid)" || _safe=""
+{
+  _safe="$(_launch droid)" || _safe=""
   PERM_UNDER_TEST=default
-  _def="$(PATH="$TMP/droid-stub:$PATH" _launch droid)" || _def=""
+  _def="$(_launch droid)" || _def=""
   PERM_UNDER_TEST=safe
   if [ -n "$_safe" ] && [ "$_safe" = "$_def" ]; then
     ok "droid safe == default (no faithful rung; --auto medium already covers it)"
-  elif [ -z "$_safe" ]; then no "droid: adapter produced no launch"; fi
-else echo "SKIP: droid not installed"; fi
+  elif [ -z "$_safe" ]; then no "droid: adapter produced no launch"
+  else no "droid safe differs from default: '$_safe' / '$_def'"; fi
+}
 
 PERM_UNDER_TEST=safe
-if have cursor-agent || have agent; then
+{
   _safe="$(_launch cursor)" || _safe=""
   PERM_UNDER_TEST=default
   _def="$(_launch cursor)" || _def=""
   PERM_UNDER_TEST=safe
-  if [ -z "$_safe" ] && [ -z "$_def" ]; then
-    echo "SKIP: cursor adapter produced no launch under either profile (help probe timed out — environmental)"
-  elif [ -z "$_safe" ]; then
-    no "cursor safe: adapter produced no launch while default did"
+  if [ -z "$_safe" ] || [ -z "$_def" ]; then
+    no "cursor: adapter produced no launch (safe '$_safe', default '$_def'): $(cat "$TMP/launch.err")"
   else
     printf '%s\n' "$_safe" > "$TMP/l-cur-safe.txt"
     ck "cursor safe -> --auto-review" "$TMP/l-cur-safe.txt" "--auto-review"
     printf '%s\n' "$_def" > "$TMP/l-cur-def.txt"
     nck "cursor default has no --auto-review" "$TMP/l-cur-def.txt" "--auto-review"
   fi
-else echo "SKIP: cursor-agent not installed"; fi
+}
 
 # ---------- 7. honest banner + relaunch profile preservation ----------------------
 # osrc_perm_desc: rc0 + description for engines WITH a rung, rc1 for no-rung engines.
