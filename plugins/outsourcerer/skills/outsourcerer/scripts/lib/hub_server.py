@@ -747,14 +747,27 @@ def make_handler(hub):
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Referrer-Policy", "no-referrer")
 
+        def parse_request(self):
+            # A body no route read must not be taken for the next request on this connection.
+            ok = super().parse_request()
+            self._unread = ok and ("Transfer-Encoding" in self.headers or any(
+                v.strip() != "0" for v in self.headers.get_all("Content-Length") or ()))
+            return ok
+
         def _send(self, data, ctype, code=200, hashes=None):
             self.send_response(code)
             self._sec_headers(hashes)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", "no-store")
+            if self._unread: self.send_header("Connection", "close")   # also ends the connection here
             self.end_headers()
             self.wfile.write(data)
+            if self._unread:
+                try:   # take in what is still arriving: closing on it would reset the answer away
+                    self.connection.settimeout(1)
+                    self.rfile.read(ANSWER_MAX * 64)
+                except OSError: pass
 
         def _send_json(self, obj, code=200):
             self._send(json.dumps(obj).encode(), "application/json", code)
@@ -865,6 +878,7 @@ def make_handler(hub):
             if n < 0 or n > ANSWER_MAX:
                 return self._send_json({"error": "bad body"}, 400)
             raw = self.rfile.read(n) if n > 0 else b""
+            self._unread = "Transfer-Encoding" in self.headers
             if u.path == "/api/refresh":
                 # Refresh carries no payload; the page POSTs it empty.
                 end = time.monotonic() + EXPORT_SECS   # the page waits 645 s

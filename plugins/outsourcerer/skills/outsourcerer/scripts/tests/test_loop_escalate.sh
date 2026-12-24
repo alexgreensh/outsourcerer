@@ -20,6 +20,7 @@ bad(){ echo "FAIL: $1"; fail=$((fail+1)); }
 # Source the script with the main dispatcher stripped, so cmd_loop/_escalate_ladder/die are defined.
 sed '/^[[:space:]]*main "\$@"[[:space:]]*$/d' "$SRC" > "$TMP/src.sh"
 set +e; . "$TMP/src.sh" >/dev/null 2>&1; set +e
+. "$(dirname "$SRC")/lib/loop_meta.sh"   # the copy above has no lib/ beside it
 
 # Mock delegate: records the -m model it was called with (one per line) and bumps a counter, so
 # tests can prove WHICH tier ran. Captures the foreground contract; optionally emits BLOCKED or

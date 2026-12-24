@@ -98,11 +98,12 @@ Offer a bounded delegate→check→retry cycle on a cheap model whenever a task 
 
 | Alias(es) | Lane |
 |---|---|
-| `sol` / `terra` / `luna` / `gpt-5.5` | codex-native (ChatGPT sub); `--provider claudex` runs it inside Claude Code when `doctor` says claudex READY |
+| `sol` / `terra` / `luna` / `gpt-5.5` / any `gpt-6*` id | codex-native (ChatGPT sub); `--provider claudex` runs it inside Claude Code when `doctor` says claudex READY |
 | `fable` / `opus` / `sonnet` / `haiku` | claude-native (Claude sub) |
 | `gemini-pro` / `gemini-flash` / `gemini-flash-lite` | gemini (agy keyless) |
-| `glm` (newest) / `deepseek` / any OpenRouter id | OpenRouter (`--provider cc`/`codex`); `capable` tier |
-| `swe` / `swe-1.7` / `kimi` / any Devin id | devin (default); glm/deepseek self-heal here when OpenRouter is out of credits |
+| `glm` (newest) / `deepseek` | devin (default); OpenRouter only with `--provider cc`/`codex`; `capable` tier |
+| any other OpenRouter id | OpenRouter (inside Claude Code by default; `--provider codex` for Codex) |
+| `swe` / `swe-1.7` / `kimi` / any Devin id | devin (default) |
 | `ollama:<m>` / `local:<m>` | local (keyless, private, $0) |
 | any TokenRouter gateway id | **tokenrouter** (`--provider tokenrouter`): cloud gateway, `-m` required and passed verbatim; key `TOKENROUTER_API_KEY` |
 | any OpenCode Go id (`glm-5.3-flash`, `opencode-go/<id>`) | **opencode** (`--provider opencode`): the `opencode` CLI; `-m` required. Billing is unproven and asks first, use `--spend-ok` in scripts |
@@ -110,7 +111,7 @@ Offer a bounded delegate→check→retry cycle on a cheap model whenever a task 
 | any model the user configured | **droid** / **cursor** / **warp** / **hermes** / **cline** / **pi** / **opencode** / **grokbot** (`--provider …`): the user's own agent CLIs and models, `-m` verbatim. When they say "use warp/droid/cline", this is the lane, not devin. |
 
 
-**A pinned Claude, GPT, or Gemini model runs on its own native lane, not Devin.** `-m opus`, `-m fable`, `-m claude-opus-5-5` and any `claude-*`/`gpt-5.*`/`gemini-*` id resolve to their native lane. Leave out `--provider cc` for a Claude model: that flag means OpenRouter, not the Claude subscription. This is the most common routing mistake. Full table: `references/lanes-and-models.md`.
+**A pinned Claude, GPT, or Gemini model runs on its own native lane, not Devin.** `-m opus`, `-m fable`, `-m claude-opus-5-5` and any `claude-*`/`gpt-5.*`/`gpt-6*`/`gemini-*` id resolve to their native lane. Leave out `--provider cc` for a Claude model: that flag means OpenRouter, not the Claude subscription. This is the most common routing mistake. Full table: `references/lanes-and-models.md`.
 
 ## Watch what you launch, and report on a clock
 
