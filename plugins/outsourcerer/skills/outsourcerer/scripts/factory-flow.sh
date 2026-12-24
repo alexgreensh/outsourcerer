@@ -54,7 +54,7 @@ _FF_RC_BUSY=4
 
 _ff_need_jq() { have jq || die "the factory needs jq; install it (brew install jq, or apt install jq) and try again"; }
 # Native Windows jq emits CRLF; preserve its exit status while normalizing output.
-_ff_jq() ( set -o pipefail; jq "$@" | tr -d '\r' )
+_ff_jq() { _osrc_jq_text "$@"; }   # lib/jq-text.sh
 _ff_owner_dead() {
   local cur rc=0
   case "${1:-}" in ''|*[!0-9]*) return 1 ;; esac

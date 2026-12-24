@@ -17,13 +17,33 @@ bash -n "$SRC" || { echo "FAIL: bash -n failed"; exit 1; }
 set --; . "$SRC" >/dev/null 2>&1
 
 # ---- bug 1: free-tier detection ----------------------------------------------------------------
-for m in glm-5.2 glm-5-2 swe-2-high swe-2-flash-high swe-1.7 deepseek-v4-pro; do
-  _devin_is_free_model "$m" && ok "free-tier: $m recognized" || bad "free-tier: $m NOT recognized"
+# The label has two sources and neither is this machine's own Devin login: a saved live catalog, whose
+# exact cost_tier decides, and with no catalog the two ids the spend gate accepts offline.
+mkdir -p "$TMP/live/catalogs"
+printf '%s\n' '{"families":[
+  {"family_uid":"glm-5-2","variants":[{"model_uid":"glm-5-2","cost_tier":"Free"}]},
+  {"family_uid":"swe-1-7","variants":[{"model_uid":"swe-1-7","cost_tier":"Free"}]},
+  {"family_uid":"deepseek-v4-pro","variants":[{"model_uid":"deepseek-v4-pro","cost_tier":"Free"}]},
+  {"family_uid":"swe-2","variants":[{"model_uid":"swe-2-high","cost_tier":"Free"},{"model_uid":"swe-2-max","cost_tier":"High"}]},
+  {"family_uid":"swe-2-flash","variants":[{"model_uid":"swe-2-flash-high","cost_tier":"Medium"}]}]}' > "$TMP/live/catalogs/dv.raw.json"
+echo '[]' > "$TMP/live/catalogs/dv.json"   # fresh flat list: no fetch from a real devin
+_free_live() { ( export OSRC_HOME="$TMP/live" OSRC_CATALOG_TTL=999999 OSRC_FREE_CATALOG_CHECK=1; _devin_is_free_model "$1" ); }
+_free_off()  { ( export OSRC_FREE_CATALOG_CHECK=0; _devin_is_free_model "$1" ); }
+for m in glm-5.2 glm-5-2 swe-2-high swe-1.7 deepseek-v4-pro; do
+  _free_live "$m" && ok "free-tier: $m recognized (the catalog marks it Free)" || bad "free-tier: $m NOT recognized (the catalog marks it Free)"
 done
+for m in swe-2-high swe-2-flash-high; do
+  _free_off "$m" && ok "free-tier: $m recognized with no catalog" || bad "free-tier: $m NOT recognized with no catalog"
+done
+# A name that was Free once is not Free without proof, and a re-priced id follows the catalog.
+for m in glm-5.2 glm-5-2 swe-1.7 deepseek-v4-pro; do
+  _free_off "$m" && bad "free-tier: $m flagged free with no catalog" || ok "free-tier: $m not free with no catalog"
+done
+_free_live swe-2-flash-high && bad "free-tier: re-priced swe-2-flash-high still flagged free" || ok "free-tier: re-priced swe-2-flash-high follows the catalog"
 # Bare aliases resolve inside Devin (swe -> the paid swe-1.7-lightning family) and the paid
-# -lightning / -max / kimi-k3 ids are catalog-priced: no static label for any of them.
+# -lightning / -max / kimi-k3 ids are catalog-priced: never a label for any of them, either way.
 for m in opus fable claude-opus-4-8 gpt-5.6 sonnet glm swe swe-2 swe-2-max swe-1.7-lightning deepseek kimi kimi-k3 swe-2-flash-high-lightning; do
-  _devin_is_free_model "$m" && bad "free-tier: $m wrongly flagged free" || ok "free-tier: $m correctly not-free"
+  if _free_live "$m" || _free_off "$m"; then bad "free-tier: $m wrongly flagged free"; else ok "free-tier: $m correctly not-free"; fi
 done
 
 # ---- bug 1: the clarification is anchored in the source (dispatch surfaces it) -------------------

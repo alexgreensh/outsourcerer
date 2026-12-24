@@ -28,10 +28,7 @@
 # ---------------------------------------------------------------- basics
 
 # Native Windows jq emits CRLF. Preserve jq's exit status as well as normalized text.
-_ft_jq() {
-  jq "$@" | tr -d '\r'
-  return "${PIPESTATUS[0]}"
-}
+_ft_jq() { _osrc_jq_text "$@"; }   # lib/jq-text.sh
 
 _factory_now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 
@@ -280,6 +277,10 @@ _task_get() {
 _task_list() {
   local plan="$1" f td
   td="$(_plan_dir "$plan")/tasks"
+  # One jq reads every file. A damaged, empty or vanished one fails that read; then one file at a time.
+  set -- "$td"/t*.json
+  [ -f "$1" ] && _ft_jq -ces --argjson n "$#" 'if length == $n and all(.[]; type == "object" and (.id|type) == "string")
+    then sort_by(.id | ltrimstr("t") | tonumber? // 0) else error("bad") end' "$@" 2>/dev/null && return 0
   {
     for f in "$td"/t*.json; do
       [ -f "$f" ] || continue
@@ -325,7 +326,7 @@ _task_update_locked() {
     echo "outsourcerer: could not update $plan/$tid (the change did not apply to this task as it stands)." >&2; return 1; }
   f="$(_task_file "$plan" "$tid")"
   _factory_write_json "$f" "$new" || { echo "outsourcerer: could not save $f" >&2; return 1; }
-  from="$(printf '%s' "$cur" | _ft_jq -r '.state // ""')"; to="$(printf '%s' "$new" | _ft_jq -r '.state // ""')"
+  { IFS= read -r from; IFS= read -r to; } <<<"$(printf '%s\n%s\n' "$cur" "$new" | _ft_jq -r '.state // ""')"
   if [ "$from" != "$to" ]; then
     _task_event_full "$plan" "$tid" state "$from" "$to" "${FACTORY_EVENT_NOTE:-}" || true
     _FACTORY_LAST_FROM="$from"; _FACTORY_LAST_TO="$to"
