@@ -61,7 +61,7 @@ else
 fi
 
 # 4) The doctor native-codex probe is isolated (a diagnostic must not wedge on MCP auth).
-grep -Eq 'codex exec --ignore-user-config .*gpt-5.6-luna "reply PONG"' "$ENGINE" \
+grep -Eq 'codex exec --ignore-user-config .*-m "\$OSRC_CODEX_LUNA_ID" "reply PONG"' "$ENGINE" \
   && ok "doctor native-codex probe is isolated" \
   || no "doctor native-codex probe not isolated"
 

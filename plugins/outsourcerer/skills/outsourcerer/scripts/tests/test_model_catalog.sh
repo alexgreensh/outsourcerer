@@ -26,6 +26,7 @@ while [ $# -gt 0 ]; do [ "$1" = -o ] && cp "$CURL_BODY" "$2"; shift; done
 SH
 chmod +x "$TMP/bin/curl"; export PATH="$TMP/bin:$PATH"
 
+ago() { touch -t "$(date -v-"$1"H +%Y%m%d%H%M 2>/dev/null || date -d "$1 hours ago" +%Y%m%d%H%M)" "$2"; }
 J="$OSRC_HOME/models.json"; LOCK="$OSRC_HOME/.models-refresh.lock"
 lib() { OSRC_SOURCED=1 bash -c 'src="$1"; code="$2"; set --; . "$src" >/dev/null 2>&1; eval "$code"' bash "$SRC" "$1"; }
 cat_json() { local i s=""; for i in "$@"; do s="${s:+$s,}{\"id\":\"$i\"}"; done; printf '{"data":[%s]}' "$s"; }
@@ -36,14 +37,18 @@ GO='_models_refresh_if_stale; wait'
 
 # ---- refresh by age
 reset; cat_json old/x > "$J"; old "$J"; cat_json new/x > "$CURL_BODY"; lib "$GO"
-is "a catalog older than 7 days is replaced" "$(jq -r '.data[0].id' "$J")" new/x
+is "an old catalog is replaced" "$(jq -r '.data[0].id' "$J")" new/x
 [ ! -d "$LOCK" ] && ok "the lock goes after a good refresh" || bad "lock left behind"
 lib "$GO"; is "a fresh catalog is not fetched again" "$(calls)" 1
 reset; cat_json new/x > "$CURL_BODY"; lib "$GO"; is "a pick never fetches a missing catalog" "$(calls)" 0
 lib '_models_refresh_if_stale bootstrap; wait'; is "brief fetches a missing catalog" "$(calls) $(jq -r '.data[0].id' "$J")" "1 new/x"
-reset; cat_json old/x > "$J"; touch -t "$(date -v-2H +%Y%m%d%H%M 2>/dev/null || date -d '2 hours ago' +%Y%m%d%H%M)" "$J"
+reset; cat_json old/x > "$J"; ago 2 "$J"
 lib "$GO"; is "a 2 hour old catalog is fresh by default" "$(calls)" 0
 OSRC_MODELS_TTL=3600 lib "$GO"; is "OSRC_MODELS_TTL shortens the age" "$(calls)" 1
+for h in 23:0 25:1; do
+  reset; cat_json old/x > "$J"; ago "${h%:*}" "$J"; lib "$GO"; is "the default age is one day: ${h%:*} hours old" "$(calls)" "${h#*:}"
+  reset; cat_json old/x > "$J"; ago "${h%:*}" "$J"; OSRC_MODELS_TTL=soon lib "$GO"; is "a bad OSRC_MODELS_TTL means one day: ${h%:*} hours old" "$(calls)" "${h#*:}"
+done
 
 # ---- fail open
 reset; cat_json old/x > "$J"; old "$J"; lib "$GO"; lib "$GO"

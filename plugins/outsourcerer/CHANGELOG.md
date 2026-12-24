@@ -4,7 +4,10 @@ All notable changes to the Outsourcerer plugin are documented here.
 
 ## Unreleased
 
-- **New Claude models are known without an update.** The cached model catalog now refreshes in the background once it is 7 days old. It used to refresh only when missing or on request, so one cache was 4 months old. The check runs in `brief`, `advise` and `suggest`, needs no key and never delays a pick. A missing catalog is fetched by `brief`. `OSRC_MODELS_TTL` (seconds) changes the age, `OSRC_MODELS_AUTO_REFRESH=0` turns it off.
+- **`sol`, `terra` and `luna` follow Codex's own model list.** They meant GPT-5.6 even after Codex retired it. They now follow the successor Codex names (today `sol` is `gpt-6.2-sol` and `terra` is `gpt-6.1-terra`), in every lane, in `advise`, in the exclude list and in the effort floor. Without that list they keep their written ids.
+- **`-m astra` runs on your ChatGPT plan and `-m neon` on your Google plan.** Both used to go to Devin, which can bill. Excluding `gpt-6.3-astra` now refuses `-m astra` too.
+- **A bare model name nobody knows is refused** instead of sent to Devin. Name the lane with `--provider` to use it anyway.
+- **New Claude models are known without an update.** The cached model catalog now refreshes in the background once it is a day old. It used to refresh only when missing or on request, so one cache was 4 months old. The check runs in `brief`, `advise` and `suggest`, needs no key and never delays a pick. A missing catalog is fetched by `brief`. `OSRC_MODELS_TTL` (seconds) changes the age, `OSRC_MODELS_AUTO_REFRESH=0` turns it off.
 - **`fable`, `opus`, `sonnet` and `haiku` follow the newest release in that catalog**, in the exclude list and in `advise`. Offline they mean Fable 5.2, Opus 5.6, Sonnet 5.6 and Haiku 5.5. Excluding an older version still leaves the alias usable; excluding the current one refuses it.
 - **`advise` no longer waits for its own background refresh** when its output is captured.
 

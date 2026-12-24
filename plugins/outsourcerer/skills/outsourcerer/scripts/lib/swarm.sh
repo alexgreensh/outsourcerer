@@ -28,8 +28,8 @@ _swarm_family() {
   m="${m##*/}"
   case "$m" in
     *claude*|opus|opus-*|sonnet|sonnet-*|haiku|haiku-*|fable|fable-*) printf anthropic ;;
-    gpt*|chatgpt*|*codex*|o[1-9]|o[1-9]-*|sol|sol-*|terra|terra-*|luna|luna-*) printf openai ;;
-    gemini*|gemma*|nano-banana*) printf google ;;
+    gpt*|chatgpt*|*codex*|o[1-9]|o[1-9]-*|sol|sol-*|terra|terra-*|luna|luna-*|astra|astra-*) printf openai ;;
+    gemini*|gemma*|nano-banana*|neon|neon-*) printf google ;;
     glm*) printf zhipu ;;
     kimi*) printf moonshot ;;
     deepseek*) printf deepseek ;;

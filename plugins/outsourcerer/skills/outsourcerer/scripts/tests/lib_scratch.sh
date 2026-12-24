@@ -18,6 +18,8 @@ export OSRC_FACTORY_LOAD_MAX="${OSRC_FACTORY_LOAD_MAX:-0}"
 export OSRC_NOTIFY="${OSRC_NOTIFY:-0}"
 # No test downloads the live model catalog: a real new release must never change a result.
 export OSRC_MODELS_AUTO_REFRESH="${OSRC_MODELS_AUTO_REFRESH:-0}"
+# Nor does a test read this machine's Codex model list: codenames mean the ids in the table.
+export OSRC_CODEX_MODELS_CACHE="${OSRC_CODEX_MODELS_CACHE:-/nonexistent/models_cache.json}"
 
 # osrc_test_dead_pid -> prints a pid that is PROVABLY dead: a child this shell forked and reaped.
 # Its number cannot come back until the kernel's pid counter wraps all the way round (99,999 forks

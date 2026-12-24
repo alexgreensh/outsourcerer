@@ -1,6 +1,6 @@
 # lib/model-catalog.sh: the cached OpenRouter model catalog ($OSRC_HOME/models.json) and the current
 # Claude ids read from it. Sourced by outsourcerer.sh.
-#   OSRC_MODELS_TTL=<seconds>      refresh a catalog older than this (default 604800 = 7 days)
+#   OSRC_MODELS_TTL=<seconds>      refresh a catalog older than this (default 86400 = 1 day)
 #   OSRC_MODELS_AUTO_REFRESH=0     never refresh by age (`models --refresh` still works)
 # OSRC_ADVISE_NET=0 and OSRC_ADVISE_AUTO_REFRESH=0 switch the age refresh off too.
 
@@ -26,8 +26,8 @@ _models_file_mtime() {
 # _models_cache_stale -> rc0 when models.json is missing or older than OSRC_MODELS_TTL.
 _models_cache_stale() {
   [ -f "$OSRC_MODELS_JSON" ] || return 0
-  local ttl="${OSRC_MODELS_TTL:-604800}"
-  case "$ttl" in ''|*[!0-9]*) ttl=604800 ;; esac
+  local ttl="${OSRC_MODELS_TTL:-86400}"
+  case "$ttl" in ''|*[!0-9]*) ttl=86400 ;; esac
   [ $(( $(date +%s) - $(_models_file_mtime "$OSRC_MODELS_JSON") )) -gt "$ttl" ]
 }
 

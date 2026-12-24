@@ -31,9 +31,11 @@ ChatGPT / Claude subscription auth, so they are premium and are **never** auto-e
 
 | You type | Resolves to | Lane | Tier | Notes |
 |---|---|---|---|---|
-| `sol` | `gpt-5.6-sol` | codex-native | frontier | flagship; ChatGPT sub; never auto-escalated |
-| `terra` | `gpt-5.6-terra` | codex-native | frontier | balanced everyday-strong |
-| `luna` | `gpt-5.6-luna` | codex-native | mid | fast/affordable, still native |
+| `sol` | the current Sol in Codex's own list (offline: `gpt-5.6-sol`) | codex-native | frontier | flagship; ChatGPT sub; never auto-escalated |
+| `terra` | the current Terra (offline: `gpt-5.6-terra`) | codex-native | frontier | balanced everyday-strong |
+| `luna` | the current Luna (offline: `gpt-5.6-luna`) | codex-native | mid | fast/affordable, still native |
+| `astra` | the current Astra (offline: `gpt-6.3-astra`) | codex-native | frontier | ChatGPT sub |
+| `neon` / `gemini-neon` | `gemini-4-neon-high` | gemini | frontier | keyless via agy |
 | `gpt-5.5` | `gpt-5.5` | codex-native | frontier | ChatGPT sub |
 | `fable` / `opus` | same | claude-native | frontier | Claude sub |
 | `sonnet` / `haiku` | same | claude-native | mid / budget | Claude sub |
@@ -54,6 +56,13 @@ ChatGPT / Claude subscription auth, so they are premium and are **never** auto-e
 | `swe` / `swe-1.7` | `swe-1.7` | devin | **capable** | Devin's own SWE agent model (open-weight/free-lane class) |
 | `swe-1.7-lightning` | itself | devin | mid | faster/cheaper SWE variant |
 | `kimi` | `kimi-k3` | devin / droid / warp | **capable** | near-frontier hard-work lane; provider-specific dispatch resolves the accepted K3 id |
+
+**Codex codenames:** `sol`, `terra`, `luna` and `astra` follow the `upgrade` field in
+`~/.codex/models_cache.json`, the list the Codex CLI keeps. A name moves when Codex names a successor,
+or when its model leaves the list. A `models.local` row still wins.
+
+**Unknown names:** a bare `-m <name>` that no lane knows is refused when you give no `--provider`. It is
+never sent to Devin, which can bill you.
 
 **Dual-lane self-heal:** `glm` and `deepseek` exist on BOTH OpenRouter and Devin. With the default
 provider, they route to Devin (which has quota) instead of hard-failing when the OpenRouter key is
@@ -108,7 +117,7 @@ so `-m sol --provider cc` **hard-dies** with the reason (drop `--provider`; the 
 needs no key). Symmetrically `-m fable --provider codex` dies (Claude-backend-only). `run -m opus
 "…"` and `run -m sol "…"` need no `--provider` at all. See the full alias/lane/tier map:
 `outsourcerer.sh models --refresh`. The catalog also refreshes itself in the background when it is
-more than 7 days old (`brief`, `advise` and `suggest` check; no key needed). `OSRC_MODELS_TTL=<seconds>`
+more than 1 day old (`brief`, `advise` and `suggest` check; no key needed). `OSRC_MODELS_TTL=<seconds>`
 changes the age, `OSRC_MODELS_AUTO_REFRESH=0` turns it off.
 
 ## Cline lane (`--provider cline`)
@@ -450,7 +459,7 @@ same model matches however it is spelled: alias, exact id, provider-prefixed id 
 - a **family word** covers every model of that family: `fable` matches `fable`, `claude-fable-5`,
   `claude-fable-5-1`, `anthropic/claude-5-fable`, `claude-fable-5-1[1m]`; `claude` covers every
   Claude family (fable, opus, sonnet, haiku);
-- an **alias** also matches what it resolves to (`sol` matches `gpt-5.6-sol`, `glm` matches `z-ai/glm-5.2`);
+- an **alias** also matches what it resolves to (`sol` matches the Sol it runs today, `glm` matches `z-ai/glm-5.2`);
 - an **exact id** covers that model in every spelling (`claude-fable-5` matches
   `anthropic/claude-5-fable` and Devin's `claude-fable-5-high`), but **not** a different release or
   size: `claude-sonnet-5` leaves `claude-sonnet-5-5` allowed, `gpt-5.5` leaves `gpt-5.5-mini` allowed,

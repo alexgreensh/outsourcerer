@@ -568,6 +568,8 @@ OSRC_MODEL_TABLE="
 sol|gpt-5.6-sol|cx|frontier
 terra|gpt-5.6-terra|cx|frontier
 luna|gpt-5.6-luna|cx|mid
+astra|gpt-6.3-astra|cx|frontier
+gpt-6.3-astra|gpt-6.3-astra|cx|frontier
 gpt-5.5|gpt-5.5|cx|frontier
 gpt-5.6-sol|gpt-5.6-sol|cx|frontier
 gpt-5.6-terra|gpt-5.6-terra|cx|frontier
@@ -614,6 +616,7 @@ gemini-pro|gemini-pro|gm|frontier
 gemini-flash|gemini-flash|gm|mid
 gemini-flash-lite|gemini-flash-lite|gm|budget
 gemini-neon|gemini-4-neon-high|gm|frontier
+neon|gemini-4-neon-high|gm|frontier
 gemini-4-neon-high|gemini-4-neon-high|gm|frontier
 nano-banana|nano-banana|gi|budget
 gpt-image|gpt-image-2|ci|budget
@@ -625,6 +628,10 @@ gpt-image-2|gpt-image-2|ci|budget
 # LIVE catalog (`agy models` / the Gemini API model list) by _agy_model_token / _gemini_api_id, newest
 # family member wins. Nothing in this table should ever name a dated Gemini release again.
 #
+# CODEX CODENAMES (sol/terra/luna/astra) follow Codex's own model list; the ids above are the fallback.
+# When the libs load late (this file is sourced), the late loader below makes this call instead.
+OSRC_CODEX_SOL_ID="gpt-5.6-sol"; OSRC_CODEX_LUNA_ID="gpt-5.6-luna"
+if declare -F _codex_names_apply >/dev/null; then _codex_names_apply; fi   # lib/codex-names.sh
 # USER OVERRIDE: $OSRC_HOME/models.local. Same `alias|id|lane|tier` rows, `#` comments allowed, and
 # its rows WIN over the built-in table (prepended; resolve_model_row is first-hit). A retired or
 # renamed id on ANY lane is then a one-line user fix that survives plugin updates, instead of a patch
@@ -643,7 +650,7 @@ fi
 # list (#45) to decide whether excluding a specific version also refuses the bare alias: excluding an
 # OLD model (claude-opus-4-8) must leave `-m opus` usable. OFFLINE FALLBACK: _claude_ids_load
 # (lib/model-catalog.sh) replaces both lists with the newest ids in the cached catalog.
-# Other aliases need no entry: the model table above already maps them (sol -> gpt-5.6-sol, glm ->
+# Other aliases need no entry: the model table above already maps them (sol -> its Codex id, glm ->
 # z-ai/glm-5.2, swe -> swe-1.7); Gemini family aliases pick their id live and fail closed.
 OSRC_CLAUDE_CURRENT_IDS="fable|claude-fable-5-2 opus|claude-opus-5-6 sonnet|claude-sonnet-5-6 haiku|claude-haiku-5-5"
 # Point releases, "<point release>:<its parent>". Excluding the parent also refuses a bare alias whose
@@ -1121,23 +1128,6 @@ _deepseek_effort_suffix() {
     medium|high) printf 'high' ;;
     xhigh|max)   printf 'max' ;;
     *)           printf 'high' ;;   # no effort pinned -> safe default
-  esac
-}
-
-# GPT-6 / Astra dropped `none` and `minimal` reasoning effort — codex hard-errors on them ("--effort
-# is not supported ..."). Floor those two to `low` when the target model is that family, so
-# `-m gpt-6 --effort minimal` runs instead of failing. Keyed on model FAMILY (version-agnostic:
-# gpt-6/astra and any future codename), so it never touches Claude (whose MAX_THINKING_TOKENS map
-# handles minimal=0) or other codex models that still accept minimal. Mutates the global EFFORT once
-# in the parser, so every downstream `-c model_reasoning_effort=` site inherits the safe value.
-_floor_effort_for_model() {
-  case "${MODEL:-}" in
-    *astra*|*gpt-6*)
-      case "${EFFORT:-}" in
-        none|minimal)
-          printf '>>> [effort] %s unsupported on %s; floored to low\n' "$EFFORT" "$MODEL" >&2
-          EFFORT=low ;;
-      esac ;;
   esac
 }
 
@@ -2971,6 +2961,7 @@ tier_from_name() {    # <model-id> -> capable|frontier|budget by name regex, or 
   case "$1" in
     *mini*|*lite*|*nano*|*tiny*|*micro*|*flash-lite*|*swe-*|*haiku*) echo budget ;;
     *glm*|*deepseek*|*kimi*|*qwen*|*minimax*|*hy[0-9]*|*hunyuan*|*llama-4*|*mistral-large*) echo capable ;;
+    *gpt-*luna*) echo mid ;;
     *opus*|*fable*|*gpt-5.6*|*gpt-6*|*astra*|*sol*|*terra*|*o1-pro*|*o3-pro*) echo frontier ;;
     *) return 1 ;;   # unrecognized -> caller falls through to price, then default mid
   esac
@@ -3670,7 +3661,7 @@ lane_descriptor_gm() {
     "aliases=gmnative antigravity-agy" \
     "providers=gemini gm" \
     "native_of=gemini" \
-    "family_globs=gemini-* gemini *-gemini-*" \
+    "family_globs=gemini-* gemini *-gemini-* neon neon-*" \
     "fixed_lane=yes" \
     "ready_fn=_ready_probe_gm" \
     "fallback_ready_fn=_fallback_ready_gm" \
@@ -3732,7 +3723,7 @@ lane_descriptor_cx() {
     "name=cx" \
     "aliases=cxnative codex-native" \
     "native_of=codex" \
-    "family_globs=gpt-[0-9]* gpt-* sol sol-* terra terra-* luna luna-* o[0-9]-* *-codex" \
+    "family_globs=gpt-[0-9]* gpt-* sol sol-* terra terra-* luna luna-* astra astra-* o[0-9]-* *-codex" \
     "fixed_lane=yes" \
     "cli=codex" \
     "ready_fn=_ready_probe_cx" \
@@ -3760,7 +3751,7 @@ _ready_probe_cx() { have codex || return 1; printf 'codex=sol/terra'; }
 _fallback_ready_cx() { have codex || return 1; }
 _route_check_cx() {
   # Dynamic scope: reads PROVIDER/MODEL from route_delegate.
-  [ "$PROVIDER" = "cc" ] && die "gpt-5.6-* (Sol/Terra/Luna) is ChatGPT-backend-only; dispatching it via OpenRouter/cc 400s. Drop --provider and let '-m $MODEL' use the codex native lane (needs no OpenRouter key)."
+  [ "$PROVIDER" = "cc" ] && die "$MODEL (Sol/Terra/Luna/Astra) is ChatGPT-backend-only; dispatching it via OpenRouter/cc 400s. Drop --provider and let '-m $MODEL' use the codex native lane (needs no OpenRouter key)."
 }
 _session_launch_cx() {
   # Dynamic scope: reads MODEL/MODEL_EXPLICIT/EFFORT from the session-start caller.
@@ -3802,7 +3793,7 @@ lane_descriptor_ci() {
 
 # ---- claudex (ChatGPT-sub models in the Claude Code harness via CLIProxyAPI) --
 # provider_is_lane=yes (the provider pins the lane) but owns_catalog=no — alias
-# resolution still runs (sol -> gpt-5.6-sol) so RESOLVED_LANE is known when the
+# resolution still runs (sol -> its Codex id) so RESOLVED_LANE is known when the
 # provider branch refuses Claude-subscription models. provider_fn owns the whole
 # provider-level branch: refusal + default + fail-fast gate + disp.
 lane_descriptor_claudex() {
@@ -3815,7 +3806,7 @@ lane_descriptor_claudex() {
     "ready_fn=_ready_probe_claudex" \
     "disp=claudex" \
     "dispatch=delegate_claudex" \
-    "default_model=gpt-5.6-sol" \
+    "default_model=$OSRC_CODEX_SOL_ID" \
     "quota_key=claudex" \
     "cost_class=credits" \
     "cost_disclosure=\$0 cash, spends your ChatGPT plan limits" \
@@ -3830,14 +3821,14 @@ _ready_probe_claudex() { _claudex_up 2>/dev/null && printf 'claudex=proxy'; }
 # `[ "$PROVIDER" = "claudex" ]` elif.
 _route_provider_claudex() {
     # CLAUDEX: a ChatGPT-sub model (sol/terra/luna/gpt-5.5) inside the Claude Code HARNESS via the
-    # user's local CLIProxyAPI. Alias resolution DID run above (sol -> gpt-5.6-sol). Guardrails:
+    # user's local CLIProxyAPI. Alias resolution DID run above (sol -> its Codex id). Guardrails:
     #  - Claude-subscription models are REFUSED here: routing Claude OAuth through a third-party
     #    proxy breaks Anthropic's usage policy; the claude-native lane already serves them first-class.
-    #  - no -m defaults to gpt-5.6-sol (the model this lane exists for).
+    #  - no -m defaults to the current Sol (the model this lane exists for).
     case "$RESOLVED_LANE" in
       cc) die "-m $MODEL is a Claude-subscription model; routing it through a third-party proxy breaks Anthropic's usage policy. Drop --provider claudex and run -m $MODEL on the claude-native lane (same harness, fully legit)." ;;
     esac
-    [ "$MODEL_EXPLICIT" = "1" ] || RESOLVED_ID="gpt-5.6-sol"
+    [ "$MODEL_EXPLICIT" = "1" ] || RESOLVED_ID="$OSRC_CODEX_SOL_ID"
     # Fail FAST (pre-cloud-gate, pre-auto-detach): a missing claude CLI or dead proxy must be an
     # instant pointer, not an error buried inside a detached background job.
     have claude || die "claudex lane needs the claude CLI on PATH."
@@ -5963,7 +5954,7 @@ _exclude_session_default_guard() {
   local prov="${1:-}" cfg="" fams="" label hits allowed
   case "$prov" in
     cc|claude)  cfg="$(_exclude_cc_configured_model)"; fams="fable opus sonnet haiku"; label="Claude Code" ;;
-    codex|cx)   cfg="$(_exclude_cx_configured_model)"; fams="sol terra luna gpt-5.5"; label="Codex" ;;
+    codex|cx)   cfg="$(_exclude_cx_configured_model)"; fams="sol terra luna astra gpt-5.5"; label="Codex" ;;
     gemini|gm)  fams="gemini-pro gemini-flash gemini-flash-lite"; label="Gemini" ;;
     *)
       printf '>>> [exclude] this %s session runs the model %s itself picks by default, which outsourcerer cannot see, so your exclude list cannot be checked against it. Pass -m <model> to be sure.\n' "${prov:-?}" "${prov:-the CLI}" >&2
@@ -10794,7 +10785,7 @@ run_job() {
     # this lane always carries an explicit model; just record the lane.
     tokenrouter)  lane="tokenrouter" ;;
     grokbot)      lane="grokbot" ;;
-    claudex)      lane="claudex"; [ "$MODEL_EXPLICIT" = "1" ] || id2="gpt-5.6-sol" ;;
+    claudex)      lane="claudex"; [ "$MODEL_EXPLICIT" = "1" ] || id2="$OSRC_CODEX_SOL_ID" ;;
   esac
   lane="$(_effective_lane "$lane" "$prov" "$MODEL" "$MODEL_EXPLICIT")"
   tier="$(resolve_tier "$id2" "$ttier")"
@@ -15264,7 +15255,7 @@ route_delegate() {
       if _infl="$(lane_from_name "$MODEL")"; then
         RESOLVED_LANE="$_infl"; RESOLVED_ID="$MODEL"
         printf '>>> [route] -m %s has no table alias; inferred its native lane (%s) from the model family, NOT the devin default. Force a lane with --provider if this is wrong.\n' "$MODEL" "$_infl" >&2
-      fi
+      else _refuse_unknown_bare_name "$MODEL"; fi
     fi
   fi
 
@@ -15282,7 +15273,7 @@ route_delegate() {
     # With the CLI present, hermes dispatches for real via `hermes -z` in delegate_hermes.
   elif [ -n "$_pl_lane" ] && [ -n "$(_lane_field "$_pl_lane" provider_fn 2>/dev/null)" ]; then
     # A provider-level branch fn owns the whole route (claudex: Claude-sub refusal,
-    # gpt-5.6-sol default, fail-fast proxy probe, disp). Runs under dynamic scope.
+    # current-Sol default, fail-fast proxy probe, disp). Runs under dynamic scope.
     "$(_lane_field "$_pl_lane" provider_fn)"
   elif [ "$MODEL_EXPLICIT" = "1" ] && [ -n "$RESOLVED_LANE" ]; then
     # Descriptor-first: a ported lane routes via route_check_fn (conflict/image guards)
@@ -15857,32 +15848,6 @@ SESSION_LAUNCH_ENGINE=""
 # session-launch helpers (_session_launch_error, _session_probe_help,
 # _session_help_has_model_flag, _session_assert_model_pinnable, _session_shell_command)
 # moved to scripts/lib/perm.sh (file-size ratchet; loader above).
-
-# bug (session routing): `session start -m terra` launched DEVIN because PROVIDER defaults to devin and the
-# session-start paths never applied the alias->lane map — the exact "sol/terra on Devin" mistake the skill
-# warns about. delegate() already honors "the alias picks the lane" (via lane_from_name); session start was
-# the one path that skipped it. This remaps PROVIDER to a model's NATIVE lane when --provider was not given
-# explicitly. Only unambiguously-native families remap (Claude sub->cc, ChatGPT sub->cx/codex, Gemini->gm);
-# open-weight/dual-lane ids (glm/deepseek/kimi...) are intentionally left on the provider default so a bare
-# `-m glm session start` still rides Devin (free). Table lane is authoritative; lane_from_name is the
-# fallback for a native id not yet tabled.
-_session_infer_provider() {
-  [ "${PROVIDER_EXPLICIT:-0}" = "1" ] && return 0        # an explicit --provider always wins
-  [ "${MODEL_EXPLICIT:-0}" = "1" ] || return 0           # only meaningful when a model was named
-  local row rest lane="" newp=""
-  row="$(resolve_model_row "$MODEL" 2>/dev/null)"; rest="${row#*|}"
-  [ -n "$row" ] && [ "$row" != "$rest" ] && lane="${rest%%|*}"
-  [ -n "$lane" ] || lane="$(lane_from_name "$MODEL" 2>/dev/null)" || lane=""
-  # lane -> --provider token via the descriptor's session_provider field; the case
-  # below is the unported-lane fallback.
-  local _sipl
-  _sipl="$(_lane_by_token "$lane" 2>/dev/null)" && newp="$(_lane_field "$_sipl" session_provider 2>/dev/null)"
-  [ -n "$newp" ] || return 0     # lanes without session_provider -> keep the provider default
-  if [ "$newp" != "$PROVIDER" ]; then
-    printf '>>> [route] -m %s is a native %s-lane model; starting the %s session (the alias picks the lane). Override with --provider.\n' "$MODEL" "$lane" "$newp" >&2
-    PROVIDER="$newp"
-  fi
-}
 
 _session_launch_adapter() {
   local provider="${1:-$PROVIDER}" help_text="" chat_help="" cli="" de=""
@@ -17506,11 +17471,11 @@ doctor() {
     local _ppt _prc
     # --ignore-user-config: the diagnostic itself must not wedge on a user's interactive-auth MCP
     # server (auth survives the flag; this is exactly the isolation the delegate paths now use).
-    _model_excluded gpt-5.6-luna && echo "      codex-native luna: ping skipped (on your exclude list)"
-    if have codex && ! _model_excluded gpt-5.6-luna; then
+    _model_excluded "$OSRC_CODEX_LUNA_ID" && echo "      codex-native luna: ping skipped (on your exclude list)"
+    if have codex && ! _model_excluded "$OSRC_CODEX_LUNA_ID"; then
       _ppt=""; _prc=0
       _codex_win_sandbox_args   # same Windows sandbox carry-over as the delegate paths
-      _ppt="$(_timeout "${OSRC_DOCTOR_PING_TIMEOUT:-30}" codex exec --ignore-user-config ${_CODEX_WIN_ARGS[@]+"${_CODEX_WIN_ARGS[@]}"} --skip-git-repo-check --sandbox read-only -m gpt-5.6-luna "reply PONG" 2>&1)" || _prc=$?
+      _ppt="$(_timeout "${OSRC_DOCTOR_PING_TIMEOUT:-30}" codex exec --ignore-user-config ${_CODEX_WIN_ARGS[@]+"${_CODEX_WIN_ARGS[@]}"} --skip-git-repo-check --sandbox read-only -m "$OSRC_CODEX_LUNA_ID" "reply PONG" 2>&1)" || _prc=$?
       # The reply is captured, so match it via a here-string: a reply larger than the pipe buffer
       # would otherwise make `printf | grep -q` take SIGPIPE (141) under pipefail and read as "down".
       if [ "$_prc" -eq 0 ] && grep -qi 'pong' <<<"$_ppt"; then
@@ -18480,7 +18445,7 @@ $feedback"
 # is the caller), so resolve BASH_SOURCE with symlinks followed and fall back to $SCRIPT_DIR.
 _OSRC_FACTORY_DIR="$(_osrc_realpath "${BASH_SOURCE[0]:-$0}" 2>/dev/null)" && _OSRC_FACTORY_DIR="$(dirname "$_OSRC_FACTORY_DIR")" || _OSRC_FACTORY_DIR="$SCRIPT_DIR"
 for _f in factory-tasks factory-land factory-flow; do [ -f "$_OSRC_FACTORY_DIR/$_f.sh" ] && . "$_OSRC_FACTORY_DIR/$_f.sh"; done; unset _f
-[ "$_OSRC_FACTORY_DIR" = "$SCRIPT_DIR" ] || { unset _OSRC_LIBEND_SPEND _OSRC_LIBEND_SPENDPATHS _OSRC_LIBEND_JOBSTATE _OSRC_LIBEND_DEVINFREE _OSRC_LIBEND_CAPS; for _osrc_lib in "$_OSRC_FACTORY_DIR"/lib/*.sh; do [ -r "$_osrc_lib" ] && . "$_osrc_lib"; done; _osrc_spend_failclosed; _OSRC_LT_KEY=stale; _lane_table; }; unset _osrc_lib   # libs loaded late: rebuild the lane table so lib-defined lanes (opencode) are in it
+[ "$_OSRC_FACTORY_DIR" = "$SCRIPT_DIR" ] || { unset _OSRC_LIBEND_SPEND _OSRC_LIBEND_SPENDPATHS _OSRC_LIBEND_JOBSTATE _OSRC_LIBEND_DEVINFREE _OSRC_LIBEND_CAPS; for _osrc_lib in "$_OSRC_FACTORY_DIR"/lib/*.sh; do [ -r "$_osrc_lib" ] && . "$_osrc_lib"; done; _osrc_spend_failclosed; if declare -F _codex_names_apply >/dev/null; then _codex_names_apply; fi; _OSRC_LT_KEY=stale; _lane_table; }; unset _osrc_lib   # libs loaded late: rebuild the lane table so lib-defined lanes (opencode) are in it
 
 main() {
   # Mint this run's marker id once, and export it so the prompt the delegate receives and every
