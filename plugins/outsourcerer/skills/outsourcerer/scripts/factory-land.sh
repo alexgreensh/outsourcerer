@@ -97,7 +97,7 @@ _factory_gate_reset() {
 # The ship rules of the done contract, in cheapest-first order. rc0 pass / rc1 fail; the reason is in
 # _FG_REASON (one plain line, says what to do next). Fills _FG_* for the evidence record.
 _factory_gate_ship() {
-  local wt="$1" base="$2" job="$3" check="$4" outdir="$5" st cont dirtyf rc
+  local wt="$1" base="$2" job="$3" check="$4" outdir="$5" cont dirtyf rc start
   _FG_BASE="$base"; _FG_CHECK="$check"
   if [ -z "$job" ]; then _FG_REASON="no worker job is on record for this work yet; start it first"; return 1; fi
   if ! _factory_job_ok "$job"; then
@@ -113,10 +113,19 @@ _factory_gate_ship() {
   if [ -z "$base" ] || ! git -C "$wt" rev-parse --verify --quiet "$base^{commit}" >/dev/null 2>&1; then
     _FG_REASON="no usable base commit is on record, so new commits can't be counted"; return 1
   fi
-  _FG_BASE="$(git -C "$wt" rev-parse "$base^{commit}")"; [ "$_FG_HEAD" != "$_FG_BASE" ] || ! type _osrc_harness_commit >/dev/null 2>&1 || ! _osrc_harness_commit "$wt" "$job" || _FG_HEAD="$(git -C "$wt" rev-parse HEAD 2>/dev/null)"
+  _FG_BASE="$(git -C "$wt" rev-parse "$base^{commit}")"
+  start="$(_land_attempt_start "$wt" "$job" "$_FG_BASE")"
+  if ! _land_commit_leftovers "$wt" "$job" "$start" "$_FG_BASE"; then
+    _FG_REASON="the retry left uncommitted work that could not be committed safely; review and commit it in $wt, then check again"; return 1
+  fi
+  _FG_HEAD="$(git -C "$wt" rev-parse HEAD 2>/dev/null)"
   _FG_AHEAD="$(git -C "$wt" rev-list --count "$_FG_BASE..$_FG_HEAD" 2>/dev/null)"; _FG_AHEAD="${_FG_AHEAD:-0}"
   if [ "$_FG_AHEAD" -lt 1 ] 2>/dev/null; then
     _FG_REASON="the worker made no commits beyond the base ${_FG_BASE:0:12}; there is nothing to land"; return 1
+  fi
+  # A retry can start from an earlier attempt's commits. Only a check can vouch for those unchanged.
+  if [ -z "$check" ] && [ "$(git -C "$wt" rev-list --count "$start..$_FG_HEAD" 2>/dev/null || echo 0)" = 0 ]; then
+    _FG_REASON="this retry made no commits of its own beyond ${start:0:12}, where it started, and no check is set to verify the earlier work; retry it, or land it with --check"; return 1
   fi
   if ! _crew_worktree_clean "$wt"; then
     dirtyf="$(git -C "$wt" status --porcelain -uno 2>/dev/null | head -1 | cut -c4-)"
@@ -480,7 +489,8 @@ _land_untracked_collisions() {
 _land_contained_via_land() {
   local prev="$1" into="$2" head="$3" root="$4" plan="${5:-}" f ls
   if [ -n "$prev" ] && [ "$(_fl_jq -r '.verdict // ""' <<<"$prev" 2>/dev/null)" = landed ] \
-     && [ "$(_fl_jq -r '.into // ""' <<<"$prev" 2>/dev/null)" = "$into" ]; then return 0; fi
+     && [ "$(_fl_jq -r '.into // ""' <<<"$prev" 2>/dev/null)" = "$into" ] \
+     && git -C "$root" merge-base --is-ancestor "$head" "$(_fl_jq -r '.merged_sha // .head_sha // ""' <<<"$prev")" 2>/dev/null; then return 0; fi
   [ -n "$plan" ] || return 1
   for f in "$(_plan_dir "$plan")"/tasks/t*.json; do
     [ -f "$f" ] || continue
@@ -506,20 +516,7 @@ _land_assert_current() {
   refusal="$(_land_state_refusal "$2" "$current" "$3" "$1")" && die "land: $refusal"
   [ "$(printf '%s' "$current" | _land_attempt)" = "$_LAND_ATTEMPT" ] \
     || die "land: $1/$2 changed attempts while landing; run outsourcerer land $2 --plan $(printf %q "$1") again"
-  _land_reviews_current "$1" "$2" "$4"
-}
-
-# Older plans without reviewed_head retain their existing contract. New reviews bind to a SHA.
-_land_reviews_current() {
-  local plan="$1" tid="$2" head="$3" f
-  for f in "$(_plan_dir "$plan")"/tasks/t*.json; do
-    [ -f "$f" ] || continue
-    if _fl_jq -e --arg t "$tid" --arg h "$head" \
-      '(.require_verdict == true) and ((.deps // [] | index($t)) != null) and has("reviewed_head")
-       and (.reviewed_head != $h or .state != "done")' "$f" >/dev/null; then
-      die "land: review ${f##*/} does not approve revision ${head:0:12}; run outsourcerer plan run --plan $(printf %q "$plan") before outsourcerer land $tid --plan $(printf %q "$plan")"
-    fi
-  done
+  _land_reviews_current "$1" "$2" "$4" "$3"   # lib/land-guards.sh
 }
 
 _land_error() {
@@ -567,7 +564,7 @@ usage: outsourcerer land <task-id|job-id> [--plan P] [--check CMD | --no-check] 
   --into BRANCH  branch to land on (default: the plan's base branch, else the repo's current branch)
   --pr           push the branch and open a pull request instead of moving BRANCH
   --dry-run      do every step in scratch, but leave BRANCH, the task and its evidence untouched
-  --force        land a task that is marked failed (never a held or canceled one)
+  --force        land a task that is marked failed, or whose review has not started (never a held or canceled one)
   Task delivery: pr acts as --pr; branch verifies and records the branch without merging.
 EOF2
 }
@@ -626,12 +623,12 @@ _land_run() {
     shape="$(_fl_jq -r '.shape // "ship"' <<<"$tj")"
     landed="$(_fl_jq -r '.landed // false' <<<"$tj")"
     [ "$shape" = scout ] && die "land: $tid is a scout task; it produces a report, not code, so there is nothing to merge"
-    [ "$landed" = true ] && { echo "$tid is already landed ($(_fl_jq -r '.landed_sha // "" | .[0:12]' <<<"$tj") on $(_fl_jq -r '.landed_into // "?"' <<<"$tj")); nothing to do."; return 0; }
+    repo="$(_fl_jq -r '.repo // ""' "$pd/plan.json" 2>/dev/null)"
+    [ "$landed" = true ] && ! _land_has_new_work "$repo" "$tj" && { echo "$tid is already landed ($(_fl_jq -r '.landed_sha // "" | .[0:12]' <<<"$tj") on $(_fl_jq -r '.landed_into // "?"' <<<"$tj")); nothing to do."; return 0; }
     jid="$(_fl_jq -r '.job // ""' <<<"$tj")"
     wt="$(_fl_jq -r '.worktree // ""' <<<"$tj")"; branch="$(_fl_jq -r '.branch // ""' <<<"$tj")"
     base="$(_fl_jq -r '.base_sha // ""' <<<"$tj")"; title="$(_fl_jq -r '.title // ""' <<<"$tj")"
     [ "$check_set" = 1 ] || check="$(_fl_jq -r '.check // ""' <<<"$tj")"
-    repo="$(_fl_jq -r '.repo // ""' "$pd/plan.json" 2>/dev/null)"
     [ -n "$into" ] || into="$(_fl_jq -r '.base_branch // ""' "$pd/plan.json" 2>/dev/null)"
   else
     [ "$force" = 1 ] && die "land: --force only applies to a plan task marked failed, not to a bare job"
@@ -681,13 +678,16 @@ _land_run() {
 
   # Recover a completed ref move before re-running checks or rejecting a later cancellation.
   # The receipt describes work already published, so preserve any intervening task state.
-  local receipt_sha="" receipt_head="" recorded_head="" receipt_tip=""
+  # Commits the worker added since then are not in it: they go through the full gate below.
+  local receipt_sha="" receipt_head="" recorded_head="" receipt_tip="" worker_head=""
   if [ -n "$intent" ] && [ "$pr" = 0 ] && [ "$deliver" = local ]; then
     receipt_sha="$(_fl_jq -r --arg i "$into" 'if .target == $i then .merged_sha // "" else "" end' <<<"$intent")"
     receipt_head="$(_fl_jq -r '.verified_head // ""' <<<"$intent")"
     if [ "$mode" = task ]; then recorded_head="$(_fl_jq -r '.head_sha // ""' <<<"$tj")"
     else recorded_head="$(_fl_jq -r '.head_sha // ""' "$evf")"; fi
-    if [ -n "$receipt_sha" ] && [ -n "$receipt_head" ] && [ "$receipt_head" = "$recorded_head" ]; then
+    worker_head="$(_land_worker_head "$root" "$wt" "$branch")"
+    if [ -n "$receipt_sha" ] && [ -n "$receipt_head" ] && [ "$receipt_head" = "$recorded_head" ] \
+      && [ "${worker_head:-$receipt_head}" = "$receipt_head" ]; then
       _LAND_ROOT="$root"; _LAND_IWT=""; _LAND_LOCK=""
       trap '_land_cleanup' EXIT
       trap 'exit 130' INT TERM

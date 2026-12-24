@@ -1224,7 +1224,7 @@ _task_deadline() {
   case "$w" in
     +[0-9]*[smhdw])
       n="${w#+}"; u="${n##*[0-9]}"; n="${n%"$u"}"
-      case "$n" in ''|*[!0-9]*) return 1 ;; esac
+      case "$n" in ''|*[!0-9]*) return 1 ;; esac; n=$((10#$n))   # base 10: a leading zero is not octal
       case "$u" in s) e=$((now + n)) ;; m) e=$((now + n * 60)) ;; h) e=$((now + n * 3600)) ;; d) e=$((now + n * 86400)) ;; w) e=$((now + n * 604800)) ;; *) return 1 ;; esac ;;
     [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]Z) e="$(_ft_jq -nr --arg t "${w%Z}:00Z" '$t | fromdateiso8601' 2>/dev/null)" || return 1 ;;
     [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) e="$(_ft_jq -nr --arg t "$w" '$t | fromdateiso8601' 2>/dev/null)" || return 1 ;;
@@ -1528,7 +1528,7 @@ _task_adopt_job() {
     'if .state != "running" or (.job // "") != "" or (.attempt_token // "") != $tok then error("claim lost")
      else .job=$j | .jobs=((.jobs // []) + [$j]) | .claimed_by=""
        | .worktree=($r.path // $m.worktree // $w) | .branch=($r.branch // $m.branch // $b)
-       | .base_sha=($r.base_sha // $m.base_sha // .base_sha // "") end' \
+       | .base_sha=(if (.base_sha // "") != "" then .base_sha else ($r.base_sha // $m.base_sha // "") end) end' \
     --arg j "$job" --arg tok "$tok" --arg w "$wt" --arg b "$br" --argjson m "$meta" --argjson r "$receipt"
 }
 
