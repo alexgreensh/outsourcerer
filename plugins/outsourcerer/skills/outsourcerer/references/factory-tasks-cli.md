@@ -24,6 +24,7 @@ generated brief, so the orchestrator never relays context by hand. Needs `jq`.
 | `plan use <name>` | Set the current plan (`$OSRC_HOME/plans/current`; for an orchestrator session, its own pointer, see below). |
 | `plan rm <name> [--force]` | Delete a plan's records. Refuses while a task is running or verifying unless `--force`. Never touches git worktrees or branches. |
 | `plan run ...` | The scheduler, provided by `factory-flow.sh`. If that script is missing, it stops with "plan run needs factory-flow.sh next to outsourcerer.sh". |
+| `plan auto [status \| on \| off] [name]` | Whether a started plan advances by itself after `plan run` returns, and what it needs from you. See `factory-flow-cli.md`. |
 
 Plan names: letters, digits, `.`, `-`, `_`, up to 64 characters, not `current`, and no leading dot.
 

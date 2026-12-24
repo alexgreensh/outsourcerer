@@ -117,12 +117,12 @@ It stops with one plain line saying why:
 |---|---|
 | 0 | all tasks are done or canceled, with no unresolved landing error; also an empty plan |
 | 3 | nothing else can move: held or failed tasks, blocked dependencies, or landing errors need attention |
-| 2 | time cap (`--max-minutes`, default 240) reached; running jobs keep going, run `plan run` again to resume |
+| 2 | time cap (`--max-minutes`, default 240) reached; running jobs keep going. With `--max-minutes` given, nothing more moves until you run `plan run` again; at the default cap the plan goes on in the background |
 | 124 | `--once` finished its single pass with work remaining, including ready tasks even if no job is running |
-| 4 | another `plan run` is already driving this plan (nothing was done) |
+| 4 | another `plan run` is already driving this plan (nothing was done). The background driver is not "another": a hand-run `plan run` waits for its current pass, up to `OSRC_PLAN_PASS_WAIT` seconds (120) |
 | 1 | error |
 
-- `--once`: one pass, for the heartbeat or an orchestrator turn.
+- `--once`: one pass, for an orchestrator turn. The plan keeps advancing after it (next section).
 - `--interval`: seconds between passes, default 30. `--max-parallel`, `--interval` and
   `--max-minutes` require positive whole numbers.
 - `--auto-land`: land each plain build (ship) task through the merge gate as soon as it is done. Builds made by a
@@ -137,10 +137,36 @@ It stops with one plain line saying why:
 - Only one `plan run` can drive a plan at a time (lock at `plans/<plan>/run.lock`). A lock left by a crashed run is
   taken over automatically, under a second guard lock and only if its owner record is unchanged, so a slow taker
   never removes a fresh lock. A run that cannot record itself as the owner (disk full) refuses to start.
-- Ctrl-C / SIGTERM stop at once (the wait between passes is interruptible), release the lock and put back the
+- Ctrl-C / SIGTERM stop at once (the wait between passes is interruptible; Ctrl-C also switches automatic advancing off for the plan), release the lock and put back the
   caller's own INT/TERM traps. Running jobs keep going.
 - Wake events: task held and task failed come from the task store on the state change (one each, never doubled);
   `plan run` adds "plan finished" (once per finished state, not every pass).
+
+## A started plan advances by itself: `plan auto [status | on | off] [plan]`
+
+After `plan run` (or `plan start`) returns with work left, one small background process per plan runs a `--once` pass
+every `OSRC_PLAN_ADVANCE_SECS` seconds (60), with the same `--max-parallel`, `--auto-land`, `--setup` and provider. A
+finished job is checked, landed if you asked for `--auto-land`, retried or held, and ready tasks start. Nobody has to call
+`plan run` again. The task commands, `land`, the heartbeat and every `supervise` poll restart the process if it died.
+
+What it cannot settle is a `supervise` event for the target `plan.<name>`, for the session that started the plan. The event
+has the exact `NEXT` command and repeats on the usual reminder clock until it is settled:
+
+| kind | when | NEXT |
+|---|---|---|
+| `question` | a task is held for your decision, or waits on a task that will never finish | `task release ... --answer`, or `task retry` |
+| `failed` | a task failed for good, or a finished build did not land | `task retry`, or `land` (after a conflict: `git -C <worktree> rebase <branch>` first) |
+| `stalled` | a job ended or a task is ready, and nothing moved for `OSRC_PLAN_STUCK_SECS` (300) | `plan run <plan> --once` |
+| `idle` | you started a task by hand with `task start` and other tasks are ready | `plan run <plan> --once` |
+| `done` | the plan finished; the text names finished builds that are not landed | `land`, or `plan show` |
+
+- A task started by hand with `task start` is only checked. Its plan starts nothing else until you use `plan run`.
+- A build whose commits are already in the target branch, merged some other way, is not reported.
+- Consent to spend is never carried over. A launch that needs it is refused in the background and raises an event.
+- `plan auto off` stops both the passes and the events; `plan run` or `plan auto on` resumes them. `OSRC_PLAN_AUTO=0` turns the
+  process off everywhere, as do `OSRC_HEARTBEAT_DISABLED=1`, `OSRC_FLEET_SUPERVISION=0` and Windows. `supervise` then still
+  reports a finished job nobody checked. The passes log to `plans/<plan>/auto.log`.
+- The process ends with the plan, or once the plan cannot move and nothing changed for `OSRC_PLAN_KEEP_HOURS` (24).
 
 ## `flow ls | show <name> | run <name> [--plan p] [--var k=v ...] [--repo path] [--dry-run]`
 

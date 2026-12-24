@@ -584,7 +584,8 @@ so a skipped event never sleeps forever. Events are appended to
 keeps a cursor (offset + log generation, so a 5 MB rotation finishes the old file first), and every
 event carries its owner session, so a supervise re-armed after compaction, a restart or a reaped
 background shell returns at once with what happened in between, including runs the stop guard already
-pruned (the guard logs a finished run's event before it removes the marker). Poll cadence: `OSRC_SUPERVISE_POLL` (10 s).
+pruned (the guard logs a finished run's event before it removes the marker). A started plan is a target too,
+`plan.<name>`: it advances by itself and raises an event when it needs you (`factory-flow-cli.md`). Poll cadence: `OSRC_SUPERVISE_POLL` (10 s).
 
 **You can be told too** (lib/notify.sh). Desktop notifications are off by default: the orchestrating session
 gets every event from `supervise`, and Mission Control and the log have them too. `outsourcerer notify on` turns

@@ -306,7 +306,7 @@ _osrc_hub_build_project() {
   if [ -d "$sid_dir" ]; then
     for t in "$sid_dir"/*; do
       [ -f "$t" ] || continue
-      case "${t##*/}" in .*|watch.*) continue ;; esac   # watch.*: a supervise --watch, not a lane
+      case "${t##*/}" in .*|watch.*|plan.*) continue ;; esac   # watch.*: a supervise --watch, not a lane
       _osrc_hub_lane_absent "${t##*/}" && continue   # nothing left of it: no row, no activity
       lane="$(_osrc_hub_lane_for "${t##*/}" "$rmap")"
       type _osrc_hub_prof >/dev/null 2>&1 && _osrc_hub_prof "lane.${t##*/}.for"
@@ -888,7 +888,7 @@ _osrc_hub_visible() {
   if type _osrc_hub_active >/dev/null 2>&1; then _osrc_hub_active "$slug" && return 0; return 1; fi
   for t in "$OSRC_HOME/owners/$slug"/*; do
     [ -f "$t" ] || continue
-    case "${t##*/}" in .*|watch.*) continue ;; esac
+    case "${t##*/}" in .*|watch.*|plan.*) continue ;; esac
     lanes=1; break
   done
   [ "$lanes" = 1 ] || return 1

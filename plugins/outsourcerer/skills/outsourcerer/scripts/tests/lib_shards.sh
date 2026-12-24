@@ -36,6 +36,7 @@ test_supervise_lifecycle:83
 test_agy_headless:78
 test_skill_bundle:68
 test_cc_devin_selfheal:65
+test_plan_auto:60
 test_nowrite_watchdog:59
 test_plan_meters:57
 test_lane_liveness:54

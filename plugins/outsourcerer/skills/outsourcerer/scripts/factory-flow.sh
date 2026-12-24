@@ -880,7 +880,7 @@ _ff_on_signal() {   # <exit-code>: stop now, release the lock, put the caller's 
 _ff_sleep() { sleep "$1" & _FF_SLEEPER=$!; wait "$_FF_SLEEPER" 2>/dev/null; _FF_SLEEPER=""; }
 
 cmd_plan_run() {
-  local plan="" max="" once=0 interval=30 maxmin=240 a pd t0 tick=0 c total done_n canceled failed held running ready todo landfail why sl rc pass pend="" lastpend=""
+  local plan="" max="" once=0 interval=30 maxmin=240 a pd t0 tick=0 c total done_n canceled failed held running ready todo landfail why sl rc pass pend="" lastpend="" capped=0
   _FF_AUTO_LAND=0; _FF_SETUP=""
   while [ "$#" -gt 0 ]; do
     a="$1"
@@ -889,8 +889,8 @@ cmd_plan_run() {
       --max-parallel=*) max="${a#*=}"; [ -n "$max" ] || die "plan run --max-parallel needs a value"; shift ;;
       --interval) _factory_optval "$1" "$#" || return 1; interval="$2"; shift 2 ;;
       --interval=*) interval="${a#*=}"; shift ;;
-      --max-minutes) _factory_optval "$1" "$#" || return 1; maxmin="$2"; shift 2 ;;
-      --max-minutes=*) maxmin="${a#*=}"; shift ;;
+      --max-minutes) _factory_optval "$1" "$#" || return 1; maxmin="$2"; capped=1; shift 2 ;;
+      --max-minutes=*) maxmin="${a#*=}"; capped=1; shift ;;
       --once) once=1; shift ;;
       --auto-land) _FF_AUTO_LAND=1; shift ;;
       --setup) [ -n "${2:-}" ] || die "plan run --setup needs a command, e.g. --setup \"npm ci\""; _FF_SETUP="$2"; shift 2 ;;
@@ -915,7 +915,7 @@ cmd_plan_run() {
   local OSRC_FACTORY_ROOT="${OSRC_FACTORY_ROOT:-$(_ff_jq -r '.repo // ""' "$pd/plan.json" 2>/dev/null)}"
   max="$(_osrc_fp_max_parallel "$max")" || return 1
 
-  _ff_lock_acquire "$pd/run.lock"; rc=$?
+  _pa_lock "$pd/run.lock"; rc=$?   # lib/plan-auto.sh
   if [ "$rc" -eq 1 ]; then
     echo "another 'plan run' is already driving $plan (pid $_FF_LOCK_HOLDER); not starting a second one so nothing runs twice." >&2
     return "$_FF_RC_BUSY"
@@ -928,7 +928,7 @@ cmd_plan_run() {
   # sourcing caller's own EXIT handler. If the process dies hard (kill -9, die), the lock's owner pid
   # is dead and the next `plan run` reclaims it.
   _FF_SAVED_INT="$(trap -p INT)"; _FF_SAVED_TERM="$(trap -p TERM)"
-  trap '_ff_on_signal 130' INT; trap '_ff_on_signal 143' TERM
+  trap '_pa_set "$plan" ".mode = \"off\""; _pa_disown "$plan"; _ff_on_signal 130' INT; trap '_ff_on_signal 143' TERM; _pa_enroll "$plan" on "$max" "$_FF_AUTO_LAND" "$_FF_SETUP"
 
   t0=$(date +%s); _FF_DEADLINE=$(( t0 + maxmin * 60 ))
   while :; do
@@ -972,7 +972,7 @@ cmd_plan_run() {
       echo "one tick done: $running underway, $ready ready. Run 'plan run $plan' to keep driving it."; rc=124
     fi
     if [ -n "$rc" ]; then
-      _ff_lock_release; _ff_restore_traps
+      _ff_lock_release; _ff_restore_traps; _pa_after "$plan" "$rc" "$capped"
       return "$rc"
     fi
     sl="$interval"

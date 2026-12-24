@@ -569,7 +569,7 @@ usage: outsourcerer land <task-id|job-id> [--plan P] [--check CMD | --no-check] 
 EOF2
 }
 
-cmd_land() { ( _land_run "$@" ); }
+cmd_land() { ( _land_run "$@" ); local rc=$?; _pa_poke land; return "$rc"; }   # a failed land is the plan's next event
 
 # _land_run -- body of `land`, always in a subshell so its EXIT trap (integration worktree + lock
 # cleanup) never replaces the main script's traps, and a die() anywhere still cleans up.

@@ -682,7 +682,7 @@ _osrc_hub_sessions_total() {
     for f in "$d"/*; do
       [ -f "$f" ] || continue
       f="${f##*/}"
-      case "$f" in .*|watch.*) continue ;; esac
+      case "$f" in .*|watch.*|plan.*) continue ;; esac
       ids="$ids $f"
     done
   done
