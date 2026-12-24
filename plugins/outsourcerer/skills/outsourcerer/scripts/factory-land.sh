@@ -15,7 +15,7 @@
 _fl_now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 
 # Native Windows jq emits CRLF; retain jq's failure status while normalizing output.
-_fl_jq() ( set -o pipefail; jq "$@" | tr -d '\r'; )
+_fl_jq() { _osrc_jq_text "$@"; }   # lib/jq-text.sh
 
 # _fl_write_json <path> <json> -> validate, refuse symlinks, then write private via tmp + mv (atomic).
 _fl_write_json() {

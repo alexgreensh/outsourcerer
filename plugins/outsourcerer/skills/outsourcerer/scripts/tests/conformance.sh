@@ -177,7 +177,8 @@ _ALL_SUITES="$_ALL_SUITES test_factory_tasks"
 _ALL_SUITES="$_ALL_SUITES test_lock_owner_probe"
 _ALL_SUITES="$_ALL_SUITES test_factory_exclude"
 _ALL_SUITES="$_ALL_SUITES test_crew"   # crew transaction: only finished, committed work is integrated; nothing unsaved is deleted or overwritten
-_ALL_SUITES="$_ALL_SUITES test_factory_flow"
+_ALL_SUITES="$_ALL_SUITES test_factory_flow test_factory_flow_l5"   # the plan scheduler and flows; parallel plans, gate, review cap, plan start
+_ALL_SUITES="$_ALL_SUITES test_jq_text"   # lib/jq-text.sh: same text as jq through tr, fewer processes; one jq per task list
 _ALL_SUITES="$_ALL_SUITES test_fanout test_underused test_cc_plan_slow"   # wide by default: derived cap, EVENT underused, FAN OUT nudge; D14 slow plan read
 _ALL_SUITES="$_ALL_SUITES test_factory_e2e"
 _ALL_SUITES="$_ALL_SUITES test_factory_pstack"
@@ -196,7 +197,7 @@ _ALL_SUITES="$_ALL_SUITES test_no_pipe_grep_q test_no_pipe_grep_q_fixtures test_
 _ALL_SUITES="$_ALL_SUITES test_attention"   # one attention state per lane (lib/attention.sh)
 _ALL_SUITES="$_ALL_SUITES test_hub_pileup test_job_slots test_hub_slow"   # exports never pile up; one job cap per machine; a slow export is waited for
 _ALL_SUITES="$_ALL_SUITES test_job_state"   # one meaning per job state, and the cancel transition (lib/job_state.sh)
-_ALL_SUITES="$_ALL_SUITES test_state_upkeep test_hub_post_body"   # files runs leave under OSRC_HOME, the event log rotation; hub POST bodies
+_ALL_SUITES="$_ALL_SUITES test_state_upkeep"   # files runs leave under OSRC_HOME, the event log rotation
 _ALL_SUITES="$_ALL_SUITES test_no_dead_pid_scan"
 _ALL_SUITES="$_ALL_SUITES test_python_utf8"
 _ALL_SUITES="$_ALL_SUITES test_release_0175"
@@ -215,7 +216,7 @@ _ALL_SUITES="$_ALL_SUITES test_conformance_zero_suites test_devin_probe_ratelimi
 _ALL_SUITES="$_ALL_SUITES test_preflight_gate test_conformance_shards"   # the local gate and this list: silent crashes, missing files, even shards
 _ALL_SUITES="$_ALL_SUITES test_devin_mcp_reap test_devin_harvest test_sendq_races"   # D8 + D21 sendq races (torture); D8: Devin jobs get a lean MCP home (only --with mcp= servers)
 # test_devin_harvest (torture H12): overlay harvest keeps symlinks, never clobbers concurrent user edits, keeps Devin config.json writes
-_PYTHON_SUITES="test_approval_audit test_shim test_sealed_runner test_sealed_fixes test_review_packet test_supervise_signal test_lean_launch test_rotation_context test_supervise_auto test_agentic_local_cert test_review_lifecycle test_supervise_tick test_sandbox_final test_shell_scratch"
+_PYTHON_SUITES="test_approval_audit test_shim test_sealed_runner test_sealed_fixes test_review_packet test_supervise_signal test_lean_launch test_rotation_context test_supervise_auto test_agentic_local_cert test_review_lifecycle test_supervise_tick test_sandbox_final test_shell_scratch test_hub_post_body"
 _ALL_SUITES="$_ALL_SUITES $_PYTHON_SUITES"
 # Per-suite wall-clock bound. A suite that wedges must fail the gate loudly and quickly, not park
 # it: without a bound a busy-spinning suite would hold the gate indefinitely. Default 600s,

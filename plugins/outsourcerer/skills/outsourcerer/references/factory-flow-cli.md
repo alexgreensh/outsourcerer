@@ -1,6 +1,6 @@
 # Factory: `plan run` and `flow` (scheduler + flows)
 
-Source: `scripts/factory-flow.sh`. Tests: `scripts/tests/test_factory_flow.sh`.
+Source: `scripts/factory-flow.sh`. Tests: `scripts/tests/test_factory_flow.sh` and `test_factory_flow_l5.sh`.
 
 ## `plan start <plan> <tasks-file|-> [--goal "..."] [--max-parallel N] [--run] [--dry-run]`
 

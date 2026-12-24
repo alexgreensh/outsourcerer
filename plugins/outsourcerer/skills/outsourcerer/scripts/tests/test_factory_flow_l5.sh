@@ -1,5 +1,10 @@
-# lib_factory_flow_l5.sh -- lane osrc-l5 checks (parallel plans, gate, review cap, plan start).
-# Sourced by test_factory_flow.sh after its fixtures (mkplan, st, setlt, the fake job seam); not a suite.
+#!/usr/bin/env bash
+# test_factory_flow_l5.sh -- parallel plans, gate, review cap, plan start. Its own suite, so it and
+# test_factory_flow.sh each get the full time bound and can run in different shards.
+. "$(dirname "${BASH_SOURCE[0]}")/lib_sigint.sh" && _osrc_sigint_restore "$@"   # started in the background: INT is ignored
+set -uo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib_factory_flow_env.sh" || exit 1
+_FF_DEADLINE=0; _FF_AUTO_LAND=0
 
 # ------------------------------------------------------------------ lane osrc-l5: parallel by default
 # Incident 1: independent tasks start together, up to the cap, in ONE pass (not one per pass).
@@ -191,3 +196,6 @@ mkplan pre; _task_cli_add a --prompt x --plan pre >/dev/null 2>&1
 [ "$(_task_list pre | jq length)" = 2 ] && _task_get pre t2 | jq -e '.title == "b" and .deps == ["t1"]' >/dev/null \
   && ok "L5: a rerun reuses the plan and adds only the missing tasks" || bad "L5 rerun: $(_task_list pre | jq -c 'map({id,title,deps})')"
 
+echo "---"
+echo "test_factory_flow_l5: $pass passed, $fail failed"
+[ "$fail" -eq 0 ]

@@ -5,7 +5,7 @@
 # estimates from CI logs, the slower of macOS and Linux. conformance.sh prints a TIME line per suite,
 # so a number here can be corrected from any run. A suite that is not listed counts as quick.
 _SUITE_SECONDS="
-test_factory_flow:599
+test_factory_flow:436
 test_plumbing_lanes_plans:553
 test_disk_policy:465
 test_remote_review:399
@@ -20,6 +20,7 @@ test_spend_attack:223
 test_grokbot_lane:184
 test_hub_truth:176
 test_cleanup_manifest:171
+test_factory_flow_l5:163
 test_proof:163
 test_hub_slow:148
 test_supervise:147
