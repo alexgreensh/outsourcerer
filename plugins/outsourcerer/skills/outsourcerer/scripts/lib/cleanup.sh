@@ -920,6 +920,17 @@ cmd_cleanup() {
   _osrc_cleanup_dryrun
 }
 
+# _osrc_wt_receipt_live <dir> -> rc 0 when <dir>/worktree.json names a worktree that still exists, or
+# cannot be read. That file is what `cleanup <id>` finds the worktree by, so its dir has to stay.
+_osrc_wt_receipt_live() {
+  local doc wt re='"path"[[:space:]]*:[[:space:]]*"([^"\\]*)"'
+  [ -e "$1/worktree.json" ] || return 1
+  doc="$(cat "$1/worktree.json" 2>/dev/null)" || return 0
+  if [[ "$doc" =~ $re ]]; then wt="${BASH_REMATCH[1]}"
+  else wt="$(jq -er '.path | strings' "$1/worktree.json" 2>/dev/null)" || return 0; fi
+  [ -n "$wt" ] && { [ -e "$wt" ] || [ -L "$wt" ]; }
+}
+
 # gc [--older-than DAYS]. Delete completed job dirs whose mtime is older than N days.
 # Only terminal states (done/done?/failed/blocked/timeout/wedged/canceled/permission-blocked)
 # are removed; running/interrupted jobs are left alone.
@@ -936,8 +947,9 @@ cmd_gc() {
   fi
   case "$days" in ''|*[!0-9]*|'0'* ) die "gc --older-than needs a positive integer, got '$days'" ;; esac
   case "$cap" in 0) ;; *[!0-9]*|'') cap=20 ;; esac
+  type _osrc_tmp_sweep >/dev/null 2>&1 && _osrc_tmp_sweep   # lib/tmp_sweep.sh
   [ -d "$OSRC_JOBS" ] || { echo "[outsourcerer] no jobs to gc."; return 0; }
-  local removed=0 skipped=0 checked=0 d st mtime now cutoff
+  local removed=0 skipped=0 checked=0 kept=0 d st mtime now cutoff
   now=$(date +%s)
   cutoff=$(( now - days * 86400 ))
   for d in "$OSRC_JOBS"/*/; do
@@ -946,6 +958,12 @@ cmd_gc() {
     # complete maintenance operation; launch-time housekeeping never becomes a
     # proportional shell walk as history grows.
     if [ "$auto" = 1 ] && [ "$checked" -ge "$cap" ]; then break; fi
+    # Kept jobs stay the oldest, so they do not use up the sample (they get their own bound).
+    if _osrc_wt_receipt_live "${d%/}"; then
+      kept=$((kept+1)); skipped=$((skipped+1))
+      if [ "$auto" = 1 ] && [ "$kept" -ge $((cap * 10)) ]; then break; fi
+      continue
+    fi
     checked=$((checked+1))
     st="$(cat "$d/status" 2>/dev/null || echo running)"
     # Auto-heal a stale non-terminal job through the SHARED reconciler instead of an ad-hoc pid check.
@@ -971,6 +989,6 @@ cmd_gc() {
   if [ "$auto" = 1 ]; then
     echo "[outsourcerer] auto-gc: removed $removed job dirs older than $days days; checked $checked (cap $cap)"
   else
-    echo "[outsourcerer] gc: removed $removed job dirs older than $days days; skipped $skipped (non-terminal or younger)"
+    echo "[outsourcerer] gc: removed $removed job dirs older than $days days; skipped $skipped (non-terminal or younger$([ "$kept" = 0 ] || printf ', %s with a worktree still there: cleanup <id>' "$kept"))"
   fi
 }

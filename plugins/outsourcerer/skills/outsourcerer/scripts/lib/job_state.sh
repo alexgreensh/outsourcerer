@@ -104,7 +104,7 @@ cmd_cancel() {
   # _kill_tree may not reach; warn so the operator can check for survivors.
   local _clane; _clane="$(jq -r '.lane // .provider // ""' "$jd/meta.json" 2>/dev/null)"
   case "$_clane" in
-    cline) echo "  warning: Cline uses detached hub/spoke processes — a spoke may survive this cancel. Check with: pgrep -fl cline" >&2 ;;
+    cline) echo "  warning: Cline uses detached hub/spoke processes, and a spoke may survive this cancel. Look: ps -axo pid,command | awk '/[c]line/'" >&2 ;;
   esac
   return "$rc"
 }
