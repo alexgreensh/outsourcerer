@@ -17,6 +17,8 @@ mkdir -p "$HOME/.gemini/config/plugins/token-optimizer"; : > "$HOME/.gemini/conf
 export OSRC_HOME="$TMP/osrc-home"; mkdir -p "$OSRC_HOME"
 ROOT="$TMP/repo"; OTHER="$TMP/other-wt"
 mkdir -p "$ROOT/src" "$ROOT/tests" "$OTHER/src"; git -C "$ROOT" init -q; git -C "$OTHER" init -q
+# The guarded-file rows need these: a custom hooks folder, a link to a hooks folder, a plain folder.
+mkdir -p "$ROOT/tools/myhooks" "$ROOT/.husky" "$ROOT/pkg"; git -C "$ROOT" config core.hooksPath tools/myhooks; ln -s .husky "$ROOT/hooklink"
 NL="$(printf '\nx')"; NL="${NL%x}"
 # Rows that name the home folder's parent or a temp folder are built from this machine, so the
 # table passes with HOME anywhere: {HOMEPARENT} = parent of $HOME (a read that covers $HOME holds);
@@ -48,6 +50,11 @@ while IFS= read -r line; do
 done < "$TABLE"
 [ "$rows" -ge 40 ] && ok || bad "table has only $rows rows (need >= 40)"
 [ "$approves" -ge 15 ] && [ "$holds" -ge 25 ] && ok || bad "table needs both sides (approve=$approves hold=$holds)"
+
+# macOS sed reads the word after a bare -i as the backup suffix, so the file word becomes the script.
+got="$(printf '%s' "sed -i p 'w ../x' README.md" | (cd "$ROOT" && python3 -I "$CLS" --root "$ROOT"))"
+if [ "$(uname)" = Darwin ]; then want=hold; else want=approve; fi
+[ "${got%% *}" = "$want" ] && ok "bare sed -i on $(uname): $want" || bad "bare sed -i on $(uname): $got"
 
 # Deny-by-default under a broken environment: no root -> hold; root == $HOME -> hold.
 got="$(printf 'ls' | python3 -I "$CLS" --root "$TMP/does-not-exist")"; [ "${got%% *}" = hold ] && ok || bad "missing root did not hold: $got"

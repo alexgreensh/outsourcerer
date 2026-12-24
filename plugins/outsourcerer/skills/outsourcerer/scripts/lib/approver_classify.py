@@ -20,7 +20,9 @@ flags, and does not treat a token as a literal path when the shell would expand 
   EDITOR, VISUAL, BROWSER or LESSOPEN hand the child a program to run. Assignment-only segments
   approve when the name is not a dangerous one. `env -u` is parsed; unsetting OSRC_HOME or HOME
   holds.
-- Writes never touch `.git`. Paths compare case-folded on macOS.
+- Wildcards hold in every path and wherever the shell would expand them (unquoted).
+- Writes never touch `.git`, git hook folders, `.claude/settings*.json` or `.github/workflows`; `cd`
+  stays inside the worktree. Paths compare case-folded on macOS.
 
 Usage:
   approver_classify.py --root DIR [--extra DIR]... [--kind shell|write|read] [--path P]   (command on stdin)
@@ -41,6 +43,8 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))   # -I drops the script dir
 from approver_tables import *  # noqa: E402,F401,F403  (tables only; logic stays here)
 from approver_tables import COLOR, Spec  # noqa: E402
+from approver_guards import Hold, WILDCARDS, cd_guard, expands, runs_later  # noqa: E402
+from approver_sed import sed_script_ok  # noqa: E402
 import unicodedata  # noqa: E402
 HOME = os.path.expanduser("~")
 FOLD = sys.platform == "darwin"   # macOS file systems are case-insensitive by default
@@ -49,10 +53,6 @@ FOLD = sys.platform == "darwin"   # macOS file systems are case-insensitive by d
 def norm(p: str) -> str:
     return p.lower() if FOLD else p
 
-
-
-class Hold(Exception):
-    pass
 
 
 def parse(name: str, args: list[str], sp: Spec) -> tuple[list[str], list[tuple[str, str]]]:
@@ -114,9 +114,10 @@ def inside(path: str, roots: list[str]) -> bool:
     return False
 
 
-def check_path(tok: str, cwd: str, roots: list[str], write: bool) -> None:
-    if any(c in tok for c in "*?[") and write:
-        raise Hold("glob in a write target")
+def check_path(tok: str, cwd: str, roots: list[str], write: bool, pattern: bool = False) -> None:
+    """pattern=True: the word may be a search pattern, so wildcard characters in it are fine."""
+    if any(c in tok for c in WILDCARDS) and not pattern:
+        raise Hold("wildcard in a path: " + tok)
     p = resolve(tok, cwd)
     if SECRET_NAME.search(p) or SECRET_NAME.search(tok):
         raise Hold("secret-looking path: " + tok)
@@ -131,6 +132,9 @@ def check_path(tok: str, cwd: str, roots: list[str], write: bool) -> None:
             if inside(p, [r]):
                 if ".git" in [norm(x) for x in os.path.relpath(p, r).split(os.sep)]:
                     raise Hold("write into .git: " + tok)
+                why = runs_later(tok, p, r)
+                if why:
+                    raise Hold("write to a file that runs later, %s: %s" % (why, tok))
     else:
         root = roots[0]
         if not inside(p, roots) and (inside(p, [os.path.realpath(HOME)]) or inside(os.path.realpath(HOME), [p])):
@@ -238,20 +242,26 @@ def check_tilde(tok: str) -> None:
         raise Hold("tilde expansion inside an assignment-like word: " + tok)
 
 
-def _mask_literal(cmd: str) -> str:
-    """cmd with each quoted or backslash-escaped ;&|()<> replaced by "_": what stays punctuation is
-    a real shell operator. (A quoted "|" and an operator | lex to the same token.)"""
+def _mask_literal(cmd: str, chars: str = _PUNCT) -> str:
+    """cmd with each quoted or backslash-escaped character of `chars` replaced by "_": what stays is
+    a real shell operator or wildcard. (A quoted "|" and an operator | lex to the same token.)"""
     out, q, i = [], None, 0
     while i < len(cmd):
         c = cmd[i]
         if c == "\\" and q != "'" and i + 1 < len(cmd):
-            out.append(c + ("_" if cmd[i + 1] in _PUNCT else cmd[i + 1])); i += 2; continue
+            out.append(c + ("_" if cmd[i + 1] in chars else cmd[i + 1])); i += 2; continue
         if q is None and c in "'\"":
             q = c
         elif c == q:
             q = None
-        out.append("_" if q and c in _PUNCT else c); i += 1
+        out.append("_" if q and c in chars else c); i += 1
     return "".join(out)
+
+
+def check_wildcards(cmd: str) -> None:
+    for w in _tokens(_mask_literal(cmd, WILDCARDS)):
+        if expands(w):
+            raise Hold("unquoted wildcard (the shell would replace it with file names): " + w)
 
 
 def split_segments(cmd: str):
@@ -323,58 +333,7 @@ def read_positionals(name, pos, sp, vals, cwd, roots):
             check_path(a, cwd, roots, write=False)
 
 
-def sed_script_ok(script: str) -> None:
-    """Only an address plus p, d, q, =, n, N, and s/// with flags g|p|I|digits. Anything else
-    (w, W, e, r, R, a, i, c, s///w, s///e, labels, braces) holds."""
-    i, n = 0, len(script)
-    while i < n:
-        while i < n and script[i] in " ;\t":
-            i += 1
-        if i >= n:
-            break
-        while i < n and (script[i].isdigit() or script[i] in "$,!"):
-            i += 1
-        if i < n and script[i] == "/":
-            j = script.find("/", i + 1)
-            if j < 0:
-                raise Hold("sed address not closed")
-            i = j + 1
-            if i < n and script[i] == ",":
-                i += 1
-                while i < n and (script[i].isdigit() or script[i] == "$"):
-                    i += 1
-                if i < n and script[i] == "/":
-                    j = script.find("/", i + 1)
-                    i = (j + 1) if j >= 0 else n
-            while i < n and script[i] == " ":
-                i += 1
-        if i >= n:
-            raise Hold("sed address without a command")
-        c = script[i]
-        if c in "pdq=nN":
-            i += 1; continue
-        if c == "s" and i + 1 < n:
-            d = script[i + 1]
-            if d.isalnum() or d in " \\":
-                raise Hold("sed s with an unusual delimiter")
-            parts, j = 0, i + 2
-            while j < n and parts < 2:
-                if script[j] == "\\":
-                    j += 2; continue
-                if script[j] == d:
-                    parts += 1
-                j += 1
-            if parts < 2:
-                raise Hold("sed s not closed")
-            while j < n and script[j] != ";":
-                if script[j] not in "gpI0123456789 ":
-                    raise Hold("sed s flag writes or executes: " + script[j])
-                j += 1
-            i = j; continue
-        raise Hold("sed command not on the allowlist: " + c)
-
-
-def sed_rule(args, cwd, roots):
+def sed_rule(name, args, cwd, roots):
     scripts, files, inplace, i, has_e = [], [], False, 0, "-e" in args
     while i < len(args):
         a = args[i]
@@ -386,6 +345,8 @@ def sed_rule(args, cwd, roots):
             inplace = True
             if i + 1 < len(args) and args[i + 1] == "":
                 i += 1
+            elif FOLD and name == "sed":   # macOS sed takes the next word as the backup suffix, not the script
+                raise Hold("sed -i without '' on macOS (the next word is read as a suffix)")
             i += 1; continue
         if a.startswith("-"):
             raise Hold("flag not on the sed allowlist: " + a)
@@ -470,8 +431,15 @@ def write_rule(name, args, cwd, roots):
     if not pos:
         raise Hold(name + " without a target")
     if name in ("cp", "ln"):
+        # A hard link is the source file under a second name: a later write to it changes the source.
+        flags = args[:args.index("--")] if "--" in args else args
+        hard = name == "ln" and not any(a.startswith("-") and "s" in a for a in flags)
+        dest = resolve(pos[-1], cwd)
         for s in pos[:-1]:
-            check_path(s, cwd, roots, write=False)
+            check_path(s, cwd, roots, write=hard)
+            base = os.path.basename(s.rstrip("/"))
+            if os.path.isdir(dest) and base not in ("", ".", ".."):
+                check_path(os.path.join(dest, base), cwd, roots, write=True)
         pos = pos[-1:]
     for t in pos:
         check_path(t, cwd, roots, write=True)
@@ -491,9 +459,12 @@ def git_rule(rest, cwd, roots):
         if sub == "grep" and any(a.startswith("-O") or a.startswith("--open-files") for a in sargs):
             raise Hold("git grep -O runs a pager program")
         pos, _ = parse("git " + sub, sargs, GIT_READ_SPEC)
-        for a in pos:
-            if "/" in a or os.path.exists(resolve(a, cwd)):
-                check_path(a, cwd, roots, write=False)
+        # git expands a quoted wildcard itself. Only git grep's first word is a pattern, and only without -e.
+        has_e = any(re.match(r"-[A-Za-z]*e", a) for a in sargs)
+        for n, a in enumerate(pos):
+            pattern = sub == "grep" and n == 0 and not has_e
+            if "/" in a or os.path.exists(resolve(a, cwd)) or (not pattern and any(c in a for c in WILDCARDS)):
+                check_path(a, cwd, roots, write=False, pattern=pattern)
         return "read-only:git " + sub
     if sub == "branch" and all(a in ("-a", "-r", "-v", "-vv", "--list", "--show-current", "--all") for a in sargs):
         return "read-only:git branch"
@@ -735,11 +706,14 @@ def classify_segment(tokens, prev_op, cwd, roots):
             raise Hold("cd with flags")
         tgt = rest[0] if rest else HOME
         check_path(tgt, cwd, roots, write=False)
+        why = cd_guard(tgt, resolve(tgt, cwd), roots[0])
+        if why:
+            raise Hold("cd %s: %s" % (why, tgt))
         return "cd", resolve(tgt, cwd)
     if name == "find":
         return find_rule(rest, cwd, roots), cwd
     if name in ("sed", "gsed"):
-        return sed_rule(rest, cwd, roots), cwd
+        return sed_rule(name, rest, cwd, roots), cwd
     if name in ("awk", "gawk", "mawk"):
         return awk_rule(rest, cwd, roots), cwd
     if name in ("test", "["):
@@ -921,6 +895,7 @@ def is_safe(cmd: str, kind: str, path: str, cwd: str, roots: list[str]) -> tuple
         pre_checks(cmd)
         if sealed_runner(cmd, cwd, roots[0]):
             return True, "test/build:sealed runner with verified OS isolation"
+        check_wildcards(cmd)
         segs = split_segments(cmd)
         # Names only, and only a form that cannot print a value: `compgen -e` alone. (`env | cut
         # -d= -f1` printed whole rows of multi-line values, e.g. a PEM body.)

@@ -140,7 +140,7 @@ OS isolation holds the command. Continue to use the engine's own sandbox for oth
 **Approved** (every flag must be on that command's allowlist, else hold):
 - Read-only commands: ls/cat/grep/rg/head/tail/wc/sort (no `-o`)/uniq and xxd (one file, a
   second is an output)/stat/cut/jq (no `env`, `$ENV`, `input`)/find (allowlisted
-  predicates only, no -exec/-delete/-fprint), sed with only p/d/q/=/n/N/s///, awk inline programs (no `system`, `getline`, `ENVIRON`, pipes, `>`, `@`, `ARGV`/`ARGC`, `SYMTAB`/`FUNCTAB`/`PROCINFO`),
+  predicates only, no -exec/-delete/-fprint), sed with only p/d/q/=/n/N/s/// and no `[`, awk inline programs (no `system`, `getline`, `ENVIRON`, pipes, `>`, `@`, `ARGV`/`ARGC`, `SYMTAB`/`FUNCTAB`/`PROCINFO`),
   `git status|log|diff|show|blame|grep|branch --list|stash list|stash show` (no `--output`,
   `--no-index`, `-O`), `--help`/`--version` on known
   commands.
@@ -157,6 +157,17 @@ OS isolation holds the command. Continue to use the engine's own sandbox for oth
   is missing or fails its launch check. `--allow-unisolated` always requires a person.
 - Recursive `rm`, rm/delete or any write outside the worktree, a write aimed at the worktree root itself, any
   write into `.git` (`rm -rf .git`, `.git/hooks/*`, `.git/config`).
+- Writes to files that something else runs later, anywhere in the worktree: `.husky/`, `.githooks/`,
+  `.git-hooks/`, the folder `core.hooksPath` names, `.claude/settings*.json`, `.claude/hooks/`,
+  `.github/workflows/`, and the `.claude` or `.github` folder as a whole. `git add <path>` of one
+  holds too. Reading them is fine.
+- `cd` out of the worktree, or into `.git` or one of those folders.
+- A wildcard (`*`, `?`, `[`) in any path, and any unquoted wildcard outside a `--flag=` word
+  (`cat .e*`, `wc -l src/*.py`): the shell turns it into names the approver never sees. Quoted
+  search patterns (`grep 'a.*b' src`, `find . -name '*.py'`) are fine.
+- A sed script containing `[`, and on macOS `sed -i` without `''` (the next word is read as a
+  backup suffix, so the file word becomes the script).
+- A hard link (`ln` without `-s`) to anything the delegate may not write.
 - Anything that touches OSRC_HOME: `OSRC_HOME=…`, `env OSRC_HOME=…`, `env -u OSRC_HOME`,
   `unset OSRC_HOME`, `export OSRC_HOME=…`, or the word OSRC_HOME anywhere in the command.
 - Any other environment prefix (`PATH=`, `HOME=`, `BASH_ENV=`, `GIT_*`, `*_OPTIONS`, …) unless it
