@@ -18,7 +18,7 @@ bash -n "$SRC" || { echo "FAIL: bash -n failed for $SRC"; exit 1; }
 command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not available"; exit 0; }
 for _v in ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN ANTHROPIC_BASE_URL OPENAI_API_KEY OPENAI_BASE_URL \
           CODEX_API_KEY CODEX_HOME CLAUDE_CONFIG_DIR OPENROUTER_API_KEY GEMINI_API_KEY GOOGLE_API_KEY \
-          OSRC_SPEND_OK OSRC_SPEND_GATE OSRC_JOB_DIR OSRC_JOB_TOKEN; do unset "$_v"; done
+          OSRC_SPEND_OK OSRC_SPEND_GATE OSRC_SPEND_NEXT OSRC_JOB_DIR OSRC_JOB_TOKEN; do unset "$_v"; done
 
 pass=0; fail=0
 ok()  { echo "PASS: $1"; pass=$((pass+1)); }

@@ -22,17 +22,25 @@ _extra_suites() { # <basename> -> suite names
   esac
 }
 
-# _suites_for <changed paths, one per line> -> the suites to run, in first-seen order.
+# _suite_file <tests dir> <suite> -> the suite's file (.sh or .py), or rc 1 when there is none.
+_suite_file() {
+  if [ -f "$1/$2.sh" ]; then printf '%s' "$1/$2.sh"
+  elif [ -f "$1/$2.py" ]; then printf '%s' "$1/$2.py"
+  else return 1; fi
+}
+
+# _suites_for <changed paths, one per line> -> the suites to run, in first-seen order. A deleted test
+# file is skipped here; stage 1 fails if it is still registered.
 _suites_for() {
   local p b s out=""
-  _add() { case " $out " in *" $1 "*) ;; *) [ -f "$T/$1.sh" ] && out="$out $1" ;; esac; }
+  _add() { case " $out " in *" $1 "*) ;; *) out="$out $1" ;; esac; }
   while IFS= read -r p; do
     [ -n "$p" ] || continue
     case "$p" in
-      "$T"/test_*.sh) _add "$(basename "$p" .sh)" ;;
+      "$T"/test_*.sh|"$T"/test_*.py) b="$(basename "$p")"; b="${b%.*}"; _suite_file "$T" "$b" >/dev/null && _add "$b" ;;
       plugins/outsourcerer/skills/outsourcerer/scripts/*)
         b="$(basename "$p")"; [ "$b" = outsourcerer.sh ] && continue   # the engine: every suite; CI owns that
-        for s in $(grep -lF "$b" "$T"/test_*.sh 2>/dev/null); do _add "$(basename "$s" .sh)"; done
+        for s in $(grep -lF "$b" "$T"/test_*.sh "$T"/test_*.py 2>/dev/null); do s="$(basename "$s")"; _add "${s%.*}"; done
         for s in $(_extra_suites "$b"); do _add "$s"; done ;;
     esac
   done <<<"$1"
@@ -53,6 +61,29 @@ _record_load_sensitive() { # <suite> <failing lines>
     printf -- '- failed under load, passed alone. Root-cause it, then fix or delete the case; never add sleeps or retries.\n'
     printf '%s\n' "$2" | sed '/^$/d; s/^/    /'
   } >>"$f" 2>/dev/null && echo "     recorded in $f" || echo "     (could not write $f)"
+}
+# _run_suite <root> <suite> <home> <log> [nice...] -> the suite's exit code, or 1 when it printed FAIL
+# lines and still exited 0 (conformance.sh fails that too). 127 when the suite has no file under <root>.
+_run_suite() {
+  local root="$1" s="$2" home="$3" log="$4" f sh=bash rc=0; shift 4
+  f="$(_suite_file "$root/$T" "$s")" || { echo "FAIL: $s has no file" >"$log"; return 127; }
+  case "$f" in *.py) sh=python3 ;; esac
+  mkdir -p "$home/home"
+  (cd "$root" && HOME="$home/home" OSRC_HOME="$home" OSRC_HEARTBEAT_DISABLED=1 "$@" "$sh" "$f") >"$log" 2>&1 || rc=$?
+  [ "$rc" = 0 ] && grep -q '^FAIL' "$log" && rc=1
+  return "$rc"
+}
+
+# _fail_lines <log> -> its failing lines, sorted. Python's unittest reports a crash as "ERROR: <test>".
+_fail_lines() { grep -E '^ *FAIL|^ERROR: test' "$1" | sed 's/^ *//' | sort -u; }
+
+# _new_vs_base <rc> <fail lines> <base rc, or none> <base fail lines> -> what this change broke, one per
+# line; nothing when the base fails the same way. The exit code counts too: a suite that dies without a
+# FAIL line is a new failure unless the base dies with the same code.
+_new_vs_base() {
+  local only; only="$(comm -23 "$2" "$4")"
+  if [ -n "$only" ]; then printf '%s\n' "$only"
+  elif [ "$1" != "$3" ]; then echo "exit code $1 here, $3 on the base"; fi
 }
 [ "${PREFLIGHT_SOURCE_ONLY:-0}" = 1 ] && return 0 2>/dev/null
 
@@ -86,6 +117,9 @@ unreg=""
 for f in "$T"/test_*.sh; do n="$(basename "$f" .sh)"; case " $_ALL_SUITES " in *" $n "*) ;; *) unreg="$unreg $n" ;; esac; done
 for f in "$T"/test_*.py; do [ -e "$f" ] || continue; n="$(basename "$f" .py)"; case " $_PYTHON_SUITES " in *" $n "*) ;; *) unreg="$unreg $n" ;; esac; done
 if [ -z "$unreg" ]; then echo "ok   all suites registered"; else echo "FAIL not in tests/conformance.sh:$unreg"; fail=1; fi
+gone=""
+for n in $_ALL_SUITES $_PYTHON_SUITES; do _suite_file "$T" "$n" >/dev/null || gone="$gone $n"; done
+if [ -z "$gone" ]; then echo "ok   every registered suite has a file"; else echo "FAIL registered in tests/conformance.sh but the file is missing:$gone"; fail=1; fi
 
 stage "2. static lints"
 for l in test_no_pipe_grep_q test_sandbox_guard test_no_real_browser test_python_utf8 test_no_dead_pid_scan test_tests_set_home; do
@@ -113,37 +147,39 @@ if [ -z "${PREFLIGHT_TZ:-}" ]; then
 fi
 [ "$PREFLIGHT_TZ" = keep ] || { export TZ="$PREFLIGHT_TZ"; echo "     (suites run with TZ=$TZ, local time $(date +%H:%M))"; }
 for s in $suites; do
-  case " $_ALL_SUITES " in *" $s "*) ;; *) continue ;; esac   # helpers, not suites
   # Same isolation as conformance.sh's pool: job control (set -m) so INT traps install in background
   # jobs, and a fresh HOME + OSRC_HOME per suite (exactly conformance.sh:270) so one suite's state never perturbs another.
-  mkdir -p "$L/$s.home/home"; set -m
-  ( st=$(date +%s); HOME="$L/$s.home/home" OSRC_HOME="$L/$s.home" OSRC_HEARTBEAT_DISABLED=1 nice -n 19 bash "$T/$s.sh" >"$L/$s.log" 2>&1; echo "$? $(( $(date +%s) - st ))" >"$L/$s.rc" ) &
+  set -m
+  ( st=$(date +%s); rc=0; _run_suite "$PWD" "$s" "$L/$s.home" "$L/$s.log" nice -n 19 || rc=$?; echo "$rc $(( $(date +%s) - st ))" >"$L/$s.rc" ) &
   set +m
   while [ "$(jobs -rp | wc -l)" -ge "$J" ]; do sleep 1; done
 done
 wait
 for s in $suites; do
-  [ -f "$L/$s.rc" ] || continue; read -r rc secs <"$L/$s.rc"
+  [ -f "$L/$s.rc" ] || { echo "FAIL $s ended without a result"; fail=1; continue; }
+  read -r rc secs <"$L/$s.rc"
   if [ "$rc" = 0 ]; then echo "ok   $s (${secs}s)"; continue; fi
   # Failed under parallel load: run it alone to classify. A failure that repeats alone is real; one
   # that passes alone is load-sensitive: recorded as a task, not blocking, never counted as green.
-  rm -rf "$L/$s.home"; mkdir -p "$L/$s.home/home"; first="$(grep -E 'FAIL' "$L/$s.log" | head -10)"
-  if HOME="$L/$s.home/home" OSRC_HOME="$L/$s.home" OSRC_HEARTBEAT_DISABLED=1 bash "$T/$s.sh" >"$L/$s.solo.log" 2>&1; then
+  rm -rf "$L/$s.home"; first="$(grep -E 'FAIL|^ERROR: test' "$L/$s.log" | head -10)"
+  [ -n "$first" ] || first="exit code $rc with no FAIL line: $(tail -1 "$L/$s.log")"
+  rc=0; _run_suite "$PWD" "$s" "$L/$s.home" "$L/$s.solo.log" || rc=$?
+  if [ "$rc" = 0 ]; then
     _record_load_sensitive "$s" "$first"; loadsens="$loadsens $s"
     continue
   fi
-  # Fails alone: run the same suite on BASE in the same environment. Only FAIL lines that base does not
-  # also print block; lines base fails too are this machine's (test_hub's /api/projects under a fake HOME
-  # fails on this Mac at every commit and passes on CI, 2026-11-16).
+  # Fails alone: run the same suite on BASE in the same environment. FAIL lines or an exit code that base
+  # does not share block; a failure base has too is this machine's (test_hub's /api/projects under a fake
+  # HOME fails on this Mac at every commit and passes on CI, 2026-11-16).
   if [ ! -d "$L/base" ]; then git worktree add -q --detach "$L/base" "$BASE" >/dev/null 2>&1 || mkdir -p "$L/base.broken"; fi
-  grep -E '^ *FAIL' "$L/$s.solo.log" | sed 's/^ *//' | sort -u >"$L/$s.new"
-  if [ -f "$L/base/$T/$s.sh" ]; then
-    rm -rf "$L/$s.bh"; mkdir -p "$L/$s.bh/home"
-    (cd "$L/base" && HOME="$L/$s.bh/home" OSRC_HOME="$L/$s.bh" OSRC_HEARTBEAT_DISABLED=1 bash "$T/$s.sh" 2>&1) | grep -E '^ *FAIL' | sed 's/^ *//' | sort -u >"$L/$s.base"
-  else : >"$L/$s.base"; fi
-  only="$(comm -23 "$L/$s.new" "$L/$s.base")"
+  _fail_lines "$L/$s.solo.log" >"$L/$s.new"; : >"$L/$s.base"; brc=none
+  if _suite_file "$L/base/$T" "$s" >/dev/null; then
+    brc=0; _run_suite "$L/base" "$s" "$L/$s.bh" "$L/$s.base.log" || brc=$?
+    _fail_lines "$L/$s.base.log" >"$L/$s.base"
+  fi
+  only="$(_new_vs_base "$rc" "$L/$s.new" "$brc" "$L/$s.base")"
   if [ -z "$only" ]; then
-    echo "warn $s fails here, but base $BASE fails the same lines on this machine (not this change):"; sed 's/^/     ? /' "$L/$s.new"
+    echo "warn $s fails here (exit code $rc), but base $BASE fails the same way on this machine (not this change):"; sed 's/^/     ? /' "$L/$s.new"
   else
     echo "FAIL $s (new versus $BASE)"; sed 's/^/     | /' <<<"$only"; tail -6 "$L/$s.solo.log" | sed 's/^/     ~ /'; fail=1
   fi
