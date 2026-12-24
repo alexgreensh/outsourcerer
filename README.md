@@ -352,7 +352,7 @@ The model alias picks the lane automatically; `--provider` selects a different b
 | `plan` / `task` / `flow` / `land` | the software factory: durable plans, task hand-off, ready-made flows, the merge gate |
 | `exclude` | ban a model or a whole family from every pick |
 
-**Lanes:** `hy3`/`glm-5.2`/`deepseek-*` (OpenRouter, via `cc` or `codex`) ·
+**Lanes:** `glm`/`deepseek` (Devin by default; OpenRouter with `--provider cc` or `codex`) · `hy3` (OpenRouter) ·
 `sol`/`terra`/`luna` (Codex native) · `fable`/`opus`/`sonnet`/`haiku` (Claude native) ·
 `gemini-pro`/`gemini-flash` (Antigravity, keyless) · `hermes` / `-m <any>` (your Hermes setup, whatever model + provider keys you've configured) · `ollama:<model>`/`local` (your own machine, keyless, `$0`, private) · `gpt-image`/`nano-banana` (images).
 

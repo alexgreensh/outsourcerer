@@ -128,6 +128,52 @@ out="$( ( cmd_loop resume resume-test --max 20 "do something else entirely" ) 2>
   && bad "resume accepted a loop id that does not exist" \
   || ok "resume refuses an unknown loop id"
 
+# ---------------------------------------------------------------------------------------------
+# 3. A task or check with line breaks comes back whole, whatever it contains.
+# ---------------------------------------------------------------------------------------------
+# The last line decides: a resume that keeps only `set -e` would pass at once.
+_new_job_id() { printf 'twoline-test'; }
+( cmd_loop verify -m fake --max 1 --check "$(printf 'set -e\nfalse')" 'two-line check' ) >/dev/null 2>&1
+( cmd_loop resume twoline-test --max 2 ) >/dev/null 2>&1; tl_rc=$?
+[ "$tl_rc" -ne 0 ] && [ "$(cat "$OSRC_HOME/loops/twoline-test/state" 2>/dev/null)" != success ] \
+  && ok "a resumed two-line check runs both lines" || bad "resume ran only the first line of the check and passed (rc=$tl_rc)"
+_new_job_id() { printf 'multiline-test'; }
+ml="$OSRC_HOME/loops/multiline-test"
+ml_check="$(printf 'set -e\nmax: 99 2>/dev/null || true\nprintf "a\\\\b \\"q\\"\\n"; false')"
+ml_task="$(printf 'first line\nverb: yolo\n-x last "line"')"
+( cmd_loop verify -m fake --max 1 --check "$ml_check" "$ml_task" ) >/dev/null 2>&1
+: > "$DELEGATE_LOG"
+( cmd_loop resume multiline-test --max 2 ) >/dev/null 2>&1; ml_rc=$?
+[ "$ml_rc" -ne 0 ] && [ "$(cat "$ml/state" 2>/dev/null)" != success ] \
+  && ok "a resumed multi-line check still fails on its last line" \
+  || bad "resume ran only part of a multi-line check and called it a success (rc=$ml_rc)"
+grep -q 'verb: yolo' "$DELEGATE_LOG" && grep -q -- '-x last "line"' "$DELEGATE_LOG" \
+  && ok "a resumed multi-line task reaches the delegate whole" || bad "task was cut: $(head -5 "$DELEGATE_LOG")"
+[ "$(_loop_meta_get "$ml" check)" = "$ml_check" ] && [ "$(_loop_meta_get "$ml" max)" = 2 ] \
+  && ok "the saved check is byte for byte the one given, and the new cap is saved" || bad "saved check differs: $(cat "$ml/meta.json" 2>/dev/null)"
+if command -v python3 >/dev/null 2>&1; then
+  got="$(have() { [ "$1" != jq ] && command -v "$1" >/dev/null 2>&1; }
+         _loop_meta_write "$ml" check "$ml_check" max 1 && _loop_meta_set "$ml" max 7 && _loop_meta_get "$ml" check && printf '|' && _loop_meta_get "$ml" max)"
+  [ "$got" = "$ml_check|7" ] && ok "without jq the same record is written and read" || bad "no-jq record differs: $got"
+fi
+case "$(cmd_loop status 2>/dev/null)" in *"resume-test"*"/20"*|*"resume-test"*"/2 "*) ok "loop status shows the saved cap" ;; *) bad "loop status lost the cap: $(cmd_loop status 2>&1)" ;; esac
+
+# Loops saved in the older line format: resumable when whole, refused when a value was cut.
+old_loop() { # <id> <check>
+  mkdir -p "$OSRC_HOME/loops/$1"; printf 'max_turns\n' > "$OSRC_HOME/loops/$1/state"; echo 1 > "$OSRC_HOME/loops/$1/attempt"
+  printf 'task: old: task\ncheck: %s\nmodel: fake\nmax: 1\nmax-minutes: 0\nverb: edit\nworktree: 0\nstarted: 1\n' "$2" > "$OSRC_HOME/loops/$1/meta"
+}
+old_loop old-one 'true'
+( cmd_loop resume old-one --max 2 ) >/dev/null 2>&1
+[ "$(cat "$OSRC_HOME/loops/old-one/state")" = success ] && [ "$(_loop_meta_get "$OSRC_HOME/loops/old-one" task)" = "old: task" ] \
+  && ok "a loop saved by an older version still resumes" || bad "old loop did not resume"
+n=0
+for c in "$(printf 'true\nfalse')" "$(printf 'true\nmax: 5')"; do
+  n=$((n+1)); old_loop "old-cut$n" "$c"; : > "$DELEGATE_LOG"
+  out="$( ( cmd_loop resume "old-cut$n" --max 2 ) 2>&1 )" && bad "an old multi-line check was resumed in part"
+  case "$out" in *"could not save whole"*) [ ! -s "$DELEGATE_LOG" ] && ok "an old record with a cut value is refused ($n)" || bad "delegate ran before the refusal" ;; *) bad "wrong refusal: $out" ;; esac
+done
+
 echo
 echo "RESULT: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

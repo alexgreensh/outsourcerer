@@ -63,7 +63,7 @@ ck "then intelligence_index" "$(adv "$TASK" | jq -r .score_field)" intelligence_
 jq '.data=[]' "$T/bench" > "$OSRC_BENCH_JSON"
 j="$(adv "$TASK")"
 ck "nothing measured: flagged" "$(jq -r .recommendation.measured <<<"$j")" false
-jq -r .recommendation.reason <<<"$j" | grep -q 'no benchmark data' && ok "nothing measured: the reason says no benchmark data" || bad "stand-in pick not labelled: $(jq -r .recommendation.reason <<<"$j")"
+grep -q 'no benchmark data' <<<"$(jq -r .recommendation.reason <<<"$j")" && ok "nothing measured: the reason says no benchmark data" || bad "stand-in pick not labelled: $(jq -r .recommendation.reason <<<"$j")"
 cp "$T/bench" "$OSRC_BENCH_JSON"
 
 # --- plan before cash, on live-source rows ---
