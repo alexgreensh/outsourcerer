@@ -21,6 +21,7 @@ ADV_SCORE_LIB="$SCRIPT_DIR/../lib/advise-score.sh"
 bash -n "$SRC" || { echo "FAIL: bash -n failed"; exit 1; }
 
 TMP="$(mktemp -d)"; export OSRC_HOME="$TMP"
+export OSRC_CODEX_MODELS_CACHE="$TMP/no-codex-list.json"   # sol means the table id, not this machine's Codex list
 trap 'rm -rf "$TMP"' EXIT
 pass=0; fail=0
 ok()  { echo "PASS: $1"; pass=$((pass+1)); }
