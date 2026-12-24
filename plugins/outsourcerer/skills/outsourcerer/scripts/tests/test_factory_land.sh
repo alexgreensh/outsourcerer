@@ -72,6 +72,14 @@ tfield() { jq -r "$2" "$PD/tasks/$1.json"; }
 efield() { jq -r "$2" "$PD/tasks/$1/evidence.json" 2>/dev/null; }
 no_land_wt() { ! { _t3b_pipe="$(git -C "$REPO" worktree list)" && grep -q '/land-' <<<"$_t3b_pipe"; }; }
 
+# test_factory_land.sh guards <land|retry|reviews|time> runs one part of lib_land_guards.sh alone.
+. "$HERE/lib_land_guards.sh"
+if [ "${1:-}" = guards ]; then
+  "lg_$2"
+  echo; echo "land guards $2: $pass passed, $fail failed"
+  [ "$pass" -gt 0 ] && [ "$fail" -eq 0 ]; exit
+fi
+
 # ---------------- done contract: scout ----------------
 mk_task t1 scout ""
 printf 'the answer is 42\n' > "$ST/jobs/j-t1/last.txt"
@@ -680,6 +688,8 @@ if hc_commit && [ ! -e "$HC/hook-ran" ] && [ -z "$(git -C "$HC" status --porcela
     grep -qx work <<<"$(git -C "$HC" show HEAD:f.txt)"; then ok "committed safely with checkout hooks disabled"
 else bad "harness commit or hook isolation"; fi
 hc_commit && bad "committed clean checkout" || ok "clean checkout skipped"
+
+lg_land; lg_retry; lg_reviews; lg_time
 
 echo
 echo "factory land: $pass passed, $fail failed"
