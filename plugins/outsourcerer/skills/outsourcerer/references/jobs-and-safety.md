@@ -586,7 +586,12 @@ event carries its owner session, so a supervise re-armed after compaction, a res
 background shell returns at once with what happened in between, including runs the stop guard already
 pruned (the guard logs a finished run's event before it removes the marker). Poll cadence: `OSRC_SUPERVISE_POLL` (10 s).
 
-**You get told too** (lib/notify.sh). When a lane's event is `approval`, `question`, `limit` or `failed`
+**You can be told too** (lib/notify.sh). Desktop notifications are off by default: the orchestrating session
+gets every event from `supervise`, and Mission Control and the log have them too. `outsourcerer notify on` turns
+them on, `notify off` turns them off and `notify status` says which. The switch lives in
+`$OSRC_HOME/notify/desktop` and is read on every send, so running beacons and watchers follow it without a
+restart. It also covers the watcher's own two notices (undelivered lane events, unwatched lanes).
+`OSRC_NOTIFY_CMD` works whether the switch is on or off. With either one, when a lane's event is `approval`, `question`, `limit` or `failed`
 (needs you) or `done` (finished), one notification goes to you: the lane id plus a fixed headline,
 never lane output. So do a blocked message box, a cash cap at 80%, a job parked by its cash cap, and a
 launch refused for want of spend consent or by a plan cap (hourly per lane at most). One per lane and state; an event that means the lane moved on
@@ -596,8 +601,9 @@ capped, quiet or failed waits in `$OSRC_HOME/notify/pending` and goes out with a
 notifier is tried again after 1 to 20 min, and news older than a day is dropped. Several waiting lanes share
 one message. Channel: `OSRC_NOTIFY_CMD` (gets title `$1`, body `$2`, and `OSRC_NOTIFY_LANE`/`_STATE`/`_KIND`;
 for a shared message `_LANE` holds every lane id, separated by spaces, and `_KIND` is `digest`; exit non-zero
-to have it sent again; point it at a phone push service and the text leaves this machine), else macOS
-Notification Center, else Linux `notify-send`, else off. `OSRC_NOTIFY=0` turns it off. Sends are logged in
+to have it sent again; point it at a phone push service and the text leaves this machine), else, after `notify on`,
+macOS Notification Center or Linux `notify-send`, else none. `OSRC_NOTIFY=0` also turns lane notifications
+off, your command included, but only in processes started with it. Sends are logged in
 `$OSRC_HOME/notify/log`.
 
 `wait <id>` keeps its contract for one run: it returns when that run ends and prints its output, exit 0
