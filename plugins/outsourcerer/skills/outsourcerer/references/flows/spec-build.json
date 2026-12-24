@@ -10,7 +10,7 @@
      "model": "sol", "fallback": ["opus", "gemini-pro"],
      "prompt": "Turn the spec under 'Inputs from finished work' into an ordered build plan: exact files, steps, and the tests to add. Do not edit anything."},
     {"id": "build", "title": "Build: {{goal}}", "shape": "ship", "verb": "edit", "deps": ["spec", "plan"],
-     "model": "glm-5-2", "fallback": ["swe-1-7", "kimi-k3", "glm"], "check": "{{check}}",
+     "model": "devin-free", "fallback": ["sonnet", "terra"], "check": "{{check}}",
      "prompt": "Implement the spec by following the plan (both under 'Inputs from finished work'). Goal: {{goal}}\nAdd the tests the plan names. Commit your work on the current branch with a clear message."},
     {"id": "verify", "title": "Verify the build against the spec", "shape": "scout", "verb": "research", "deps": ["spec", "build"], "verdict": true,
      "model": "sol", "fallback": ["opus", "gemini-pro"],

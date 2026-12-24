@@ -42,7 +42,7 @@ in_range() { [ "$1" -ge "$2" ] && [ "$1" -le "$3" ]; }
 
 # === (b) doctor verdict ==========================================================================
 cls="$(sed -n '/^_devin_probe_classify() {/,/^}/p' "$SRC")"
-grep -q 'free-rate-limited) _devin_doctor_rate_limited "\$_dpt"' "$SRC" && ok "doctor: free-rate-limited verdict has its own arm" || bad "doctor: no free-rate-limited arm"
+grep -q 'free-rate-limited) _devin_doctor_rate_limited "\$_dpt"' "$SCRIPT_DIR/../lib/devin-health.sh" && ok "doctor: free-rate-limited verdict has its own arm" || bad "doctor: no free-rate-limited arm"
 [ "${cls#*free-rate-limited*plan-upgrade-required*paid-tier-exhausted}" != "$cls" ] && ok "classifier order: rate limit before plan tier and paid tier" || bad "classifier order"
 _lane_down_clear dv 2>/dev/null
 out="$(_devin_doctor_rate_limited "$RL")"

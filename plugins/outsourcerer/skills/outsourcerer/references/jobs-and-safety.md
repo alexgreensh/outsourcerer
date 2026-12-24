@@ -384,8 +384,8 @@ Consent names what it was shown and nothing more: an OpenRouter consent covers t
 the prompt listed ("on transport failure escalates to: ..."), never a model outside it; a factory
 command's one `--spend-ok` binds to the first task's `lane|model`, and a task on a different paid
 model asks on its own. The Devin health probe (`doctor`, limit checks) sends a request with no
-prompt, so it pings only an id with the spend gate's own Free proof or the plan-included
-`glm-5-2`; an `OSRC_DEVIN_PROBE_MODEL` without that proof is skipped. A cap that cannot be
+prompt, so it pings only an id with the spend gate's own Free proof. Offline that
+is `swe-2-high` or `swe-2-flash-high`, and only when no saved catalog says otherwise; an `OSRC_DEVIN_PROBE_MODEL` without that proof is skipped. A cap that cannot be
 verified (no fresh meter reading, or a malformed spec such as `weekly<=4O`) refuses an auto
 launch on that lane (hop, else refuse; `--force-lane` overrides). If a spend or cap library is
 missing or damaged (an interrupted update), every launch refuses with exit 70 until reinstall.

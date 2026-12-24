@@ -5,6 +5,7 @@
 # never real model calls.
 . "$(dirname "${BASH_SOURCE[0]}")/lib_sigint.sh" && _osrc_sigint_restore "$@"   # started in the background: INT is ignored
 set -uo pipefail
+export OSRC_FREE_CATALOG_CHECK=0   # offline Free rule, never this machine's own Devin catalog
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SRC="$HERE/../outsourcerer.sh"
@@ -467,14 +468,14 @@ jq -e '.repo != "" and .goal == "Add a login page"' "$OSRC_HOME/plans/fx2/plan.j
 _model_excluded() { case "$1" in sol|opus) return 0 ;; esac; return 1; }
 ( cmd_flow run council-build --plan fx3 --repo "$REPO" --var goal=g >/dev/null 2>&1 )
 L="$(_task_list fx3)"
-[ "$(printf '%s' "$L" | jq -r '[.[] | .model] | join(",")')" = "terra,gemini-pro,gemini-pro,glm-5-2,gemini-pro," ] && ok "excluded models skipped, next allowed fallback used" || bad "exclude: $(printf '%s' "$L" | jq -r '[.[]|.model]|join(",")')"
+[ "$(printf '%s' "$L" | jq -r '[.[] | .model] | join(",")')" = "terra,gemini-pro,gemini-pro,swe-2-high,gemini-pro," ] && ok "excluded models skipped, next allowed fallback used" || bad "exclude: $(printf '%s' "$L" | jq -r '[.[]|.model]|join(",")')"
 unset -f _model_excluded
 
 # best-of-n with n=3: three candidates on different models, compare depends on all, pick is a hold gate
 ( cmd_flow run best-of-n --plan fx4 --repo "$REPO" --var goal=g --var n=3 >/dev/null 2>&1 )
 L="$(_task_list fx4)"
 [ "$(printf '%s' "$L" | jq '[.[] | select(.flow.stage | startswith("candidate-"))] | length')" = 3 ] && ok "best-of-n expands n=3 candidates" || bad "bon count: $(printf '%s' "$L" | jq -c '[.[]|.flow.stage]')"
-[ "$(printf '%s' "$L" | jq -r '[.[0:3][] | .model] | join(",")')" = "glm-5-2,swe-1-7,kimi-k3" ] && ok "candidates rotate across models" || bad "bon models"
+[ "$(printf '%s' "$L" | jq -r '[.[0:3][] | .model] | join(",")')" = "swe-2-high,sonnet,gemini-flash" ] && ok "candidates rotate across models" || bad "bon models"
 printf '%s' "$L" | jq -e '.[3].deps == ["t1","t2","t3"] and .[0].title == "Candidate 1 of 3: g"' >/dev/null && ok "compare depends on every candidate; {{i}}/{{n}} substituted" || bad "bon deps: $(printf '%s' "$L" | jq -c '.[3]')"
 printf '%s' "$L" | jq -e '.[4].hold_after_deps == true and .[4].state == "todo" and .[4].deps == ["t4"]' >/dev/null && ok "hold stage is a todo with hold_after_deps" || bad "hold stage: $(printf '%s' "$L" | jq -c '.[4]')"
 ( cmd_flow run best-of-n --plan fx5 --repo "$REPO" --var goal=g --var n=abc >/dev/null 2>&1 ) && bad "non-numeric n accepted" || ok "non-numeric repeat count refused"

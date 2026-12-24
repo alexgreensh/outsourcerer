@@ -13,7 +13,7 @@
      "model": "opus", "fallback": ["sol", "gemini-pro"],
      "prompt": "Two advisors proposed plans for: {{goal}}\nTheir plans are under 'Inputs from finished work'. Merge them into ONE build plan a strong engineer can follow without asking questions: ordered steps, exact files, the done-when test. Where they disagree, pick and say why in one line. Do not edit anything."},
     {"id": "build", "title": "Build: {{goal}}", "shape": "ship", "verb": "edit", "deps": ["synthesize"],
-     "model": "glm-5-2", "fallback": ["swe-1-7", "kimi-k3", "glm"], "check": "{{check}}",
+     "model": "devin-free", "fallback": ["sonnet", "terra"], "check": "{{check}}",
      "prompt": "Implement this goal by following the synthesized plan under 'Inputs from finished work': {{goal}}\n\nCommit your work on the current branch with a clear message. Keep the change focused; run the project's tests if they exist."},
     {"id": "review", "title": "Fidelity review of the build", "shape": "scout", "verb": "research", "deps": ["build"], "verdict": true,
      "model": "sol", "fallback": ["opus", "gemini-pro"],

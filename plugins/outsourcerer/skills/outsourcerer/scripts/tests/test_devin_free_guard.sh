@@ -46,6 +46,8 @@ eval "$(sed -n '/^_devin_probe_classify() {/,/^}/p' "$SRC")"
 # the classifier consults the plan-tier constant (lib/devin-free.sh); carry it so the extracted function sees the real RE
 eval "$(grep -m1 '^_DEVIN_PLAN_TIER_RE=' "$SCRIPT_DIR/../lib/devin-free.sh")"
 eval "$(sed -n '/^_devin_probe_pick() {/,/^}/p' "$SCRIPT_DIR/../lib/devin-free.sh")"
+eval "$(sed -n '/^_devin_saved_catalog_denies() {/,/^}/p' "$SCRIPT_DIR/../lib/devin-free.sh")"
+_devin_catalog_rawf() { printf '%s' "$TEST_ROOT/no-catalog"; }   # none saved
 eval "$(sed -n '/^_osrc_devin_free_for_spend() {/,/^}/p' "$SCRIPT_DIR/../lib/spend.sh")"   # the probe's strict proof
 eval "$(sed -n '/^_devin_free_ids_get() {/,/^}/p' "$SCRIPT_DIR/../lib/spend.sh")"
 _devin_catalog_free_ids() { return 1; }   # offline: only the two static Free ids prove Free
@@ -61,18 +63,18 @@ if ! ps -o state= -p "$$" >/dev/null 2>&1; then
   ps() { printf '%s\n' "${OSRC_TEST_PS_STATE:-}"; }
 fi
 
-# A real fake executable exercises the bash-native bound and exact glm-5-2 call.
+# A real fake executable exercises the bash-native bound and exact swe-2-high call.
 printf '%s\n' \
   '#!/usr/bin/env bash' \
   'case " $* " in' \
-  '  *" --model glm-5-2 "*) printf '\''PONG\n'\''; exit 0 ;;' \
+  '  *" --model swe-2-high "*) printf '\''PONG\n'\''; exit 0 ;;' \
   '  *) exit 9 ;;' \
   'esac' > "$TEST_ROOT/bin/devin"
 chmod +x "$TEST_ROOT/bin/devin"
 PATH="$TEST_ROOT/bin:$PATH"
 probe_out="$(OSRC_DEVIN_PROBE_SECS=2 _devin_free_probe)"; probe_rc=$?
 probe_state="$(_devin_probe_classify "$probe_rc" "$probe_out")"
-[ "$probe_state" = "up" ] && ok "bounded glm-5-2 probe response classifies the free lane UP" \
+[ "$probe_state" = "up" ] && ok "bounded swe-2-high probe response classifies the free lane UP" \
   || bad "probe classified '$probe_state' (rc=$probe_rc, output=$probe_out), expected up"
 
 # The image lane sends its prompt over stdin. Bash normally redirects an async
@@ -165,43 +167,43 @@ eval "$(sed -n '/^_pid_start_file_match() {/,/^}/p' "$SRC")"
 quota_text='Your weekly usage quota has been exhausted'
 quota_state="$(_devin_probe_classify 1 "$quota_text")"
 [ "$quota_state" = "paid-tier-exhausted" ] \
-  && ok "paid weekly quota exhaustion does not classify free GLM as down" \
+  && ok "paid weekly quota exhaustion does not classify the free model as down" \
   || bad "paid quota classified '$quota_state', expected paid-tier-exhausted"
 
-own_quota_text='The weekly quota for glm-5-2 has been exhausted'
-own_quota_state="$(_devin_probe_classify 1 "$own_quota_text")"
+own_quota_text='The weekly quota for swe-2-high has been exhausted'
+own_quota_state="$(_devin_probe_classify 1 "$own_quota_text" swe-2-high)"
 [ "$own_quota_state" = "free-model-quota-exhausted" ] \
-  && ok "glm own weekly quota exhaustion selects another free model" \
+  && ok "a free model's own weekly quota exhaustion selects another free model" \
   || bad "free-model quota classified '$own_quota_state'"
 
-retargeted_quota_text='The weekly quota for swe-1-7 has been exhausted'
-retargeted_quota_state="$(_devin_probe_classify 1 "$retargeted_quota_text" swe-1-7)"
+retargeted_quota_text='The weekly quota for swe-2-flash-high has been exhausted'
+retargeted_quota_state="$(_devin_probe_classify 1 "$retargeted_quota_text" swe-2-flash-high)"
 [ "$retargeted_quota_state" = "free-model-quota-exhausted" ] \
   && ok "retargeted SWE probe classifies quota against its actual model" \
   || bad "retargeted SWE probe classified '$retargeted_quota_state'"
 
 # The persisted-job classifier must make the same distinction. Historically it
 # converted this exact paid message into RETRY-DIFFERENT-LANE/quota-exhausted
-# for every Devin model, including free GLM.
+# for every Devin model, including a free model.
 quota_job="$OSRC_JOBS/paid-text-on-free-glm"
 mkdir -p "$quota_job"
-printf '%s\n' '{"id":"paid-text-on-free-glm","lane":"dv","provider":"devin","model":"glm-5.2","cwd":""}' > "$quota_job/meta.json"
+printf '%s\n' '{"id":"paid-text-on-free-glm","lane":"dv","provider":"devin","model":"swe-2-high","cwd":""}' > "$quota_job/meta.json"
 printf '%s\n' failed > "$quota_job/status"
 printf '%s\n' 1 > "$quota_job/exit"
 printf '%s\n' 'Error: Your weekly usage quota has been exhausted' > "$quota_job/out.log"
 : > "$quota_job/last.txt"
 classify_out="$(OSRC_HOME="$OSRC_HOME" OSRC_JOBS="$OSRC_JOBS" bash "$SRC" classify paid-text-on-free-glm 2>/dev/null)"
 case "$classify_out" in
-  RETRY-DIFFERENT-LANE*) bad "post-hoc classifier marked free GLM quota-exhausted ($classify_out)" ;;
-  *) ok "post-hoc classifier does not gate free GLM on paid quota text" ;;
+  RETRY-DIFFERENT-LANE*) bad "post-hoc classifier marked a free model quota-exhausted ($classify_out)" ;;
+  *) ok "post-hoc classifier does not gate a free model on paid quota text" ;;
 esac
 
 own_quota_job="$OSRC_JOBS/own-quota-on-free-glm"
 mkdir -p "$own_quota_job"
-printf '%s\n' '{"id":"own-quota-on-free-glm","lane":"dv","provider":"devin","model":"glm-5.2","cwd":""}' > "$own_quota_job/meta.json"
+printf '%s\n' '{"id":"own-quota-on-free-glm","lane":"dv","provider":"devin","model":"swe-2-high","cwd":""}' > "$own_quota_job/meta.json"
 printf '%s\n' failed > "$own_quota_job/status"
 printf '%s\n' 1 > "$own_quota_job/exit"
-printf '%s\n' 'Error: The weekly quota for glm-5.2 has been exhausted' > "$own_quota_job/out.log"
+printf '%s\n' 'Error: The weekly quota for swe-2-high has been exhausted' > "$own_quota_job/out.log"
 : > "$own_quota_job/last.txt"
 own_classify_out="$(OSRC_HOME="$OSRC_HOME" OSRC_JOBS="$OSRC_JOBS" bash "$SRC" classify own-quota-on-free-glm 2>/dev/null)"
 case "$own_classify_out" in
@@ -218,8 +220,8 @@ grep -q '_devin_guard_before_delegation "$MODEL"' "$SRC" \
 grep -q '^  _devin_zombie_preflight$' "$SRC" \
   && ok "doctor invokes the zombie reap preflight" \
   || bad "doctor does not invoke the zombie reap preflight"
-grep -q 'paid Devin models exhausted; free tier (glm-5-2, swe-1-7) still available' "$SRC" \
-  && ok "paid-model failures explicitly preserve the free GLM/SWE tier" \
+grep -qF "paid Devin models exhausted; Free models: %s. Retry on one of those.\\n' \"\$(_live_free_names)\"" "$SRC" \
+  && ok "paid-model failures explicitly name the live Free models" \
   || bad "paid quota failure still presents as blanket Devin exhaustion"
 
 # The implementation must be bash-native even on hosts where coreutils is installed.

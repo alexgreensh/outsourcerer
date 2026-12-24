@@ -289,10 +289,10 @@ case "$_cm" in
   *) bad "classify: block marker alone gave '$_cm'" ;;
 esac
 jid_prose="job-prose"; jd_prose="$OSRC_HOME/jobs/$jid_prose"; mkdir -p "$jd_prose"
-printf '%s\n' '{"id":"job-prose","lane":"dv","provider":"devin","model":"glm-5.2","cwd":""}' > "$jd_prose/meta.json"
+printf '%s\n' '{"id":"job-prose","lane":"dv","provider":"devin","model":"swe-2-high","cwd":""}' > "$jd_prose/meta.json"
 printf 'failed\n' > "$jd_prose/status"; printf '1\n' > "$jd_prose/exit"
 cat "$FX/prose" > "$jd_prose/out.log"; : > "$jd_prose/last.txt"
-_cp="$(_classify_job "$jid_prose" 2>/dev/null)"
+_cp="$(OSRC_FREE_CATALOG_CHECK=0 _classify_job "$jid_prose" 2>/dev/null)"
 case "$_cp" in
   "RETRY-DIFFERENT-LANE"$'\t'free-model-rate-limited) bad "classify: quoted prose still skips the dv lane" ;;
   "REAL-FAIL"$'\t'paid-quota-signal*) ok "classify: quoted prose does NOT become a lane block" ;;
@@ -300,10 +300,10 @@ case "$_cp" in
 esac
 # The old own-quota and mis-gate verdicts keep their wording:
 jid_oq="job-ownquota"; jd_oq="$OSRC_HOME/jobs/$jid_oq"; mkdir -p "$jd_oq"
-printf '%s\n' '{"id":"job-ownquota","lane":"dv","provider":"devin","model":"glm-5.2","cwd":""}' > "$jd_oq/meta.json"
+printf '%s\n' '{"id":"job-ownquota","lane":"dv","provider":"devin","model":"swe-2-high","cwd":""}' > "$jd_oq/meta.json"
 printf 'failed\n' > "$jd_oq/status"; printf '1\n' > "$jd_oq/exit"
-printf 'Error: The weekly quota for glm-5.2 has been exhausted\n' > "$jd_oq/out.log"; : > "$jd_oq/last.txt"
-_cq="$(_classify_job "$jid_oq" 2>/dev/null)"
+printf 'Error: The weekly quota for swe-2-high has been exhausted\n' > "$jd_oq/out.log"; : > "$jd_oq/last.txt"
+_cq="$(OSRC_FREE_CATALOG_CHECK=0 _classify_job "$jid_oq" 2>/dev/null)"
 case "$_cq" in
   "RETRY-DIFFERENT-LANE"$'\t'free-model-quota-exhausted) ok "classify: own-quota job keeps its old verdict" ;;
   *) bad "classify: own-quota verdict changed to '$_cq'" ;;

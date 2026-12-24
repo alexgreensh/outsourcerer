@@ -35,17 +35,16 @@ ChatGPT / Claude subscription auth, so they are premium and are **never** auto-e
 | `terra` | the current Terra (offline: `gpt-5.6-terra`) | codex-native | frontier | balanced everyday-strong |
 | `luna` | the current Luna (offline: `gpt-5.6-luna`) | codex-native | mid | fast/affordable, still native |
 | `astra` | the current Astra (offline: `gpt-6.3-astra`) | codex-native | frontier | ChatGPT sub |
-| `neon` / `gemini-neon` | `gemini-4-neon-high` | gemini | frontier | keyless via agy |
+| `neon` / `gemini-neon` | newest `gemini-*-neon` agy serves (`gemini-4-neon-high` when its list cannot be read) | gemini | frontier | keyless via agy |
 | `gpt-5.5` | `gpt-5.5` | codex-native | frontier | ChatGPT sub |
 | `fable` / `opus` | same | claude-native | frontier | Claude sub |
 | `sonnet` / `haiku` | same | claude-native | mid / budget | Claude sub |
 | `gemini-pro` | newest `gemini-*-pro` the vehicle serves (live) | gemini | frontier | PRIMARY = agy keyless (Antigravity login); fallback = gemini-cli + key |
-| `gemini-flash` | newest `gemini-*-flash` the vehicle serves (live) | gemini | mid | strong agentic/coding default; keyless via agy |
-| `gemini-flash-lite` | newest `gemini-*-flash-lite` (live; agy has no lite tier, so flash there) | gemini | budget | cheapest Gemini text tier |
+| `gemini-flash` | newest `gemini-*-flash` the vehicle serves (live); when agy serves no flash, its newest light model (`gemini-*-hydrogen`) with a notice, else refused | gemini | mid | strong agentic/coding default; keyless via agy |
+| `gemini-flash-lite` | newest `gemini-*-flash-lite` (live; agy has no lite tier, so flash there, or the light model's low rung) | gemini | budget | cheapest Gemini text tier |
 | `gpt-image` / `codex-image` | `gpt-image-2` | codex-image | budget | **PREFERRED** image backend, **NOT** a text lane, use `image`; KEYLESS (Codex/ChatGPT sub) |
 | `nano-banana` | newest `gemini-*-flash-image` the API serves (live) | gemini-image | budget | image FALLBACK #2, **NOT** a text lane, use `image`; needs `GEMINI_API_KEY` |
-| `glm` | `z-ai/glm-5.2` | OpenRouter | **capable** | frontier CAPABILITY, budget PRICE (near-frontier); default cheap lane (`--provider cc`/`codex`) |
-| `hy3` | `tencent/hy3:free` | OpenRouter | **capable** | near-frontier; `:free` = provider may train on inputs |
+| `glm` | newest plain `z-ai/glm-*` in the cached catalog (`z-ai/glm-5.2` with no cache); on Devin, its newest GLM family | OpenRouter | **capable** | frontier CAPABILITY, budget PRICE (near-frontier); default cheap lane (`--provider cc`/`codex`) |
 | `deepseek` | `deepseek/deepseek-v4-pro` | OpenRouter | **capable** | strongest cheap lane, pro reasoning flagship |
 | any other OpenRouter id | itself | OpenRouter | by cached price, then name | see tiers below |
 | `glm-5.2` under `--provider devin` | Devin's id | devin | table/name | Devin path unchanged |
@@ -66,7 +65,7 @@ never sent to Devin, which can bill you.
 
 **Dual-lane self-heal:** `glm` and `deepseek` exist on BOTH OpenRouter and Devin. With the default
 provider, they route to Devin (which has quota) instead of hard-failing when the OpenRouter key is
-out of credits; force OpenRouter with `--provider cc|codex`. `hy3` is OpenRouter-only.
+out of credits; force OpenRouter with `--provider cc|codex`.
 
 ## Claudex lane: GPT-5.6 Sol/Terra INSIDE the Claude Code harness (`--provider claudex`)
 
@@ -418,15 +417,16 @@ The free/cheap lane on Devin **shifts frequently**. To see what is selectable *r
 ```
 
 Recommendation rules:
-- Default to **`glm-5.2`** unless the user asks otherwise. It is **plan-included** on Devin: it does
-  not spend the paid ACU balance, but on Pro it DOES draw on the shared **daily plan quota** (see the
-  note below). For agentic/edit work `advise` now prefers **`glm-5.3-flash-high`** (lighter, same
+- With no `-m`, Devin runs the model its live catalog marks **Free** today. No free name is written
+  down here: `devin models list` is the authority, and a model that was free can be re-priced. `glm`
+  on Devin is a paid model that asks first, and on Pro it draws on the shared **daily plan quota**
+  (see the note below). For agentic/edit work `advise` now prefers **`glm-5.3-flash-high`** (lighter, same
   capability class) when it is available.
-- **Cheap ≠ dumb.** `glm-5.2`/`hy3`/`deepseek-v4-pro` are the **`capable`** tier: frontier capability
+- **Cheap ≠ dumb.** `glm`/`deepseek-v4-pro` are the **`capable`** tier: frontier capability
   at budget price (near-frontier). They are valid for high-stakes reasoning, security review, and
   deep judgment, not just grunt work. See `effort-and-tiers.md`. Pair them with `--effort high`/`max`
   when the task is hard. Only route AWAY from genuinely *small* models (`haiku`/`gemini-flash-lite`/`*-mini`).
-- The **open-weight** families (`glm*`, `deepseek*`, `kimi*`, `swe*`) are usually the free / low-cost lane, recommend these when the user wants "a free model."
+- The **open-weight** families (`glm*`, `deepseek*`, `kimi*`, `swe*`) are usually the low-cost lane. For "a free model", use the live Free default (no `-m`).
 - **Premium** families (`claude*`, `gpt*`, `gemini*`) typically consume Devin usage/ACUs faster. Flag this before routing heavy work to them, and confirm with the user.
 - Treat all of the above as a heuristic, not gospel. If the user needs certainty on current cost, point them to their Devin usage dashboard.
 - **Task-type routing (apply by hand when picking `-m`):** `advise` scores models by benchmark and
@@ -626,7 +626,7 @@ capacity; both are described in `jobs-and-safety.md`.
 | `sol` / `terra` / `luna` / `gpt-5.5` | codex-native (ChatGPT sub); add `--provider claudex` to run it inside the Claude Code harness via the user's own CLIProxyAPI (offer only when `doctor` says claudex READY; unofficial bridge, detect-only) |
 | `fable` / `opus` / `sonnet` / `haiku` | claude-native (Claude sub) |
 | `gemini-pro` / `gemini-flash` / `gemini-flash-lite` | gemini (agy keyless) |
-| `glm` / `hy3` / `deepseek` / any OpenRouter id | OpenRouter (`--provider cc`/`codex`); `capable` tier |
+| `glm` (newest) / `deepseek` / any OpenRouter id | OpenRouter (`--provider cc`/`codex`); `capable` tier |
 | `swe` / `swe-1.7` / `kimi` / any Devin id | devin (default); glm/deepseek self-heal here when OpenRouter is out of credits |
 | `ollama:<m>` / `local:<m>` | local (keyless, PRIVATE, $0) |
 | any TokenRouter gateway id | **tokenrouter** (`--provider tokenrouter`): OpenAI-compatible cloud gateway, key `TOKENROUTER_API_KEY` in `~/.env`; `-m` is REQUIRED and passes through verbatim to the gateway's own catalog (no hardcoded default; the roster is the gateway's, discovered live; some models are a $0 promo RIGHT NOW, confirmed at runtime by billing errors, never a hardcoded date). TEXT delegation, cloud-gated. |

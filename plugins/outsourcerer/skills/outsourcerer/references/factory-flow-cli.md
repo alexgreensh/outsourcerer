@@ -162,9 +162,12 @@ Built-in flows (`references/flows/`); your own in `$OSRC_HOME/flows/<name>.json`
 
 | flow | stages |
 |---|---|
-| `council-build` (`--var setup=...` for land) | two advisors on different frontier families (sol, opus) -> synthesize (opus) -> build (glm-5-2, then swe-1-7, kimi-k3) with `check` -> fidelity review (sol, must say VERDICT: PASS) -> land |
-| `spec-build` | spec (opus) -> plan (sol) -> build (glm-5-2...) -> verify against the spec (sol, VERDICT) |
+| `council-build` (`--var setup=...` for land) | two advisors on different frontier families (sol, opus) -> synthesize (opus) -> build (`devin-free`, then sonnet, terra) with `check` -> fidelity review (sol, must say VERDICT: PASS) -> land |
+| `spec-build` | spec (opus) -> plan (sol) -> build (`devin-free`, then sonnet, terra) -> verify against the spec (sol, VERDICT) |
 | `best-of-n` | `--var n=3` candidates built in parallel on different models -> compare (sol) -> captain picks |
+
+`devin-free` as a model name means the model the live Devin catalog marks Free today (the one a bare
+Devin run picks), looked up when the flow is expanded.
 
 Models respect the exclude list: a stage tries its model, then its fallbacks, skipping excluded ones. If all are
 excluded the task gets no model and the router picks (which also respects the list).
@@ -176,8 +179,8 @@ excluded the task gets no model and the router picks (which also respects the li
  "vars": {"goal": "required", "check": "optional", "n": {"default": "3"}},
  "stages": [
    {"id": "build", "title": "Build {{goal}}", "shape": "ship", "verb": "edit", "deps": ["plan"],
-    "model": "glm-5-2", "fallback": ["swe-1-7"], "check": "{{check}}", "setup": "npm ci", "prompt": "...", "retries": 1},
-   {"id": "cand", "repeat": "{{n}}", "models": ["glm-5-2", "swe-1-7"], "prompt": "candidate {{i}} of {{n}}", "shape": "ship", "verb": "edit"},
+    "model": "devin-free", "fallback": ["sonnet"], "check": "{{check}}", "setup": "npm ci", "prompt": "...", "retries": 1},
+   {"id": "cand", "repeat": "{{n}}", "models": ["devin-free", "sonnet"], "prompt": "candidate {{i}} of {{n}}", "shape": "ship", "verb": "edit"},
    {"id": "review", "deps": ["build"], "verdict": true, "model": "sol", "prompt": "... end with VERDICT: PASS or VERDICT: FAIL - why"},
    {"id": "decide", "deps": ["review"], "hold": true, "title": "Captain decides"},
    {"id": "land", "land": "build", "deps": ["review"]}

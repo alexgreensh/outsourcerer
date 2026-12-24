@@ -7,11 +7,15 @@
 #   run-or-codex.sh [model] tui                 # interactive TUI (attach in tmux)
 #   run-or-codex.sh [model] exec "the task"     # headless one-shot, clean stdout (offload)
 #
-#   model  OpenRouter model id (default: tencent/hy3:free)
+#   model  OpenRouter model id (default: the newest GLM, a paid model)
 #
 # Key is sourced from ~/.env (OPENROUTER_API_KEY), never inline.
 
-MODEL="${1:-tencent/hy3:free}"
+MODEL="${1:-}"
+if [ -z "$MODEL" ]; then
+  . "$(dirname "${BASH_SOURCE[0]}")/lib/live-models.sh" 2>/dev/null
+  MODEL="$(_live_glm_newest "${OSRC_HOME:-$HOME/.outsourcerer}/models.json" 2>/dev/null)"; MODEL="${MODEL:-z-ai/glm-5.2}"
+fi
 MODE="${2:-tui}"
 
 export PATH="$HOME/.local/bin:$PATH"

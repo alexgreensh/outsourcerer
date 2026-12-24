@@ -136,8 +136,8 @@ _devin_plan_pool_filter() {
 # _devin_doctor_plan_tier <probe-text> -> doctor saw the plan-tier refusal: record it and say what
 # the plan is, which models need Pro and what Outsourcerer uses instead.
 _devin_doctor_plan_tier() {
-  local probe; probe="$(OSRC_DEVIN_PLAN_REPROBE=1 _devin_probe_pick "${OSRC_DEVIN_PROBE_MODEL:-glm-5-2}" 2>/dev/null)"
-  _devin_plan_record_free "${probe:-glm-5-2}"
+  local probe; probe="$(OSRC_DEVIN_PLAN_REPROBE=1 _devin_probe_pick "${OSRC_DEVIN_PROBE_MODEL:-}" 2>/dev/null)"
+  _devin_plan_record_free "$probe"
   local fb; fb="$(_devin_plan_fallback_model)" || fb="nothing automatically (swe-2-flash is excluded or refused; the Devin CLI default, no -m, may still run)"
   echo "  Devin plan: Free, glm-5.2 / swe-2-high need Pro; using $fb"
   echo "    remembered for $(_fmt_secs_human "${OSRC_DEVIN_PLAN_TTL:-86400}" 2>/dev/null || echo 1d) (OSRC_DEVIN_PLAN_TTL); doctor re-probes every run, so an upgrade clears it at once"
@@ -146,7 +146,7 @@ _devin_doctor_plan_tier() {
 # _devin_doctor_plan_up -> doctor's probe answered: when the probe ran a Pro-only id, the plan is
 # not Free any more, so a stale record must not keep skipping Pro models.
 _devin_doctor_plan_up() {
-  local probe; probe="$(OSRC_DEVIN_PLAN_REPROBE=1 _devin_probe_pick "${OSRC_DEVIN_PROBE_MODEL:-glm-5-2}" 2>/dev/null)"
+  local probe; probe="$(OSRC_DEVIN_PLAN_REPROBE=1 _devin_probe_pick "${OSRC_DEVIN_PROBE_MODEL:-}" 2>/dev/null)"
   case "$_DEVIN_PLAN_PRO_ONLY" in *" $(printf '%s' "$probe" | tr '[:upper:]' '[:lower:]') "*) ;; *) return 0 ;; esac
   [ -f "$OSRC_POSTURE_DIR/dv.plan" ] || return 0
   _devin_plan_clear
