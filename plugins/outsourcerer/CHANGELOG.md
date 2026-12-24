@@ -10,6 +10,9 @@ All notable changes to the Outsourcerer plugin are documented here.
 - **New Claude models are known without an update.** The cached model catalog now refreshes in the background once it is a day old. It used to refresh only when missing or on request, so one cache was 4 months old. The check runs in `brief`, `advise` and `suggest`, needs no key and never delays a pick. A missing catalog is fetched by `brief`. `OSRC_MODELS_TTL` (seconds) changes the age, `OSRC_MODELS_AUTO_REFRESH=0` turns it off.
 - **`fable`, `opus`, `sonnet` and `haiku` follow the newest release in that catalog**, in the exclude list and in `advise`. Offline they mean Fable 5.2, Opus 5.6, Sonnet 5.6 and Haiku 5.5. Excluding an older version still leaves the alias usable; excluding the current one refuses it.
 - **`advise` no longer waits for its own background refresh** when its output is captured.
+- **`crew` no longer loses work.** A worker's worktree is removed only when everything in it was integrated. Uncommitted, untracked or git-ignored files (dependency caches excepted) keep it, and a reverted worker keeps its branch.
+- **`crew` integrates only finished, committed work.** Commits from a failed, blocked or killed worker are kept for you to look at, not merged. Files, commits or branch switches made by the `--check` command never reach your branch.
+- **`crew` never overwrites your untracked or git-ignored files.** If the result adds a file you already have, it stops, names the file and keeps the result on its own branch. A secret scan that cannot read the changes now blocks them.
 
 ## 0.20.0
 

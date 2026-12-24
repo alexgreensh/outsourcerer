@@ -27,6 +27,9 @@ mkdir -p "$OSRC_HOME/disk-policy" && printf 'OSRC_DISK_MIN_GB=0\nOSRC_DISK_PAUSE
 SRC_ONLY="$TMP/src.sh"; sed '/^\[ "${OSRC_SOURCED:-}" = "1" \] || main "\$@"$/d' "$SRC" > "$SRC_ONLY"
 # shellcheck disable=SC1090
 . "$SRC_ONLY" >/dev/null 2>&1
+# The stripped copy has no lib/ beside it: load the crew library it would have loaded.
+CREW="$SCRIPT_DIR/../lib/crew.sh"
+. "$CREW" || { echo "FAIL: cannot load $CREW"; exit 1; }
 
 # Fake droid that records the environment it was dispatched with. NOTE: outsourcerer.sh prepends
 # $HOME/.local/bin to PATH at startup (line ~147), so the fake MUST live under a fake HOME's
@@ -112,7 +115,7 @@ fi
 
 # 5) Source cross-checks: noreply identity on the crew squash; the env seam sits inside
 #    route_delegate before any dispatch.
-grep -qF 'user.email=outsourcerer-crew@users.noreply.github.com' "$SRC" \
+grep -qF 'user.email=outsourcerer-crew@users.noreply.github.com' "$CREW" \
   && ok "source: crew squash identity is noreply" || bad "source: crew squash identity not noreply"
 grep -qF 'GIT_AUTHOR_EMAIL="outsourcerer-delegate@users.noreply.github.com"' "$SRC" \
   && ok "source: delegate env identity is noreply" || bad "source: delegate env identity missing"
