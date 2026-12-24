@@ -277,8 +277,7 @@ _task_get() {
 _task_list() {
   local plan="$1" f td
   td="$(_plan_dir "$plan")/tasks"
-  # One jq reads every file. A damaged, empty or vanished one fails that read; then one file at a time.
-  set -- "$td"/t*.json
+  set -- "$td"/t*.json   # one jq reads all; a bad file fails it, then one at a time
   [ -f "$1" ] && _ft_jq -ces --argjson n "$#" 'if length == $n and all(.[]; type == "object" and (.id|type) == "string")
     then sort_by(.id | ltrimstr("t") | tonumber? // 0) else error("bad") end' "$@" 2>/dev/null && return 0
   {
