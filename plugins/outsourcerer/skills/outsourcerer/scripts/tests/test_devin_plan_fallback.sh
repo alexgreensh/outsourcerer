@@ -52,12 +52,12 @@ if need _devin_plan_record_free "memory"; then
   p="$(_devin_probe_pick glm-5-2 2>/dev/null)"
   [ "$p" != glm-5-2 ] && [ "$p" != swe-2-high ] && ok "probe pick: skips Pro-only ids on Free (got '${p:-none}')" || bad "probe pick: still picks $p"
   p="$(OSRC_DEVIN_PLAN_REPROBE=1 _devin_probe_pick glm-5-2 2>/dev/null)"
-  [ "$p" = glm-5-2 ] && ok "probe pick: doctor's re-probe still asks glm-5-2" || bad "probe pick: re-probe got '$p'"
+  [ "$p" = swe-2-high ] && ok "probe pick: doctor's re-probe still asks a Pro-only Free id (swe-2-high), never paid glm-5-2" || bad "probe pick: re-probe got '$p'"
   # TTL: an old record is ignored, so an upgrade is noticed even without doctor.
   _posture_set dv plan "free $(( $(date +%s) - 90000 )) glm-5-2"
   _devin_plan_free && bad "ttl: a 25h-old record still counts" || ok "ttl: record older than OSRC_DEVIN_PLAN_TTL (1d) expires"
   OSRC_DEVIN_PLAN_TTL=100000 _devin_plan_free && ok "ttl: OSRC_DEVIN_PLAN_TTL lengthens it" || bad "ttl: knob ignored"
-  _devin_is_free_model glm-5-2 && ok "label: glm-5-2 plan-included again once the record expires" || bad "label: expired record still applied"
+  _devin_is_free_model swe-2-high && ok "label: swe-2-high Free again once the record expires" || bad "label: expired record still applied"
   m="$(_devin_default_free_model 2>/dev/null)"; [ "$m" = swe-2-high ] && ok "default: expired record -> offline swe-2-high again" || bad "default: expired record gave '$m'"
   _devin_plan_clear
 fi
@@ -142,11 +142,11 @@ out="$(drun allrefuse run --provider devin "say hi")"; rc=$?
 grep -q 'was refused too' <<<"$out" && ok "no loop: says the fallback was refused too" || bad "no loop: silent: $(grep plan-tier <<<"$out")"
 
 # === (f) doctor: the Devin arms, driven directly (running `doctor` itself would probe other real CLIs)
-grep -q '_dpt="$(OSRC_DEVIN_PLAN_REPROBE=1 _devin_free_probe 2>&1)"' "$SRC" \
+grep -q '_dpt="$(OSRC_DEVIN_PLAN_REPROBE=1 _devin_free_probe 2>&1)"' "${SRC%/*}/lib/devin-health.sh" \
   && ok "doctor wiring: the probe re-asks the Pro-only model even on a recorded Free plan" || bad "doctor wiring: probe not re-probing"
-grep -q 'plan-upgrade-required) echo .*PLAN-GATED.*_devin_doctor_plan_tier "\$_dpt" ;;' "$SRC" \
+grep -q 'plan-upgrade-required) echo .*PLAN-GATED.*_devin_doctor_plan_tier "\$_dpt" ;;' "${SRC%/*}/lib/devin-health.sh" \
   && ok "doctor wiring: the plan-tier arm reports and records the plan" || bad "doctor wiring: plan-tier arm"
-grep -q '_lane_down_clear dv; _devin_doctor_plan_up' "$SRC" && ok "doctor wiring: the up arm checks for an upgrade" || bad "doctor wiring: up arm"
+grep -q '_lane_down_clear dv; _devin_doctor_plan_up' "${SRC%/*}/lib/devin-health.sh" && ok "doctor wiring: the up arm checks for an upgrade" || bad "doctor wiring: up arm"
 rm -f "$DOH/catalogs/dv.raw.json" "$DOH/catalogs/dv.json"
 dprobe() { # <mode> -> the doctor's own probe + classifier + arm, on the stub devin, offline catalog
   ( export DEVIN_STUB_MODE="$1" DEVIN_STUB_LOG="$LOG" PATH="$DBIN:$PATH" OSRC_HOME="$DOH" OSRC_POSTURE_DIR="$DOH/lane-posture"
@@ -156,12 +156,12 @@ dprobe() { # <mode> -> the doctor's own probe + classifier + arm, on the stub de
 }
 rm -f "$DOH/lane-posture/dv.plan"; : > "$LOG"
 out="$(dprobe free)"
-grep -q 'state=plan-upgrade-required' <<<"$out" && grep -q 'model=glm-5-2' "$LOG" && ok "doctor: probe asks glm-5-2 and reads the plan tier" || bad "doctor: probe: $out / $(cat "$LOG")"
+grep -q 'state=plan-upgrade-required' <<<"$out" && grep -q 'model=swe-2-high' "$LOG" && ok "doctor: probe asks swe-2-high and reads the plan tier" || bad "doctor: probe: $out / $(cat "$LOG")"
 grep -q 'Devin plan: Free, glm-5.2 / swe-2-high need Pro; using swe-2-flash' <<<"$out" \
   && ok "doctor: names the Free plan, the Pro-only models and the model in use" || bad "doctor: $out"
 [ -n "$(rec)" ] && ok "doctor: records the Free plan" || bad "doctor: nothing recorded"
 : > "$LOG"; out="$(dprobe pro)"
-grep -q 'model=glm-5-2' "$LOG" && ok "doctor: with Free recorded, the re-probe still asks glm-5-2" || bad "doctor: re-probe skipped: $(cat "$LOG")"
+grep -q 'model=swe-2-high' "$LOG" && ok "doctor: with Free recorded, the re-probe still asks swe-2-high" || bad "doctor: re-probe skipped: $(cat "$LOG")"
 grep -q 'state=up' <<<"$out" && [ -z "$(rec)" ] && ok "doctor: Pro probe answering clears the record (upgrade noticed)" || bad "doctor: record kept after Pro answered: $out"
 
 echo "== $pass passed, $fail failed =="

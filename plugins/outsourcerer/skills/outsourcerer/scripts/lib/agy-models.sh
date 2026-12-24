@@ -12,11 +12,13 @@
 #      (or a models.local row that maps the alias to a concrete id);
 #   2. else the newest matching id in the live catalog (`agy models`, cached 24h in
 #      $OSRC_HOME/agy-models.txt for family picks; the shared catalogs/gm.json for validation);
-#   3. else, catalog unreachable, a LAST-KNOWN id so an offline run still has something to send.
+#   3. else, catalog unreachable, the last list agy gave (any age), then a LAST-KNOWN id, with a notice.
+# When agy answers and serves no flash model, a flash alias runs the newest light family it does serve
+# and says so, or is refused. An id the live list does not hold is never sent for an alias.
 # The last-known constants below are the only dated ids left in this feature. They are a fallback
 # for a vehicle we cannot ask, never the first choice, and a test pins that ordering.
-_AGY_FLASH_LASTKNOWN="gemini-3.8-flash"
-_AGY_PRO_LASTKNOWN="gemini-3.1-pro"
+_AGY_FLASH_LASTKNOWN="gemini-4-hydrogen-medium"
+_AGY_PRO_LASTKNOWN="gemini-4-neon-high"
 _GI_FLASH_LASTKNOWN="gemini-3.5-flash"
 _GI_PRO_LASTKNOWN="gemini-3.1-pro-preview"
 _GI_FLASH_LITE_LASTKNOWN="gemini-3.1-flash-lite"
@@ -63,7 +65,7 @@ _agy_models_parse() {
 _agy_models_list() {
   local f tmp raw ids
   f="$(_agy_models_cache)"
-  if _agy_models_fresh; then cat "$f" 2>/dev/null; return; fi
+  if _agy_models_fresh || { [ "${_AGY_LIST_ANY_AGE:-0}" = 1 ] && [ -s "$f" ]; }; then cat "$f" 2>/dev/null; return; fi
   have agy || return 1
   raw="$(_timeout "${OSRC_CATALOG_FETCH_TIMEOUT:-10}" env -u GEMINI_API_KEY -u GOOGLE_API_KEY agy models 2>/dev/null)"
   [ -n "$raw" ] || return 1
@@ -101,6 +103,26 @@ _agy_newest() {
              printf "%d %d %d %s\n", v[1], (v[2]=="" ? 0 : v[2]), pre, $1 }' \
     | sort -k1,1nr -k2,2nr -k3,3n | awk 'NR==1{print $4}'
 }
+
+# _agy_codename_newest <family> <rung> -> newest gemini-<ver>-<family> id agy serves for a codename
+# family (neon, hydrogen), at <rung> when served, else the next rung in high, medium, low, xhigh, bare
+# order. rc1 when agy lists no such family.
+_agy_codename_newest() {
+  local fam="$1" rung="$2" cat base r
+  cat="$(_agy_models_list 2>/dev/null)"; [ -n "$cat" ] || return 1
+  base="$(printf '%s\n' "$cat" | LC_ALL=C sed -n -E "s/^gemini-([0-9]+(\.[0-9]+)?)-${fam}(-(low|medium|high|xhigh))?\$/\1/p" \
+    | LC_ALL=C sort -t. -k1,1n -k2,2n | tail -n 1)"
+  [ -n "$base" ] || return 1
+  base="gemini-$base-$fam"
+  for r in "-$rung" -high -medium -low -xhigh ""; do
+    grep -qxF -- "$base$r" <<<"$cat" && { printf '%s' "$base$r"; return 0; }
+  done
+  return 1
+}
+
+# _agy_light <rung> -> the newest light family agy serves (hydrogen), for flash aliases on a list with
+# no flash family. Only a family known to be light counts: an unknown codename is not guessed at.
+_agy_light() { local id; id="$(_agy_codename_newest hydrogen "$1")" && [ -n "$id" ] && _agy_effort_rung "$id"; }
 
 # _agy_flagship -> the concrete id of the top non-flash Gemini family agy serves, for the pro-class
 # aliases. Gemini 4 renamed the tiers to codenames, so "pro" is now whichever flagship the catalog
@@ -147,10 +169,12 @@ _agy_effort_rung() {
   if grep -qx "$base-$want" <<<"$(_agy_models_list 2>/dev/null)"; then printf '%s' "$base-$want"; else printf '%s' "$id"; fi
 }
 
-# _agy_family_default <flash|pro> -> the id agy should run for a bare family request (see the
-# precedence above). agy has no flash-lite tier, so lite callers ask for flash.
+# _agy_family_default <flash|pro> [requested name] -> the id agy should run for a bare family request
+# (see the precedence above). agy has no flash-lite tier, so lite callers ask for flash and get the low
+# rung of a light stand-in. rc1 with no output, after a notice, when the live list has nothing to run.
 _agy_family_default() {
-  local fam="$1" pin="" live=""
+  local fam="$1" pin="" live="" name="${2:-gemini-$1}" rung=medium stale
+  case "$name" in *lite*) rung=low ;; esac
   case "$fam" in pro) pin="${OSRC_AGY_PRO_DEFAULT:-}" ;; *) fam=flash; pin="${OSRC_AGY_FLASH_DEFAULT:-}" ;; esac
   [ -n "$pin" ] && { printf '%s' "$pin"; return 0; }
   if [ "$fam" = pro ]; then
@@ -158,15 +182,30 @@ _agy_family_default() {
   else
     live="$(_agy_newest flash)" && [ -n "$live" ] && { printf '%s' "$live"; return 0; }
   fi
-  # Catalog had no match (or was unreachable): the shared gm catalog still knows the legacy
-  # flash/pro spellings, then the last-known constants are the final offline answer.
+  # The shared gm catalog may be fresher than the day-long list.
   live="$(_gemini_newest gm "$fam")" && [ -n "$live" ] && { printf '%s' "$live"; return 0; }
-  case "$fam" in pro) printf '%s' "$_AGY_PRO_LASTKNOWN" ;; *) printf '%s' "$_AGY_FLASH_LASTKNOWN" ;; esac
+  if [ -n "$(_agy_models_list 2>/dev/null)" ]; then
+    if [ "$fam" = flash ] && live="$(_agy_light "$rung")" && [ -n "$live" ]; then
+      printf '>>> [gemini] agy serves no flash model today, so "%s" runs %s, the newest light model on its live list (`agy models`). To pin another: -m <id> or OSRC_AGY_FLASH_DEFAULT=<id>.\n' "$name" "$live" >&2
+      printf '%s' "$live"; return 0
+    fi
+    printf '>>> [gemini] agy serves no %s-class model today, so "%s" has nothing to run. Pick one from `agy models` with -m <id>, or set OSRC_AGY_%s_DEFAULT=<id>.\n' "$fam" "$name" "$(printf '%s' "$fam" | tr a-z A-Z)" >&2
+    return 1
+  fi
+  # agy did not answer. The last list it gave, at any age, beats a constant written here.
+  stale="$(_agy_models_cache)"
+  if [ -s "$stale" ] && [ "${_AGY_LIST_ANY_AGE:-0}" != 1 ]; then
+    live="$(_AGY_LIST_ANY_AGE=1; _agy_family_default "$fam" "$name" 2>/dev/null)"
+  fi
+  if [ -z "$live" ]; then case "$fam" in pro) live="$_AGY_PRO_LASTKNOWN" ;; *) live="$_AGY_FLASH_LASTKNOWN" ;; esac; fi
+  printf '>>> [gemini] `agy models` did not answer, so "%s" uses the last known id %s, which could not be checked.\n' "$name" "$live" >&2
+  printf '%s' "$live"
 }
 
 # _agy_model_token <alias or id> -> the token the Antigravity `agy` CLI accepts.
-#   - a symbolic family alias (gemini-flash, gemini-pro, gemini-flash-lite, gemini-neon, or an
-#     API-only -preview/-lite id) -> _agy_family_default;
+#   - a symbolic family alias (gemini-flash, gemini-pro, gemini-flash-lite, or an API-only
+#     -preview/-lite id) -> _agy_family_default; gemini-neon -> the newest neon agy serves;
+#   - rc1 and no output when the live list has nothing for the alias: the caller must not launch;
 #   - an id already shaped like agy's catalog (gemini-<ver>-<family>[...], incl. the
 #     effort-suffixed forms) passes through UNCHANGED when the live catalog serves it, or when the
 #     catalog cannot be read (agy is the authority; it will say so itself);
@@ -176,29 +215,26 @@ _agy_family_default() {
 #     the 0.10.1 bug (issue #21). Announced self-healing is the middle that keeps both promises.
 _agy_model_token() {
   local want="$1" fam tok
+  # The table row behind gemini-neon names one release; the alias itself means the newest one.
+  [ "${2:-}" = gemini-neon ] && want=gemini-neon
   case "$want" in
-    gemini-neon) _agy_model_token gemini-4-neon-high gemini-neon; return ;;
+    gemini-neon)
+      tok="$(_agy_codename_newest neon high)" && [ -n "$tok" ] && { _agy_effort_rung "$tok"; return 0; }
+      _agy_model_token gemini-4-neon-high; return ;;
     *-preview|*-lite) : ;;
     gemini-[0-9]*.[0-9]*-flash*|gemini-[0-9]*.[0-9]*-pro*|gemini-[0-9]*-flash*|gemini-[0-9]*-pro*|\
 gemini-[0-9]*-neon*|gemini-[0-9]*-argon*|gemini-[0-9]*-hydrogen*|gemini-[0-9]*-carbon*)
       _agy_catalog_knows "$want"
-      case $? in 0|2)
-        if [ "${2:-}" = gemini-neon ] && [ "$want" = gemini-4-neon-high ]; then
-          _agy_effort_rung "$want"
-        else
-          printf '%s' "$want"
-        fi
-        return 0 ;;
-      esac
+      case $? in 0|2) printf '%s' "$want"; return 0 ;; esac
       case "$want" in *pro*|*neon*|*argon*|*hydrogen*|*carbon*) fam=pro ;; *) fam=flash ;; esac
-      tok="$(_agy_family_default "$fam")"
-      printf '>>> [gemini] agy no longer serves "%s" (its live catalog is `agy models`); running %s, the newest %s it serves. To pin a different id: -m <id>, OSRC_AGY_%s_DEFAULT=<id>, or a "%s|<id>|gm|<tier>" row in %s/models.local.\n' \
+      tok="$(_agy_family_default "$fam" "$want")" && [ -n "$tok" ] || return 1
+      printf '>>> [gemini] agy no longer serves "%s" (its live catalog is `agy models`); running %s, the newest %s-class model it serves. To pin a different id: -m <id>, OSRC_AGY_%s_DEFAULT=<id>, or a "%s|<id>|gm|<tier>" row in %s/models.local.\n' \
         "$want" "$tok" "$fam" "$(printf '%s' "$fam" | tr a-z A-Z)" "$want" "$OSRC_HOME" >&2
       printf '%s' "$tok"; return 0 ;;
   esac
   case "$want" in
-    *pro*|*neon*|*argon*|*hydrogen*|*carbon*) _agy_family_default pro ;;
-    *flash*) _agy_family_default flash ;;   # covers flash + flash-lite (agy has no lite tier)
+    *pro*|*neon*|*argon*|*hydrogen*|*carbon*) _agy_family_default pro "$want" ;;
+    *flash*) _agy_family_default flash "$want" ;;   # covers flash + flash-lite (agy has no lite tier)
     *)       printf '%s' "$want" ;;
   esac
 }
@@ -253,6 +289,10 @@ _agy_effort() {
   [ "$out" != "$want" ] && printf '>>> [effort] %s has no "%s" level (accepts low|high) — using "%s" rather than quietly giving you less thinking.\n' "$tok" "$want" "$out" >&2
   printf '%s' "$out"
 }
+
+# _agy_probe_effort <agy-model-token> -> "--effort low" for a bare family id, nothing for an id that
+# names its effort (agy refuses the pair). For the doctor probes, unquoted on purpose.
+_agy_probe_effort() { local e; e="$(_agy_effort "$1" low)"; [ -z "$e" ] || printf -- '--effort %s' "$e"; }
 
 # ---- OpenRouter benchmark slug + cache freshness (advise) --------------------------------------
 

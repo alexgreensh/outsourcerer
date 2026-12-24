@@ -3,12 +3,16 @@
 # NO proxy, NO third-party install. OpenRouter natively serves Anthropic /v1/messages.
 #
 # Usage:  run-or-model.sh [model] [workdir]
-#   model    OpenRouter model id (default: tencent/hy3:free)
+#   model    OpenRouter model id (default: the newest GLM, a paid model)
 #   workdir  cwd for the session (default: $HOME, loads full global skills + MCP servers)
 #
 # Key never appears here: it is sourced from ~/.env (OPENROUTER_API_KEY).
 
-MODEL="${1:-tencent/hy3:free}"
+MODEL="${1:-}"
+if [ -z "$MODEL" ]; then
+  . "$(dirname "${BASH_SOURCE[0]}")/lib/live-models.sh" 2>/dev/null
+  MODEL="$(_live_glm_newest "${OSRC_HOME:-$HOME/.outsourcerer}/models.json" 2>/dev/null)"; MODEL="${MODEL:-z-ai/glm-5.2}"
+fi
 WORKDIR="${2:-$HOME}"
 
 # Ensure `claude` (usually an npm/nvm global) is findable, portably, without pinning a node version.

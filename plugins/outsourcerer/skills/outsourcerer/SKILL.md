@@ -78,7 +78,7 @@ Set it with `mode autopilot|ask-first|hybrid` (auto/manual and A/B/C still accep
 
 ## Pick the model with data
 
-When the user hasn't named a model, run `advise`: it scores live benchmarks against cost and runs the best capable-tier value on the cheapest lane serving that exact model. Cheap is not dumb: `glm`/`hy3`/`deepseek`/`kimi` are `capable` tier and get flagship-grade prompting. The exclude list (`brief` prints it; `exclude add|rm|ls`) filters choices and refuses matching `-m` (unobservable engine defaults and automatic image-backend selection are outside that guarantee); when the user says "never use X", run `exclude add X`, since chat alone does not persist it. See `references/model-advisory.md`, `references/effort-and-tiers.md`, `references/lanes-and-models.md`.
+When the user hasn't named a model, run `advise`: it scores live benchmarks against cost and runs the best capable-tier value on the cheapest lane serving that exact model. Cheap is not dumb: `glm`/`deepseek`/`kimi` are `capable` tier and get flagship-grade prompting. The exclude list (`brief` prints it; `exclude add|rm|ls`) filters choices and refuses matching `-m` (unobservable engine defaults and automatic image-backend selection are outside that guarantee); when the user says "never use X", run `exclude add X`, since chat alone does not persist it. See `references/model-advisory.md`, `references/effort-and-tiers.md`, `references/lanes-and-models.md`.
 
 ## Boost a prompt
 
@@ -101,7 +101,7 @@ Offer a bounded delegate→check→retry cycle on a cheap model whenever a task 
 | `sol` / `terra` / `luna` / `gpt-5.5` | codex-native (ChatGPT sub); `--provider claudex` runs it inside Claude Code when `doctor` says claudex READY |
 | `fable` / `opus` / `sonnet` / `haiku` | claude-native (Claude sub) |
 | `gemini-pro` / `gemini-flash` / `gemini-flash-lite` | gemini (agy keyless) |
-| `glm` / `hy3` / `deepseek` / any OpenRouter id | OpenRouter (`--provider cc`/`codex`); `capable` tier |
+| `glm` (newest) / `deepseek` / any OpenRouter id | OpenRouter (`--provider cc`/`codex`); `capable` tier |
 | `swe` / `swe-1.7` / `kimi` / any Devin id | devin (default); glm/deepseek self-heal here when OpenRouter is out of credits |
 | `ollama:<m>` / `local:<m>` | local (keyless, private, $0) |
 | any TokenRouter gateway id | **tokenrouter** (`--provider tokenrouter`): cloud gateway, `-m` required and passed verbatim; key `TOKENROUTER_API_KEY` |

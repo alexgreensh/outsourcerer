@@ -71,11 +71,12 @@ for lane in 'codex-native luna' 'claude-native haiku'; do
     && ok "$lane distinguishes READY from INSTALLED BUT NOT ANSWERING" \
     || bad "$lane has no real liveness classification"
 done
-grep -q 'Devin GLM (free): UP' "$SRC" && grep -q 'Devin GLM (free): GENUINELY DOWN' "$SRC" \
-  && ok "Devin GLM free lane distinguishes UP from a timed-out genuinely-down probe" \
-  || bad "Devin GLM free lane has no explicit UP/genuinely-down classification"
-grep -q 'Devin paid tier: EXHAUSTED; free tier (glm-5-2, swe-1-7) still available' "$SRC" \
-  && ok "doctor separates paid-tier exhaustion from free GLM/SWE availability" \
+HEALTH="$SCRIPT_DIR/../lib/devin-health.sh"
+grep -q 'Devin free model: UP' "$HEALTH" && grep -q 'Devin free model: GENUINELY DOWN' "$HEALTH" \
+  && ok "Devin free lane distinguishes UP from a timed-out genuinely-down probe" \
+  || bad "Devin free lane has no explicit UP/genuinely-down classification"
+grep -qF 'Devin paid tier: EXHAUSTED; Free models: $(_live_free_names)' "$HEALTH" \
+  && ok "doctor separates paid-tier exhaustion from the live Free models" \
   || bad "doctor still exposes a blanket Devin quota/down verdict"
 
 grep -q 'NOT probed for liveness' "$SRC" \

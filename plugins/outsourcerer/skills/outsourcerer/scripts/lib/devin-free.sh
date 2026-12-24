@@ -165,37 +165,43 @@ _devin_resolve_dynamic() {
 # _devin_is_free_model <devin-id> -> rc0 if it runs on Devin's plan-INCLUDED (free) tier, so a
 # "0% remaining" paid-ACU figure must not be read as blocking it. A LABEL for the dispatch banner,
 # the failure classifier and the plan meter; it gates no spend (that is _osrc_devin_free_for_spend).
-# Static set = exact plan-included ids the catalog rates at their pay-as-you-go price, plus the two
-# offline-proven Free ids. Exact literals only: a bare alias (swe, glm, kimi, swe-2) resolves inside
-# Devin, possibly to a paid variant, and a glob matched paid -lightning/-fast/-max siblings.
+# The live catalog decides (cost_tier=Free, exact variant or an all-Free family id). With no fresh
+# catalog the label follows the spend gate's own offline rule, so the two can never disagree. No
+# model name is kept here: a name that was free once is not free after a re-pricing.
 _devin_is_free_model() {
   local t norm; t="$(printf '%s' "${1:-}" | tr '[:upper:]' '[:lower:]')"
   _devin_plan_pro_only "$t" observed && return 1   # a recorded Devin Free plan cannot run it at all (#95, lib/devin-plan.sh)
-  case "$t" in
-    glm-5.2|glm-5-2|z-ai/glm-5.2|swe-1.7|swe-1-7|deepseek-v4-pro|deepseek/deepseek-v4-pro|swe-2-high|swe-2-flash-high) return 0 ;;
-  esac
-  # Live catalog cost_tier="Free" (exact variant, or an all-Free family id); never tier-stripped.
+  _devin_free_ids_get || { _osrc_devin_free_for_spend "$t"; return; }
   norm="$(printf '%s' "$t" | sed -E 's#^[^/]*/##; s/-[0-9]{6,}$//; s/\./-/g')"
   _devin_catalog_free_set
   case "$_OSRC_CAT_FREE_SET" in *" $norm "*) return 0 ;; esac
   return 1
 }
 
+# _devin_saved_catalog_denies <id> -> rc0 when a Devin catalog is saved on disk, at any age, and does
+# not mark this exact id Free. An old catalog never proves Free, but it is enough to stop a probe.
+_devin_saved_catalog_denies() {
+  local rawf; rawf="$(_devin_catalog_rawf 2>/dev/null)" && [ -f "$rawf" ] || return 1
+  ! jq -e --arg id "$1" 'any(.families[]?.variants[]?; .model_uid == $id and (((.cost_tier | strings) // "") | ascii_downcase) == "free")' "$rawf" >/dev/null 2>&1
+}
+
 # _devin_probe_pick <preferred...> -> the first health-probe model that is NOT excluded (#45) and is
 # PROVEN free to request: a probe asks no consent, so it needs the spend gate's own proof
-# (_osrc_devin_free_for_spend: exact id, catalog Free, offline only swe-2-high / swe-2-flash-high).
-# The plan-included literals glm-5-2 / swe-1-7 pass without it OFFLINE only: when the catalog
-# answers, its verdict decides, so a re-pricing never makes a probe bill. An id without
-# that proof is skipped.
+# (_osrc_devin_free_for_spend). Order: the preferred ids, the lane's live Free default, every other
+# live Free id. Offline: the gate's two offline ids, and only when no saved catalog contradicts them.
+# rc1 when nothing is proven: the caller sends no request.
 _devin_probe_pick() {
-  local c skip="${OSRC_DEVIN_PROBE_SKIP:-}"
-  for c in "$@" glm-5-2 swe-2-high; do
+  local c skip="${OSRC_DEVIN_PROBE_SKIP:-}" live=0 more="swe-2-high swe-2-flash-high" pro=""
+  # Doctor re-probes a Pro-only id on a recorded Free plan, because only that answer shows an upgrade.
+  [ "${OSRC_DEVIN_PLAN_REPROBE:-0}" = 1 ] && _devin_plan_free && pro="$_DEVIN_PLAN_PRO_ONLY"
+  if _devin_free_ids_get; then live=1; more="$(_devin_default_free_model 2>/dev/null) $_OSRC_DV_FREE_IDS"; fi
+  for c in "$@" $pro $more; do
     [ -n "$c" ] || continue
     [ -n "$skip" ] && [ "$(printf '%s' "$c" | tr '[:upper:]._' '[:lower:]--')" = "$skip" ] && continue
     _model_excluded "$c" && continue
     [ "${OSRC_DEVIN_PLAN_REPROBE:-0}" = 1 ] || ! _devin_plan_pro_only "$c" || continue   # Free plan: skip Pro-only ids; doctor re-probes them
-    case "$c" in glm-5-2|swe-1-7) _devin_free_ids_get || { printf '%s' "$c"; return 0; } ;; esac
     _osrc_devin_free_for_spend "$c" || continue
+    [ "$live" = 1 ] || ! _devin_saved_catalog_denies "$c" || continue
     printf '%s' "$c"; return 0
   done
   return 1
@@ -400,7 +406,7 @@ _devin_doctor_rate_limited() {
   line="$(_devin_free_rate_limit_line "$f")"; _devin_rate_limit_ttl "$f"; rm -f "$f" 2>/dev/null
   if [ -n "$_DEVIN_RL_SECS" ]; then when="resets in $(_fmt_secs_human "$_DEVIN_RL_SECS") ($(_epoch_local $(( $(date +%s) + _DEVIN_RL_SECS ))) local)"
   else when="no parseable reset, so ~$(_fmt_secs_human "$_DEVIN_RL_TTL") is an ESTIMATE (OSRC_DEVIN_RATE_LIMIT_DOWN_TTL)"; fi
-  echo "  Devin GLM (free): RATE-LIMITED — Devin's rolling free-model rate limit, shared by every free model: a real, retryable limit, not an outage and not the daily plan quota; $when"
+  echo "  Devin free model: RATE-LIMITED — Devin's rolling free-model rate limit, shared by every free model: a real, retryable limit, not an outage and not the daily plan quota; $when"
   [ -n "$line" ] && echo "    Devin's wording: $line"
   if _devin_free_rate_limit_mark "$_DEVIN_RL_TTL" "$line"; then
     echo "    dv lane marked down for $(_fmt_secs_human "$_DEVIN_RL_TTL") so dispatch skips Devin until then (clear early with: $0 posture reset)"

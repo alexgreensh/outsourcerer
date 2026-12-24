@@ -62,14 +62,14 @@ printf 'Error: Your daily usage quota has been exhausted. It resets in 11h26m. S
 # === (a) _lane_free_probe primitive ===============================================================
 refuse
 [ "$(_lane_free_probe dv)" = "answered" ] && ok "probe: free model answers -> 'answered'" || bad "probe: answering fake devin -> '$(_lane_free_probe dv)'"
-[ "$(calls)" = "glm-5-2" ] && ok "probe: default probe model is glm-5-2 (one call)" || bad "probe: calls were '$(calls)'"
-refuse glm-5-2
+[ "$(calls)" = "swe-2-high" ] && ok "probe: default probe model is swe-2-high (one call)" || bad "probe: calls were '$(calls)'"
+refuse swe-2-high
 [ "$(_lane_free_probe dv)" = "limit-refused" ] && ok "probe: daily-quota refusal -> 'limit-refused'" || bad "probe: refused fake devin -> '$(_lane_free_probe dv)'"
 grep -q 'daily usage quota' "$(_lane_probe_file dv)" 2>/dev/null && ok "probe: captured output kept for quoting (PID-scoped file)" || bad "probe: $(_lane_probe_file dv) missing Devin's wording"
 case "$(_lane_probe_file dv)" in *".lane-probe.dv.$$.out") ok "probe: capture file is PID-scoped (concurrent probes on one lane cannot clobber each other)" ;; *) bad "probe: capture path not PID-scoped: $(_lane_probe_file dv)" ;; esac
 refuse
-[ "$(_lane_free_probe dv swe-1-7)" = "answered" ] && ok "probe: explicit model argument honored" || bad "probe: explicit model verdict wrong"
-[ "$(calls)" = "swe-1-7" ] && ok "probe: explicit model is what devin was asked for" || bad "probe: calls were '$(calls)'"
+[ "$(_lane_free_probe dv swe-2-flash-high)" = "answered" ] && ok "probe: explicit model argument honored" || bad "probe: explicit model verdict wrong"
+[ "$(calls)" = "swe-2-flash-high" ] && ok "probe: explicit model is what devin was asked for" || bad "probe: calls were '$(calls)'"
 # Bounded: a devin that hangs longer than the cap must come back 'unreachable' within a few seconds.
 refuse; _t0=$(date +%s)
 _v="$(FAKE_DEVIN_SLEEP=20 OSRC_LANE_PROBE_SECS=1 _lane_free_probe dv)"; _dt=$(( $(date +%s) - _t0 ))
@@ -88,31 +88,31 @@ _lane_down_mark dv 3600 "plan quota exhausted"     # stale marker from an earlie
 _out="$(_devin_plan_quota_block "$FX/daily" claude-opus-5 'including the free-tier ones you would otherwise fall back to (the probe was refused as well)' 'Switch lanes OFF Devin: --provider cc -m glm (OpenRouter) or a native lane.' 2>&1)"
 _lane_down_active dv && bad "answered: dv lane marked DOWN although the free probe answered" || ok "answered: dv lane NOT down (free model still answers)"
 [ -e "$OSRC_POSTURE_DIR/dv.down" ] && bad "answered: stale down marker survived an answering probe" || ok "answered: stale down marker cleared"
-[ "$(calls)" = "glm-5-2" ] && ok "answered: exactly one bounded probe (glm-5-2) was sent" || bad "answered: devin calls were '$(calls)'"
+[ "$(calls)" = "swe-2-high" ] && ok "answered: exactly one bounded probe (swe-2-high) was sent" || bad "answered: devin calls were '$(calls)'"
 grep -q 'Devin refused "claude-opus-5"' <<<"$_out" && ok "answered: names the refused model" || bad "answered: refused model not named"
 grep -q 'NOT confirmed' <<<"$_out" && ok "answered: says the blanket claim was NOT confirmed" || bad "answered: missing NOT-confirmed verdict"
-grep -q '"glm-5-2" answered' <<<"$_out" && ok "answered: names the free model that answered" || bad "answered: probe model not named as answering"
+grep -q '"swe-2-high" answered' <<<"$_out" && ok "answered: names the free model that answered" || bad "answered: probe model not named as answering"
 grep -q '"claude-opus-5" was refused on this run' <<<"$_out" && ok "answered: says only what happened to the refused model (refused on this run)" || bad "answered: refused-model wording missing"
 grep -q 'treated as spent' <<<"$_out" && bad "answered: claims the refused model is 'treated as spent' (nothing enforces that)" || ok "answered: no unenforced 'treated as spent' claim"
 [ -e "$(_lane_probe_file dv)" ] && bad "answered: probe capture left behind after the block" || ok "answered: probe capture consumed by the block"
 grep -q 'dv lane stays UP' <<<"$_out" && ok "answered: says the lane stays UP" || bad "answered: lane verdict missing"
-grep -q -- '-m glm-5-2' <<<"$_out" && ok "answered: tells the user how to keep using the free model" || bad "answered: no usable-model hint"
+grep -q -- '-m swe-2-high' <<<"$_out" && ok "answered: tells the user how to keep using the free model" || bad "answered: no usable-model hint"
 grep -q 'blocks ALL plan-included models' <<<"$_out" && bad "answered: still claims ALL plan-included models are blocked" || ok "answered: no all-models-blocked claim"
 grep -q 'marked DOWN' <<<"$_out" && bad "answered: prints a marked-DOWN line" || ok "answered: no marked-DOWN line"
 grep -qi 'do NOT retry' <<<"$_out" && bad "answered: 'do NOT retry' wording printed" || ok "answered: no 'do NOT retry' wording"
 grep -q 'Devin says it resets in 11h26m' <<<"$_out" && ok "answered: still quotes Devin's reset for the refused model" || bad "answered: reset not quoted"
 
 # === (c) refused model IS the default probe model -> probe a SIBLING, not the same model ==========
-refuse glm-5-2
-_out="$(_devin_plan_quota_block "$FX/daily" glm-5-2 'scope' 'advice' 2>&1)"
-[ "$(calls)" = "swe-2-high" ] && ok "sibling: glm-5-2 refused -> probe went to swe-2-high (separate Free tier), not back to glm-5-2" || bad "sibling: devin calls were '$(calls)'"
-_lane_down_active dv && bad "sibling: lane down although swe-2 answered" || ok "sibling: lane stays up on the sibling's answer"
-[ "$(_devin_plan_probe_model glm-5.2)" = "swe-2-high" ] && ok "sibling: dotted alias glm-5.2 folds to the probe alt swe-2-high" || bad "sibling: got '$(_devin_plan_probe_model glm-5.2)'"
-[ "$(_devin_plan_probe_model kimi-k3)" = "glm-5-2" ] && ok "sibling: any other refused model probes the default glm-5-2" || bad "sibling: got '$(_devin_plan_probe_model kimi-k3)'"
+refuse swe-2-high
+_out="$(_devin_plan_quota_block "$FX/daily" swe-2-high 'scope' 'advice' 2>&1)"
+[ "$(calls)" = "swe-2-flash-high" ] && ok "sibling: swe-2-high refused -> probe went to swe-2-flash-high, not back to swe-2-high" || bad "sibling: devin calls were '$(calls)'"
+_lane_down_active dv && bad "sibling: lane down although the sibling answered" || ok "sibling: lane stays up on the sibling's answer"
+[ "$(OSRC_DEVIN_PROBE_MODEL=glm-5-2 _devin_plan_probe_model glm-5.2)" = "swe-2-high" ] && ok "sibling: dotted alias glm-5.2 folds to the probe alt swe-2-high" || bad "sibling: got '$(_devin_plan_probe_model glm-5.2)'"
+[ "$(_devin_plan_probe_model kimi-k3)" = "swe-2-high" ] && ok "sibling: any other refused model probes the Free default swe-2-high" || bad "sibling: got '$(_devin_plan_probe_model kimi-k3)'"
 [ "$(OSRC_DEVIN_PROBE_MODEL=swe-1-7 OSRC_DEVIN_PROBE_MODEL_ALT=kimi-k3 _devin_plan_probe_model swe-1-7)" = "kimi-k3" ] && ok "sibling: probe/alt overridable via env" || bad "sibling: env override ignored"
 
 # === (d) refuses the probe too -> lane DOWN for Devin's window ====================================
-refuse claude-opus-5 glm-5-2
+refuse claude-opus-5 swe-2-high
 _lane_down_clear dv; _before=$(date +%s)
 _out="$(_devin_plan_quota_block "$FX/daily" claude-opus-5 'including the free-tier ones you would otherwise fall back to (the probe was refused as well)' 'Switch lanes OFF Devin: --provider cc -m glm (OpenRouter) or a native lane.' 2>&1)"
 _after=$(date +%s)
@@ -122,7 +122,7 @@ _lane_down_active dv && ok "confirmed: dv lane marked DOWN after the probe was r
 # MEASURED elapsed, never a magic headroom a legitimate bounded probe could overflow.
 _until="$(_posture_get dv down 2>/dev/null)"; _ttl=$(( ${_until:-0} - _before ))
 [ "$_ttl" -ge 41220 ] && [ "$_ttl" -le $(( 41220 + _after - _before )) ] && ok "confirmed: lane-down window = Devin's 11h26m (+slack), got ${_ttl}s" || bad "confirmed: TTL ${_ttl}s is not Devin's stated reset"
-[ "$(calls)" = "glm-5-2" ] && ok "confirmed: exactly one bounded probe was sent" || bad "confirmed: devin calls were '$(calls)'"
+[ "$(calls)" = "swe-2-high" ] && ok "confirmed: exactly one bounded probe was sent" || bad "confirmed: devin calls were '$(calls)'"
 grep -q 'CONFIRMED' <<<"$_out" && ok "confirmed: says the probe CONFIRMED the block" || bad "confirmed: verdict missing"
 grep -q 'shared DAILY plan quota is exhausted' <<<"$_out" && ok "confirmed: says the SHARED DAILY bucket is exhausted" || bad "confirmed: honest daily wording missing"
 grep -q 'blocks ALL plan-included models' <<<"$_out" && ok "confirmed: says it blocks ALL plan-included models" || bad "confirmed: all-models wording missing"
