@@ -197,9 +197,9 @@ else
 fi
 
 # _devin_free_own_quota: free-model name + quota-exhausted phrasing on line 1 of a >128KB reply.
-_big_text="weekly usage quota for glm-5-2 exhausted
+_big_text="weekly usage quota for swe-2-high exhausted
 $(cat "$TMP/big.txt")"
-if _devin_free_own_quota "glm-5-2" "$_big_text"; then
+if OSRC_FREE_CATALOG_CHECK=0 _devin_free_own_quota "swe-2-high" "$_big_text"; then
   ok "_devin_free_own_quota: ${BYSZ}B reply with the free-model quota phrase -> matched"
 else
   bad "_devin_free_own_quota: >128KB quota reply missed (rc-141 flip)"

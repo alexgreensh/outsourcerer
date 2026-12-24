@@ -134,7 +134,7 @@
 # `session` runs through the bundled winpty broker instead of tmux (start/send/answer/read/clear/stop);
 # everything else works (bg/fanout cover the same ground for long or parallel work, supervised).
 # The cc/codex backends read OPENROUTER_API_KEY from ~/.env and, when no -m is given, ESCALATE
-# through a model chain (OR_OFFLOAD_CHAIN, default tencent/hy3:free -> z-ai/glm-5.2 ->
+# through a model chain (OR_OFFLOAD_CHAIN, default: the newest GLM, then
 # deepseek/deepseek-v4-pro) on hard failure. run/research/edit/yolo work on all three providers.
 # INTERACTIVE sessions: `outsourcerer session start -m <model>` is the one turnkey path and is
 # provider-aware. THE ALIAS PICKS THE LANE: `-m terra` (or sol/luna/gpt-5.x) starts NATIVE codex on your
@@ -149,7 +149,7 @@
 # --reasoning), or OUTSOURCERER_EFFORT. Native on codex lanes (model_reasoning_effort) and Claude
 # lanes (MAX_THINKING_TOKENS); a prompt input on every lane, with an advisory receipt where no native
 # knob exists. The dispatch banner states which. See effort-and-tiers.md.
-# CAPABILITY TIER != price: glm-5.2/hy3/deepseek/kimi are `capable` (frontier capability, budget price,
+# CAPABILITY TIER != price: glm/deepseek/kimi are `capable` (frontier capability, budget price,
 # ~Opus-4.8 class) and get the thin frontier wrapper, not the budget worker-drone scaffold.
 # Model is a parameter everywhere. Default is overridable via OUTSOURCERER_MODEL.
 # Plan-limit status on Devin CHANGES over time, this script never hardcodes it; use `models`.
@@ -181,7 +181,7 @@ OSRC_VERSION="0.20.0"
 # Script-level fallback only: lanes with a descriptor default_model use theirs, and dv
 # picks its implicit model at RUN TIME from the live catalog's Free set (_devin_default_
 # free_model in lib/spend.sh) — this constant never reaches a dv dispatch.
-DEFAULT_MODEL="${OUTSOURCERER_MODEL:-glm-5.2}"
+DEFAULT_MODEL="${OUTSOURCERER_MODEL:-glm}"
 
 # ---- platform detection (mac | linux | windows-gitbash). Windows = Git Bash / MSYS2, NO WSL
 # required: `session` start is unavailable there (read only); everything else works. See doctor's platform section.
@@ -279,9 +279,8 @@ unset OSRC_PROVIDER_INJECTED
 # display hint the gate never executes.
 unset OSRC_SPEND_OK OSRC_SPEND_GATE OSRC_CAP_GATE _OSRC_DISK_OVERRIDE_OK _OSRC_SPEND_BOUND_LANE _OSRC_SPEND_BOUND_MODEL _OSRC_SPEND_BOUND_SET _OSRC_PREFLIGHT_PAIR
 # OpenRouter escalation chain for cc/codex when no explicit -m is given (all support tool-calling).
-# Lead with a model that currently EXISTS. tencent/hy3:free was first here and returns HTTP 404
-# model_not_found, so every OpenRouter delegation opened by calling a dead model and paid a wasted
-# round trip for it. A chain is a fallback mechanism, not a place to keep retired ids.
+# Offline fallback: _live_glm_load (lib/live-models.sh) moves the head to the newest GLM in the cached
+# catalog. Every id here must exist: a retired one costs a wasted round trip on each delegation.
 OR_CHAIN_DEFAULT="z-ai/glm-5.2,deepseek/deepseek-v4-pro"
 
 # Absolute path to THIS script (for the reverse bridge / parity-codex AGENTS.md snippet).
@@ -559,7 +558,7 @@ EFFORT="${OUTSOURCERER_EFFORT:-}"
 #       join the auto-escalation chain and are reachable only via their native lane.
 # tier = CAPABILITY class (drives prompt scaffold + stall windows), NOT price:
 #   frontier = premium flagship (Opus/GPT-5.6/Gemini-pro)      -> thin wrapper, generous windows
-#   capable  = frontier-CAPABILITY, budget PRICE (GLM-5.2/Hy3/DeepSeek, ~Opus-4.8 class)
+#   capable  = frontier-CAPABILITY, budget PRICE (GLM/DeepSeek, ~Opus-4.8 class)
 #              -> SAME thin wrapper + generous windows as frontier; just cheap per token. This row
 #                 is the fix for "cheap == dumb": a budget-priced strong model is NOT hand-held.
 #   mid      = solid mid (Sonnet/Luna/gemini-flash)            -> planned wrapper
@@ -586,8 +585,6 @@ claude-sonnet-5|claude-sonnet-5|cc|mid
 claude-haiku-4-5-20251001|claude-haiku-4-5-20251001|cc|budget
 glm|z-ai/glm-5.2|or|capable
 z-ai/glm-5.2|z-ai/glm-5.2|or|capable
-hy3|tencent/hy3:free|or|capable
-tencent/hy3:free|tencent/hy3:free|or|capable
 deepseek|deepseek/deepseek-v4-pro|or|capable
 deepseek/deepseek-v4-pro|deepseek/deepseek-v4-pro|or|capable
 glm-5.2|glm-5.2|dv|capable
@@ -645,6 +642,7 @@ if [ -f "$OSRC_HOME/models.local" ]; then
 $OSRC_MODEL_TABLE"
   unset _osrc_ml
 fi
+! declare -F _live_glm_load >/dev/null || _live_glm_load   # lib/live-models.sh: `glm` = the newest GLM in the cached OpenRouter catalog
 
 # CURRENT ids of the floating Claude aliases (what `-m opus` etc. runs today). Used ONLY by the exclude
 # list (#45) to decide whether excluding a specific version also refuses the bare alias: excluding an
@@ -904,9 +902,9 @@ _devin_zombie_preflight() {
   printf '>>> [devin preflight] reaped %s orphaned devin process(es); continuing with a bounded free-tier probe.\n' "$count" >&2
 }
 
-# Convert a bounded glm probe result into a lane verdict; paid quota and plan-tier language are separate states, never a free-lane-down result (the plan-tier RE lives in lib/devin-free.sh).
+# Convert a bounded free-model probe result into a lane verdict; paid quota and plan-tier language are separate states, never a free-lane-down result (the plan-tier RE lives in lib/devin-free.sh).
 _devin_probe_classify() {
-  local rc="${1:-1}" text="${2:-}" model="${3:-${OSRC_DEVIN_PROBE_MODEL:-glm-5-2}}"
+  local rc="${1:-1}" text="${2:-}" model="${3:-${OSRC_DEVIN_PROBE_MODEL:-}}"
   # Here-strings, not pipelines: the probe text can outgrow the pipe buffer, and under pipefail
   # `printf | grep -q` then returns grep's early-exit SIGPIPE (141), flipping a real match to a miss.
   if [ "$rc" -eq 0 ] 2>/dev/null && grep -qi 'pong' <<<"$text"; then printf 'up'; return; fi
@@ -920,11 +918,11 @@ _devin_probe_classify() {
 # _devin_free_own_quota (a free model naming its own quota) lives in lib/devin-free.sh.
 # _devin_probe_pick lives in lib/devin-free.sh (probes only a proven-Free model).
 
-# A real, minimal request against the known plan-included model. _timeout is
+# A real, minimal request against a proven-Free model. _timeout is
 # bash-native, captures output safely, and returns 124 when the bound fires.
 _devin_free_probe() {
   local model
-  model="$(_devin_probe_pick "${OSRC_DEVIN_PROBE_MODEL:-glm-5-2}")" || { echo "no Devin probe model is proven free (excluded, or the live catalog does not mark it Free); probe skipped" >&2; return 3; }
+  model="$(_devin_probe_pick "${OSRC_DEVIN_PROBE_MODEL:-}")" || { echo "no Devin probe model is proven free (excluded, or the live catalog does not mark it Free); probe skipped" >&2; return 3; }
   _timeout "${OSRC_DEVIN_PROBE_SECS:-30}" \
     devin --model "$model" --permission-mode auto --respect-workspace-trust false -p PONG </dev/null
 }
@@ -967,7 +965,7 @@ _lane_free_probe() {
     out="$(_lane_probe_file "$lane")"
     : > "$out" 2>/dev/null && chmod 600 "$out" 2>/dev/null || out=""
   fi
-  model="$(_devin_probe_pick "${2:-${OSRC_DEVIN_PROBE_MODEL:-glm-5-2}}")" || {
+  model="$(_devin_probe_pick "${2:-${OSRC_DEVIN_PROBE_MODEL:-}}")" || {
     [ -n "$out" ] && printf 'no Devin probe model is proven free (excluded, or not catalog Free)\n' > "$out"
     printf 'unreachable'; return 0; }
   if ! have devin; then
@@ -982,32 +980,19 @@ _lane_free_probe() {
   if [ "$rc" -eq 0 ]; then printf 'answered'; return 0; fi
   printf 'unreachable'; return 0
 }
-# _devin_plan_probe_model <refused-model> -> the free model to probe after a plan-quota refusal. The
-# default probe model (OSRC_DEVIN_PROBE_MODEL, glm-5-2) unless THAT is the model Devin just refused,
-# in which case the alternate plan-included model (OSRC_DEVIN_PROBE_MODEL_ALT, swe-1-7) is used:
-# re-asking the refused model proves nothing about the "shared bucket" claim, a sibling does.
+# _devin_plan_probe_model <refused-model> -> the Free model to probe after a plan-quota refusal, never
+# the refused one: re-asking it proves nothing about the shared bucket, a sibling does. Order:
+# OSRC_DEVIN_PROBE_MODEL, OSRC_DEVIN_PROBE_MODEL_ALT, the live catalog's Free pick, then swe-2-high
+# when the catalog is unavailable. _lane_free_probe still requires Free proof before it sends anything.
 _devin_plan_probe_model() {
-  local refused probe alt
+  local refused c
   refused="$(printf '%s' "${1:-}" | tr '[:upper:]' '[:lower:]' | tr '._' '--')"
-  # The alt probe is swe-2, NOT swe-1-7. swe-1-7 shares the same daily plan bucket as glm/kimi, so
-  # probing it after a glm refusal just re-confirms the bucket is spent. swe-2 is a SEPARATE Free tier
-  # (Devin catalog cost_tier=Free; verified live 2026-09-18: swe-2 answered while glm-5-2 was daily-
-  # capped) — so probing it discovers whether free work can still run on the lane, which is the whole
-  # point of the "one refusal does not prove every model is spent" check.
-  # alt = a truly-Free model discovered from the live catalog (self-heals as Devin changes its Free
-  # tier), falling back to swe-2-high (the exact known Free variant) when the catalog is unavailable or the env
-  # override is unset.
-  probe="${OSRC_DEVIN_PROBE_MODEL:-glm-5-2}"
-  # The alt lookup is a live (bounded) catalog refresh, so it is evaluated only when it will actually
-  # be used: a refusal from any model other than the default probe keeps the default and never needs
-  # the catalog. Evaluating it eagerly made every plan-quota block spend a `devin models list` fetch
-  # on a value it then discarded.
-  if [ "$(printf '%s' "$probe" | tr '[:upper:]' '[:lower:]' | tr '._' '--')" = "$refused" ]; then
-    alt="${OSRC_DEVIN_PROBE_MODEL_ALT:-$(_devin_first_catalog_free_model)}"; probe="${alt:-swe-2-high}"
-  fi
-  # #45: never probe a model the user excluded; pick the next allowed one that is not the refused model.
-  if _model_excluded "$probe"; then probe="$(OSRC_DEVIN_PROBE_SKIP="$refused" _devin_probe_pick)" || probe=""; fi
-  printf '%s' "$probe"
+  for c in "${OSRC_DEVIN_PROBE_MODEL:-}" "${OSRC_DEVIN_PROBE_MODEL_ALT:-}" "$(_devin_first_catalog_free_model)" swe-2-high; do
+    [ -n "$c" ] && [ "$(printf '%s' "$c" | tr '[:upper:]' '[:lower:]' | tr '._' '--')" != "$refused" ] || continue
+    _model_excluded "$c" && continue   # #45: never probe a model the user excluded
+    printf '%s' "$c"; return 0
+  done
+  OSRC_DEVIN_PROBE_SKIP="$refused" _devin_probe_pick || :
 }
 
 # Required before every Devin launch path. Reaping comes before even auth status,
@@ -1098,7 +1083,7 @@ parse_model() {
 }
 
 # Which Devin model serves an OpenRouter-lane alias (cross-lane sibling), empty if none.
-# GLM and DeepSeek are dual-lane today (OpenRouter id <-> Devin id). hy3 is OpenRouter-only.
+# GLM and DeepSeek are dual-lane today (OpenRouter id <-> Devin id).
 # This is now the OFFLINE FALLBACK only: _devin_resolve_model consults the live catalog first.
 # `deepseek-v4-pro` is a family id — Devin ships DeepSeek V4 Pro as effort variants
 # (deepseek-v4-pro-low/-high/-max), so the bare family id launches on whichever effort Devin
@@ -1107,7 +1092,8 @@ parse_model() {
 # (the family id passed directly) is matched too, so `-m deepseek-v4-pro` also pins a variant.
 _devin_model_for() {
   case "$1" in
-    glm|z-ai/glm-5.2|glm-5.2|glm-5-2) printf 'glm-5.2' ;;
+    glm) _live_devin_glm 2>/dev/null || printf 'glm-5.2' ;;   # newest in the saved Devin catalog
+    z-ai/glm-5.2|glm-5.2|glm-5-2) printf 'glm-5.2' ;;
     glm-5.3|glm-5-3|z-ai/glm-5.3) printf 'glm-5-3' ;;
     glm-5.3-flash|glm-5-3-flash|z-ai/glm-5.3-flash) printf 'glm-5-3-flash' ;;
     glm-5.3-*) printf 'glm-5-3-%s' "${1#glm-5.3-}" ;;   # glm-5.3-high / glm-5.3-flash-high -> Devin's dashed variant uid
@@ -1156,7 +1142,8 @@ _devin_catalog_raw() {
 # OpenRouter lane, not back to Devin). Empty when there is no OpenRouter sibling (SWE/Kimi are Devin-only).
 _devin_free_or_alias() {
   case "$(printf '%s' "${1:-}" | tr '[:upper:]' '[:lower:]')" in
-    glm|glm-5.2|z-ai/glm-5.2) printf 'glm' ;;
+    glm) printf 'glm' ;;
+    glm-5.2|glm-5-2|z-ai/glm-5.2) printf 'z-ai/glm-5.2' ;;
     deepseek|deepseek-v4-pro|deepseek/deepseek-v4-pro) printf 'deepseek' ;;
     *) printf '' ;;
   esac
@@ -2643,7 +2630,7 @@ Finish your edits, then run the task's own unit tests and requested --check with
         "Switch lanes OFF Devin: OpenRouter (--provider cc -m glm | -m deepseek) for grind, or a native lane (Claude Code / Codex / Gemini) for judgment work."
     elif _devin_quota_refusal "$_dverr"; then
       # A pure ACU/paid block: the free-tier-still-available line IS valid here (separate pool).
-      printf '>>> [devin quota] paid Devin models exhausted; free tier (glm-5-2, swe-1-7) still available. Retry on one of those plan-included models.\n' >&2
+      printf '>>> [devin quota] paid Devin models exhausted; Free models: %s. Retry on one of those.\n' "$(_live_free_names)" >&2
       # Reconcile a declared daily cap with reality: a real refusal means this model is spent until the
       # next reset, even if our ledger count hasn't reached the cap. No-op unless a cap is declared.
       _quota_note_refusal dv "$MODEL" 2>/dev/null || true
@@ -2893,7 +2880,7 @@ _codex_win_sandbox_args() {
 _or_chain() {
   local tier="${1:-auto}"
   if [ "$MODEL_EXPLICIT" = "1" ]; then
-    # Resolve an alias to its real OpenRouter id (glm -> z-ai/glm-5.2). Without this the cc/codex
+    # Resolve an alias to its real OpenRouter id (glm -> z-ai/glm-<newest>). Without this the cc/codex
     # lanes send the bare alias and OpenRouter 400s ("glm is not a valid model ID").
     local row rid; row="$(resolve_model_row "$MODEL")"; rid="${row%%|*}"
     printf '%s' "${rid:-$MODEL}"; return
@@ -2913,7 +2900,7 @@ _or_chain() {
 
 # resolve_model_row <user-model> -> echoes "id|lane|tier" from the table, or "" if unknown.
 resolve_model_row() {
-  printf '%s\n' "$OSRC_MODEL_TABLE" | awk -F'|' -v m="$1" '$1==m {print $2"|"$3"|"$4; x=1; exit} c=="" && tolower($1)==tolower(m) {c=$2"|"$3"|"$4} END {if (!x && c!="") print c}'   # exact first, then case-folded (routing only)
+  printf '%s\n' "$OSRC_MODEL_TABLE" | awk -F'|' -v m="$1" '$1==m {print $2"|"$3"|"$4; x=1; exit} c=="" && tolower($1)==tolower(m) {c=$2"|"$3"|"$4} END {if (!x && c!="") print c; else if (!x && m ~ /^swe-[0-9]/) print m "|dv|" (m ~ /flash|fast|lightning/ ? "mid" : "capable")}'   # exact, then case-folded (routing only); a SWE id newer than the table is still a Devin id
 }
 
 tier_from_price() {   # <openrouter-id> -> budget|mid|frontier from cached pricing, or nonzero
@@ -3903,7 +3890,7 @@ lane_descriptor_or() {
     "credit_gate_fn=_or_credit_gate" \
     "ready_fn=_ready_probe_or" \
     "fallback_ready_fn=_fallback_ready_or" \
-    "default_model=z-ai/glm-5.2" \
+    "default_model=${OR_CHAIN_DEFAULT%%,*}" \
     "quota_key=or" \
     "cost_class=credits" \
     "marginal_class=metered" \
@@ -3986,7 +3973,7 @@ _fallback_ready_or() {
 #      local, whatever the alias table says (so `--provider local -m sol` records local, not cx).
 #   2. IMPLICIT model (no -m): the lane is the PROVIDER's default, NOT the default model's table lane
 #      (devin->dv, cc/codex->the OpenRouter chain=or) — so a bare `--provider cc run` records or, not
-#      the DEFAULT_MODEL glm-5.2's dv.
+#      the DEFAULT_MODEL's own table lane.
 #   3. EXPLICIT model: fixed lanes (native cx/cc/gm, image gi/ci, devin-pinned dv, local) ignore
 #      --provider (a Devin-pinned glm-5.2 stays dv under --provider cc); a provider-routed open-weight
 #      model follows the transport provider (glm+devin->dv, glm+cc->or).
@@ -6928,16 +6915,17 @@ _fleet_name_batch_line() { # <index>; stdin batch model output, print one cleane
     }' | _fleet_name_clean
 }
 
-_fleet_name_model() { # <batch-prompt>; free Devin lanes first, then native fallbacks
+_fleet_name_model() { # <batch-prompt>; the Devin Free default first, then native fallbacks
   local prompt="$1" model output bound="${OSRC_FLEET_NAME_TIMEOUT:-90}"
   case "$bound" in ''|*[!0-9]*|0) bound=90 ;; esac
   local out_file pid pgid rc waited monitor_was_on
-  for model in glm-5-2 swe-1-7 haiku sol; do
+  local free; free="$(_devin_default_free_model 2>/dev/null)"
+  for model in $free haiku sol; do
     _model_excluded "$model" && continue   # user exclude list (#45)
     case "$model" in
-      glm-5-2|swe-1-7) have devin || continue ;;
       haiku) have claude || continue ;;
       sol) have codex || continue ;;
+      *) have devin || continue ;;
     esac
     # BOUNDED per attempt. A hung lane (devin cloud parked on a dead backend) never EXITS, so a
     # bare `|| continue` can never fire and naming hung on the first lane forever — the haiku/sol
@@ -12275,7 +12263,7 @@ second_opinion() {
   _consume_flags "$@"
   local q="${REST[*]:-}"
   [ -n "$q" ] || die "second-opinion needs a question"
-  local pair="${OSRC_SECOND_OPINION_MODELS:-z-ai/glm-5.2,sol}"
+  local pair="${OSRC_SECOND_OPINION_MODELS:-glm,sol}"
   [ "$MODEL_EXPLICIT" = "1" ] && pair="$MODEL"
   # Keep the adjudicator independent of both default candidates.
   local premium="${OSRC_SECOND_OPINION_PREMIUM:-fable}"
@@ -12286,9 +12274,9 @@ second_opinion() {
   # and the premium judge are automatic choices, so an excluded one is swapped for the next allowed
   # model, out loud, and never run. Nothing allowed left -> stop with the fix.
   if _exclude_active; then
-    # Swaps compare RESOLVED ids (glm and z-ai/glm-5.2 are one model), so a swap can never pair a
+    # Swaps compare RESOLVED ids (an alias and the id it runs are one model), so a swap can never pair a
     # model with itself; the judge must differ from both comparison models the same way.
-    local _so_pool="z-ai/glm-5.2 sol deepseek/deepseek-v4-pro terra kimi gemini-pro opus" _c _x _rc _rid1 _rid2
+    local _so_pool="glm sol deepseek/deepseek-v4-pro terra kimi gemini-pro opus" _c _x _rc _rid1 _rid2
     _rid1="$(_so_rid "$m1")"; _rid2="$(_so_rid "$m2")"
     if _exclude_hit "$m1" || _exclude_hit "$_rid1"; then
       _x="$EXCL_HIT"
@@ -12651,7 +12639,7 @@ delegate_gmnative() {
 
   if [ "$vehicle" = "agy" ]; then
     have agy || die "OSRC_GEMINI_VEHICLE=agy but 'agy' not on PATH. Install it using the official guide: https://antigravity.google/docs/cli/install/"
-    local atok aflag posture; atok="$(_agy_model_token "$id" "${MODEL:-}")"
+    local atok aflag posture; atok="$(_agy_model_token "$id" "${MODEL:-}")" && [ -n "$atok" ] || die "no Gemini model to run for \"${MODEL:-$id}\" (reason above). Nothing was launched."
     _exclude_refuse_resolved "$id" "$atok"   # #45: gemini-pro can resolve to an excluded dated id
     case "$tier" in
       auto)                    aflag=();                                          posture="READ-ONLY (headless -p; no auto-approve)" ;;
@@ -14323,7 +14311,7 @@ _fallback_provider_for_lane() {
 # _fallback_effective <alias> <model> <lane> -> "model@lane" this candidate would ACTUALLY run as
 # under the current provider. Mirrors route_delegate's availability-aware reroute: under the devin
 # provider an OpenRouter alias with a Devin-lane sibling (glm, deepseek) is rerouted onto the
-# Devin lane — so candidate `glm` is REALLY glm-5.2@dv, not z-ai/glm-5.2@or. Without this mapping
+# Devin lane — so candidate `glm` is REALLY the Devin GLM id @dv, not the OpenRouter one @or. Without this mapping
 # the dedupe compares surface names and can re-dispatch the exact engine+model that just failed,
 # burning a bounded attempt on a no-op hop.
 _fallback_effective() {
@@ -14956,7 +14944,7 @@ route_delegate() {
   if [ -n "${_OSRC_PIN_DISP:-}" ]; then _osrc_pinned_resolve; else
   # DROID/CURSOR/HERMES engine lanes skip alias resolution entirely: the engine owns its model catalog
   # (incl. user-configured/BYOK models), so `-m glm` under --provider droid means DROID's "glm",
-  # never our alias table's z-ai/glm-5.2. The skill adapts to the user's tools, not the reverse.
+  # never our alias table's id. The skill adapts to the user's tools, not the reverse.
   # Descriptor-driven: owns_catalog=yes lanes skip the table (the literals below are the
   # unported tail, deleted one per lane port).
   if [ "$MODEL_EXPLICIT" = "1" ] && ! _provider_owns_catalog "$PROVIDER"; then
@@ -17080,8 +17068,8 @@ doctor() {
     fi
     if have agy; then
       local _agtok; _agtok="$(_agy_model_token gemini-flash 2>/dev/null)"
-      if _model_excluded gemini-flash || _model_excluded "$_agtok"; then echo "      antigravity-agy: ping skipped ($_agtok is on your exclude list)"
-      else env -u GEMINI_API_KEY -u GOOGLE_API_KEY agy -p "reply PONG" --model "$(_agy_model_token gemini-flash)" --effort low --print-timeout 60s >/dev/null 2>&1 && echo "      antigravity-agy (keyless): PONG (Antigravity login active)" || echo "      antigravity-agy: no reply (open Antigravity / sign in once so agy inherits your login)"; fi
+      if [ -z "$_agtok" ]; then echo "      antigravity-agy: ping skipped (agy lists no flash-class model)"; elif _model_excluded gemini-flash || _model_excluded "$_agtok"; then echo "      antigravity-agy: ping skipped ($_agtok is on your exclude list)"
+      else env -u GEMINI_API_KEY -u GOOGLE_API_KEY agy -p "reply PONG" --model "$(_agy_model_token gemini-flash)" $(_agy_probe_effort "$_agtok") --print-timeout 60s >/dev/null 2>&1 && echo "      antigravity-agy (keyless): PONG (Antigravity login active)" || echo "      antigravity-agy: no reply (open Antigravity / sign in once so agy inherits your login)"; fi
     fi
     # gemini-cli is RETIRED (Antigravity `agy` is the only Gemini text vehicle) — no ping.
   else
@@ -17199,10 +17187,11 @@ doctor() {
     # only thing that distinguishes the two. OSRC_DOCTOR_PROBE=0 skips it.
     local _aglive=""
     if [ "$_doff" = "1" ]; then echo "    agy liveness: probe skipped (OSRC_DOCTOR_OFFLINE)"
-    elif _aglive="$(_agy_model_token gemini-flash 2>/dev/null)"; _model_excluded gemini-flash || _model_excluded "$_aglive"; then echo "    agy liveness: probe skipped ($_aglive is on your exclude list)"
+    elif _aglive="$(_agy_model_token gemini-flash 2>/dev/null)"; [ -z "$_aglive" ]; then echo "    agy liveness: probe skipped (agy lists no flash-class model)"
+    elif _model_excluded gemini-flash || _model_excluded "$_aglive"; then echo "    agy liveness: probe skipped ($_aglive is on your exclude list)"
     elif [ "${OSRC_DOCTOR_PROBE:-1}" = "1" ]; then
       local _pt _prc=0
-      _pt="$(env -u GEMINI_API_KEY -u GOOGLE_API_KEY agy -p "reply with the single word: ok" --model "$(_agy_model_token gemini-flash)" --effort low \
+      _pt="$(env -u GEMINI_API_KEY -u GOOGLE_API_KEY agy -p "reply with the single word: ok" --model "$(_agy_model_token gemini-flash)" $(_agy_probe_effort "$_aglive") \
               --print-timeout "${OSRC_DOCTOR_PROBE_TIMEOUT:-25s}" 2>&1)" || _prc=$?
       case "$_pt" in
         *[Oo][Kk]*) echo "    agy liveness: RESPONDS (probed just now with a real request)" ;;
@@ -17250,62 +17239,7 @@ doctor() {
   else
     echo "  auth:  NOT logged in -> run:  ! devin auth login"
   fi
-  # Free GLM health and paid ACU quota are independent states. Only a timed-out
-  # real glm-5-2 request earns the GENUINELY DOWN verdict.
-  if [ "$_doff" = "1" ]; then
-    echo "  Devin GLM (free): probe skipped (OSRC_DOCTOR_OFFLINE)"
-    echo "  Devin paid tier: usage check skipped (OSRC_DOCTOR_OFFLINE); free tier remains separate"
-  elif [ "$_dauth" = "1" ]; then
-    local _dpt _drc=0 _dstate _du="" _durc=0 _dpick
-    if _exclude_active; then
-      if ! _dpick="$(_devin_probe_pick "${OSRC_DEVIN_PROBE_MODEL:-glm-5-2}")"; then
-        echo "  Devin free probe: skipped (every probe model is on your exclude list)"; _dstate=skipped
-      elif [ "$_dpick" != "${OSRC_DEVIN_PROBE_MODEL:-glm-5-2}" ]; then
-        echo "  Devin free probe: using $_dpick (${OSRC_DEVIN_PROBE_MODEL:-glm-5-2} is on your exclude list)"
-      fi
-    fi
-    [ "${_dstate:-}" = skipped ] || { _dpt="$(OSRC_DEVIN_PLAN_REPROBE=1 _devin_free_probe 2>&1)" || _drc=$?; _dstate="$(_devin_probe_classify "$_drc" "$_dpt")"; }
-    case "$_dstate" in
-      skipped) : ;;
-      up)
-        _lane_down_clear dv; _devin_doctor_plan_up   # authoritative probe answered: drop any still-unexpired down marker, and a Free-plan record once a Pro-only probe answers (#95)
-        echo "  Devin GLM (free): UP — glm-5-2 plan-included probe answered within ${OSRC_DEVIN_PROBE_SECS:-30}s" ;;
-      paid-tier-exhausted)
-        echo "  Devin GLM (free): NOT MARKED DOWN — probe returned a paid-tier quota signal, which cannot gate glm-5-2/swe-1-7"
-        echo "  Devin paid tier: EXHAUSTED; free tier (glm-5-2, swe-1-7) still available" ;;
-      down-timeout)
-        _lane_down_mark dv   # close the doctor->dispatch loop: the dispatch gate skips a marked lane
-        echo "  Devin GLM (free): GENUINELY DOWN — glm-5-2 probe timed out after ${OSRC_DEVIN_PROBE_SECS:-30}s after orphan reap preflight" ;;
-      free-rate-limited) _devin_doctor_rate_limited "$_dpt" ;;
-      plan-upgrade-required) echo "  Devin GLM (free): PLAN-GATED — devin refused the probe model: $(grep -oiE "$_DEVIN_PLAN_TIER_RE" <<<"$_dpt" | head -1) (plan tier, not an outage or a spent quota; the current plan cannot use this model — pick one your plan includes, 'devin models list' marks per-plan access, or see https://devin.ai/pricing)"; _devin_doctor_plan_tier "$_dpt" ;;
-      *) echo "  Devin GLM (free): UNCONFIRMED (bounded probe rc=$_drc, did not time out) — not reporting the free lane unavailable without a timed-out probe" ;;
-    esac
-    # The current devin CLI has NO `usage` subcommand ("'usage' is neither a known subcommand nor an
-    # existing path"), so the old unconditional call failed every time and fell into the "no
-    # exhaustion signal" line — a dead command reported as a clean bill. Feature-detect it instead:
-    # a bounded `devin help`, captured to a variable first (a `| grep -q` pipeline under pipefail
-    # would return grep's early-exit SIGPIPE as a false negative), then look for an INDENTED
-    # line-leading `usage` entry, which is how subcommands are listed and which skips the
-    # "Usage: devin [OPTIONS]" header. A future CLI that re-adds `usage` is picked up automatically;
-    # until then say plainly that the plan/ACU figure lives on the web dashboard.
-    local _dhelp=""
-    _dhelp="$(_timeout "${OSRC_DEVIN_USAGE_SECS:-10}" devin help 2>/dev/null)" || true
-    if grep -qwE '^[[:space:]]+usage' <<<"$_dhelp"; then
-      _du="$(_timeout "${OSRC_DEVIN_USAGE_SECS:-10}" devin usage 2>&1)" || _durc=$?
-      if [ "$_dstate" != "paid-tier-exhausted" ]; then
-        if [ "$(_devin_probe_classify "$_durc" "$_du")" = "paid-tier-exhausted" ]; then
-          echo "  Devin paid tier: EXHAUSTED; free tier (glm-5-2, swe-1-7) still available"
-        else
-          echo "  Devin paid tier: no exhaustion signal detected (bounded usage check; free-tier verdict is independent)"
-        fi
-      fi
-    elif [ "$_dstate" != "paid-tier-exhausted" ]; then
-      echo "  Devin paid tier: not machine-readable (this devin CLI has no 'usage' subcommand); plan quota + ACU balance are at https://app.devin.ai/settings/usage"
-    fi
-  else
-    echo "  Devin GLM (free): UNCONFIRMED — bounded auth status did not report logged in"
-    echo "  Devin paid tier: unknown; free-tier availability was not inferred from quota text"
-  fi
+  _devin_doctor_health "$_doff" "$_dauth"   # lib/devin-health.sh
   echo "  devin cost: $(_lane_cost_disclosure dv)"
   # Proactive diagnostics: a *_PROXY env var in this shell + devin present means devin's Rust TLS
   # client may reject the proxy cert (rustls OSStatus cert-verify), surfacing as a bare "Connection
@@ -17354,7 +17288,7 @@ Plan-limit note (CHANGES OFTEN, verify, never assume):
   Open-weight models (glm*, deepseek*, kimi*, swe*) usually use less of the Devin allocation.
   Premium models (claude*, gpt*, gemini*) typically draw your Devin usage/ACUs faster.
   Pricing shifts frequently, confirm current cost at your Devin usage dashboard before
-  routing heavy work to a premium model. The default is glm-5.2. Every run has
+  routing heavy work to a premium model. With no -m the default is a model the live catalog marks Free. Every run has
   $0 cash cost here and spends your Devin plan limits.
 EOF
 }
@@ -17738,14 +17672,13 @@ _escalate_tier_rank() {
 # _escalate_ladder [ladder-csv] [start-model] -> the rungs, one per line, cheapest first.
 # Precedence: an explicit --ladder wins whole; -m pins the FIRST rung and keeps the default tail
 # above it (exact duplicate rungs dropped); otherwise OSRC_ESCALATE_LADDER, else the built-in
-# default haiku -> glm-5.2 -> fable (budget -> capable -> frontier, each rung a real step up in
+# default haiku -> the live Devin Free default -> fable (budget -> capable -> frontier, each rung a real step up in
 # price class, each on a subscription/default lane).
 _escalate_ladder() {
   local lad="${1:-}" m="${2:-}"
   if [ -z "$lad" ]; then
     local _tail
-    if [ -n "$m" ]; then _tail="${OSRC_ESCALATE_LADDER:-glm-5.2,fable}"
-    else _tail="${OSRC_ESCALATE_LADDER:-haiku,glm-5.2,fable}"; fi
+    _tail="$(_live_escalate_tail "${m:+1}")"
     # The default/env tail is an automatic choice: excluded rungs (#45) are dropped, out loud.
     if _exclude_active; then
       local _kept _r
@@ -17770,7 +17703,7 @@ _escalate_ladder_report() {
   [ -n "$_lad" ] || die "loop escalate: the ladder is empty"
   while IFS= read -r _r; do
     _i=$(( _i + 1 ))
-    _row="$(resolve_model_row "$_r")"
+    _row="$(resolve_model_row "$_r")"; [ -n "$_row" ] || ! _osrc_devin_free_for_spend "$_r" || _row="$_r|dv|capable"   # a live Free id newer than the table
     [ -n "$_row" ] || die "loop escalate: ladder rung $_i '$_r' is not a known model (run \`outsourcerer models\` for the live list). Every rung is validated BEFORE anything runs, so a typo at the top can never bill the bottom."
     _id="${_row%%|*}"; _row="${_row#*|}"; _lane="${_row%%|*}"; _tier="${_row##*|}"
     printf '%s\t%s\t%s\t%s\t%s\n' "$_i" "$_r" "$_id" "$_lane" "$_tier"
@@ -17834,7 +17767,7 @@ EOF
     # #45: say when it was the exclude list that shrank the default ladder, not the user's input.
     local _xdrop=""
     if [ -z "$ladder_arg" ] && _exclude_active; then
-      local _xt; if [ -n "$model" ]; then _xt="${OSRC_ESCALATE_LADDER:-glm-5.2,fable}"; else _xt="${OSRC_ESCALATE_LADDER:-haiku,glm-5.2,fable}"; fi
+      local _xt; _xt="$(_live_escalate_tail "${model:+1}" 2>/dev/null)"
       _words_noglob "$(printf '%s' "$_xt" | tr ',' ' ')"
       _xdrop="$(_exclude_hits ${WORDS[@]+"${WORDS[@]}"} | cut -f1 | paste -sd ',' - | sed 's/,/, /g')"
     fi
@@ -18015,7 +17948,7 @@ $feedback"
 # is the caller), so resolve BASH_SOURCE with symlinks followed and fall back to $SCRIPT_DIR.
 _OSRC_FACTORY_DIR="$(_osrc_realpath "${BASH_SOURCE[0]:-$0}" 2>/dev/null)" && _OSRC_FACTORY_DIR="$(dirname "$_OSRC_FACTORY_DIR")" || _OSRC_FACTORY_DIR="$SCRIPT_DIR"
 for _f in factory-tasks factory-land factory-flow; do [ -f "$_OSRC_FACTORY_DIR/$_f.sh" ] && . "$_OSRC_FACTORY_DIR/$_f.sh"; done; unset _f
-[ "$_OSRC_FACTORY_DIR" = "$SCRIPT_DIR" ] || { unset _OSRC_LIBEND_SPEND _OSRC_LIBEND_SPENDPATHS _OSRC_LIBEND_JOBSTATE _OSRC_LIBEND_DEVINFREE _OSRC_LIBEND_CAPS; for _osrc_lib in "$_OSRC_FACTORY_DIR"/lib/*.sh; do [ -r "$_osrc_lib" ] && . "$_osrc_lib"; done; _osrc_spend_failclosed; if declare -F _codex_names_apply >/dev/null; then _codex_names_apply; fi; _OSRC_LT_KEY=stale; _lane_table; }; unset _osrc_lib   # libs loaded late: rebuild the lane table so lib-defined lanes (opencode) are in it
+[ "$_OSRC_FACTORY_DIR" = "$SCRIPT_DIR" ] || { unset _OSRC_LIBEND_SPEND _OSRC_LIBEND_SPENDPATHS _OSRC_LIBEND_JOBSTATE _OSRC_LIBEND_DEVINFREE _OSRC_LIBEND_CAPS; for _osrc_lib in "$_OSRC_FACTORY_DIR"/lib/*.sh; do [ -r "$_osrc_lib" ] && . "$_osrc_lib"; done; _osrc_spend_failclosed; if declare -F _codex_names_apply >/dev/null; then _codex_names_apply; fi; _live_glm_load; _OSRC_LT_KEY=stale; _lane_table; }; unset _osrc_lib   # libs loaded late: rebuild the lane table so lib-defined lanes (opencode) are in it
 
 main() {
   # Mint this run's marker id once, and export it so the prompt the delegate receives and every

@@ -427,7 +427,7 @@ second_opinion "is the sky blue"'
 # ---- F11: Devin health/plan probes skip excluded probe models
 (
   export OSRC_HOME; OSRC_HOME="$(xh f11)"
-  r="$(OSRC_EXCLUDE_MODELS=glm lib '_devin_probe_pick glm-5-2; echo; OSRC_DEVIN_PROBE_MODEL_ALT=swe-2 _devin_plan_probe_model kimi-k3; echo; _devin_probe_pick glm-5-2 >/dev/null; echo rc=$?' 2>/dev/null | tr '\n' ' ')"
+  r="$(OSRC_EXCLUDE_MODELS=glm lib '_devin_probe_pick glm-5-2; echo; OSRC_DEVIN_PROBE_MODEL_ALT=glm-5-2 _devin_plan_probe_model kimi-k3; echo; _devin_probe_pick glm-5-2 >/dev/null; echo rc=$?' 2>/dev/null | tr '\n' ' ')"
   [ "$r" = "swe-2-high swe-2-high rc=0 " ] || { echo "  pick: '$r'"; exit 1; }
   r="$(OSRC_EXCLUDE_MODELS='glm swe kimi' lib '_devin_probe_pick glm-5-2; echo "rc=$?"; _lane_free_probe dv' 2>/dev/null | tr '\n' ' ')"
   [ "$r" = "rc=1 unreachable" ] || { echo "  all excluded: '$r'"; exit 1; }
@@ -478,8 +478,8 @@ second_opinion "is the sky blue"'
 # ---- F17: loop escalate names the exclude list when it shrinks the default ladder to one rung
 (
   export OSRC_HOME; OSRC_HOME="$(xh f17)"
-  o="$(OSRC_EXCLUDE_MODELS='haiku glm' bash "$SRC" loop escalate --check true "task" 2>&1)"; rc=$?
-  [ "$rc" != 0 ] && grep -q 'your exclude list removed haiku, glm-5.2 from the default ladder' <<<"$o" || { echo "  $o"; exit 1; }
+  o="$(OSRC_EXCLUDE_MODELS='haiku swe-2-high' bash "$SRC" loop escalate --check true "task" 2>&1)"; rc=$?
+  [ "$rc" != 0 ] && grep -q 'your exclude list removed haiku, swe-2-high from the default ladder' <<<"$o" || { echo "  $o"; exit 1; }
 ) && ok "F17: loop escalate says the exclude list shrank the ladder, not a generic rung-count error" || bad "F17 loop escalate"
 
 # ---- F18: a bg child whose -m was excluded after launch fails WITH its reason (never silently)

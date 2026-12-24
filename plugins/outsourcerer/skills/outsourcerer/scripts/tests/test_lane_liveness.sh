@@ -62,11 +62,11 @@ el="$(cat "$OSRC_TEST_ROOT/case-hangs/secs")"
 [ "$el" -lt 90 ] && ok "the probes are bounded: doctor came back in ${el}s with three CLIs that hang for 120s" || bad "doctor took ${el}s"
 
 # --- Devin: its free model and its paid quota are separate verdicts ---
-says answers 'Devin GLM \(free\): UP' && ok "Devin: an answered probe is UP" || bad "Devin answers: $(line answers 'Devin GLM')"
-says hangs 'Devin GLM \(free\): GENUINELY DOWN' && ! says hangs 'Devin GLM \(free\): UP' && ok "Devin: a probe that times out is GENUINELY DOWN" || bad "Devin hangs: $(line hangs 'Devin GLM')"
-says crashes 'Devin GLM \(free\): UNCONFIRMED' && ok "Devin: another failure is UNCONFIRMED, not down" || bad "Devin crashes: $(line crashes 'Devin GLM')"
-says paidout 'Devin paid tier: EXHAUSTED; free tier .* still available' && ! says paidout 'GENUINELY DOWN' \
-  && ok "Devin: a used-up paid tier does not mark the free tier down" || bad "Devin paid out: $(line paidout 'Devin (GLM|paid)')"
+says answers 'Devin free model: UP' && ok "Devin: an answered probe is UP" || bad "Devin answers: $(line answers 'Devin free model')"
+says hangs 'Devin free model: GENUINELY DOWN' && ! says hangs 'Devin free model: UP' && ok "Devin: a probe that times out is GENUINELY DOWN" || bad "Devin hangs: $(line hangs 'Devin free model')"
+says crashes 'Devin free model: UNCONFIRMED' && ok "Devin: another failure is UNCONFIRMED, not down" || bad "Devin crashes: $(line crashes 'Devin free model')"
+says paidout 'Devin paid tier: EXHAUSTED; Free models: glm-5-2' && ! says paidout 'GENUINELY DOWN' \
+  && ok "Devin: a used-up paid tier does not mark the free tier down" || bad "Devin paid out: $(line paidout 'Devin (free model|paid)')"
 
 # --- the requests themselves ---
 req() { FAKE_CALLS="$OSRC_TEST_ROOT/case-answers/calls" calls "$@"; }

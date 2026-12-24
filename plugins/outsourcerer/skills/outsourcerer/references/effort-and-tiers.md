@@ -34,7 +34,7 @@ much hand-holding a model needs, NOT how much it costs. Cost is tracked separate
 
 ### Why `capable` exists (the "cheap == dumb" fix)
 
-Classifying `glm-5.2`/`hy3`/`deepseek` as `budget` (because they are cheap) did three harmful things:
+Classifying `glm`/`deepseek` as `budget` (because they are cheap) did three harmful things:
 it wrapped an Opus-class model in a "you are a worker agent, do ONLY what the task says, do not
 improvise" work order; it gave a reasoning model tight 90/240s stall windows that can stall-KILL it
 mid-think; and it made the routing rule push high-stakes work AWAY from them. The `capable` tier fixes
@@ -46,7 +46,7 @@ these open-weight lanes**, not only to premium native lanes.
 
 1. `--tier frontier|capable|mid|budget|raw` flag / `OUTSOURCERER_TIER` env (explicit override).
 2. The alias table (`models --refresh` prints it), authoritative for known aliases/ids.
-3. Name family (`tier_from_name`): `glm/deepseek/kimi/qwen/minimax/hy3/hunyuan/llama-4/mistral-large`
+3. Name family (`tier_from_name`): `glm/deepseek/kimi/qwen/minimax/hunyuan/llama-4/mistral-large`
    → `capable`; `opus/fable/gpt-5.6/sol/terra` → `frontier`; `mini/lite/nano/flash-lite/haiku` → `budget`.
    This capability signal is checked BEFORE price, so a cheap-but-strong model is not mislabeled.
 4. Cached OpenRouter price (`tier_from_price`), for unknown ids only.

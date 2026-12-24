@@ -4,7 +4,7 @@
   "vars": {"goal": "required", "n": {"default": "3"}, "check": "optional"},
   "stages": [
     {"id": "candidate", "title": "Candidate {{i}} of {{n}}: {{goal}}", "shape": "ship", "verb": "edit", "repeat": "{{n}}", "independent": true,
-     "models": ["glm-5-2", "swe-1-7", "kimi-k3", "glm", "deepseek"], "check": "{{check}}",
+     "models": ["devin-free", "sonnet", "gemini-flash", "terra", "haiku"], "check": "{{check}}",
      "prompt": "Implement this goal: {{goal}}\nYou are candidate {{i}} of {{n}} built independently; do your own best version. Commit your work on the current branch with a clear message."},
     {"id": "compare", "title": "Compare the candidates", "shape": "scout", "verb": "research", "deps": ["candidate"], "judge": true,
      "model": "sol", "fallback": ["opus", "gemini-pro"],

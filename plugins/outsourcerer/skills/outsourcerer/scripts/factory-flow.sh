@@ -1176,7 +1176,7 @@ _FF_SUBST_JQ='def sub($v): if type == "string" then gsub("\\{\\{(?<k>[A-Za-z_][A
 # substituted, models chosen against the exclude list). Each item keeps "sid" (stage id), "copy_of"
 # (base stage id for repeated stages), the original deps (stage ids) and "cands" (model candidates).
 _ff_flow_expand() {
-  local flow="$1" vars="$2" n i k cnt base stage out="[]" model models
+  local flow="$1" vars="$2" n i k cnt base stage out="[]" model models free=""
   n="$(printf '%s' "$flow" | _ff_jq '.stages | length')"
   i=0
   while [ "$i" -lt "$n" ]; do
@@ -1184,10 +1184,10 @@ _ff_flow_expand() {
     cnt="$(_ff_jq_with "$vars" "$stage" -r "$_FF_SUBST_JQ"' input as $v | input | (.repeat // "1") | tostring | sub($v)')"
     case "$cnt" in ''|*[!0-9]*) die "stage $(printf '%s' "$stage" | _ff_jq -r .id) repeats '$cnt' times; that must be a whole number (for example --var n=3)" ;; esac
     { [ "$cnt" -ge 1 ] && [ "$cnt" -le 10 ]; } || die "stage $(printf '%s' "$stage" | _ff_jq -r .id) repeats $cnt times; pick 1 to 10"
-    k=1; _FF_AVOID=""
+    k=1; _FF_AVOID=""; [ -n "$free" ] || case "$stage" in *'"devin-free"'*) free="$(_devin_default_free_model 2>/dev/null)" ;; esac   # "devin-free" in a flow = the live Free default
     while [ "$k" -le "$cnt" ]; do
       # Per-copy vars add {{i}} (copy number) and {{n}} (copy count); flow vars win if they define them.
-      base="$(_ff_jq_with "$vars" "$stage" --arg i "$k" --arg n "$cnt" "$_FF_SUBST_JQ"'
+      base="$(_ff_jq_with "$vars" "$stage" --arg i "$k" --arg n "$cnt" --arg free "$free" "$_FF_SUBST_JQ"'
         input as $v | input
         | ({i: $i, n: $n} + $v) as $vv
         | . as $s
@@ -1199,7 +1199,7 @@ _ff_flow_expand() {
            provider: ($s.provider // ""), independent: ($s.independent // false), judge: ($s.judge // false),
            cands: ((if ($s.models // []) | length > 0
                     then ($s.models | length) as $L | [range(0; $L)] | map($s.models[(. + ($i | tonumber) - 1) % $L])
-                    else [($s.model // "")] + ($s.fallback // []) end) | map(sub($vv)) | map(select(. != "")))}')" \
+                    else [($s.model // "")] + ($s.fallback // []) end) | map(sub($vv) | if . == "devin-free" then $free else . end) | map(select(. != "")))}')" \
         || die "could not expand stage $(printf '%s' "$stage" | _ff_jq -r .id)"
       models="$(printf '%s' "$base" | _ff_jq -r '.cands[]')"
       # shellcheck disable=SC2086

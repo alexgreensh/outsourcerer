@@ -96,7 +96,7 @@ droid's `-r`; advisory on cursor.
 **OpenRouter lanes (`cc`/`codex`):** no proxy, no install, OpenRouter natively serves both the
 Anthropic Messages API and the OpenAI Responses API. They read `OPENROUTER_API_KEY` from `~/.env`.
 When you do **not** pass `-m`, they **escalate through a model chain** on hard failure
-(`OR_OFFLOAD_CHAIN`, default `tencent/hy3:free → z-ai/glm-5.2 → deepseek/deepseek-v4-pro`, all
+(`OR_OFFLOAD_CHAIN`, default: the newest GLM → `deepseek/deepseek-v4-pro`, all
 support tool-calling). Pass `-m <openrouter-id>` to pin one model and skip escalation.
 
 ```
@@ -106,7 +106,7 @@ support tool-calling). Pass `-m <openrouter-id>` to pin one model and skip escal
 ```
 
 **Which to pick:** `codex` when you want the most faithful tool-calling on a cheap OpenAI-native
-model (hy3/GLM/DeepSeek are tuned for OpenAI function-calling); `cc` when the delegated work needs
+model (GLM/DeepSeek are tuned for OpenAI function-calling); `cc` when the delegated work needs
 *your* Claude skills/MCP/subagents; `devin` when you want Devin's managed fan-out or its sandbox
 without touching OpenRouter. `continue`/`session`/`parity` are **Devin-only**, for interactive
 OpenRouter sessions use this skill's own `scripts/run-or-model.sh` (cc) or
@@ -129,7 +129,7 @@ a scope fence, an output contract, and anti-hallucination rules.
 ```
 outsourcerer.sh --provider cc run --tier budget -m z-ai/glm-5.2 "grep the repo for TODOs and list them"
 outsourcerer.sh run -m opus "design the retry policy"            # frontier wrapper, claude-native
-outsourcerer.sh --provider codex run --tier raw -m hy3 "reply PONG"
+outsourcerer.sh --provider codex run --tier raw -m glm "reply PONG"
 ```
 
 Every delegated prompt also carries the **OSRC:: progress protocol** (the delegate prints

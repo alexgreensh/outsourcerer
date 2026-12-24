@@ -108,20 +108,24 @@ grep -q -- '-c --model swe-1-7-high' "$LOG" && ok "continue: Free model still co
 
 # --- probe fallback names an exact Free variant, never the bare swe-2 family ----------------
 # (offline: a reachable catalog that does not tag swe-2-high Free must NOT be overridden by it)
-pick="$( HOME="$HOME" OSRC_HOME="$DOH" OSRC_SOURCED=1 SRC="$SRC" OSRC_FREE_CATALOG_CHECK=0 \
+pick="$( HOME="$HOME" OSRC_HOME="$TMP/nocat" OSRC_SOURCED=1 SRC="$SRC" OSRC_FREE_CATALOG_CHECK=0 \
     bash -c '. "$SRC" >/dev/null 2>&1; _model_excluded() { [ "$1" = glm-5-2 ]; }; _devin_probe_pick' 2>/dev/null )"
 [ "$pick" = "swe-2-high" ] && ok "probe: fallback after glm-5-2 is the exact Free swe-2-high" \
   || bad "probe: fallback pick '$pick' (want swe-2-high)"
 pick="$( HOME="$HOME" OSRC_HOME="$DOH" OSRC_SOURCED=1 SRC="$SRC" OSRC_CATALOG_TTL=999999 \
-    bash -c '. "$SRC" >/dev/null 2>&1; _model_excluded() { [ "$1" = glm-5-2 ]; }; _devin_probe_pick || echo none' 2>/dev/null )"
-[ "$pick" = "none" ] && ok "probe: catalog not tagging swe-2-high Free -> nothing probed" \
-  || bad "probe: picked '$pick' although the live catalog does not prove it Free"
+    bash -c '. "$SRC" >/dev/null 2>&1; _devin_probe_pick swe-2-high' 2>/dev/null )"
+[ "$pick" = "swe-1-7-high" ] && ok "probe: catalog not tagging swe-2-high Free -> the id it does tag Free is asked" \
+  || bad "probe: picked '$pick' (want swe-1-7-high, the catalog's Free id)"
+pick="$( HOME="$HOME" OSRC_HOME="$DOH" OSRC_SOURCED=1 SRC="$SRC" OSRC_FREE_CATALOG_CHECK=0 \
+    bash -c '. "$SRC" >/dev/null 2>&1; _devin_probe_pick || echo none' 2>/dev/null )"
+[ "$pick" = "none" ] && ok "probe: offline, a saved catalog that does not tag swe-2-high Free -> nothing probed" \
+  || bad "probe: picked '$pick' although the saved catalog does not mark it Free"
 
 # --- a probe never pings a paid id passed in or overridden (it runs with no consent prompt) ----
-pick="$( HOME="$HOME" OSRC_HOME="$DOH" OSRC_SOURCED=1 OSRC_FREE_CATALOG_CHECK=0 SRC="$SRC" \
+pick="$( HOME="$HOME" OSRC_HOME="$TMP/nocat" OSRC_SOURCED=1 OSRC_FREE_CATALOG_CHECK=0 SRC="$SRC" \
     bash -c '. "$SRC" >/dev/null 2>&1; _devin_probe_pick fusion-opus-max' 2>/dev/null )"
-[ "$pick" = "glm-5-2" ] && ok "probe: a paid caller-passed id is skipped for a plan-included one" \
-  || bad "probe: paid id would be pinged with no consent: '$pick' (want glm-5-2)"
+[ "$pick" = "swe-2-high" ] && ok "probe: a paid caller-passed id is skipped for a Free one" \
+  || bad "probe: paid id would be pinged with no consent: '$pick' (want swe-2-high)"
 
 # --- the Free proof compares exact ids: a vendor/ prefix is not stripped into a Free id -------
 bill() { PATH="$DBIN:$PATH" HOME="$HOME" OSRC_HOME="$DOH" OSRC_SOURCED=1 OSRC_CATALOG_TTL=999999 \
