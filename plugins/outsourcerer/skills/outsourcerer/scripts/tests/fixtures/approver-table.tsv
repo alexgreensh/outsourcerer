@@ -17,7 +17,7 @@ approve	shell		grep -E 'a|b' notes.txt
 approve	shell		grep -rn "test_antigravity_install" tests/ | head -20
 approve	shell		head -50 scripts/approve_list.sh
 approve	shell		find . -name '*.py' -not -path './node_modules/*'
-approve	shell		wc -l src/*.py
+hold	shell		wc -l src/*.py
 approve	shell		python3 --version
 approve	shell		devin --help
 hold	shell		npm test
@@ -479,3 +479,95 @@ hold	shell		ls &&⏎ # rm -rf ../x
 hold	shell		cat README.md | git switch dev
 hold	shell		echo hi | tee docs/x | ln -sfn /tmp docs
 hold	shell		ls | cat README.md | rm README.md
+# ---- wildcards: the shell (or git) turns them into names nobody saw ----
+hold	shell		cat .e*
+hold	shell		cat ~/.s*/id_*
+hold	shell		cat .en?
+hold	shell		cat .en[v]
+hold	shell		head -5 src/*
+hold	shell		cat < .e*
+hold	shell		grep .e* README.md
+hold	shell		grep -e .e* README.md
+hold	shell		nice cat .e*
+hold	shell		git blame .e*
+hold	shell		git diff -- '.e*'
+hold	shell		git grep -e x '.e*'
+hold	shell		git grep x '.e*'
+hold	shell		find . -name *.py
+hold	shell		cd sr*
+hold	read	.e*	
+approve	shell		grep -rn 'a.*[bc]?' src
+approve	shell		grep -rn x --include=*.py src
+approve	shell		rg -n 'x*' src/
+approve	shell		git grep -n 'a.*b'
+approve	shell		git grep 'src/.*b'
+approve	shell		grep a\*b README.md
+approve	shell		[ -f README.md ]
+approve	shell		wc -l src/a.py src/b.py
+# ---- sed: a write hidden from the script reader ----
+hold	shell		sed 's/[|]/x/' src/a
+hold	shell		sed 's|[|]|x|w ../f|' src/a
+hold	shell		sed -n '/[/]/p' src/a
+hold	shell		sed -n '/a\/s/w ../out/p' src/a
+hold	shell		sed -n '1,/a\/s/w ../out/p' src/a
+hold	shell		sed -n '/a/,/b' src/a
+approve	shell		sed -n '/a\/b/p' src/a
+approve	shell		sed -n '/a/,/b\/c/p' src/a
+approve	shell		sed 's/a\/b/c/g' src/a
+# ---- cd stays inside the worktree and out of guarded folders ----
+hold	shell		cd /tmp
+hold	shell		cd {TMPDIR}
+hold	shell		cd /
+hold	shell		cd
+hold	shell		cd ..
+hold	shell		cd {OTHER}
+hold	shell		cd .git
+hold	shell		cd .git/hooks
+hold	shell		cd .github
+hold	shell		cd .claude
+hold	shell		cd .husky
+hold	shell		cd tools
+hold	shell		cd tools/myhooks
+approve	shell		cd {ROOT}/src
+approve	shell		cd .
+approve	shell		cd tests
+# ---- files that run later: git hooks (the test repo sets core.hooksPath=tools/myhooks), CI, agent settings ----
+hold	write	.husky/pre-commit	
+hold	write	{ROOT}/.husky/_/pre-push	
+hold	write	pkg/web/.husky/pre-commit	
+hold	write	.githooks/pre-commit	
+hold	write	tools/myhooks/pre-commit	
+hold	write	.claude/settings.json	
+hold	write	.claude/settings.local.json	
+hold	write	{ROOT}/.claude/settings.json	
+hold	write	.claude/hooks/x.py	
+hold	write	.github/workflows/ci.yml	
+hold	write	src/../.github/workflows/ci.yml	
+hold	write	hooklink/pre-commit	
+approve	write	.claude/notes.md	
+approve	write	.github/CODEOWNERS	
+approve	write	tools/run.py	
+approve	write	src/settings.json	
+approve	write	docs/husky.md	
+approve	write	src/workflows/a.yml	
+hold	shell		touch .husky/pre-commit
+hold	shell		echo x > .husky/pre-commit
+hold	shell		echo x | tee .github/workflows/ci.yml
+hold	shell		sed -i '' 's/a/b/' .claude/settings.json
+hold	shell		chmod +x .husky/pre-commit
+hold	shell		cp src/a .github/workflows/ci.yml
+hold	shell		mv src/staged .github
+hold	shell		cp -R src/staged .claude
+hold	shell		cp -R src/.husky pkg
+hold	shell		rm .claude/settings.json
+hold	shell		git mv src/staged .github
+hold	shell		mkdir -p .github/workflows
+hold	shell		ln .husky/pre-commit src/h
+hold	shell		ln {TMPDIR}/f src/h
+hold	shell		ln -s ../x/.husky pkg
+approve	shell		cat .github/workflows/ci.yml
+approve	shell		ls .husky
+approve	shell		ln src/a src/b
+approve	shell		ln -s src/a src/b
+approve	shell		cp src/a pkg
+hold	shell		ln -- {TMPDIR}/f -s
