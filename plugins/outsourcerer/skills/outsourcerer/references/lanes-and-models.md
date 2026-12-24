@@ -107,7 +107,9 @@ existing setup, zero new keys, zero migration.
 so `-m sol --provider cc` **hard-dies** with the reason (drop `--provider`; the codex-native lane
 needs no key). Symmetrically `-m fable --provider codex` dies (Claude-backend-only). `run -m opus
 "…"` and `run -m sol "…"` need no `--provider` at all. See the full alias/lane/tier map:
-`outsourcerer.sh models --refresh`.
+`outsourcerer.sh models --refresh`. The catalog also refreshes itself in the background when it is
+more than 7 days old (`brief`, `advise` and `suggest` check; no key needed). `OSRC_MODELS_TTL=<seconds>`
+changes the age, `OSRC_MODELS_AUTO_REFRESH=0` turns it off.
 
 ## Cline lane (`--provider cline`)
 
@@ -456,11 +458,12 @@ same model matches however it is spelled: alias, exact id, provider-prefixed id 
   (`claude-fable-5*`) or the family word;
 - a **bare family alias** is refused when the family word itself is excluded, or when an entry
   covers the model that alias runs **today**: `sol`/`terra`/`luna`/`glm`/`swe` use the alias table,
-  and `fable`/`opus`/`sonnet`/`haiku` use the current Claude ids (`claude-fable-5-1`,
-  `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`). An entry also covers the current id
-  when that id is a listed point release of it (today only `claude-fable-5-1` of `claude-fable-5`),
-  so `exclude add claude-fable-5` refuses `-m fable` and `claude-opus-5-5` refuses `-m opus`, while
-  excluding a different, older model (`claude-sonnet-5`, `claude-opus-5`, `claude-opus-4-8`) leaves
+  and `fable`/`opus`/`sonnet`/`haiku` use the newest Claude ids in the cached model catalog
+  (`claude-fable-5-2`, `claude-opus-5-6`, `claude-sonnet-5-6`, `claude-haiku-5-5` on 2026-12-24, also
+  the offline fallback). An entry also covers the current id when that id is a point release of it
+  (minor 1 to 4: today only `claude-fable-5-2` of `claude-fable-5`),
+  so `exclude add claude-fable-5` refuses `-m fable` and `claude-opus-5-6` refuses `-m opus`, while
+  excluding a different, older model (`claude-sonnet-5`, `claude-opus-5-5`, `claude-opus-4-8`) leaves
   `-m sonnet` / `-m opus` usable. `gemini-pro`,
   `gemini-flash` and `gemini-flash-lite` pick their id live, so any excluded version of that family
   refuses them (fail closed, and the refusal says why); name an exact id with `-m` instead;

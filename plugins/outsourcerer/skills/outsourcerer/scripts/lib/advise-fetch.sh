@@ -251,6 +251,6 @@ _advise_refresh_detached() {
     rmdir "$lock" 2>/dev/null || return 0
   fi
   _osrc_atomic_mkdir "$lock" || return 0
-  ( _advise_refresh_worker >/dev/null 2>&1; rmdir "$lock" 2>/dev/null ) &
+  ( _advise_refresh_worker; rmdir "$lock" ) </dev/null >/dev/null 2>&1 &  # whole subshell: a held pipe blocks $(advise)
   return 0
 }

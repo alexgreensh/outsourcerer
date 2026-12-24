@@ -641,14 +641,15 @@ fi
 
 # CURRENT ids of the floating Claude aliases (what `-m opus` etc. runs today). Used ONLY by the exclude
 # list (#45) to decide whether excluding a specific version also refuses the bare alias: excluding an
-# OLD model (claude-opus-4-8) must leave `-m opus` usable. UPDATE THIS LINE ON EVERY CLAUDE RELEASE.
+# OLD model (claude-opus-4-8) must leave `-m opus` usable. OFFLINE FALLBACK: _claude_ids_load
+# (lib/model-catalog.sh) replaces both lists with the newest ids in the cached catalog.
 # Other aliases need no entry: the model table above already maps them (sol -> gpt-5.6-sol, glm ->
 # z-ai/glm-5.2, swe -> swe-1.7); Gemini family aliases pick their id live and fail closed.
-OSRC_CLAUDE_CURRENT_IDS="fable|claude-fable-5-1 opus|claude-opus-5-5 sonnet|claude-sonnet-5-5 haiku|claude-haiku-5-5"
+OSRC_CLAUDE_CURRENT_IDS="fable|claude-fable-5-2 opus|claude-opus-5-6 sonnet|claude-sonnet-5-6 haiku|claude-haiku-5-5"
 # Point releases, "<point release>:<its parent>". Excluding the parent also refuses a bare alias whose
-# current id is listed here (exclude claude-fable-5 -> -m fable refused). Never inferred from version
-# shape: claude-sonnet-5-5 is NOT a point release of claude-sonnet-5. UPDATE ON EVERY CLAUDE RELEASE.
-OSRC_CLAUDE_POINT_RELEASES="claude-fable-5-1:claude-fable-5"
+# current id is listed here (exclude claude-fable-5 -> -m fable refused). Minor 1 to 4 only:
+# claude-sonnet-5-6 is NOT a point release of claude-sonnet-5.
+OSRC_CLAUDE_POINT_RELEASES="claude-fable-5-2:claude-fable-5"
 
 # Interactive tmux session name, derived from the working directory AND, when set,
 # the owning Claude Code session id. Deriving it from the cwd alone means two
@@ -5533,7 +5534,7 @@ _quota_note_refusal() {  # <lane-or-disp> <model> [reset]
 # A bare family alias is refused when the family word itself is excluded, or when an entry covers the
 # id the alias runs TODAY: the model table for sol/terra/luna/glm/swe..., OSRC_CLAUDE_CURRENT_IDS for
 # fable/opus/sonnet/haiku (an entry also covers the current id when that id is LISTED in
-# OSRC_CLAUDE_POINT_RELEASES as its point release: claude-fable-5 refuses -m fable = claude-fable-5-1;
+# OSRC_CLAUDE_POINT_RELEASES as its point release: claude-fable-5 refuses -m fable = claude-fable-5-2;
 # claude-sonnet-5 and claude-opus-4-8 leave -m sonnet / -m opus alone).
 # Gemini family aliases pick their id live, so any excluded version of the family refuses them (fail
 # closed, and the refusal says why). `claude` covers every Claude family. A glob (* and ? only;
@@ -5593,7 +5594,7 @@ _exclude_active() {
     *) [ -s "$OSRC_EXCLUDE_FILE" ] || return 1 ;;
   esac
   _exclude_load
-  [ -n "$_OSRC_EXCL_LIST$_OSRC_EXCL_BAD" ]
+  [ -n "$_OSRC_EXCL_LIST$_OSRC_EXCL_BAD" ] && _claude_ids_load
 }
 
 # _exclude_bad_warn -> one stderr warning per process when an entry is unparsable (fail closed).
@@ -5621,6 +5622,7 @@ _exclude_env_entries() {
 #   mode=hits  : print "<name>\t<entry>" for every excluded input line (the line is the name)
 #   mode=keep  : print every input line whose FIRST WORD is not excluded (display filters)
 _exclude_awk() {
+  _claude_ids_load
   OSRC_EXCL_TABLE="$OSRC_MODEL_TABLE" OSRC_EXCL_CUR="$OSRC_CLAUDE_CURRENT_IDS" OSRC_EXCL_PR="$OSRC_CLAUDE_POINT_RELEASES" LC_ALL=C awk -v mode="$1" '
     function isnum(t) { return t ~ /^[0-9]+$/ }
     function tokstr(s,   n, a, i, o) {
@@ -5717,8 +5719,8 @@ _exclude_awk() {
         if (cur != "") {
           # The bare alias runs its CURRENT id. An entry covers it when it covers that id exactly, or
           # when that id is LISTED as a point release of what the entry covers (OSRC_CLAUDE_POINT_RELEASES:
-          # claude-fable-5 covers fable = claude-fable-5-1). Never inferred from the version shape:
-          # claude-sonnet-5 is a different model from claude-sonnet-5-5.
+          # claude-fable-5 covers fable = claude-fable-5-2). claude-sonnet-5 is a different model from
+          # claude-sonnet-5-6.
           for (j = 1; j <= EF[e, 0]; j++) {
             for (k = 1; k <= CCm[0]; k++)
               if (cmatch(EF[e, j], CCm[k])) { WHY_ = x " runs " cur " today"; return ENT[e] }
@@ -5904,6 +5906,7 @@ _exclude_known_models() {
   {
     printf '%s\n' "$OSRC_MODEL_TABLE" | awk -F'|' 'NF >= 2 { print $1; print $2 }'
     printf '%s\n' "$_NATIVE_BENCH_MAP" | awk -F'|' 'NF >= 2 { print $2 }'
+    _claude_ids_load; printf '%s\n' $OSRC_CLAUDE_CURRENT_IDS | cut -d'|' -f2
     printf '%s\n' claude-fable-5-high claude-opus-5-high claude-sonnet-5-5 swe-1-8 swe-2 gpt-5.5-mini deepseek-v4-pro-high
     printf '%s\n' "$_AGY_PRO_LASTKNOWN" "$_AGY_FLASH_LASTKNOWN" "$_GI_FLASH_LITE_LASTKNOWN"
     if [ -f "$OSRC_MODELS_JSON" ] && have jq; then jq -r '.data[]?.id // empty' "$OSRC_MODELS_JSON" 2>/dev/null; fi
@@ -9038,17 +9041,6 @@ _gate_resolves() {
   case "${1:-}" in contract:*) return 0 ;; *) return 1 ;; esac
 }
 
-refresh_models() {
-  _mkdir_private "$OSRC_HOME" || true
-  have curl || { echo "curl needed to refresh the model catalog" >&2; return 1; }
-  local _tmp; _tmp="$(mktemp "$OSRC_HOME/.models.XXXXXX" 2>/dev/null || mktemp)"
-  if curl -fsS -m "${OSRC_CURL_TIMEOUT:-30}" "https://openrouter.ai/api/v1/models" -o "$_tmp" 2>/dev/null; then
-    jq -e '.data' "$_tmp" >/dev/null 2>&1 && mv -f "$_tmp" "$OSRC_MODELS_JSON" && echo "refreshed $OSRC_MODELS_JSON" || { rm -f "$_tmp"; echo "refresh failed: invalid JSON" >&2; return 1; }
-  else
-    rm -f "$OSRC_MODELS_JSON.tmp"; echo "model refresh failed (offline?)" >&2; return 1
-  fi
-}
-
 or_credits() {   # best-effort OpenRouter credit line; never fatal
   have curl && have jq || return 0
   _or_load_key 2>/dev/null || return 0
@@ -9328,7 +9320,7 @@ cmd_estimate() {
 # to sanity-check it. Junk/non-chat models (safety/guard/moderation/embedding) are filtered by name.
 cmd_suggest() {
   have jq || die "jq needed for suggest (brew install jq)"
-  [ -f "$OSRC_MODELS_JSON" ] || refresh_models >/dev/null 2>&1 || true
+  [ -f "$OSRC_MODELS_JSON" ] || refresh_models >/dev/null 2>&1 || true; _models_refresh_if_stale
   echo "== outsourcerer suggest, low-cash and plan-included models you can use right now =="
   echo "   surfaced by price/availability (quality not scored yet). Try a cheap pick, then"
   echo "   run 'second-opinion' or an advisor panel to confirm it is good enough for the task."

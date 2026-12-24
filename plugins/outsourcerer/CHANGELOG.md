@@ -2,6 +2,12 @@
 
 All notable changes to the Outsourcerer plugin are documented here.
 
+## Unreleased
+
+- **New Claude models are known without an update.** The cached model catalog now refreshes in the background once it is 7 days old. It used to refresh only when missing or on request, so one cache was 4 months old. The check runs in `brief`, `advise` and `suggest`, needs no key and never delays a pick. A missing catalog is fetched by `brief`. `OSRC_MODELS_TTL` (seconds) changes the age, `OSRC_MODELS_AUTO_REFRESH=0` turns it off.
+- **`fable`, `opus`, `sonnet` and `haiku` follow the newest release in that catalog**, in the exclude list and in `advise`. Offline they mean Fable 5.2, Opus 5.6, Sonnet 5.6 and Haiku 5.5. Excluding an older version still leaves the alias usable; excluding the current one refuses it.
+- **`advise` no longer waits for its own background refresh** when its output is captured.
+
 ## 0.20.0
 
 - **Mission Control shows the same number everywhere.** "Waiting on you" means one thing on Home, on the project page and in the sidebar: open questions from the last week plus agents that cannot go on. A plain board note or a question you already answered no longer counts. Older questions fold.

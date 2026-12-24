@@ -156,22 +156,19 @@ _prof_mark() {
 _prof_dump() { [ -n "${_ADV_PROF:-}" ] && printf 'advise-prof: %s\n' "$_prof_marks" >&2; }
 
 # _adv_lane_id <lane> <alias> <resolved> -> the exact id the lane actually runs today.
-# cc aliases resolve via OSRC_CLAUDE_CURRENT_IDS (fable->claude-fable-5-1, opus->claude-opus-5-5,
-# sonnet->claude-sonnet-5-5, haiku->claude-haiku-5-5); gm aliases via the live agy token map
+# cc aliases resolve to the newest of OSRC_CLAUDE_CURRENT_IDS (from the cached catalog, see
+# _claude_ids_load) and the ids in rows.jsonl; gm aliases via the live agy token map
 # (gemini-pro->gemini-4-neon-high today). Everything else keeps its model-table resolved id.
 _adv_lane_id() {
-  local lane="$1" a="$2" r="$3" pair e t=""
+  local lane="$1" a="$2" r="$3" pair e="" t=""
   case "$lane" in
-    cc) # Current id comes from the LIVE catalog (newest claude-<alias>-* family in
-        # rows.jsonl): OSRC_CLAUDE_CURRENT_IDS still says fable->5-1 while the
-        # catalog already carries claude-fable-5-2. Env is the offline fallback.
-        t="$(grep -o "\"family\":\"claude-${a}-[0-9][0-9-]*\"" \
-             "$OSRC_ADVISE_DIR/rows.jsonl" 2>/dev/null | cut -d'"' -f4 | sort -u \
+    cc) for pair in $OSRC_CLAUDE_CURRENT_IDS; do
+          [ "${pair%%|*}" = "$a" ] && e="${pair#*|}"
+        done
+        t="$({ [ -z "$e" ] || printf '%s\n' "$e"; grep -o "\"family\":\"claude-${a}-[0-9][0-9-]*\"" \
+             "$OSRC_ADVISE_DIR/rows.jsonl" 2>/dev/null | cut -d'"' -f4; } | sort -u \
              | _vsort 2>/dev/null | tail -1)"
-        if [ -n "$t" ]; then printf '%s' "$t"; return 0; fi
-        for pair in $OSRC_CLAUDE_CURRENT_IDS; do
-          e="${pair%%|*}"; [ "$e" = "$a" ] && { printf '%s' "${pair#*|}"; return 0; }
-        done ;;
+        [ -n "$t" ] && { printf '%s' "$t"; return 0; } ;;
     gm) t="$(declare -f _agy_model_token >/dev/null && _agy_model_token "$a" 2>/dev/null)"
         [ -n "$t" ] && { printf '%s' "$t"; return 0; } ;;
   esac
@@ -233,6 +230,8 @@ cmd_advise() {
      && [ -d "$OSRC_ADVISE_DIR" ] && _advise_sources_expired; then
     _advise_refresh_detached
   fi
+
+  _models_refresh_if_stale; _claude_ids_load
 
   local category field threshold difficulty frontier_needed=0
   category="$(_classify_task "$task")"
@@ -517,7 +516,7 @@ _ADV_LANE_FIELDS
   local rec_alias="" rec_resolved="" rec_lane="" rec_tier="" rec_reason=""
   if [ "${OSRC_ADVISE_FACTORS:-1}" != "0" ] && [ -s "$OSRC_ADVISE_DIR/rows.jsonl" ] && have python3; then
     # Join on the id the LANE actually runs, not the table alias: fable->
-    # claude-fable-5-2, opus->claude-opus-5-5 etc. come from the lane resolver,
+    # claude-fable-5-2, opus->claude-opus-5-6 etc. come from the lane resolver,
     # never a hand list. Unresolvable keeps the original resolved id.
     local _fx_in="" _fr_map="" _smap="" _fa _fr _fl _frest _fkey _frid
     while IFS='|' read -r _fa _fr _fl _frest; do
@@ -531,9 +530,7 @@ _ADV_LANE_FIELDS
         claude-fable-*|claude-opus-*|claude-sonnet-*|claude-haiku-*)
           _ff="${_fr#claude-}"; _sf="claude-${_ff%%-*}"
           case "$_smap" in *"|${_sf}:"*) ;; *)
-            _sn="$(grep -o "\"family\":\"${_sf}-[0-9][0-9-]*\"" \
-                   "$OSRC_ADVISE_DIR/rows.jsonl" 2>/dev/null | cut -d'"' -f4 \
-                   | sort -u | _vsort 2>/dev/null | tail -1)"
+            _sn="$(_adv_lane_id cc "${_sf#claude-}" "")"
             _smap="${_smap}|${_sf}:${_sn}" ;; esac
           _sn="${_smap#*|${_sf}:}"; _sn="${_sn%%|*}"
           [ -n "$_sn" ] && [ "$_sn" != "$_fr" ] && _parked_rows="${_parked_rows}S2|${_fr}|${_sn}

@@ -37,6 +37,8 @@ note() { echo "SKIP: $1"; skip=$((skip+1)); }
 echo "=== STATIC gate: Phase-0 invariants wired ==="
 
 # 1. Every unit test suite is green (aggregate).
+# No suite downloads the live model catalog (test_model_catalog.sh switches it on over a fake curl).
+export OSRC_MODELS_AUTO_REFRESH=0
 _ALL_SUITES="test_atomic_mkdir_claim test_atomic_lock_paths test_stale_lock_races test_cloud_gate test_no_silent_escalation test_hardening test_escalation_classify \
          test_devin_tls_diagnostics test_devin_printmode_hang test_lane_fallback test_interactive_default test_session_capabilities \
          test_harness_isolation test_autodetach test_advise test_claudex test_copilot \
@@ -121,6 +123,7 @@ _ALL_SUITES="$_ALL_SUITES test_mc_stale_log"
 _ALL_SUITES="$_ALL_SUITES test_sed_extract_targets"
 _ALL_SUITES="$_ALL_SUITES test_quota"
 _ALL_SUITES="$_ALL_SUITES test_model_denylist"
+_ALL_SUITES="$_ALL_SUITES test_model_catalog"
 _ALL_SUITES="$_ALL_SUITES test_utf8_guard"
 _ALL_SUITES="$_ALL_SUITES test_supervise_pgroup_kill"
 _ALL_SUITES="$_ALL_SUITES test_session_model_pin_guard"

@@ -801,7 +801,7 @@ cmd_brief() {
   # reports, deletes nothing, and prints nothing when the mirror is healthy. Pruning of truly-gone
   # links is left to the explicit `doctor --fix`/`parity`. Opt out with OSRC_BRIEF_NO_HEAL=1 (e.g. a
   # strictly read-only audit). Never fatal.
-  [ "${OSRC_BRIEF_NO_HEAL:-0}" = "1" ] || _parity_repair_deadlinks 2>/dev/null || true
+  [ "${OSRC_BRIEF_NO_HEAL:-0}" = "1" ] || { _parity_repair_deadlinks 2>/dev/null; _models_refresh_if_stale bootstrap; } || true
 }
 
 # MOVED: _watch_digest (was ~13454). CHANGE: prints the watched job's unread lane-message count
