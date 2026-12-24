@@ -9066,13 +9066,13 @@ _or_gen_cost() {
   local gid="$1"; [ -n "$gid" ] || return 0
   have curl && have jq || return 0
   _or_load_key 2>/dev/null || return 0
-  local i c
-  for i in 1 2 3 4 5; do
+  local i=0 c n="${2:-5}"   # $2 = tries; the live cash cap asks once per poll
+  while [ "$i" -lt "$n" ]; do i=$((i+1))
     c="$(_curl_with_auth "$OPENROUTER_API_KEY" -fsS -m "${OSRC_CURL_TIMEOUT:-30}" \
          "https://openrouter.ai/api/v1/generation?id=$gid" 2>/dev/null \
          | jq -r '.data.total_cost // empty' 2>/dev/null)"
     case "$c" in ''|*[!0-9.]*) ;; *) printf '%s' "$c"; return 0 ;; esac
-    sleep 2
+    [ "$i" -ge "$n" ] || sleep 2
   done
   return 0
 }
@@ -9310,7 +9310,7 @@ cmd_estimate() {
   echo "  Devin                              $(_lane_cost_disclosure dv)"
   echo "  local                              $(_lane_cost_disclosure local)"
   echo "  TokenRouter                        $(_lane_cost_disclosure tokenrouter)"
-  awk -v i="$intok" 'BEGIN{printf "  %-34s ~$%.4f  (counterfactual @ $15/M in, $75/M out)\n", "OPUS (Claude)", i*0.000015 + 2000*0.000075}'
+  if declare -F _osrc_estimate_opus_line >/dev/null; then _osrc_estimate_opus_line "$intok"; else echo "  OPUS (Claude)                      (no price: lib/advise-rules.sh is missing)"; fi
 }
 
 # cmd_suggest, live discovery of cheap + free models available to you RIGHT NOW, per platform.

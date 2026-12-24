@@ -353,7 +353,8 @@ unknown` from PROOF, not presence: `subscription` requires positive credential e
 plan login (the same probes the limits feed uses) AND the absence of every per-use redirect —
 API keys, `ANTHROPIC_AUTH_TOKEN`/`ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL`, `CODEX_API_KEY`,
 `CLAUDE_CODE_USE_BEDROCK`/`_VERTEX`, `apiKeyHelper`/`env.ANTHROPIC_API_KEY` in
-`~/.claude/settings.json`, and any `cloud`/`hosted` vehicle are all `metered` even when a plan
+`~/.claude/settings.json`, a custom `model_provider` or an `openai_base_url` in Codex's
+`config.toml` (yours, the machine's or the project's), and any `cloud`/`hosted` vehicle are all `metered` even when a plan
 login also exists. A CLI on PATH with no provable login is `unknown`, and `unknown` is treated
 as `metered`: when billing cannot be proven, the lane asks first. Devin is the strict case —
 `subscription` only when the LIVE `devin models list` catalog tags the exact model
@@ -431,6 +432,11 @@ authenticated agent CLIs correctly emits `[]` (and `osrc_limits_summary` remains
 function alias for the feed). L9's hub export consumes the JSON verbatim. (`lane` is owned
 by L2's remote-lane command in lib/remote.sh — `lane ls` lists remote lanes; the L7 verbs are
 `cap`, `billing`, `summary`, `limits`.)
+
+A capped job whose OpenRouter calls cannot be priced does not run on unwatched: each poll looks
+up a few call ids once each, least-tried first, and after `OSRC_CASHCAP_UNPRICED_TRIES` (6) polls and
+`OSRC_CASHCAP_UNPRICED_SECS` (300) seconds without a price the job wraps up and parks, as it does at
+its cap. `cashcap.json` counts those calls in `unpriced_calls`.
 
 ## Windows (Git Bash, no WSL)
 
