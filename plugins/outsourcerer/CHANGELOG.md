@@ -4,6 +4,7 @@ All notable changes to the Outsourcerer plugin are documented here.
 
 ## Unreleased
 
+- **No desktop pop-ups unless you ask for them.** Desktop notifications are now off by default, because the session that runs the lanes already gets every event. `outsourcerer notify on` brings them back, `notify off` stops them, `notify status` says which. Beacons and watchers that are already running this version follow the switch without a restart. `OSRC_NOTIFY_CMD` keeps working when set, and events still reach `supervise`, Mission Control and the log.
 - **`sol`, `terra` and `luna` follow Codex's own model list.** They meant GPT-5.6 even after Codex retired it. They now follow the successor Codex names (today `sol` is `gpt-6.2-sol` and `terra` is `gpt-6.1-terra`), in every lane, in `advise`, in the exclude list and in the effort floor. Without that list they keep their written ids.
 - **`-m astra` runs on your ChatGPT plan and `-m neon` on your Google plan.** Both used to go to Devin, which can bill. Excluding `gpt-6.3-astra` now refuses `-m astra` too.
 - **A bare model name nobody knows is refused** instead of sent to Devin. Name the lane with `--provider` to use it anyway.

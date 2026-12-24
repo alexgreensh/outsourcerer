@@ -17,6 +17,7 @@ bad(){ echo "FAIL: $1"; fail=$((fail+1)); }
 # Source the script with the main dispatcher stripped, so cmd_loop/_new_job_id/die are defined.
 sed '/^[[:space:]]*main "\$@"[[:space:]]*$/d' "$SRC" > "$TMP/src.sh"
 set +e; . "$TMP/src.sh" >/dev/null 2>&1; set +e
+. "$(dirname "$SRC")/lib/loop_meta.sh"   # the copy above has no lib/ beside it
 
 # Mock delegate: records that it ran (grows a counter), optionally emits BLOCKED.
 MOCK="$TMP/mock.sh"

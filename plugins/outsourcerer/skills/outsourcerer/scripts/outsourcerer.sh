@@ -4816,6 +4816,7 @@ build_mcp_flags_cc() {
   [ "${OSRC_CLAUDE_USER_CONFIG:-0}" = "1" ] && return 0
   _mkdir_private "$OSRC_HOME" || { echo "ERROR: isolation setup: cannot mkdir OSRC_HOME ($OSRC_HOME)" >&2; return 1; }
   chmod 700 "$OSRC_HOME" 2>/dev/null || true
+  type _osrc_tmp_sweep >/dev/null 2>&1 && _osrc_tmp_sweep   # configs of runs that were killed (lib/tmp_sweep.sh)
   local cfg="$OSRC_HOME/with-mcp-$$.json"
   # --with mcp=a,b -> extract ONLY the named servers, and verify EVERY one resolved. A requested
   # server that is absent from ~/.claude.json used to produce an empty-but-valid config and rc=0:
@@ -17372,8 +17373,8 @@ cmd_loop() {
         [ -d "$_l" ] || continue
         _st="$(cat "$_l/state" 2>/dev/null || echo '?')"
         _at="$(cat "$_l/attempt" 2>/dev/null || echo '-')"
-        _mx="$(sed -n 's/^max: //p' "$_l/meta" 2>/dev/null || echo '?')"
-        _el="$(sed -n 's/^started: //p' "$_l/meta" 2>/dev/null)"
+        _mx="$(_loop_meta_get "$_l" max)"; _mx="${_mx:-?}"
+        _el="$(_loop_meta_get "$_l" started)"
         case "$_el" in ''|*[!0-9]*) _el="?" ;; *) _el="$(( _now - _el ))s" ;; esac
         _lf="$(cut -c1-46 "$_l/last_fail" 2>/dev/null)"
         printf '%-26s %-9s %-8s %-7s %s\n' "$(basename "$_l")" "$_st" "$_at/$_mx" "$_el" "${_lf:-—}"
@@ -17399,7 +17400,7 @@ cmd_loop() {
       esac
       # An escalate loop's rung position and per-tier stall budget are not saved, so resuming one
       # would silently grade a fresh ladder against old feedback. Refuse, loudly, with the fix.
-      grep -qx 'shape: escalate' "$ldir/meta" 2>/dev/null &&
+      [ "$(_loop_meta_get "$ldir" shape)" = escalate ] &&
         die "loop resume: '$lid' is an escalate loop and those are not resumable — start a fresh one (the cheap rung makes that inexpensive): loop escalate --check \"<cmd>\" \"<task>\"" ;;
     ''|-h|--help|help) die "loop: the built-in shapes are 'verify', 'escalate' and 'resume'. Usage:
   loop verify -m <model> --check \"<cmd>\" [--max N] [--verb edit|yolo] \"<task>\"
@@ -17432,12 +17433,11 @@ Recipes are composed from the existing verbs, not a workflow engine: see referen
   # or verb would silently grade new work against old feedback, so those are read back from meta and
   # refused on the command line; only the attempt ceiling may be raised.
   if [ "$resume" = "1" ]; then
-    task="$(sed -n 's/^task: //p' "$ldir/meta" 2>/dev/null)"
-    check="$(sed -n 's/^check: //p' "$ldir/meta" 2>/dev/null)"
-    model="$(sed -n 's/^model: //p' "$ldir/meta" 2>/dev/null)"
-    max="$(sed -n 's/^max: //p' "$ldir/meta" 2>/dev/null)"
-    verb="$(sed -n 's/^verb: //p' "$ldir/meta" 2>/dev/null)"
-    maxmin="$(sed -n 's/^max-minutes: //p' "$ldir/meta" 2>/dev/null)"
+    _loop_meta_whole "$ldir" ||
+      die "loop resume: the saved settings of '$lid' are missing, unreadable, or hold a multi-line value an older version could not save whole. Start a new loop: loop verify --check \"<cmd>\" \"<task>\""
+    task="$(_loop_meta_get "$ldir" task)"; check="$(_loop_meta_get "$ldir" check)"
+    model="$(_loop_meta_get "$ldir" model)"; max="$(_loop_meta_get "$ldir" max)"
+    verb="$(_loop_meta_get "$ldir" verb)"; maxmin="$(_loop_meta_get "$ldir" max-minutes)"
     [ "$model" = "<default>" ] && model=""
     [ -n "$maxmin" ] || maxmin=0       # loops created before resume existed saved no time cap
     original_max="$max"
@@ -17448,7 +17448,7 @@ Recipes are composed from the existing verbs, not a workflow engine: see referen
     # A resumed --worktree loop must run in the same worktree; the existing setup block below will
     # restore the saved path/cd when this flag is set.
     [ -f "$ldir/worktree.json" ] && use_worktree=1
-    grep -qx 'worktree: 1' "$ldir/meta" 2>/dev/null && use_worktree=1
+    [ "$(_loop_meta_get "$ldir" worktree)" = 1 ] && use_worktree=1
   fi
 
   while [ $# -gt 0 ]; do case "$1" in
@@ -17492,19 +17492,14 @@ Recipes are composed from the existing verbs, not a workflow engine: see referen
     die "loop resume: --max must be greater than the original maximum ($original_max)"
 
   if [ "$resume" = "1" ]; then
-    if [ "$max_set" = "1" ]; then
-      local _mtmp
-      _mtmp="$(mktemp "$ldir/meta.XXXXXX" 2>/dev/null)" || die "loop resume: cannot update metadata"
-      awk -v newmax="$max" '/^max: / { print "max: " newmax; next } { print }' "$ldir/meta" > "$_mtmp" &&
-        mv "$_mtmp" "$ldir/meta" || { rm -f "$_mtmp"; die "loop resume: cannot update metadata"; }
-    fi
-    printf 'resumed: %s\n' "$(date +%s)" >> "$ldir/meta" 2>/dev/null || die "loop resume: cannot update metadata"
+    [ "$max_set" != "1" ] || _loop_meta_set "$ldir" max "$max" || die "loop resume: cannot update metadata"
+    _loop_meta_set "$ldir" resumed "$(date +%s)" || die "loop resume: cannot update metadata"
   else
     lid="$(_new_job_id)"; ldir="$OSRC_HOME/loops/$lid"
     _mkdir_private "$ldir" || die "loop: cannot create loop dir under $OSRC_HOME/loops"
     type _osrc_created_record >/dev/null 2>&1 && _osrc_created_record "$ldir" loop "$lid" "" || true
-    { umask 077; printf 'task: %s\ncheck: %s\nmodel: %s\nmax: %s\nmax-minutes: %s\nverb: %s\nworktree: %s\nstarted: %s\n' \
-        "$task" "$check" "${model:-<default>}" "$max" "$maxmin" "$verb" "$use_worktree" "$(date +%s)" > "$ldir/meta"; } 2>/dev/null || die "loop: cannot write metadata"
+    _loop_meta_write "$ldir" task "$task" check "$check" model "${model:-<default>}" max "$max" max-minutes "$maxmin" \
+      verb "$verb" worktree "$use_worktree" started "$(date +%s)" || die "loop: cannot write metadata"
   fi
   # --worktree: run the delegate AND the acceptance check inside an isolated git worktree, so the
   # loop verifies exactly the tree it mutated. Reuses _worktree_setup (same as bg/fanout).
@@ -17792,8 +17787,8 @@ EOF
   _mkdir_private "$ldir" || die "loop escalate: cannot create loop dir under $OSRC_HOME/loops"
   type _osrc_created_record >/dev/null 2>&1 && _osrc_created_record "$ldir" loop "$lid" "" || true
   _ladcsv="$(printf '%s,' "${RUNGS[@]}")"; _ladcsv="${_ladcsv%,}"
-  { umask 077; printf 'shape: escalate\ntask: %s\ncheck: %s\nladder: %s\nmax: %s\nmax-minutes: %s\nper-tier: %s\nverb: %s\nstarted: %s\n' \
-      "$task" "$check" "$_ladcsv" "$max" "$maxmin" "$pertier" "$verb" "$(date +%s)" > "$ldir/meta"; } 2>/dev/null || die "loop escalate: cannot write metadata"
+  _loop_meta_write "$ldir" shape escalate task "$task" check "$check" ladder "$_ladcsv" max "$max" max-minutes "$maxmin" \
+    per-tier "$pertier" verb "$verb" started "$(date +%s)" || die "loop escalate: cannot write metadata"
 
   local _t0; _t0=$(date +%s)
   echo "[loop escalate] $lid — goal: \`$check\` passes on the CHEAPEST rung that can do it. Ladder: $_ladcsv. Guards: $max attempt(s) total, $pertier failure(s) per tier$( [ "$_maxsec" -gt 0 ] && printf ', %s min' "$maxmin" )." >&2
@@ -18083,7 +18078,7 @@ main() {
     stop-guard)  cmd_stop_guard "$@" ;;                  # Claude Code Stop hook: block a turn end while owned runs have no waiter (#48)
     adopt)       cmd_adopt "$@" ;;                        # session handover: move another session's owned targets here (adopt --list | adopt <old-sid>)
     handover)    cmd_handover "$@" ;;                     # write the markdown brief a fresh session picks this fleet up with [--out FILE]
-    boost) cmd_boost "$@" ;; lane) cmd_lane "$@" ;; review) cmd_review "$@" ;; guards) cmd_guards "$@" ;; proof) cmd_proof "$@" ;;   # remote lanes, reviewer queue, diff guards, proof files (lib/remote.sh, review.sh, guards.sh, proof.sh)
+    boost) cmd_boost "$@" ;; notify) cmd_notify "$@" ;; lane) cmd_lane "$@" ;; review) cmd_review "$@" ;; guards) cmd_guards "$@" ;; proof) cmd_proof "$@" ;;   # remote lanes, reviewer queue, diff guards, proof files (lib/remote.sh, review.sh, guards.sh, proof.sh)
     team)        osrc_team "$@" ;; lease) osrc_lease "$@" ;; resume) osrc_cashcap_resume "$@" ;;   # team score (tests passed - token-cost penalty); file leases (lib/lease.sh)
     wait)        cmd_wait "$@" ;;                          # BLOCK until a job is terminal; honest exit code (0 done|done?, 3 blocked|permission-blocked, 1 other failure, 124 --for elapsed while live)
     result)      cmd_result "$@" ;;                        # print a job's final message (last.txt)
@@ -18120,7 +18115,7 @@ main() {
     *) case "$cmd" in
          -*) die "'$cmd' looks like a flag, not a subcommand. Global flags (--provider X, --cloud-ack) are accepted before OR after the subcommand, but a subcommand is required. Example: $0 run --provider cc --cloud-ack \"task\"" ;;
        esac
-       die "unknown subcommand '$cmd' (try: doctor|checkin|brief|mode|consent|cloud|exclude|models|plan|task|land|flow|lane|review|guards|team|run|research|edit|yolo|explore|deals|bg|fanout|fleet|status|classify|explain|rundown|bearings|heartbeat|watch|wait|supervise|result|logs|cancel|cleanup|gc|tab|spend|mc|hub|estimate|suggest|advise|bench|second-opinion|advisors|image|continue|session|adopt|handover|connect|parity|parity-codex|parity-droid|parity-cursor|parity-hermes; providers: devin|cc|codex|droid|cursor|hermes|warp|cline|pi|gemini|gm|claudex|local|tokenrouter|grokbot|opencode)" ;;
+       die "unknown subcommand '$cmd' (try: doctor|checkin|brief|mode|consent|cloud|exclude|models|plan|task|land|flow|lane|review|guards|team|run|research|edit|yolo|explore|deals|bg|fanout|fleet|status|classify|explain|rundown|bearings|heartbeat|watch|wait|supervise|notify|result|logs|cancel|cleanup|gc|tab|spend|mc|hub|estimate|suggest|advise|bench|second-opinion|advisors|image|continue|session|adopt|handover|connect|parity|parity-codex|parity-droid|parity-cursor|parity-hermes; providers: devin|cc|codex|droid|cursor|hermes|warp|cline|pi|gemini|gm|claudex|local|tokenrouter|grokbot|opencode)" ;;
 
   esac
   # ---- blind-turn guard: refuse to end the orchestrating turn while live delegated work needs a
