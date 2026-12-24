@@ -99,7 +99,7 @@ conflict() { case "$(T p2 t1 .land_error)" in *conflict*) ;; *) return 1 ;; esac
 until_ok 60 conflict && ok "the build was checked and its land tried, with no call" || no "t1: $(T p2 t1 '[.state,.land_error]|tostring')"
 ev=""; got() { ev="$(sup)"; grep -q '^EVENT failed plan.p2 ' <<<"$ev"; }
 until_ok 20 got && ok "supervise raises the conflict" || no "no event: $ev"
-grep -A1 '^EVENT failed plan.p2 ' <<<"$ev" | grep -q "^NEXT git -C .*$(basename "$wt") rebase main && .* land t1 --plan p2\$" && ok "NEXT is the exact command" || no "NEXT: $ev"
+nx="$(grep -A1 '^EVENT failed plan.p2 ' <<<"$ev")"; grep -q "^NEXT git -C .*$(basename "$wt") rebase main && .* land t1 --plan p2\$" <<<"$nx" && ok "NEXT is the exact command" || no "NEXT: $ev"
 export OSRC_SUPERVISE_REMIND=0; ev=""
 until_ok 20 got && grep -q 'still unresolved' <<<"$ev" && ok "it repeats while unresolved" || no "no repeat: $ev"
 unset OSRC_SUPERVISE_REMIND
