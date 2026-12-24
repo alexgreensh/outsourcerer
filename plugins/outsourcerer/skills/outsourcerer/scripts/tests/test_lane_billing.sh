@@ -301,6 +301,24 @@ printf '{"tokens":{"access_token":"stale-plan"}}' > "$HB/.codex/auth.json"
 printf '{"OPENAI_API_KEY":"sk-x"}' > "$HB/codexhome/auth.json"
 b=$( HOME="$HB" CODEX_HOME="$HB/codexhome" bash -c '. "'"$SRC"'" >/dev/null 2>&1; have() { [ "$1" = jq ] && return 0; return 1; }; osrc_lane_billing cx; osrc_lane_billing ci' )
 case "$b" in metered$'\n'metered) ok "r10 billing: CODEX_HOME api-key auth beats stale ~/.codex plan token -> metered" ;; *) bad "r10 billing: CODEX_HOME -> '$b'" ;; esac
+# A config.toml that points Codex at another provider bills there, whatever login exists: an
+# interactive session loads that file. The built-in provider, comments and unselected profiles do not count.
+printf '{"tokens":{"access_token":"x"}}' > "$HB/codexhome/auth.json"
+_cxcfg() { printf "$1" > "$HB/codexhome/config.toml"
+  ( cd "$HB" && HOME="$HB" CODEX_HOME="$HB/codexhome" OSRC_CODEX_SYSTEM_CONFIG=/nonexistent bash -c '. "'"$SRC"'" >/dev/null 2>&1; have() { [ "$1" = jq ]; }; osrc_lane_billing cx' ); }
+while IFS='|' read -r want name cfg; do
+  b="$(_cxcfg "$cfg")"; [ "$b" = "$want" ] && ok "billing: codex $name -> $want" || bad "billing: codex $name -> '$b' (want $want)"
+done <<'CFG'
+metered|custom model_provider|model_provider = "acme"\n
+metered|single-quoted provider with a comment|model = "x"\n  model_provider='acme' # mine\n
+metered|provider in the selected profile|profile = "work"\n[profiles.work]\nmodel_provider = "acme"\n
+metered|openai_base_url|openai_base_url = "https://proxy.example/v1"\n
+subscription|built-in provider|model_provider = "openai"\n
+subscription|commented-out provider|# model_provider = "acme"\n
+subscription|provider in an unselected profile|[profiles.work]\nmodel_provider = "acme"\n
+subscription|provider defined but not selected|[model_providers.acme]\nbase_url = "https://proxy.example"\n
+CFG
+rm -f "$HB/codexhome/config.toml"
 # And the CLI's per-use answer wins over a token file: codex says API key while
 # CODEX_HOME's auth.json still carries plan tokens -> metered, not subscription.
 printf '{"tokens":{"access_token":"x"}}' > "$HB/codexhome/auth.json"

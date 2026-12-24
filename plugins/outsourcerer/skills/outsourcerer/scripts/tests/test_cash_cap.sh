@@ -120,6 +120,25 @@ printf '{"id":"gen-1-aa"}\n{"id":"gen-2-bb"}\n{"id":"gen-3-cc"}\n' > "$OSRC_JOBS
 s3="$(_osrc_cashcap_spent "$OSRC_JOBS/orl")"
 if [ "$s3" = 1.600000 ] && [ "$(wc -l < "$OSRC_JOBS/orl/.cashcap.gens" | tr -d ' ')" = 2 ]; then ok "OpenRouter lane metered live per generation (unpublished gen retried later)"; else bad "or live s3=$s3"; fi
 
+# 8b. ids OpenRouter never prices: asked once per poll, in rotation, and the job parks if they stay so.
+_or_gen_cost() { printf '%s %s\n' "$1" "${2:-}" >> "$T/asked"; case "$1" in gen-9-*) printf '0.50' ;; *) return 0 ;; esac; }
+job stuck or
+printf '{"cap":5,"applied":true,"carry":0,"lane":"or","parked":false}\n' > "$OSRC_JOBS/stuck/cashcap.json"
+{ for i in 1 2 3 4 5; do printf '{"id":"gen-%s-bad"}\n' "$i"; done; printf '{"id":"gen-9-aa"}\n{"id":"gen-9-bb"}\n'; } > "$OSRC_JOBS/stuck/out.log"
+: > "$T/asked"; _osrc_cashcap_spent "$OSRC_JOBS/stuck" >/dev/null
+[ "$(wc -l < "$T/asked" | tr -d ' ')" = 5 ] && [ "$(cut -d' ' -f2 "$T/asked" | sort -u)" = 1 ] && ok "one try per id, five ids per poll" || bad "first poll asked: $(tr '\n' ',' < "$T/asked")"
+s4="$(_osrc_cashcap_spent "$OSRC_JOBS/stuck")"
+[ "$s4" = 1.000000 ] && ok "five unpriceable ids do not hide later spend" || bad "rotation: spent $s4, want 1.000000"
+( OSRC_CASHCAP_UNPRICED_TRIES=2 OSRC_CASHCAP_UNPRICED_SECS=300 _osrc_cashcap_poll "$OSRC_JOBS/stuck" "" ) 2>/dev/null
+[ ! -f "$OSRC_JOBS/stuck/WRAPUP_NOW" ] && ok "a price that is only late does not park the job" || bad "parked before the wait was over"
+export OSRC_CASHCAP_UNPRICED_TRIES=2 OSRC_CASHCAP_UNPRICED_SECS=0 OSRC_CASHCAP_GRACE=0
+_osrc_cashcap_poll "$OSRC_JOBS/stuck" "" 2>/dev/null; rc1=$?
+_osrc_cashcap_poll "$OSRC_JOBS/stuck" "" 2>/dev/null; rc2=$?
+if [ "$rc1/$rc2" = 0/3 ] && [ "$(cat "$OSRC_JOBS/stuck/status")" = blocked ] && [ "$(cc stuck .unpriced_calls)" = 5 ] && grep -q '5 OpenRouter call(s) had no readable price' "$OSRC_JOBS/stuck/reason"; then ok "ids that stay unpriced park the job and the reason says so"; else bad "stuck rc=$rc1/$rc2 $(cat "$OSRC_JOBS/stuck/reason" 2>/dev/null) $(cat "$OSRC_JOBS/stuck/cashcap.json")"; fi
+printf 'gen-1500000000-old 9 %s\n' "$(date +%s)" > "$OSRC_JOBS/stuck/.cashcap.miss"
+[ "$(_osrc_cashcap_unpriced "$OSRC_JOBS/stuck")" = 0 ] && ok "an old id quoted in the log never parks a job" || bad "an old quoted id counts as this job's spend"
+unset OSRC_CASHCAP_UNPRICED_TRIES OSRC_CASHCAP_UNPRICED_SECS OSRC_CASHCAP_GRACE
+
 # 9. argv: --cash-cap stripped into env; foreground verbs refused; bad amounts refused.
 ( _osrc_cashcap_argv --provider cc bg --cash-cap 3 edit "fix it" && printf '%s|' "$OSRC_CASH_CAP" "${_OSRC_CC_ARGV[@]}" ) > "$T/argv.out" 2>/dev/null
 [ "$(cat "$T/argv.out")" = '3|--provider|cc|bg|edit|fix it|' ] && ok "--cash-cap N stripped from argv into OSRC_CASH_CAP" || bad "argv: $(cat "$T/argv.out")"

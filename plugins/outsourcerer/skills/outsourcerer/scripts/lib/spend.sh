@@ -54,7 +54,7 @@ _osrc_billing_key() {
 #   * single-line JSON values only — `"apiKey":` with the value on the NEXT line is missed;
 #   * JSON field names only — YAML (api_key: sk-...) and env-var key references
 #     (api_key_env + a custom base URL) are missed;
-#   * codex config.toml model_provider redirects are not scanned at all.
+# A codex config.toml provider redirect is judged apart (_osrc_codex_custom_provider, spend-paths.sh).
 # Each missed shape classifies subscription/unknown only when no OTHER evidence
 # contradicts it — the lane's own CLI status probes (codex login status,
 # claude auth status apiKeySource) are the backstop for the cases above.
@@ -358,7 +358,7 @@ osrc_lane_billing() {
       else printf 'unknown\n'; fi; return ;;
     cx|ci)   # ci rides the same codex-native auth as cx
       # Native Codex: OPENAI_API_KEY/CODEX_API_KEY (env) or an api-key auth.json bills cash;
-      # OPENAI_BASE_URL redirects billing. Per-use evidence wins over any plan proof: the
+      # OPENAI_BASE_URL or a custom model_provider in config.toml redirects billing. Per-use evidence wins over any plan proof: the
       # CLI's "using an API key" answer or an OPENAI_API_KEY field beats a stale token
       # file. Plan proof is the CLI's "logged in using ChatGPT" or an OAuth access_token.
       # auth.json lives at ${CODEX_HOME:-$HOME/.codex} — the engine honours CODEX_HOME
@@ -366,7 +366,7 @@ osrc_lane_billing() {
       # logged in" beats a stale token file; {} / garbage / tokenless shapes are evidence
       # of NEITHER and fall through, never guessed subscription.
       if _osrc_billing_key OPENAI_API_KEY || _osrc_billing_key CODEX_API_KEY \
-         || [ -n "${OPENAI_BASE_URL:-}" ]; then printf 'metered\n'; return; fi
+         || [ -n "${OPENAI_BASE_URL:-}" ] || _osrc_codex_custom_provider; then printf 'metered\n'; return; fi
       local _cs="" _cxj="${CODEX_HOME:-$HOME/.codex}/auth.json"
       if have codex; then
         # codex may print the status on stderr; capture both.

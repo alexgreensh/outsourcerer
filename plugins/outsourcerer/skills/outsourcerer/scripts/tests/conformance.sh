@@ -150,6 +150,7 @@ _ALL_SUITES="$_ALL_SUITES test_devin_nowrite_floor test_noinit_cap"
 _ALL_SUITES="$_ALL_SUITES test_supervise_pid_baseline"
 _ALL_SUITES="$_ALL_SUITES test_supervise_stop"
 _ALL_SUITES="$_ALL_SUITES test_supervise_events"
+_ALL_SUITES="$_ALL_SUITES test_advise_rules"   # plan before cash, substitute index, per-use lanes (lib/advise-rules.sh)
 _ALL_SUITES="$_ALL_SUITES test_cash_cap"   # per-job cash cap: warn, wrap-up note, park, resume (lib/cashcap.sh)
 _ALL_SUITES="$_ALL_SUITES test_cash_cap_failclosed"   # cash cap refuses when it cannot read a live meter (H1-H3)
 _ALL_SUITES="$_ALL_SUITES test_watch_lane"

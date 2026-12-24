@@ -68,7 +68,11 @@ For each model in the alias table (`OSRC_MODEL_TABLE`), the advisory:
    resolved IDs don't appear directly in the OR catalog.
 2. Extracts the relevant benchmark score (coding_index for code tasks, agentic_index for
    agentic tasks, intelligence_index for everything else) and pricing (prompt + completion
-   per token).
+   per token). When the feed carries no usable value for that index, the task is scored on
+   `coding_agent_index`, else `intelligence_index` (threshold 45, their scale), and the output
+   says so (`scored on:`; JSON `score_field` vs `score_field_wanted`). On such a substitute index
+   a tier stand-in never outranks a measured model. A pick with no benchmark data at all is
+   labelled as such (`recommendation.measured: false`).
 3. Applies the task difficulty, requested effort, capability tier, and local outcome history to
    the benchmark score. Capable models receive a value preference; explicit frontier requirements
    outweigh every adjustment. **Kimi K3's near-frontier adjustment (+20) is reasoning-shaped only:**
@@ -79,7 +83,9 @@ For each model in the alias table (`OSRC_MODEL_TABLE`), the advisory:
    are floored to $0.01/M so they rank high but don't dominate infinitely.
 5. Subscription lanes (cx/cc/dv/gm) have their price set to $0 BEFORE the value ratio
    calculation, because the user pays plan limits, not per-token. This ensures subscription
-   models rank by capability, not by their OpenRouter list price.
+   models rank by capability, not by their OpenRouter list price. A lane that bills per use here
+   (API key, redirected base URL, custom Codex `model_provider`, a Devin model the cached catalog
+   does not tag Free) is treated as cash, not as a plan.
 
 ### 3. Recommendation
 
@@ -87,6 +93,12 @@ The recommendation is the capable-tier model with the best value ratio among mod
 threshold. A frontier is selected when effort is `max` or the task explicitly requires frontier
 handling. If neither preferred cohort clears the threshold, selection falls back to the best
 qualifying subscription or paid candidate, then the highest score overall.
+
+**A plan you already pay for beats pay-per-use cash.** Any qualifying model on a plan lane wins
+over every cash one, however cheap, because its marginal cost is $0. Among plan models the lowest
+list-price cost per task wins (the lightest draw on your limits). `OSRC_ADVISE_PLAN_FIRST=0`
+turns the rule off and ranks plans at list price against cash. A plan lane at its usage limit is
+dropped before ranking, so the rule never sends work to an exhausted plan.
 
 **Variant preference (cheaper capable variant within a family).** Devin ships families as
 effort/size variants (`glm-5-3-high`, `glm-5-3-flash-high`, `deepseek-v4-pro-max`). When two
@@ -112,7 +124,7 @@ Devin's GLM-5.3 family is in the table with Devin's real ids: `glm-5.3`/`glm-5-3
 |---|---|---|
 | 1 | OR benchmarks cache (`~/.outsourcerer/benchmarks.json`) | Real scores + real pricing. Most accurate. |
 | 2 | OR models cache (`~/.outsourcerer/models.json`) only | Tier proxy scores + real pricing. Rough but usable. |
-| 3 | No caches at all | Tier proxy scores only. Coarse but always works. |
+| 3 | No caches at all | Tier proxy scores only, labelled "no benchmark data". Coarse but always works. |
 
 Tier proxy scores: frontier=55, capable=50, mid=40, budget=30. These are rough capability
 estimates based on the model's tier classification, not real benchmarks. Run `advise --refresh`

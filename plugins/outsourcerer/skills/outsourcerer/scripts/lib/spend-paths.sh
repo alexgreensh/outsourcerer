@@ -163,6 +163,35 @@ _osrc_task_spend_own() {  # <task-json> <dispatch-model> -> rc0 when the task's 
   _OSRC_TASK_OWN_CONSENT=1
 }
 
+# _osrc_codex_custom_provider -> rc0 when a Codex config file Codex would read here sends requests
+# to anything but the built-in OpenAI provider: a model_provider (top level or in the selected
+# profile) other than "openai", or an openai_base_url. Interactive Codex sessions load that file,
+# so a ChatGPT login says nothing about who bills them. Looks at $CODEX_HOME, the system config
+# and any .codex/config.toml from the current folder up. Errs toward yes.
+_osrc_codex_custom_provider() {
+  local f d="$PWD"
+  local -a files
+  files=("${CODEX_HOME:-$HOME/.codex}/config.toml" "${OSRC_CODEX_SYSTEM_CONFIG:-/etc/codex/config.toml}")
+  while [ -n "$d" ] && [ "$d" != / ]; do files+=("$d/.codex/config.toml"); d="${d%/*}"; done
+  for f in "${files[@]}"; do
+    [ -f "$f" ] || continue
+    awk '
+      function val(s){ sub(/^[^=]*=[ \t]*/,"",s)
+        if(s ~ /^"/){ s=substr(s,2); sub(/".*$/,"",s) } else if(s ~ /^\047/){ s=substr(s,2); sub(/\047.*$/,"",s) }
+        else sub(/[ \t]*(#.*)?$/,"",s); return s }
+      { sub(/\r$/,""); sub(/^[ \t]+/,"") }
+      /^#/ || /^$/ { next }
+      /^\[/ { sec=$0; sub(/^\[+[ \t]*/,"",sec); sub(/[ \t]*\].*$/,"",sec); gsub(/["\047 \t]/,"",sec); next }
+      /=/ { k=$0; sub(/[ \t]*=.*$/,"",k); gsub(/["\047 \t]/,"",k); if(sec!="") k=sec "." k
+        if(k=="profile") prof=val($0)
+        if(k ~ /(^|\.)(model_provider|openai_base_url)$/) set[k]=val($0) }
+      function hit(pre,  p,u){ p=set[pre "model_provider"]; u=set[pre "openai_base_url"]
+        return ((p!="" && p!="openai") || u!="") }
+      END{ exit !(hit("") || (prof!="" && hit("profiles." prof "."))) }' "$f" && return 0
+  done
+  return 1
+}
+
 _OSRC_LIBEND_SPENDPATHS=1   # last line: the loader proves this lib loaded whole (_osrc_spend_libs_ok)
 
 # _osrc_dv_model_verify <pane> <gated-id> [mark] -> Devin's picker selects by fuzzy search text, so

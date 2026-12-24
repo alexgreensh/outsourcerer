@@ -24,6 +24,9 @@
 #     window ends (OSRC_CASHCAP_GRACE, 90s) or when spend passes the cap by OSRC_CASHCAP_OVER_PCT
 #     (10%), whichever is first. A lane that cannot read files (text-only) gets a note built
 #     from its own log, labeled as such.
+#   * OpenRouter calls whose price never arrives cannot hide spend: ids are looked up in rotation,
+#     and one still unpriced after OSRC_CASHCAP_UNPRICED_TRIES (6) polls and
+#     OSRC_CASHCAP_UNPRICED_SECS (300) seconds parks the job the same way.
 #   * park = delegate stopped, status `blocked`, reason `cash-cap-parked: ...`, exit 3,
 #     wrapup.md + last.txt hold the note, cashcap.json records cap/spent/park, and the job's
 #     ledger row carries cash_cap / parked / cash_spent (record_ledger merges cashcap.json).
@@ -140,7 +143,7 @@ _osrc_cashcap_arm() {
   local jd="${1:-}"; shift; [ "${1:-}" = "--" ] && shift
   _OSRC_CC_REFUSED=""
   [ -n "$jd" ] && [ -d "$jd" ] || return 0
-  rm -f "$jd/WRAPUP_NOW" "$jd/.cashcap.warned" "$jd/.cashcap.req" "$jd/.cashcap.gens" 2>/dev/null
+  rm -f "$jd/WRAPUP_NOW" "$jd/.cashcap.warned" "$jd/.cashcap.req" "$jd/.cashcap.gens" "$jd/.cashcap.miss" 2>/dev/null
   local lane="" model="" cap src
   if have jq; then
     lane="$(jq -r '.lane // ""' "$jd/meta.json" 2>/dev/null)"; model="$(jq -r '.model // ""' "$jd/meta.json" 2>/dev/null)"
@@ -210,22 +213,41 @@ _osrc_cashcap_spent() {
 }
 
 # _osrc_cashcap_or_live <jd> -> running OpenRouter spend: each gen-<id> in out.log is priced once via
-# _or_gen_cost and cached in <jd>/.cashcap.gens, at most OSRC_CASHCAP_OR_LOOKUPS (5) new lookups per
-# poll. A generation OpenRouter has not published yet stays unpriced and is retried next poll. Only on
-# the `or` lane (its claude stream reports total_cost_usd only at exit, too late for a cap).
+# _or_gen_cost and cached in <jd>/.cashcap.gens, at most OSRC_CASHCAP_OR_LOOKUPS (5) lookups per poll,
+# one try each. An id with no price yet is counted in <jd>/.cashcap.miss (id tries first-seen) and goes
+# behind the ids asked fewer times, so a few unpriceable ones never hold up the rest. Only on the `or`
+# lane (its claude stream reports total_cost_usd only at exit, too late for a cap).
 _osrc_cashcap_or_live() {
-  local jd="$1" cache="$1/.cashcap.gens" n=0 max="${OSRC_CASHCAP_OR_LOOKUPS:-5}" g c
+  local jd="$1" cache="$1/.cashcap.gens" miss="$1/.cashcap.miss" max="${OSRC_CASHCAP_OR_LOOKUPS:-5}" g c
   [ "$(_osrc_cashcap_get "$jd" .lane)" = or ] && declare -F _or_gen_cost >/dev/null || { printf 0; return 0; }
   case "$max" in ''|*[!0-9]*) max=5 ;; esac
-  touch "$cache" 2>/dev/null
-  for g in $(grep -aoE 'gen-[0-9]+-[a-zA-Z0-9]+' "$jd/out.log" 2>/dev/null | sort -u); do
-    grep -q "^$g " "$cache" 2>/dev/null && continue
-    [ "$n" -lt "$max" ] || break
-    n=$((n+1)); c="$(_or_gen_cost "$g" 2>/dev/null)"
-    case "$c" in ''|*[!0-9.]*) continue ;; esac
-    printf '%s %s\n' "$g" "$c" >> "$cache"
+  touch "$cache" "$miss" 2>/dev/null
+  for g in $(grep -aoE 'gen-[0-9]+-[a-zA-Z0-9]+' "$jd/out.log" 2>/dev/null | sort -u \
+             | awk -v cf="$cache" -v mf="$miss" 'BEGIN{ while((getline l < cf)>0){ split(l,A," "); done[A[1]]=1 }
+                   while((getline l < mf)>0){ split(l,A," "); t[A[1]]=A[2] } }
+                 !($1 in done){ print t[$1]+0, $1 }' | sort -s -k1,1n | awk -v m="$max" 'NR<=m{print $2}'); do
+    c="$(_or_gen_cost "$g" 1 2>/dev/null)"
+    case "$c" in
+      ''|*[!0-9.]*) awk -v g="$g" -v now="$(date +%s)" '$1==g{ $2++; f=1 } {print} END{ if(!f) print g, 1, now }' \
+                      "$miss" > "$miss.tmp" 2>/dev/null && mv -f "$miss.tmp" "$miss" ;;
+      *) printf '%s %s\n' "$g" "$c" >> "$cache" ;;
+    esac
   done
   awk '{s+=$2} END{printf "%.6f", s+0}' "$cache" 2>/dev/null || printf 0
+}
+
+# _osrc_cashcap_unpriced <jd> -> how many OpenRouter calls stayed unpriced past both limits. An id
+# stamped more than a day before the job's first miss is not one of its calls (quoted from a file or
+# an old log), so it is left out.
+_osrc_cashcap_unpriced() {
+  local tries="${OSRC_CASHCAP_UNPRICED_TRIES:-6}" secs="${OSRC_CASHCAP_UNPRICED_SECS:-300}"
+  case "$tries" in ''|*[!0-9]*) tries=6 ;; esac
+  case "$secs" in ''|*[!0-9]*) secs=300 ;; esac
+  [ -s "$1/.cashcap.miss" ] || { printf 0; return 0; }
+  awk -v cf="$1/.cashcap.gens" -v t="$tries" -v s="$secs" -v now="$(date +%s)" '
+    BEGIN{ while((getline l < cf)>0){ split(l,A," "); done[A[1]]=1 } }
+    { split($1,P,"-"); old=(length(P[2])==10 && P[2]+0 < $3-86400)
+      if(!($1 in done) && !old && $2+0>=t && now-$3>=s) n++ } END{ print n+0 }' "$1/.cashcap.miss"
 }
 
 _osrc_cashcap_money() { awk -v v="$1" 'BEGIN{printf "%.2f", v+0}'; }
@@ -236,7 +258,7 @@ _osrc_cashcap_poll() {
   [ -f "$jd/cashcap.json" ] || return 0
   [ "$(_osrc_cashcap_get "$jd" .applied)" = true ] || return 0
   [ "$(_osrc_cashcap_get "$jd" .parked)" = true ] && return 0
-  local cap spent pct
+  local cap spent pct stuck why
   cap="$(_osrc_cashcap_get "$jd" .cap)"; spent="$(_osrc_cashcap_spent "$jd")"
   pct="$(awk -v s="$spent" -v c="$cap" 'BEGIN{printf "%d", (c>0)?(s*100/c):0}')"
   if [ "$pct" -ge 80 ] && [ ! -f "$jd/.cashcap.warned" ]; then
@@ -246,14 +268,17 @@ _osrc_cashcap_poll() {
     printf '>>> [cash-cap] job %s: $%s of its $%s cap spent (%s%%). At 100%% it is asked to wrap up and is parked.\n' \
       "$id" "$(_osrc_cashcap_money "$spent")" "$cap" "$pct" >&2
   fi
-  [ "$pct" -ge 100 ] || return 0
+  stuck="$(_osrc_cashcap_unpriced "$jd")"; stuck="${stuck:-0}"
+  [ "$pct" -ge 100 ] || [ "$stuck" -gt 0 ] || [ -f "$jd/.cashcap.req" ] || return 0
+  if [ "$pct" -ge 100 ]; then why="Cash cap reached"
+  else why="$stuck OpenRouter call(s) have no readable price, so the cash cap cannot be checked"; fi
   local now; now="$(date +%s)"
   if [ ! -f "$jd/.cashcap.req" ]; then
     printf '%s %s\n' "$(wc -c < "$jd/out.log" 2>/dev/null | tr -d ' ')" "$now" > "$jd/.cashcap.req"
-    printf 'Cash cap reached: $%s of $%s spent. Stop new work now. Print your wrap-up note between OSRC::WRAPUP and OSRC::WRAPUP_END lines (Done / Left / Resume), then stop.\n' \
-      "$(_osrc_cashcap_money "$spent")" "$cap" > "$jd/WRAPUP_NOW"
-    printf '>>> [cash-cap] job %s hit its $%s cap ($%s spent): asked the delegate for a wrap-up note; parking within %ss.\n' \
-      "$id" "$cap" "$(_osrc_cashcap_money "$spent")" "${OSRC_CASHCAP_GRACE:-90}" >&2
+    printf '%s: $%s of $%s spent. Stop new work now. Print your wrap-up note between OSRC::WRAPUP and OSRC::WRAPUP_END lines (Done / Left / Resume), then stop.\n' \
+      "$why" "$(_osrc_cashcap_money "$spent")" "$cap" > "$jd/WRAPUP_NOW"
+    printf '>>> [cash-cap] job %s: %s ($%s of $%s spent): asked the delegate for a wrap-up note; parking within %ss.\n' \
+      "$id" "$why" "$(_osrc_cashcap_money "$spent")" "$cap" "${OSRC_CASHCAP_GRACE:-90}" >&2
     return 0
   fi
   local off t_req grace over seg note_src=log
@@ -294,7 +319,9 @@ _osrc_cashcap_text_after() {
 }
 
 _osrc_cashcap_park() {
-  local jd="$1" pid="$2" cap="$3" spent="$4" src="$5" seg="$6" trigger="${7:-}" id="${1##*/}" note=""
+  local jd="$1" pid="$2" cap="$3" spent="$4" src="$5" seg="$6" trigger="${7:-}" id="${1##*/}" note="" gap="" n
+  n="$(_osrc_cashcap_unpriced "$jd")"
+  [ "${n:-0}" -gt 0 ] && gap=" ($n OpenRouter call(s) had no readable price, so real spend may be higher)"
   [ -n "$pid" ] && _kill_job "$jd" "$pid"
   if [ "$src" = delegate ]; then
     note="$(printf '%s\n' "$seg" | awk '/^[[:space:]]*OSRC::WRAPUP_END/{p=0} p{buf=buf $0 "\n"} /^[[:space:]]*OSRC::WRAPUP[[:space:]]*$/{p=1; buf=""} END{printf "%s", buf}')"
@@ -308,18 +335,18 @@ _osrc_cashcap_park() {
   local more; more="$(awk -v c="$cap" 'BEGIN{printf "%.2f", c*2}')"
   {
     printf '# Wrap-up note: job %s parked at its cash cap\n\n' "$id"
-    printf 'Spent $%s of a $%s cap (note from: %s).\n\n' "$(_osrc_cashcap_money "$spent")" "$cap" "$src"
+    printf 'Spent $%s of a $%s cap%s (note from: %s).\n\n' "$(_osrc_cashcap_money "$spent")" "$cap" "$gap" "$src"
     printf '%s\n\n' "$note"
     printf 'Resume (raise the cap; the new cap counts total spend across both legs):\n  %s resume %s --cash-cap %s --spend-ok\n' "$0" "$id" "$more"
   } > "$jd/wrapup.md"
   cp -f "$jd/wrapup.md" "$jd/last.txt" 2>/dev/null; chmod 600 "$jd/wrapup.md" "$jd/last.txt" 2>/dev/null
   local ts; ts="$(date +%s)"
-  jq --argjson s "$spent" --argjson ts "$ts" --arg src "$src" --arg tr "$trigger" '.parked=true | .spent_at_park=$s | .parked_at=$ts | .note_from=$src | .park_trigger=$tr' \
+  jq --argjson s "$spent" --argjson ts "$ts" --argjson un "${n:-0}" --arg src "$src" --arg tr "$trigger" '.parked=true | .spent_at_park=$s | .parked_at=$ts | .note_from=$src | .park_trigger=$tr | if $un > 0 then .unpriced_calls=$un else . end' \
     "$jd/cashcap.json" > "$jd/cashcap.json.tmp" 2>/dev/null && mv -f "$jd/cashcap.json.tmp" "$jd/cashcap.json"
   rm -f "$jd/WRAPUP_NOW" 2>/dev/null
   echo blocked > "$jd/status"
-  printf 'cash-cap-parked: spent $%s of $%s cap; wrap-up note in wrapup.md; resume with: resume %s --cash-cap <more>\n' \
-    "$(_osrc_cashcap_money "$spent")" "$cap" "$id" > "$jd/reason"
+  printf 'cash-cap-parked: spent $%s of $%s cap%s; wrap-up note in wrapup.md; resume with: resume %s --cash-cap <more>\n' \
+    "$(_osrc_cashcap_money "$spent")" "$cap" "$gap" "$id" > "$jd/reason"
   echo 3 > "$jd/exit"
   _osrc_event limit "$id" "cash-cap parked: spent \$$(_osrc_cashcap_money "$spent") of \$$cap (note from $src)" \
     "$0 result $id   # then: $0 resume $id --cash-cap $more --spend-ok" cashcap >&2

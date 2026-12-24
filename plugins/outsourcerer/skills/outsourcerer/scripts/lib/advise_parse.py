@@ -230,7 +230,7 @@ def parse_orbench(text):
             continue
         scores = {k: d.get(k) for k in (
             "intelligence_index", "coding_index", "agentic_index",
-            "engineering_index", "finance_index", "legal_index",
+            "coding_agent_index", "engineering_index", "finance_index", "legal_index",
             "healthcare_index", "economics_index", "strategy_index")
             if d.get(k) is not None}
         pr = d.get("pricing") or {}
@@ -357,8 +357,9 @@ _TB_AGENT = {"cc": "claude code", "cx": "codex", "gm": "antigravity cli",
 # orb:<idx>=OpenRouter/AA index. First non-empty wins; empty falls back to the
 # caller's legacy bench score (tier proxy).
 _Q_PRIORITY = {
-    "code": ("cb", "tb", "orb:engineering_index", "orb:intelligence_index"),
-    "agentic": ("tb", "cb", "orb:agentic_index", "orb:intelligence_index"),
+    "code": ("cb", "tb", "orb:coding_agent_index", "orb:engineering_index", "orb:intelligence_index"),
+    "agentic": ("tb", "cb", "orb:agentic_index", "orb:coding_agent_index",
+                "orb:intelligence_index"),
     "reasoning": ("orb:intelligence_index", "tb", "cb"),
     "creative": ("orb:intelligence_index",),
     "simple": ("orb:intelligence_index",),
