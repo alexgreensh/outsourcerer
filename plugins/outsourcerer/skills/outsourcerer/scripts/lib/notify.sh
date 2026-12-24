@@ -27,8 +27,12 @@
 #   Cap      at most OSRC_NOTIFY_MAX (default 5) per OSRC_NOTIFY_WINDOW seconds (default 600).
 #   Quiet    OSRC_NOTIFY_QUIET="22-7" (local hours, start-end, may wrap midnight) sends nothing.
 # Channel, first that exists: OSRC_NOTIFY_CMD (yours: gets title as $1, body as $2, and
-# OSRC_NOTIFY_LANE / _STATE / _KIND in the environment; a phone push plugs in here), macOS
-# `osascript display notification`, Linux `notify-send`. None -> off. OSRC_NOTIFY=0 turns it off.
+# OSRC_NOTIFY_LANE / _STATE / _KIND in the environment; a phone push plugs in here), then, only after
+# `outsourcerer notify on`, macOS `osascript display notification` or Linux `notify-send`. None -> off.
+# Desktop notifications are OFF by default. The switch is a file ($OSRC_HOME/notify/desktop, "on" or
+# "off") read on every send, here and by _ws_notify (lib/watchsvc.sh), so a beacon or watcher that is
+# already running obeys a flip whatever its environment says. OSRC_NOTIFY=0 also silences this file's
+# channels, the command included, for processes that have it set.
 # Each send is bounded by OSRC_NOTIFY_TIMEOUT seconds (default 5). Log: $OSRC_HOME/notify/log.
 
 _osrc_notify_dir() { printf '%s/notify' "$OSRC_HOME"; }
@@ -61,9 +65,37 @@ _osrc_notify_kind() {
     *) printf '%s' "$1" ;; esac
 }
 
+# 0 only when the user turned desktop notifications on. No file, an unreadable one or any other word: off.
+_osrc_notify_desktop_on() {
+  local v=""
+  { IFS= read -r v < "${OSRC_HOME:-}/notify/desktop"; } 2>/dev/null
+  [ "$v" = on ]
+}
+
+cmd_notify() { # on | off | status (default)
+  local f t
+  f="$(_osrc_notify_dir)/desktop"
+  [ "$#" -le 1 ] || set -- usage
+  case "${1:-status}" in
+    on|off)
+      t="$f.$$"
+      { mkdir -p "${f%/*}" && printf '%s\n' "$1" > "$t" && mv -f "$t" "$f"; } 2>/dev/null \
+        || { rm -f "$t" 2>/dev/null; echo "outsourcerer: notify $1: cannot write $f; nothing changed" >&2; return 1; } ;;
+    status) ;;
+    -h|--help|help) echo "usage: outsourcerer notify on|off|status   desktop notifications (default: off)"; return 0 ;;
+    *) echo "usage: outsourcerer notify on|off|status" >&2; return 2 ;;
+  esac
+  if _osrc_notify_desktop_on; then echo "desktop notifications: on"
+  else echo "desktop notifications: off (events still reach supervise, Mission Control and the log)"; fi
+  [ -z "${OSRC_NOTIFY_CMD:-}" ] || [ "${OSRC_NOTIFY:-1}" = 0 ] || echo "OSRC_NOTIFY_CMD: set here; lane events go to your command, whatever this switch says"
+  [ "${OSRC_NOTIFY:-1}" != 0 ] || echo "OSRC_NOTIFY=0: set here; lane notifications from this environment stay off, OSRC_NOTIFY_CMD included"
+  return 0
+}
+
 _osrc_notify_channel() { # -> cmd | osascript | notify-send | none
   [ "${OSRC_NOTIFY:-1}" = 0 ] && { printf none; return; }
   [ -n "${OSRC_NOTIFY_CMD:-}" ] && { printf cmd; return; }
+  _osrc_notify_desktop_on || { printf none; return; }
   if [ "$(uname -s 2>/dev/null)" = Darwin ] && command -v osascript >/dev/null 2>&1; then printf osascript; return; fi
   command -v notify-send >/dev/null 2>&1 && { printf notify-send; return; }
   printf none
@@ -198,6 +230,7 @@ _osrc_notify_drain() {
   { [ "$how" = event ] && [ -z "$hung" ]; } || [ "$now" -ge "$next" ] || return 0
   while [ "$i" -lt 3 ]; do
     i=$((i + 1))
+    ch="$(_osrc_notify_channel)"; [ "$ch" != none ] || return 0   # turned off while the last round went out
     _osrc_notify_lock "$d" || return 0
     if [ -f "$d/sending" ] && ! _osrc_notify_stale_send "$d/sending"; then _osrc_notify_unlock "$d"; return 0; fi
     snap=""; lanes=""; n=0; need=""; nn=0; warn=""; wn=0; fin=""; fn=0

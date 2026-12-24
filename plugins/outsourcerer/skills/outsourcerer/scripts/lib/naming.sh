@@ -54,6 +54,7 @@ _osrc_names_help() {
 
 Names to hold (old names keep working):
   Watch your work:   supervise              (supervise --install sets up the per-user watcher = watcher install)
+  Desktop pop-ups:   notify on | off | status   (off by default)
   Three views:       mc (Mission Control, the page) · fleet (terminal list) · tab, also `spend` (money)
   Driving modes:     mode autopilot | ask-first | hybrid   (auto / manual / A-B-C still accepted)
   Start a session:   checkin                (= brief)

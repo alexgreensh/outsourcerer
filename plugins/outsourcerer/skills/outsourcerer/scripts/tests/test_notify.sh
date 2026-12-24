@@ -18,6 +18,7 @@ export OSRC_NOTIFY=1 OSRC_NOTIFY_CMD='printf "%s|%s|%s|%s|%s\n" "$1" "$2" "$OSRC
 pass=0; fail=0
 ok(){ echo "PASS: $1"; pass=$((pass+1)); }
 no(){ echo "FAIL: $1"; fail=$((fail+1)); }
+desk_on() { mkdir -p "$OSRC_HOME/notify"; echo on > "$OSRC_HOME/notify/desktop"; }   # what `outsourcerer notify on` writes
 fresh() { export OSRC_HOME="$TMP/h$1" NOTIFY_OUT="$TMP/out$1"; mkdir -p "$OSRC_HOME"; : > "$NOTIFY_OUT"; }
 # ev <kind> <target>...: log events through the real event sink, in one sourced shell.
 # tick: what every supervise poll and beacon tick does with news that is still waiting.
@@ -124,16 +125,17 @@ printf '#!/bin/sh\necho Darwin\n' > "$TMP/mac/uname"; printf '#!/bin/sh\necho "o
 printf '#!/bin/sh\necho Linux\n' > "$TMP/linux/uname"; printf '#!/bin/sh\necho "notify-send $*" >> "$NOTIFY_OUT"\n' > "$TMP/linux/notify-send"
 printf '#!/bin/sh\necho Linux\n' > "$TMP/bare/uname"
 chmod +x "$TMP"/*/uname "$TMP/mac/osascript" "$TMP/linux/notify-send"
+desk_on
 [ "$(ch)" = cmd ] && ok "OSRC_NOTIFY_CMD wins" || no "cmd channel: $(ch)"
 [ "$(OSRC_NOTIFY=0 ch)" = none ] && ok "OSRC_NOTIFY=0 turns it off" || no "off: $(OSRC_NOTIFY=0 ch)"
 [ "$(OSRC_NOTIFY_CMD='' PATH="$TMP/mac" ch)" = osascript ] && ok "macOS without a hook: osascript" || no "mac: $(OSRC_NOTIFY_CMD='' PATH="$TMP/mac" ch)"
 [ "$(OSRC_NOTIFY_CMD='' PATH="$TMP/linux" ch)" = notify-send ] && ok "Linux with notify-send: notify-send" || no "linux: $(OSRC_NOTIFY_CMD='' PATH="$TMP/linux" ch)"
 [ "$(OSRC_NOTIFY_CMD='' PATH="$TMP/bare" ch)" = none ] && ok "no channel at all: off" || no "bare: $(OSRC_NOTIFY_CMD='' PATH="$TMP/bare" ch)"
-fresh 6; OSRC_NOTIFY_CMD='' PATH="$TMP/mac" ev approval M1
+fresh 6; desk_on; OSRC_NOTIFY_CMD='' PATH="$TMP/mac" ev approval M1
 grep -q '^osascript .*display notification.* Outsourcerer: needs you M1: approval held$' "$NOTIFY_OUT" && ok "osascript gets title and body as arguments (not spliced into the script)" || no "osascript call: $(cat "$NOTIFY_OUT")"
-fresh 7; OSRC_NOTIFY_CMD='' PATH="$TMP/linux" ev done N1
+fresh 7; desk_on; OSRC_NOTIFY_CMD='' PATH="$TMP/linux" ev done N1
 grep -qx 'notify-send -a Outsourcerer -- Outsourcerer N1: finished' "$NOTIFY_OUT" && ok "notify-send call" || no "notify-send call: $(cat "$NOTIFY_OUT")"
-fresh 8; OSRC_NOTIFY_CMD='' PATH="$TMP/bare" ev approval B1
+fresh 8; desk_on; OSRC_NOTIFY_CMD='' PATH="$TMP/bare" ev approval B1
 [ ! -d "$OSRC_HOME/notify/lanes" ] && ok "no channel: nothing recorded as sent" || no "bare recorded state"
 
 echo "=== a hung notifier is cut off and never blocks the event log ==="

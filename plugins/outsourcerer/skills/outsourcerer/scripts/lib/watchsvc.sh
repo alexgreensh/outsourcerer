@@ -266,7 +266,8 @@ _ws_send() { # <channel> <sid> <dir> <wake-file>: rc 0 only with proof the sessi
   esac
 }
 
-_ws_notify() { # <title> <body>: best effort, never blocks
+_ws_notify() { # <title> <body>: best effort, never blocks; only after `outsourcerer notify on` (lib/notify.sh)
+  _osrc_notify_desktop_on 2>/dev/null || return 0
   [ "${OSRC_WATCH_NOTIFY:-1}" = 0 ] && return 0
   case "${OSRC_PLATFORM:-}" in
     mac) command -v osascript >/dev/null 2>&1 && osascript -e 'on run argv' -e 'display notification (item 2 of argv) with title (item 1 of argv)' -e 'end run' "$1" "$2" >/dev/null 2>&1 </dev/null & ;;
