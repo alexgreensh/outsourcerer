@@ -12,6 +12,9 @@
 #   _osrc_composer_unblock_locked <pane> [eng] [queue 1|0]
 #                                    menu open + text in the composer: keep the text (queue), C-u until
 #                                    the composer is empty and the menu is back; rc 1 when it would not clear
+#   _osrc_keys_ok <pane> [eng]       the check to run before typing keys: rc 0 = no prompt is open
+#   _osrc_keys_enter_ok <pane> [eng] the same check between typed text and its Enter; clears the text
+#                                    when a menu opened over it
 #   _osrc_menu_detect_for_answer <pane>  `session answer` with no selector: unblock first, then list
 #
 # Every caller that answers a menu (session answer, the approver) unblocks first, under the endpoint
@@ -70,6 +73,47 @@ osrc_sendq_flush() { # <sid>
   done
   rmdir "$d" 2>/dev/null
   return 0
+}
+
+# rc 0 = keys may be typed; 1 = an approval menu or picker is open and would take them; 2 = the pane
+# cannot be read. A question asked in prose leaves the composer usable, so it is no prompt.
+# OSRC_KEYS_EVIDENCE says why; the OSRC_SCR_* globals hold the screen that was judged.
+_osrc_keys_ok() { # <pane> [engine]
+  local cap eng="${2:-}"
+  OSRC_KEYS_EVIDENCE=""
+  [ -n "$eng" ] || eng="$(_osrc_screen_engine_of "$1" 2>/dev/null)"
+  cap="$(_osrc_screen_capture "$1")" || { OSRC_KEYS_EVIDENCE="pane unreadable"; return 2; }
+  _osrc_screen_analyze_text "$eng" <<<"$cap"
+  _osrc_scr_prompt_open || return 0
+  OSRC_KEYS_EVIDENCE="$OSRC_SCR_STATE: $OSRC_SCR_EVIDENCE"
+  return 1
+}
+
+# The last analysed screen shows a prompt that would take typed keys.
+_osrc_scr_prompt_open() {
+  case "$OSRC_SCR_STATE" in
+    approval|menu-unsent) return 0 ;;
+    question) [ "${OSRC_SCR_COMPOSER_FOUND:-0}" != 1 ] ;;
+    *) return 1 ;;
+  esac
+}
+
+# Text was typed and Enter is next. Not ok = do not press it. Text left under a menu is wiped, so the
+# menu can be answered. Caller holds the endpoint mutation lock.
+_osrc_keys_enter_ok() { # <pane> [engine]
+  local rc why
+  _osrc_keys_ok "$@"; rc=$?
+  [ "$rc" != 0 ] || return 0
+  if [ "$rc" = 1 ] && [ "$OSRC_SCR_STATE" = menu-unsent ]; then
+    why="$OSRC_KEYS_EVIDENCE"
+    _osrc_composer_unblock_locked "$1" "${2:-}" 0 || why="$why; $OSRC_UNBLOCK_EVIDENCE"
+    OSRC_KEYS_EVIDENCE="$why"
+  fi
+  return "$rc"
+}
+
+_osrc_keys_refused() { # <what> <pane>
+  printf 'outsourcerer: %s stopped: the open prompt was not answered (%s). Answer an open prompt first: OUTSOURCERER_TMUX=%s %s session answer\n' "$1" "${OSRC_KEYS_EVIDENCE:-a prompt is open}" "$2" "$0" >&2
 }
 
 # Text that is only answer keys someone kept pressing ("1", "111", "y") is not a message to keep.
