@@ -120,7 +120,7 @@ _osrc_hub_history_lanes() {
   if mkdir -p "$OSRC_HOME/hub/history" 2>/dev/null && [ ! -L "$led" ]; then
     { cat "$led" 2>/dev/null
       for f in "$OSRC_HOME/owners/$sid"/* "$OSRC_HOME/hub/seen/$sid"/*; do if [ -f "$f" ]; then printf '%s\n' "${f##*/}"; fi; done
-    } | grep -v '^\.' | grep . | sort -u > "$led.$$" 2>/dev/null && mv -f "$led.$$" "$led" 2>/dev/null
+    } | grep -vE '^(\.|plan\.)' | grep . | sort -u > "$led.$$" 2>/dev/null && mv -f "$led.$$" "$led" 2>/dev/null
     rm -f "$led.$$" 2>/dev/null
   fi
   # Pre-built candidates across registry + jobs (ONE jq per export when hub-fast.sh is loaded).

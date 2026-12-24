@@ -278,7 +278,7 @@ _sv_unknown_persistent() { # <session-id>
 _sv_observe() { # <id> <now> [src] [owner]
   local id="$1" now="$2" src="${3:-supervise}" owner="${4:-}" st code h out ev stall cap sig rf
   SV_K=""; SV_D=""; SV_H=0; SV_OUT=0; SV_DROP=0; SV_PEND=0; SV_NX=""; SV_WT=""; SV_STOPPED=0; SV_RM=""; SV_HA=""; SV_STALL_START=""
-  case "$id" in watch.*) _sv_observe_watch "$id" "$src" "$owner"; return 0 ;; esac
+  case "$id" in watch.*) _sv_observe_watch "$id" "$src" "$owner"; return 0 ;; plan.*) _sv_observe_plan "$id"; return 0 ;; esac   # lib/plan-auto.sh
   # Disk-paused (SIGSTOPped by lib/disk_policy.sh): its screen and log are frozen on purpose. Owed a
   # waiter, one `disk-paused` event per pause (hourly reminder), no nudge, and the stall clock restarts so a
   # resumed lane is never read as stalled for the time it spent paused.
@@ -484,6 +484,7 @@ _sv_emit() { # <id> <now> <src> [owner]
 # each tick, so the log fills even while no supervise is running.
 _sv_observe_all() { # [src]
   local now d id o; now="$(_sv_now)"
+  _pa_sweep "${1:-beacon}"   # started plans: restart a dead driver, report the ones no session owns
   [ -d "$OSRC_HOME/owners" ] || return 0
   for d in "$OSRC_HOME"/owners/*/; do
     [ -d "$d" ] || continue

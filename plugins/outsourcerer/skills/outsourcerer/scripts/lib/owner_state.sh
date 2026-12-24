@@ -22,7 +22,7 @@ _osrc_ols_tmux_live() {
 _owned_live_state() {
   local id="$1" st
   # A hand-in watch (supervise --watch) is live until --unwatch: a lane can re-hand-in at any time.
-  case "$id" in watch.*) if [ -f "$OSRC_HOME/watch/$id.path" ]; then printf 'live'; else printf 'gone'; fi; return 0 ;; esac
+  case "$id" in watch.*) if [ -f "$OSRC_HOME/watch/$id.path" ]; then printf 'live'; else printf 'gone'; fi; return 0 ;; plan.*) _pa_live_state "$id"; return 0 ;; esac
   if [ -f "$OSRC_HOME/remote/$id.json" ] && type osrc_remote_state >/dev/null 2>&1; then
     _osrc_ols_remote "$(osrc_remote_state "$id" 2>/dev/null)"; printf '%s' "$_OLS_ST"; return 0
   fi
@@ -69,7 +69,7 @@ _osrc_ols_remote() { # <remote state> -> _OLS_ST, the owner state (no subshell: 
 _owned_live_states() {
   local id st f pids="" jobs="" rest="" remotes="" line fn lst pid rec live
   for id in "$@"; do
-    case "$id" in ''|*/*|.|..) continue ;; watch.*) rest="$rest $id"; continue ;; esac
+    case "$id" in ''|*/*|.|..) continue ;; watch.*|plan.*) rest="$rest $id"; continue ;; esac
     if [ -f "$OSRC_HOME/remote/$id.json" ] && type _osrc_remote_rec_set >/dev/null 2>&1; then remotes="$remotes $id"
     elif [ -d "$OSRC_JOBS/$id" ]; then
       st=""; read -r st 2>/dev/null < "$OSRC_JOBS/$id/status"

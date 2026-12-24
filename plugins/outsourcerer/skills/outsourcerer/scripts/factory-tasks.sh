@@ -847,7 +847,7 @@ cmd_plan() {
       case "$sub" in *[!a-z_]*) ;; *)
         if type "cmd_plan_$sub" >/dev/null 2>&1; then "cmd_plan_$sub" "$@"; return $?; fi ;;
       esac
-      die "unknown plan command '$sub'. Try: plan new|ls|show|use|rm|run|start" ;;
+      die "unknown plan command '$sub'. Try: plan new|ls|show|use|rm|run|start|auto" ;;
   esac
 }
 
@@ -858,7 +858,7 @@ outsourcerer plan ls
 outsourcerer plan show [name]
 outsourcerer plan use <name>
 outsourcerer plan rm <name> [--force]
-outsourcerer plan run [name] ...        (needs factory-flow.sh)
+outsourcerer plan run [name] ...        plan auto [status|on|off] [name]   (needs factory-flow.sh)
 outsourcerer plan start <name> <tasks-file|-> [--dry-run] [--run]   (one list -> a running plan)
 EOF
 }
@@ -1038,7 +1038,7 @@ cmd_task() {
     brief)    _task_cli_brief "$@" ;;
     -h|--help|help) _task_cli_help ;;
     *) die "unknown task command '$sub'. Try: task add|ls|show|ready|start|hold|release|done|fail|cancel|retry" ;;
-  esac
+  esac && _pa_poke "$sub"   # a started plan picks the change up (lib/plan-auto.sh)
 }
 
 _task_cli_help() {
