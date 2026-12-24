@@ -216,7 +216,7 @@ osrc_watcher_gap() { # <sid> [now] -> minutes unwatched + live lane count; rc 1 
   local -a ms=()
   for f in "$d"/*; do
     [ -f "$f" ] || continue
-    case "${f##*/}" in .*|watch.*) continue ;; esac
+    case "${f##*/}" in .*|watch.*|plan.*) continue ;; esac
     ms+=("$f")
   done
   [ "${#ms[@]}" -gt 0 ] || return 1
@@ -232,7 +232,7 @@ osrc_watcher_gap() { # <sid> [now] -> minutes unwatched + live lane count; rc 1 
   cover="$(_sv_armed_cover "$sid" 2>/dev/null)"
   for f in "$d"/*; do
     [ -f "$f" ] || continue; t="${f##*/}"
-    case "$t" in .*|watch.*) continue ;; esac
+    case "$t" in .*|watch.*|plan.*) continue ;; esac
     case "$nl$cover$nl" in *"$nl$t$nl"*) continue ;; esac   # an explicit supervise covers this one
     case "$(_owned_live_state "$t" 2>/dev/null)" in live|waiting) live=$((live + 1)) ;; esac
   done

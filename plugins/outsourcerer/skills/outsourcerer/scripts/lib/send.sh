@@ -189,7 +189,8 @@ _osrc_send_spill() { # <pane> <message>
 # After Enter: 0 = submitted, with proof about THIS send in OSRC_SEND_EVIDENCE; 2 = no proof either
 # way (the composer is empty but nothing tied to this send was seen); 1 = the text is still in the
 # composer after one extra Enter; 3 = layout unknown (caller uses the legacy check); 4 = pane
-# unreadable. <snippet> is the first characters of what was typed.
+# unreadable; 5 = an approval menu is open over the unsent text (no Enter: it would approve; the caller
+# clears the composer). <snippet> is the first characters of what was typed.
 # Proof (review finding 8) is one of: the text was SEEN in the composer and the composer is now empty
 # (two reads running); a history row with the text that was not there before typing (count above
 # <base_hist>); a move into `working` from a <base_state> that was not working. A state that already
@@ -206,6 +207,8 @@ _osrc_send_verify_screen() { # <pane> <engine> <snippet> [base_state] [base_hist
     if [ "$OSRC_SCR_GENERIC" = 1 ] && [ "$OSRC_SCR_COMPOSER_FOUND" != 1 ]; then
       if [ "$OSRC_SCR_STATE" = working ] && [ "$base" != working ]; then OSRC_SEND_EVIDENCE="working (was $base): $OSRC_SCR_EVIDENCE"; return 0; fi
       [ "$i" -ge 2 ] && return 3
+    elif [ "$OSRC_SCR_STATE" = menu-unsent ]; then
+      OSRC_SEND_EVIDENCE="$OSRC_SCR_EVIDENCE"; return 5
     elif [ "$OSRC_SCR_COMPOSER_FOUND" = 1 ] && [ -n "$OSRC_SCR_COMPOSER" ]; then
       run=0
       # Text still sitting in the composer (or a "[Pasted text ...]" chip). One more Enter, once.
@@ -236,6 +239,19 @@ _osrc_send_verify_screen() { # <pane> <engine> <snippet> [base_state] [base_hist
   return 1
 }
 
+# An approval menu is open and the message sits unsent in the composer under it: clear the text and
+# queue the message for after the menu closes. Caller holds the endpoint lock and never presses Enter.
+_osrc_send_menu_requeue() { # <session-id> <pane> <engine> <message> <when>
+  OSRC_SEND_MODAL=1
+  # A flush (OSRC_SEND_REQUEUE=0) keeps its own claimed copy; queueing again would type it twice.
+  if _osrc_composer_unblock_locked "$2" "$3" 0 && { [ "${OSRC_SEND_REQUEUE:-1}" = 0 ] || osrc_sendq_put "$1" "$4"; }; then
+    OSRC_SEND_QUEUED=1
+    OSRC_SEND_EVIDENCE="an approval menu opened $5 (the text sat unsent in the composer under it); Enter NOT pressed; composer cleared, message queued for after the menu closes"
+  else
+    OSRC_SEND_EVIDENCE="an approval menu opened $5; Enter NOT pressed; ${OSRC_UNBLOCK_EVIDENCE:-the message could not be queued}"
+  fi
+}
+
 # Return codes: 0 = submitted and VERIFIED (screen proof: the composer cleared and the engine reacted
 # or the text is in history; or an external receipt adapter proved delivery); 2 = submitted (the text
 # left the composer) but no reaction was observed, or only the legacy check could run; 1 = genuine
@@ -264,7 +280,7 @@ _managed_session_send() { # <session-id> <message>
   base="unknown"; bhist=""; OSRC_SEND_MODAL=0; OSRC_SEND_QUEUED=0
   if cap="$(_osrc_screen_capture "$pane")"; then
     _osrc_screen_analyze_text "$eng" <<<"$cap"; base="$OSRC_SCR_STATE"; bhist="$(_osrc_scr_history_count "$snip")"
-    if [ "$base" = menu-unsent ] || { [ "${OSRC_SCR_COMPOSER_FOUND:-0}" != 1 ] && { [ "$base" = approval ] || [ "$base" = question ]; }; }; then
+    if _osrc_scr_prompt_open; then
       OSRC_SEND_MODAL=1; OSRC_SEND_EVIDENCE="modal open ($base): $OSRC_SCR_EVIDENCE; nothing typed"
       [ -n "$spillf" ] && rm -f "$spillf"; _endpoint_mutation_unlock "$key"; return 1
     fi
@@ -279,21 +295,14 @@ _managed_session_send() { # <session-id> <message>
   seen=0
   if cap="$(_osrc_screen_capture "$pane")"; then
     _osrc_screen_analyze_text "$eng" <<<"$cap"
-    if [ "$OSRC_SCR_COMPOSER_FOUND" != 1 ] && { [ "$OSRC_SCR_STATE" = approval ] || [ "$OSRC_SCR_STATE" = question ]; }; then
+    if [ "$OSRC_SCR_STATE" != menu-unsent ] && _osrc_scr_prompt_open; then
       OSRC_SEND_MODAL=1; OSRC_SEND_EVIDENCE="a $OSRC_SCR_STATE prompt opened while typing, so the keys went into it; Enter NOT pressed: $OSRC_SCR_EVIDENCE"
       _obligation_delivery_unknown "$oid" "$session_id"; _obligation_guard_end; _endpoint_mutation_unlock "$key"; return 1
     fi
     # D21: a menu opened while typing and the text sits in the composer UNDER it. Enter would send it
     # AND pick the highlighted row (approve). Never press it: clear the text, queue the message.
     if [ "$OSRC_SCR_STATE" = menu-unsent ]; then
-      OSRC_SEND_MODAL=1
-      # A flush (OSRC_SEND_REQUEUE=0) keeps its own claimed copy; queueing again would type it twice.
-      if _osrc_composer_unblock_locked "$pane" "$eng" 0 && { [ "${OSRC_SEND_REQUEUE:-1}" = 0 ] || osrc_sendq_put "$session_id" "$message"; }; then
-        OSRC_SEND_QUEUED=1; spillf=""
-        OSRC_SEND_EVIDENCE="an approval menu opened while typing (the text sat unsent in the composer under it); Enter NOT pressed; composer cleared, message queued for after the menu closes"
-      else
-        OSRC_SEND_EVIDENCE="an approval menu opened while typing; Enter NOT pressed; ${OSRC_UNBLOCK_EVIDENCE:-the message could not be queued}"
-      fi
+      _osrc_send_menu_requeue "$session_id" "$pane" "$eng" "$message" "while typing"
       _obligation_delivery_unknown "$oid" "$session_id"; _obligation_guard_end; _endpoint_mutation_unlock "$key"; return 1
     fi
     case "$(printf '%s' "$OSRC_SCR_COMPOSER" | tr -s ' \t\n' '   ')" in
@@ -316,6 +325,7 @@ _managed_session_send() { # <session-id> <message>
       *) OSRC_SEND_EVIDENCE="legacy check: pane never changed after Enter" ;;
     esac
   fi
+  [ "$sub_rc" -ne 5 ] || _osrc_send_menu_requeue "$session_id" "$pane" "$eng" "$message" "before the message was submitted"
   case "$sub_rc" in
     0|2) : ;;
     4) OSRC_SEND_EVIDENCE="pane unreadable after Enter"; _obligation_delivery_unknown "$oid" "$session_id"; _obligation_guard_end; _endpoint_mutation_unlock "$key"; return 1 ;;

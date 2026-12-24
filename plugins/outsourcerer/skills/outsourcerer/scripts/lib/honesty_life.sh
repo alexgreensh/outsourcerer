@@ -54,7 +54,7 @@ _osrc_honesty_bounded() {
 }
 
 _osrc_honesty_midrun() { # <id> <now> <src> [owner]: one guard run per lane at a time, under its own lock
-  case "${1:-}" in ''|.|..|*/*|watch.*) return 0 ;; esac
+  case "${1:-}" in ''|.|..|*/*|watch.*|plan.*) return 0 ;; esac
   [ -f "$OSRC_HOME/proof/$1/base.json" ] || return 0   # no pinned base: nothing to run, no lock taken
   local hl; hl="$(_sv_lock_dir "honesty.$1")"
   mkdir -p "${hl%/*}" 2>/dev/null   # a missing state dir must not skip the guard silently
@@ -66,7 +66,7 @@ _osrc_honesty_midrun() { # <id> <now> <src> [owner]: one guard run per lane at a
 
 _osrc_honesty_midrun_locked() { # <id> <now> <src> [owner]
   local id="$1" src="${3:-supervise}" owner="${4:-}" base dir head st mb T mode out line key detail rc done_ok=1
-  case "$id" in ''|.|..|*/*|watch.*) return 0 ;; esac
+  case "$id" in ''|.|..|*/*|watch.*|plan.*) return 0 ;; esac
   [ -f "$OSRC_HOME/proof/$id/base.json" ] || return 0   # no pinned base: can't tell (and no fork on the hot path)
   [ -f "$_OSRC_HON_GUARD" ] && type _sv_append _osrc_guards_rawdiff _osrc_guards_mode_default >/dev/null 2>&1 || return 0
   base="$(jq -r '.sha // ""' "$OSRC_HOME/proof/$id/base.json" 2>/dev/null)"

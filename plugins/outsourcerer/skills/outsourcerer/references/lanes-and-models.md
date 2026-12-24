@@ -31,20 +31,22 @@ ChatGPT / Claude subscription auth, so they are premium and are **never** auto-e
 
 | You type | Resolves to | Lane | Tier | Notes |
 |---|---|---|---|---|
-| `sol` | `gpt-5.6-sol` | codex-native | frontier | flagship; ChatGPT sub; never auto-escalated |
-| `terra` | `gpt-5.6-terra` | codex-native | frontier | balanced everyday-strong |
-| `luna` | `gpt-5.6-luna` | codex-native | mid | fast/affordable, still native |
+| `sol` | the current Sol in Codex's own list (offline: `gpt-5.6-sol`) | codex-native | frontier | flagship; ChatGPT sub; never auto-escalated |
+| `terra` | the current Terra (offline: `gpt-5.6-terra`) | codex-native | frontier | balanced everyday-strong |
+| `luna` | the current Luna (offline: `gpt-5.6-luna`) | codex-native | mid | fast/affordable, still native |
+| `astra` | the current Astra (offline: `gpt-6.3-astra`) | codex-native | frontier | ChatGPT sub |
+| `neon` / `gemini-neon` | newest `gemini-*-neon` agy serves (`gemini-4-neon-high` when its list cannot be read) | gemini | frontier | keyless via agy |
 | `gpt-5.5` | `gpt-5.5` | codex-native | frontier | ChatGPT sub |
+| any `gpt-6*` id (e.g. `gpt-6-sol`) | itself, passed through | codex-native | frontier (`*-mini` budget) | ChatGPT sub; Codex decides which ids your plan serves; `--effort none`/`minimal` run as `low` |
 | `fable` / `opus` | same | claude-native | frontier | Claude sub |
 | `sonnet` / `haiku` | same | claude-native | mid / budget | Claude sub |
 | `gemini-pro` | newest `gemini-*-pro` the vehicle serves (live) | gemini | frontier | PRIMARY = agy keyless (Antigravity login); fallback = gemini-cli + key |
-| `gemini-flash` | newest `gemini-*-flash` the vehicle serves (live) | gemini | mid | strong agentic/coding default; keyless via agy |
-| `gemini-flash-lite` | newest `gemini-*-flash-lite` (live; agy has no lite tier, so flash there) | gemini | budget | cheapest Gemini text tier |
+| `gemini-flash` | newest `gemini-*-flash` the vehicle serves (live); when agy serves no flash, its newest light model (`gemini-*-hydrogen`) with a notice, else refused | gemini | mid | strong agentic/coding default; keyless via agy |
+| `gemini-flash-lite` | newest `gemini-*-flash-lite` (live; agy has no lite tier, so flash there, or the light model's low rung) | gemini | budget | cheapest Gemini text tier |
 | `gpt-image` / `codex-image` | `gpt-image-2` | codex-image | budget | **PREFERRED** image backend, **NOT** a text lane, use `image`; KEYLESS (Codex/ChatGPT sub) |
 | `nano-banana` | newest `gemini-*-flash-image` the API serves (live) | gemini-image | budget | image FALLBACK #2, **NOT** a text lane, use `image`; needs `GEMINI_API_KEY` |
-| `glm` | `z-ai/glm-5.2` | OpenRouter | **capable** | frontier CAPABILITY, budget PRICE (near-frontier); default cheap lane (`--provider cc`/`codex`) |
-| `hy3` | `tencent/hy3:free` | OpenRouter | **capable** | near-frontier; `:free` = provider may train on inputs |
-| `deepseek` | `deepseek/deepseek-v4-pro` | OpenRouter | **capable** | strongest cheap lane, pro reasoning flagship |
+| `glm` | on Devin, its newest GLM family in the saved catalog (`glm-5.2` with none); under `--provider cc`/`codex`, the newest plain `z-ai/glm-*` in the cached catalog (`z-ai/glm-5.2` with no cache) | devin (default) / OpenRouter | **capable** | frontier CAPABILITY, budget PRICE (near-frontier); default cheap lane |
+| `deepseek` | Devin's `deepseek-v4-pro-<low\|high\|max>` (from `--effort`, else `high`); `deepseek/deepseek-v4-pro` under `--provider cc`/`codex` | devin (default) / OpenRouter | **capable** | strongest cheap lane, pro reasoning flagship |
 | any other OpenRouter id | itself | OpenRouter | by cached price, then name | see tiers below |
 | `glm-5.2` under `--provider devin` | Devin's id | devin | table/name | Devin path unchanged |
 | `glm-5.3` / `glm-5-3` | `glm-5-3` (Devin family; effort rungs `-low/-high/-max`) | devin | **capable** | GLM-5.3 full-size; plan-included |
@@ -55,9 +57,16 @@ ChatGPT / Claude subscription auth, so they are premium and are **never** auto-e
 | `swe-1.7-lightning` | itself | devin | mid | faster/cheaper SWE variant |
 | `kimi` | `kimi-k3` | devin / droid / warp | **capable** | near-frontier hard-work lane; provider-specific dispatch resolves the accepted K3 id |
 
+**Codex codenames:** `sol`, `terra`, `luna` and `astra` follow the `upgrade` field in
+`~/.codex/models_cache.json`, the list the Codex CLI keeps. A name moves when Codex names a successor,
+or when its model leaves the list. A `models.local` row still wins.
+
+**Unknown names:** a bare `-m <name>` that no lane knows is refused when you give no `--provider`. It is
+never sent to Devin, which can bill you.
+
 **Dual-lane self-heal:** `glm` and `deepseek` exist on BOTH OpenRouter and Devin. With the default
-provider, they route to Devin (which has quota) instead of hard-failing when the OpenRouter key is
-out of credits; force OpenRouter with `--provider cc|codex`. `hy3` is OpenRouter-only.
+provider they always run on Devin, whatever the state of the OpenRouter key; force OpenRouter with
+`--provider cc|codex`.
 
 ## Claudex lane: GPT-5.6 Sol/Terra INSIDE the Claude Code harness (`--provider claudex`)
 
@@ -107,7 +116,9 @@ existing setup, zero new keys, zero migration.
 so `-m sol --provider cc` **hard-dies** with the reason (drop `--provider`; the codex-native lane
 needs no key). Symmetrically `-m fable --provider codex` dies (Claude-backend-only). `run -m opus
 "…"` and `run -m sol "…"` need no `--provider` at all. See the full alias/lane/tier map:
-`outsourcerer.sh models --refresh`.
+`outsourcerer.sh models --refresh`. The catalog also refreshes itself in the background when it is
+more than 1 day old (`brief`, `advise` and `suggest` check; no key needed). `OSRC_MODELS_TTL=<seconds>`
+changes the age, `OSRC_MODELS_AUTO_REFRESH=0` turns it off.
 
 ## Cline lane (`--provider cline`)
 
@@ -407,16 +418,17 @@ The free/cheap lane on Devin **shifts frequently**. To see what is selectable *r
 ```
 
 Recommendation rules:
-- Default to **`glm-5.2`** unless the user asks otherwise. It is **plan-included** on Devin: it does
-  not spend the paid ACU balance, but on Pro it DOES draw on the shared **daily plan quota** (see the
-  note below). For agentic/edit work `advise` now prefers **`glm-5.3-flash-high`** (lighter, same
+- With no `-m`, Devin runs the model its live catalog marks **Free** today. No free name is written
+  down here: `devin models list` is the authority, and a model that was free can be re-priced. `glm`
+  on Devin is a paid model that asks first, and on Pro it draws on the shared **daily plan quota**
+  (see the note below). For agentic/edit work `advise` now prefers **`glm-5.3-flash-high`** (lighter, same
   capability class) when it is available.
-- **Cheap ≠ dumb.** `glm-5.2`/`hy3`/`deepseek-v4-pro` are the **`capable`** tier: frontier capability
+- **Cheap ≠ dumb.** `glm`/`deepseek-v4-pro` are the **`capable`** tier: frontier capability
   at budget price (near-frontier). They are valid for high-stakes reasoning, security review, and
   deep judgment, not just grunt work. See `effort-and-tiers.md`. Pair them with `--effort high`/`max`
   when the task is hard. Only route AWAY from genuinely *small* models (`haiku`/`gemini-flash-lite`/`*-mini`).
-- The **open-weight** families (`glm*`, `deepseek*`, `kimi*`, `swe*`) are usually the free / low-cost lane, recommend these when the user wants "a free model."
-- **Premium** families (`claude*`, `gpt*`, `gemini*`) typically consume Devin usage/ACUs faster. Flag this before routing heavy work to them, and confirm with the user.
+- The **open-weight** families (`glm*`, `deepseek*`, `kimi*`, `swe*`) are usually the low-cost lane. For "a free model", use the live Free default (no `-m`).
+- **Premium** families (`claude*`, `gpt*`, `gemini*`) run on the user's own Claude, ChatGPT and Google lanes and draw on those plan limits. Flag this before routing heavy work to them, and confirm with the user.
 - Treat all of the above as a heuristic, not gospel. If the user needs certainty on current cost, point them to their Devin usage dashboard.
 - **Task-type routing (apply by hand when picking `-m`):** `advise` scores models by benchmark and
   `suggest` lists what is cheap right now, but neither knows these two task-type rules. Visual-review / image-understanding tasks
@@ -448,7 +460,7 @@ same model matches however it is spelled: alias, exact id, provider-prefixed id 
 - a **family word** covers every model of that family: `fable` matches `fable`, `claude-fable-5`,
   `claude-fable-5-1`, `anthropic/claude-5-fable`, `claude-fable-5-1[1m]`; `claude` covers every
   Claude family (fable, opus, sonnet, haiku);
-- an **alias** also matches what it resolves to (`sol` matches `gpt-5.6-sol`, `glm` matches `z-ai/glm-5.2`);
+- an **alias** also matches what it resolves to (`sol` matches the Sol it runs today, `glm` matches `z-ai/glm-5.2`);
 - an **exact id** covers that model in every spelling (`claude-fable-5` matches
   `anthropic/claude-5-fable` and Devin's `claude-fable-5-high`), but **not** a different release or
   size: `claude-sonnet-5` leaves `claude-sonnet-5-5` allowed, `gpt-5.5` leaves `gpt-5.5-mini` allowed,
@@ -456,11 +468,12 @@ same model matches however it is spelled: alias, exact id, provider-prefixed id 
   (`claude-fable-5*`) or the family word;
 - a **bare family alias** is refused when the family word itself is excluded, or when an entry
   covers the model that alias runs **today**: `sol`/`terra`/`luna`/`glm`/`swe` use the alias table,
-  and `fable`/`opus`/`sonnet`/`haiku` use the current Claude ids (`claude-fable-5-1`,
-  `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`). An entry also covers the current id
-  when that id is a listed point release of it (today only `claude-fable-5-1` of `claude-fable-5`),
-  so `exclude add claude-fable-5` refuses `-m fable` and `claude-opus-5-5` refuses `-m opus`, while
-  excluding a different, older model (`claude-sonnet-5`, `claude-opus-5`, `claude-opus-4-8`) leaves
+  and `fable`/`opus`/`sonnet`/`haiku` use the newest Claude ids in the cached model catalog
+  (`claude-fable-5-2`, `claude-opus-5-6`, `claude-sonnet-5-6`, `claude-haiku-5-5` on 2026-12-24, also
+  the offline fallback). An entry also covers the current id when that id is a point release of it
+  (minor 1 to 4: today only `claude-fable-5-2` of `claude-fable-5`),
+  so `exclude add claude-fable-5` refuses `-m fable` and `claude-opus-5-6` refuses `-m opus`, while
+  excluding a different, older model (`claude-sonnet-5`, `claude-opus-5-5`, `claude-opus-4-8`) leaves
   `-m sonnet` / `-m opus` usable. `gemini-pro`,
   `gemini-flash` and `gemini-flash-lite` pick their id live, so any excluded version of that family
   refuses them (fail closed, and the refusal says why); name an exact id with `-m` instead;
@@ -611,11 +624,12 @@ capacity; both are described in `jobs-and-safety.md`.
 
 | Alias(es) | Lane |
 |---|---|
-| `sol` / `terra` / `luna` / `gpt-5.5` | codex-native (ChatGPT sub); add `--provider claudex` to run it inside the Claude Code harness via the user's own CLIProxyAPI (offer only when `doctor` says claudex READY; unofficial bridge, detect-only) |
+| `sol` / `terra` / `luna` / `gpt-5.5` / any `gpt-6*` id | codex-native (ChatGPT sub); add `--provider claudex` to run it inside the Claude Code harness via the user's own CLIProxyAPI (offer only when `doctor` says claudex READY; unofficial bridge, detect-only) |
 | `fable` / `opus` / `sonnet` / `haiku` | claude-native (Claude sub) |
 | `gemini-pro` / `gemini-flash` / `gemini-flash-lite` | gemini (agy keyless) |
-| `glm` / `hy3` / `deepseek` / any OpenRouter id | OpenRouter (`--provider cc`/`codex`); `capable` tier |
-| `swe` / `swe-1.7` / `kimi` / any Devin id | devin (default); glm/deepseek self-heal here when OpenRouter is out of credits |
+| `glm` (newest) / `deepseek` | devin (default); OpenRouter only with `--provider cc`/`codex`; `capable` tier |
+| any other OpenRouter id | OpenRouter (inside Claude Code by default; `--provider codex` for Codex) |
+| `swe` / `swe-1.7` / `kimi` / any Devin id | devin (default) |
 | `ollama:<m>` / `local:<m>` | local (keyless, PRIVATE, $0) |
 | any TokenRouter gateway id | **tokenrouter** (`--provider tokenrouter`): OpenAI-compatible cloud gateway, key `TOKENROUTER_API_KEY` in `~/.env`; `-m` is REQUIRED and passes through verbatim to the gateway's own catalog (no hardcoded default; the roster is the gateway's, discovered live; some models are a $0 promo RIGHT NOW, confirmed at runtime by billing errors, never a hardcoded date). TEXT delegation, cloud-gated. |
 | `gpt-image` / `nano-banana` | image only (`image` subcommand) |

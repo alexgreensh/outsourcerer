@@ -73,7 +73,8 @@ then starts t3. When everything is done it stops and prints a summary. `land t2`
    - optionally a verb, a model, a provider, and how many retries it gets.
 3. **`plan run`** is the scheduler. Each tick it reconciles running tasks against their jobs, then starts
    ready tasks up to `--max-parallel` (default 3). `--once` runs a single tick, which is the shape to use
-   from a heartbeat or an orchestrator that takes turns. `--auto-land` lands plain ship tasks as they pass
+   from an orchestrator that takes turns; after it the plan keeps advancing in the background, and what needs you
+   arrives as a `supervise` event for `plan.<name>` (`plan auto off` stops that). `--auto-land` lands plain ship tasks as they pass
    (a flow's builds land through its own land stage, after review). Exit 4 = another `plan run` already drives it.
 4. **Held decisions** stop the line on purpose (see below). Release them with an answer and the plan
    moves on.
@@ -247,7 +248,8 @@ All plan state is on disk under `$OSRC_HOME/plans/<plan>/`: `plan.json`, one JSO
 task's brief, evidence and report, and an append-only `events.jsonl`. Task JSON updates are atomic
 and serialized under the plan lock; briefs, reports and logs are separate artifacts.
 
-If the orchestrator session dies, the laptop sleeps, or `plan run` gets killed: run `plan run` again. It
+A started plan keeps advancing after `plan run` returns, also when the orchestrator session dies. After a
+reboot any `supervise`, task command or heartbeat picks it up again, or run `plan run` yourself. It
 reconciles first. Tasks whose jobs finished while nobody was looking get checked against the done
 contract, dead jobs get retried or sent to Captain's Call, and only then does it start new work. A new
 session picks up a plan with `plan use <name>` and `plan show`.

@@ -2,8 +2,8 @@
 # budget) plus the B2 live-source scoring layer. Ranking when the source caches under
 # $OSRC_ADVISE_DIR are warm: quality gate = max(absolute threshold, share x best-runnable
 # score for the task class) with history/conserve folded onto live scores, qualifiers rank
-# by REAL $/task (bench-measured -> list-price x tokens estimate; subscription lanes priced
-# at list price), speed breaks ties. Cold cache -> the original cohort ranking verbatim.
+# plan lanes first (OSRC_ADVISE_PLAN_FIRST, lib/advise-rules.sh), then by REAL $/task
+# (bench-measured -> list-price x tokens estimate), speed breaks ties. Cold cache -> cohorts.
 # Fetch/refresh machinery: lib/advise-fetch.sh. Parsers + normalizer: lib/advise_parse.py.
 
 _OSRC_LIB_DIR="${_OSRC_LIB_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)}"
@@ -15,8 +15,8 @@ OSRC_ADVISE_DIR="${OSRC_ADVISE_DIR:-$OSRC_HOME/advise}"
 # that meets the capability threshold. Explains WHY it picked that model.
 # B2: when the live-source caches under $OSRC_ADVISE_DIR are warm, the quality bar is
 # "share of best runnable score" (OSRC_ADVISE_QUALITY_SHARE, default 0.85) and qualifiers
-# rank by REAL $/task (bench-measured, list-price estimate as fallback; subs priced at
-# list), speed as tiebreak. Cold caches -> the original cohort ranking, byte-for-byte.
+# on a plan you already pay for beat pay-per-use ones (OSRC_ADVISE_PLAN_FIRST=0 turns that off),
+# then REAL $/task decides (bench-measured, list-price estimate as fallback), speed as tiebreak.
 # The candidate pool is the curated OSRC_MODEL_TABLE UNIONED with the live catalog (cached
 # dv.raw.json + models.json); see _advise_candidate_rows. OSRC_ADVISE_DYNAMIC_POOL=0 falls back to
 # the static-only pool. Cost-safety is unchanged: the winning id still flows through
@@ -47,8 +47,8 @@ function laneof(t,   i,n,A,j){
 # _OSRC_SCORE_AWK: single pass over tagged rows -> scored candidates + side channels.
 # Input tags: P|alias|resolved|lane|tier (pool), L|lane|aliases|disp|dbp|image|plan|clabel|windows,
 # B|permaslug|score|pin|pout (bench), R|resolved|slug (slug map), M|id|pin|pout (models pricing),
-# H|lane|mult (history), D|resolved (denied), X|alias (excluded), T|name|val (limits tokens).
-# Output: R|<9 score cols>|plan, B|resolved|raw, N|C|conserve-note, N|L|limit-note, C|bench|total.
+# H|lane|mult (history), V|lane|resolved-or-* (plan lane that bills per use), D|resolved (denied), X|alias (excluded), T|name|val (limits tokens).
+# Output: R|<9 score cols>|plan|measured, B|resolved|raw, N|C|conserve-note, N|L|limit-note, C|bench|total.
 _OSRC_SCORE_AWK='
 $1=="P"{ np++; pa[np]=$2; pr[np]=$3; pl[np]=$4; pt[np]=$5; next }
 $1=="L"{ nl++; ln[nl]=$2; la[nl]=$3; ld[nl]=($4==""?"-":$4); ldb[nl]=$5; limg[$2]=$6; lplan[$2]=$7; lcl[$2]=$8; lwin[$2]=$9; lmarg[$2]=$10; next }
@@ -58,6 +58,7 @@ $1=="M"{ if(!($2 in mpin)){ mpin[$2]=$3; mpout[$2]=$4 } next }
 $1=="H"{ if($3 ~ /^[0-9.]+$/) hm[$2]=$3+0; hbf[$2]=$7+0; next }
 $1=="D"{ deny[$2]=1; next }
 $1=="X"{ excl[$2]=1; next }
+$1=="V"{ bill[$2"|"$3]=1; next }
 $1=="T"{ lim[$2]=$3; next }
 $1=="T2"{ wres[$2]=$3; next }
 $1=="L2"{ wn="probe_"$2
@@ -90,6 +91,7 @@ END{
       for(pp in bs) if(index(pp,s)==1){ L=length(pp)
         if(bl<0 || L<bl || (L==bl && bseq[pp]<bseq[bpm])){ bl=L; bpm=pp } }
       if(bl>0){ hit=1; raw=bs[bpm]; pin=bpin[bpm]; pout=bpout[bpm] } }
+    if(raw=="") hit=0   # the row exists but carries no score on this field
     if(hit){ bc++; score=raw }
     else { score=((tier in px)?px[tier]:35); if(res in mpin){ pin=mpin[res]; pout=mpout[res] } }
     print "B|" res "|" score
@@ -109,13 +111,15 @@ END{
           lab=((cl in lcl) && lcl[cl]!="")?lcl[cl]:lane
           print "N|C|" lab " past conserve line -> score x" sprintf("%.4f",cm) } }
     }
-    plan=(lplan[cl]=="yes" || lane=="dv")?1:0
+    plan=(lplan[cl]=="yes" || lane=="dv")?1:0; billed=0
+    if(((cl"|*") in bill) || ((cl"|"res) in bill)){ plan=0; billed=1 }
     if(plan){ pin="0"; pout="0" }
     cpm=pin*1000000; cf=(cpm<0.01)?0.01:cpm
     vr=sprintf("%.2f",score/cf)
     meets=(score+0>=thr)?1:0
     cost=(plan==1)?"plan limits":sprintf("%.6f",cpm)
-    print "R|" a "|" res "|" lane "|" tier "|" score "|" cost "|" vr "|" meets "|0|" plan
+    if(billed && cpm<=0){ cost="per use"; vr="0.00" }   # price unknown: no value claim
+    print "R|" a "|" res "|" lane "|" tier "|" score "|" cost "|" vr "|" meets "|0|" plan "|" hit
   }
   printf "C|%d|%d\n", bc+0, tc+0 }'
 
@@ -129,6 +133,7 @@ function canon(s,  c){ c=tolower(s); sub(/^[^\/]*\//,"",c); sub(/-[0-9]{6,}$/,""
 BEGIN{ rkey=canon(rid) }
 $1=="L"{ nl++; ln[nl]=$2; la[nl]=$3; ld[nl]=($4==""?"-":$4); ldb[nl]=$5; lmarg[$2]=$10; next }
 $1=="W"{ wm[$2]=$3+0; next }
+$1=="V"{ if($3=="*" || $3==rid) bill[$2]=1; next }
 $1=="M"{ if(!($2 in mpin)){ mpin[$2]=$3; mpout[$2]=$4 } if(canon($2)==rkey) orhit=1; next }
 $1=="I"{ if($2=="dv" && canon($3)==rkey) dvhit=1
          if($2=="warp" && canon($3)==rkey) warphit=1; next }
@@ -138,7 +143,8 @@ END{
   print "LANES|" lanes
   for(i=1;i<=nq;i++){ lane=q[i]; cl=laneof(lane); cls=((cl in lmarg)?lmarg[cl]:"")
     if(cls==""){ if(lane=="dv"||lane=="gemini") cls="plan"; else cls="unknown" }
-    if(cls=="metered"){ p=mpin[rid]
+    if(cl in bill) printf "M|%s|-1 metered\n",lane
+    else if(cls=="metered"){ p=mpin[rid]
       if(p != "" && p ~ /^[0-9.-]+$/) printf "M|%s|%s est\n",lane,sprintf("%g",1000*p+0)
       else printf "M|%s|0 unknown\n",lane }
     else if(cls=="plan"){ m=((cl in wm)?wm[cl]:1.00)
@@ -156,22 +162,19 @@ _prof_mark() {
 _prof_dump() { [ -n "${_ADV_PROF:-}" ] && printf 'advise-prof: %s\n' "$_prof_marks" >&2; }
 
 # _adv_lane_id <lane> <alias> <resolved> -> the exact id the lane actually runs today.
-# cc aliases resolve via OSRC_CLAUDE_CURRENT_IDS (fable->claude-fable-5-1, opus->claude-opus-5-5,
-# sonnet->claude-sonnet-5-5, haiku->claude-haiku-5-5); gm aliases via the live agy token map
+# cc aliases resolve to the newest of OSRC_CLAUDE_CURRENT_IDS (from the cached catalog, see
+# _claude_ids_load) and the ids in rows.jsonl; gm aliases via the live agy token map
 # (gemini-pro->gemini-4-neon-high today). Everything else keeps its model-table resolved id.
 _adv_lane_id() {
-  local lane="$1" a="$2" r="$3" pair e t=""
+  local lane="$1" a="$2" r="$3" pair e="" t=""
   case "$lane" in
-    cc) # Current id comes from the LIVE catalog (newest claude-<alias>-* family in
-        # rows.jsonl): OSRC_CLAUDE_CURRENT_IDS still says fable->5-1 while the
-        # catalog already carries claude-fable-5-2. Env is the offline fallback.
-        t="$(grep -o "\"family\":\"claude-${a}-[0-9][0-9-]*\"" \
-             "$OSRC_ADVISE_DIR/rows.jsonl" 2>/dev/null | cut -d'"' -f4 | sort -u \
+    cc) for pair in $OSRC_CLAUDE_CURRENT_IDS; do
+          [ "${pair%%|*}" = "$a" ] && e="${pair#*|}"
+        done
+        t="$({ [ -z "$e" ] || printf '%s\n' "$e"; grep -o "\"family\":\"claude-${a}-[0-9][0-9-]*\"" \
+             "$OSRC_ADVISE_DIR/rows.jsonl" 2>/dev/null | cut -d'"' -f4; } | sort -u \
              | _vsort 2>/dev/null | tail -1)"
-        if [ -n "$t" ]; then printf '%s' "$t"; return 0; fi
-        for pair in $OSRC_CLAUDE_CURRENT_IDS; do
-          e="${pair%%|*}"; [ "$e" = "$a" ] && { printf '%s' "${pair#*|}"; return 0; }
-        done ;;
+        [ -n "$t" ] && { printf '%s' "$t"; return 0; } ;;
     gm) t="$(declare -f _agy_model_token >/dev/null && _agy_model_token "$a" 2>/dev/null)"
         [ -n "$t" ] && { printf '%s' "$t"; return 0; } ;;
   esac
@@ -234,10 +237,14 @@ cmd_advise() {
     _advise_refresh_detached
   fi
 
-  local category field threshold difficulty frontier_needed=0
+  _models_refresh_if_stale; _claude_ids_load
+
+  local category field own_field threshold difficulty frontier_needed=0 _pf=0 _mo=0
   category="$(_classify_task "$task")"
-  field="$(_bench_score_field "$category")"
-  threshold="$(_bench_threshold_for "$category")"
+  own_field="$(_bench_score_field "$category")"; field="$(_bench_live_field "$category")"
+  threshold="$(_bench_live_threshold "$category" "$field")"
+  [ "$field" = "$own_field" ] || _mo=1
+  _adv_plan_first && _pf=1
   difficulty="$(_task_difficulty "$task")"
   if [ -z "$selection_effort" ]; then
     case "$difficulty" in hard) selection_effort=high ;; *) selection_effort=medium ;; esac
@@ -245,9 +252,6 @@ cmd_advise() {
   _frontier_needed "$task" "$selection_effort" && frontier_needed=1
   [ -z "${_ADV_PROF:-}" ] || _prof_mark classify
 
-  # Live per-lane limits, read once, so a nearly-exhausted subscription lane is deprioritized in the
-  # recommendation itself (not only by the separate conserve-routing layer). Best-effort; empty -> no
-  # penalty anywhere. Opt out with OSRC_ADVISE_CONSERVE=0.
   # Live per-lane limits, read once, so a nearly-exhausted subscription lane is deprioritized in the
   # recommendation itself (not only by the separate conserve-routing layer). Best-effort; empty -> no
   # penalty anywhere. Opt out with OSRC_ADVISE_CONSERVE=0.
@@ -260,7 +264,7 @@ cmd_advise() {
   # after use. Scratch lives under $OSRC_HOME (always exists) — never mkdir $OSRC_ADVISE_DIR
   # here: its mere existence toggles the "sources:" status line in the output.
   local _adv_limits="" _gate_limits="" _limits_once=""
-  local _par_lim="" _par_hist="" _par_cat="" _p_lim="" _p_hist="" _p_cat=""
+  local _par_lim="" _par_res="" _par_hist="" _par_cat="" _p_lim="" _p_res="" _p_hist="" _p_cat=""
   local _par_root="${OSRC_HOME:-$HOME/.outsourcerer}"
   if [ "${OSRC_ADVISE_CONSERVE:-1}" != "0" ] || [ "${OSRC_LANE_LIMIT_GATE:-1}" != "0" ]; then
     _par_lim="$_par_root/.par-lim.$$"; _par_res="$_par_root/.par-res.$$"
@@ -286,6 +290,8 @@ cmd_advise() {
   local conserve_notes="" _limit_notes="" _gate_seen="" _gate_rows=""
   local _pool _lane_rows="" _slug_rows="" _hist_rows="" _deny_rows="" _excl_rows="" _lim_rows="" _w_rows="" _scored _hr_rows="" _parked_rows=""
   _pool="$(_advise_candidate_rows "$field" | _devin_plan_pool_filter)"   # #95: a recorded Devin Free plan drops Pro-only dv rows
+  local _bill_rows="" _par_bill="$_par_root/.par-bill.$$" _p_bill
+  ( _adv_billed_rows "$_pool" >"$_par_bill" 2>/dev/null ) & _p_bill=$!
   [ -z "${_ADV_PROF:-}" ] || _prof_mark pool
 
   # Lane descriptors once: image/plan/conserve fields + the tokens _lane_by_token resolves on.
@@ -327,6 +333,9 @@ _ADV_LANE_FIELDS
     [ -n "$_sl" ] && _slug_rows="${_slug_rows}R|${_r}|${_sl}
 "
   done < <(printf '%s\n' "$_pool" | awk -F'|' '$2 ~ /^gemini-.+-(neon|argon|hydrogen|carbon)/{print $2}' | sort -u)
+  _slug_rows="${_slug_rows}
+$(_adv_bench_slug_rows "$_pool")
+"
   [ -z "${_ADV_PROF:-}" ] || _prof_mark slugs
 
   # Local outcome history folded ONCE for every lane at this category (same math as _history_mult,
@@ -395,7 +404,8 @@ _ADV_LANE_FIELDS
   [ -n "$_par_lim" ] && [ -f "$_par_lim" ] && _limits_once="$(cat "$_par_lim")"
   [ -n "$_p_hist" ] && wait "$_p_hist"
   [ -n "$_par_hist" ] && [ -f "$_par_hist" ] && _hist_rows="$(cat "$_par_hist")"
-  rm -f "$_par_lim" "$_par_hist" 2>/dev/null
+  wait "$_p_bill"; _bill_rows="$(cat "$_par_bill" 2>/dev/null)"
+  rm -f "$_par_lim" "$_par_hist" "$_par_bill" 2>/dev/null
   [ "${OSRC_ADVISE_CONSERVE:-1}" != "0" ] && _adv_limits="$_limits_once"
   [ "${OSRC_LANE_LIMIT_GATE:-1}" != "0" ] && _gate_limits="$_limits_once"
 
@@ -426,8 +436,8 @@ _ADV_LANE_FIELDS
       [ -n "$_mt" ] && _lim_rows="${_lim_rows}T2|${_mw}|${_mt}
 "
     fi
-  done < "$_par_res" 2>/dev/null
-  rm -f "$_par_res"
+  done < "${_par_res:-/dev/null}" 2>/dev/null
+  [ -z "$_par_res" ] || rm -f "$_par_res"
   if [ -f "$OSRC_MODELS_JSON" ] && have jq; then
     _models_rows="$(jq -r '
       .data[] | ["M",.id,(.pricing.prompt//"0"),(.pricing.completion//"0")] | join("|")' "$OSRC_MODELS_JSON" 2>/dev/null)"
@@ -439,11 +449,12 @@ _ADV_LANE_FIELDS
     printf '%s\n' "$_pool" | awk -F'|' 'NF{print "P|"$0}'
     printf '%s' "$_lane_rows"
     [ -f "$OSRC_BENCH_JSON" ] && have jq && jq -r --arg f "$field" '
-      .data[] | ["B",.model_permaslug,(.[$f]//0),(.pricing.prompt//"0"),(.pricing.completion//"0")] | join("|")' "$OSRC_BENCH_JSON" 2>/dev/null
+      .data[] | ["B",.model_permaslug,(.[$f]//""),(.pricing.prompt//"0"),(.pricing.completion//"0")] | join("|")' "$OSRC_BENCH_JSON" 2>/dev/null
     printf '%s' "$_slug_rows"
     printf '%s' "$_models_rows"
     printf '%s' "$_hist_rows"
     printf '%s' "$_deny_rows$_excl_rows"
+    printf '%s\n' "$_bill_rows"
     printf '%s' "$_lim_rows"
   } | awk -F'|' -v OFS='|' \
       -v thr="$threshold" -v eff="$selection_effort" -v dif="$difficulty" -v cat="$category" \
@@ -496,7 +507,7 @@ _ADV_LANE_FIELDS
       END{ for(i=1;i<=n;i++){ p=0
           if(mt[i]=="1" && tr[i]=="capable" && vw[i]+0 > fm[ff[i]]+0) p=1
           split(r[i],F,"|"); F[9]=p
-          printf "%s",F[1]; for(j=2;j<=10;j++) printf "|%s",F[j]; printf "\n" } }')"
+          printf "%s",F[1]; for(j=2;j<=11;j++) printf "|%s",F[j]; printf "\n" } }')"
     results="$(printf '%s' "$results_p" | cut -d'|' -f1-9)"
   fi
   [ -z "${_ADV_PROF:-}" ] || _prof_mark variant
@@ -505,11 +516,13 @@ _ADV_LANE_FIELDS
   # Per candidate: quality from the best-covering source for this task class, REAL $/task
   # (bench-measured; else list-price x measured/median tokens), speed telemetry. rows.jsonl
   # is rebuilt by the detached refresher; absent/cold -> legacy ranking below, unchanged.
+  # Row facts for the pickers: S|alias|lane|plan|no-cash|measured (see lib/advise-rules.sh).
+  local _facts; _facts="$(awk -F'|' 'NF>=11{print "S|"$1"|"$3"|"$10"|"(($10=="1"||($6!="per use"&&$6+0<=0))?1:0)"|"$11}' <<<"$results_p")"
   local _fx="" have_factors=0 results2="" _share="${OSRC_ADVISE_QUALITY_SHARE:-0.85}"
   case "$difficulty" in light) _dshare="${OSRC_ADVISE_QUALITY_SHARE_LIGHT:-0.75}" ;;
                         hard)  _dshare="${OSRC_ADVISE_QUALITY_SHARE_HARD:-0.97}" ;;
                         *)     _dshare="$_share" ;; esac
-  local f_q="" f_qsrc="" f_cost="" f_csrc="" f_tok="" f_tps="" f_lat="" f_secs=""
+  local f_q="" f_qsrc="" f_cost="" f_csrc="" f_tok="" f_tps="" f_lat="" f_secs="" f_plan=""
   # rec_* declared here (unconditionally, once per call): a `local rec_alias=""` below the
   # warm pick would silently wipe the chosen row — and did, leaking the pick's factor values
   # onto the cohort fallback's model. Declaring it inside the factors `if` would be just as
@@ -517,7 +530,7 @@ _ADV_LANE_FIELDS
   local rec_alias="" rec_resolved="" rec_lane="" rec_tier="" rec_reason=""
   if [ "${OSRC_ADVISE_FACTORS:-1}" != "0" ] && [ -s "$OSRC_ADVISE_DIR/rows.jsonl" ] && have python3; then
     # Join on the id the LANE actually runs, not the table alias: fable->
-    # claude-fable-5-2, opus->claude-opus-5-5 etc. come from the lane resolver,
+    # claude-fable-5-2, opus->claude-opus-5-6 etc. come from the lane resolver,
     # never a hand list. Unresolvable keeps the original resolved id.
     local _fx_in="" _fr_map="" _smap="" _fa _fr _fl _frest _fkey _frid
     while IFS='|' read -r _fa _fr _fl _frest; do
@@ -531,9 +544,7 @@ _ADV_LANE_FIELDS
         claude-fable-*|claude-opus-*|claude-sonnet-*|claude-haiku-*)
           _ff="${_fr#claude-}"; _sf="claude-${_ff%%-*}"
           case "$_smap" in *"|${_sf}:"*) ;; *)
-            _sn="$(grep -o "\"family\":\"${_sf}-[0-9][0-9-]*\"" \
-                   "$OSRC_ADVISE_DIR/rows.jsonl" 2>/dev/null | cut -d'"' -f4 \
-                   | sort -u | _vsort 2>/dev/null | tail -1)"
+            _sn="$(_adv_lane_id cc "${_sf#claude-}" "")"
             _smap="${_smap}|${_sf}:${_sn}" ;; esac
           _sn="${_smap#*|${_sf}:}"; _sn="${_sn%%|*}"
           [ -n "$_sn" ] && [ "$_sn" != "$_fr" ] && _parked_rows="${_parked_rows}S2|${_fr}|${_sn}
@@ -551,12 +562,14 @@ _ADV_LANE_FIELDS
     results2="$({
       printf '%s\n' "$base_map" | awk -F'|' 'NF{print "B|"$0}'
       printf '%s' "$_fr_map"
+      printf '%s\n' "$_facts"
       printf '%s\n' "$_fx"      | awk -F'|' 'NF{print "F|"$0}'
 
       printf '%s' "$_models_rows"
       printf '%s' "$_hist_rows"
       printf '%s\n' "$results"  | awk 'NF'
     } | awk -F'|' -v OFS='|' -v th="$threshold" -v share="$_dshare" '
+      $1=="S" && NF==6 { pln[$2"|"$3]=$4; next }
       $1=="B" { raw[$2]=$3; next }
       $1=="M" { mpin[$2]=$3; mpout[$2]=$4; next }
       $1=="H" { hbf[$2]=$7+0; next }
@@ -590,21 +603,13 @@ _ADV_LANE_FIELDS
           if (pi!="") { coc = tk[key]*(0.75*pi+0.25*(po+0)); csc = "est:list-price x tok"; coc = sprintf("%.4f", coc) }
         }
         $2=key
-        print $0, qq, qs[key], coc, csc, tk[key], tp[key], lt[key], sc[key], hbf[$3]+0, bar
+        print $0, qq, qs[key], coc, csc, tk[key], tp[key], lt[key], sc[key], hbf[$3]+0, bar, pln[$1"|"$3]+0
       }')"
-    # Warm pick: cheapest qualifier by REAL cost (speed tiebreak); demoted variants never
-    # qualify; frontier-required tasks stay frontier-tier. No cost -> never wins on cost.
+    # Warm pick: plan lanes first, then the cheapest qualifier by REAL cost (speed tiebreak).
+    # Demoted variants never qualify; frontier-required tasks stay frontier-tier; a row with no
+    # live-source score never wins here (the cohorts below decide when nothing scored qualifies).
     local _pick
-    _pick="$(printf '%s\n' "$results2" | awk -F'|' -v fn="$frontier_needed" '
-      NF>=18 && $8=="1" && $9!="1" && $12!="" && $18<3 && (fn!="1" || $4=="frontier") {
-        c=$12+0; t=$15+0; s=$17+0
-        if (!n || c<bc || (c==bc && t>bt) || (c==bc && t==bt && s<bs))
-          { n++; bc=c; bt=t; bs=s; keep=$0 }
-        if ($11!="") {
-          if (!ns || c<bcs || (c==bcs && t>bts) || (c==bcs && t==bts && s<bss))
-            { ns++; bcs=c; bts=t; bss=s; keeps=$0 }
-        }
-      } END { if (ns) print keeps; else if (n) print keep }')"
+    _pick="$(printf '%s\n' "$results2" | awk -F'|' -v fn="$frontier_needed" -v pf="$_pf" "$_OSRC_WARM_PICK_AWK")"
     if [ -n "$_pick" ]; then
       rec_alias="$(printf '%s' "$_pick" | cut -d'|' -f1)"
       rec_resolved="$(printf '%s' "$_pick" | cut -d'|' -f2)"
@@ -616,7 +621,8 @@ _ADV_LANE_FIELDS
       f_tps="$(printf '%s' "$_pick" | cut -d'|' -f15)"; f_lat="$(printf '%s' "$_pick" | cut -d'|' -f16)"
       f_secs="$(printf '%s' "$_pick" | cut -d'|' -f17)"
       rec_reason="cheapest qualifying model on real cost per task (effort $selection_effort)"
-      [ -z "$f_qsrc" ] && rec_reason="cheapest runnable fallback (no live-source score; tier-proxy only)"
+      f_plan="$(printf '%s' "$_pick" | cut -d'|' -f20)"
+      [ "$_pf$f_plan" = 11 ] && rec_reason="qualifies on a plan you already pay for, \$0 cash (effort $selection_effort); lowest list price among those"
     fi
     # Fold updated meets back into the 9-col shape every downstream reader expects.
     results="$(printf '%s\n' "$results2" | cut -d'|' -f1-9)"
@@ -642,38 +648,17 @@ _ADV_LANE_FIELDS
   fi
 
   [ -z "${_ADV_PROF:-}" ] || _prof_mark factors
-  # Pick recommendation in two cohorts to avoid subscription lanes dominating value ratio.
-  # Subscription lanes (cx/cc/dv/gm): ranked by score (cost is plan-limited, not comparable to per-token).
-  # Paid lanes (or/codex): ranked by value ratio (score / cost_per_m).
-  # Prefer subscription if it meets threshold; else best paid by value ratio; else highest score overall.
+  # Cohort bests (lib/advise-rules.sh). Plan lanes rank by score (their cost is $0 cash, not
+  # comparable per token), cash lanes by value ratio; under plan-first a qualifying plan row
+  # outranks every cash one, and on a substitute field stand-in scores never outrank measured ones.
   local capable_best_alias="" capable_best_resolved="" capable_best_lane="" capable_best_tier="" capable_best_vr=""
   local frontier_best_alias="" frontier_best_resolved="" frontier_best_lane="" frontier_best_tier="" frontier_best_score=""
   local sub_best_alias="" sub_best_resolved="" sub_best_lane="" sub_best_score=""
   local paid_best_alias="" paid_best_resolved="" paid_best_lane="" paid_best_vr=""
   local any_best_alias="" any_best_resolved="" any_best_lane="" any_best_score=""
-  # One awk over the post-factor results picks all five cohort bests — the same strict->
-  # first-wins rules as the original loop, with the variant-weight tiebreak on capable ties.
-  # Plan-limited membership comes from the lane map, not a per-row function call.
   local _coh
-  _coh="$({
-    printf '%s' "$_lane_rows"
-    printf '%s\n' "$results" | awk 'NF'
-  } | awk -F'|' -v eff="$selection_effort" "$_OSRC_VW_AWK"'
-    $1=="L"{ nl++; ln[nl]=$2; la[nl]=$3; ld[nl]=($4==""?"-":$4); ldb[nl]=$5
-             lplan[$2]=$7; next }
-    NF>=9{ a=$1; s=$5+0; v=$7+0; cl=laneof($3)
-      if(s>as){ as=s; av=$0 }
-      if($8!="1") next
-      if($4=="capable" && $9+0!=1){ w=_avw($2,eff)
-        if(!cn || v>cv || (v==cv && w+0<cw+0)){ cn=1; cv=v; cw=w; cb=$0 } }
-      if($4=="frontier" && s>fs){ fs=s; fb=$0 }
-      if(lplan[cl]=="yes" || $3=="dv"){ if(s>ss){ ss=s; sb=$0 } }
-      else if(!pn || v>pv){ pn=1; pv=v; pb=$0 } }
-    END{ if(av!=""){split(av,F,"|"); print "ANY|"F[1]"|"F[2]"|"F[3]"|"F[4]"|"F[5]}
-         if(cb!=""){split(cb,F,"|"); print "CAP|"F[1]"|"F[2]"|"F[3]"|"F[4]"|"F[7]}
-         if(fb!=""){split(fb,F,"|"); print "FRO|"F[1]"|"F[2]"|"F[3]"|"F[4]"|"F[5]}
-         if(sb!=""){split(sb,F,"|"); print "SUB|"F[1]"|"F[2]"|"F[3]"|"F[4]"|"F[5]}
-         if(pb!=""){split(pb,F,"|"); print "PAID|"F[1]"|"F[2]"|"F[3]"|"F[4]"|"F[7]} }')"
+  _coh="$(printf '%s\n%s\n' "$_facts" "$results" | awk -F'|' -v eff="$selection_effort" -v fn="$frontier_needed" \
+    -v pf="$_pf" -v mo="$_mo" "$_OSRC_VW_AWK$_OSRC_FACTS_AWK$_OSRC_COHORT_AWK")"
   local _ck _cv _cr _cl2 _ct _cx
   while IFS='|' read -r _ck _ca _cr _cl2 _ct _cx; do
     [ -n "$_ck" ] || continue
@@ -706,6 +691,10 @@ _ADV_LANE_FIELDS
     rec_alias="$any_best_alias"; rec_resolved="$any_best_resolved"; rec_lane="$any_best_lane"
     rec_reason="highest score (score $any_best_score, no model met ${category} threshold $threshold, consider escalating)"
   fi
+  local pick_lane="$rec_lane" rec_measured=1   # the ranked row, before lane routing moves it
+  if [ -z "$f_qsrc" ] && ! awk -F'|' -v a="$rec_alias" -v l="$rec_lane" '$2==a && $3==l && $6=="1"{f=1} END{exit !f}' <<<"$_facts"; then
+    rec_measured=0; rec_reason="$rec_reason; no benchmark data for this model, its score is a tier stand-in"
+  fi
   # rec_effort is the effort the PICKED row actually carries (resolved may be
   # opus@high), never the requested selection_effort — the reason must not contradict the pick.
   local rec_effort="${rec_resolved##*@}"
@@ -735,8 +724,9 @@ _ADV_LANE_FIELDS
       printf '%s' "$_w_rows"
       printf '%s' "$_models_rows"
       printf '%s\n' "$_cat_rows"
+      printf '%s\n' "$_bill_rows"
       for _l in $rec_lane $OSRC_LANE_REGISTRY or dv warp local; do printf 'Q|%s\n' "$_l"; done
-    } | awk -F'|' -v rid="$rec_resolved" "$_OSRC_VW_AWK$_OSRC_MARG_AWK")"
+    } | awk -F'|' -v rid="${rec_resolved%%@*}" "$_OSRC_VW_AWK$_OSRC_MARG_AWK")"
     [ -n "${_ADV_DEBUG:-}" ] && printf 'MARG>>>\n%s\n<<<\n' "$_marg" >&2
     local _mline
     _rlanes=""; _marg_map=""
@@ -765,6 +755,8 @@ _ADV_LANE_FIELDS
       [ "$_ml" = "$_l" ] || _lc=""
       _lcost="${_lc%% *}"; _lbasis="${_lc##* }"
       case "$_lcost" in ''|-1|*[!0-9.]*) continue ;; esac   # unknown/BYOK never wins on cost
+      # Never leave a plan lane (or one whose per-use price is unknown) for a cash price.
+      case "$_pf:$_lbasis:$rec_cost_basis" in 1:est:plan|1:est:overage|?:est:metered) continue ;; esac
       if [ -z "$_bestcost" ] || awk -v a="$_lcost" -v b="$_bestcost" 'BEGIN{exit (a+0 < b+0)?0:1}'; then
         _bestcost="$_lcost"; rec_lane="$_l"; rec_cost_basis="$_lbasis"
       fi
@@ -800,26 +792,15 @@ _ADV_LANE_FIELDS
   local rec_pct; rec_pct="$(awk -v m="$rec_mult" 'BEGIN{printf "%+.0f", (m-1)*100}')"
   # Ranked fallback shortlist: the SAME preference order the recommendation uses, as an ordered list so
   # a caller can retry the next candidate when the top pick hits a transport failure (rate limit / 5xx /
-  # timeout). Rank groups mirror the picker exactly: capable value leads normally, frontier leads when
-  # required, and everything below threshold follows by score, so shortlist[0] IS
-  # the recommendation. Ordering only: this ranks candidates, it never asserts any of them will succeed.
+  # timeout). Rank groups mirror the picker (_OSRC_SHORTLIST_AWK) and the picked row
+  # itself always leads, so shortlist[0] IS the recommendation. Ordering only: this ranks candidates, it never asserts any of them will succeed.
   local _sl _sl_sorted
-  _sl="$(printf '%s\n' "$results" | awk -F'|' -v eff="$selection_effort" -v fn="$frontier_needed" \
-    "$_OSRC_VW_AWK"'
-    NF>=9{ a=$1; g=2; p=$5+0
-      if(fn=="1"){ if($8=="1" && $4=="frontier"){g=0;p=$5+0}
-        else if($8=="1" && $4=="capable"){g=1;p=$7+0} }
-      else { if($8=="1" && $4=="capable"){g=0;p=$7+0}
-        else if($8=="1"){g=1;p=$5+0} }
-      if($9+0==1 && g==0){ g=1; p=$5+0 }
-      printf "%d|%s|%s|%s|%s|%s|%s|%s|%s|%d\n", g, p, $1, $2, $3, $8, $5, $7, $9, _avw($2,eff) }')"
+  _sl="$(printf '%s\n%s\n' "$_facts" "$results" | awk -F'|' -v eff="$selection_effort" -v fn="$frontier_needed" \
+    -v pf="$_pf" -v mo="$_mo" -v ra="$rec_alias" -v rr="$rec_resolved" -v rl="$pick_lane" \
+    "$_OSRC_VW_AWK$_OSRC_FACTS_AWK$_OSRC_SHORTLIST_AWK")"
   # group asc, then the group-appropriate primary desc. -s (stable) so ties keep input (table) order,
-  # matching the picker's first-wins on equal score/ratio — this is what makes shortlist[0] == the pick.
+  # matching the picker's first-wins on equal score/ratio.
   _sl_sorted="$(printf '%s' "$_sl" | grep -v '^$' | sort -s -t'|' -k1,1n -k2,2rn -k10,10n)"
-
-  # group asc, then the group-appropriate primary desc. -s (stable) so ties keep input (table) order,
-  # matching the picker's first-wins on equal score/ratio — this is what makes shortlist[0] == the pick.
-  local _sl_sorted; _sl_sorted="$(printf '%s' "$_sl" | grep -v '^$' | sort -s -t'|' -k1,1n -k2,2rn -k10,10n)"
   local shortlist_json="[]"
   if have jq; then
     shortlist_json="$(printf '%s\n' "$_sl_sorted" \
@@ -832,7 +813,7 @@ _ADV_LANE_FIELDS
   [ -n "$_bstale" ] && { _bstale_json=true; _bench_asof="${_bstale#*$'\t'}"; }
   if [ "$json_out" -eq 1 ]; then
     jq -n \
-      --arg task "$task" --arg category "$category" --arg field "$field" --arg threshold "$threshold" \
+      --arg task "$task" --arg category "$category" --arg field "$field" --arg own_field "$own_field" --argjson measured "$rec_measured" --arg fplan "$f_plan" --arg threshold "$threshold" \
       --arg rec_alias "$rec_alias" --arg rec_resolved "$rec_resolved" --arg rec_lane "$rec_lane" \
       --arg rec_cost_basis "$rec_cost_basis" \
       --arg rec_tier "$rec_tier" --arg effort "$selection_effort" --arg difficulty "$difficulty" \
@@ -843,10 +824,10 @@ _ADV_LANE_FIELDS
       --argjson shortlist "$shortlist_json" \
       --arg fq "$f_q" --arg fqsrc "$f_qsrc" --arg fcost "$f_cost" --arg fcsrc "$f_csrc" \
       --arg ftps "$f_tps" --arg fsecs "$f_secs" --arg srcs "$(_advise_src_status 2>/dev/null)" \
-      '{task:$task, category:$category, difficulty:$difficulty, effort:$effort, score_field:$field, threshold:$threshold,
-        recommendation:{alias:$rec_alias, model:$rec_resolved, lane:$rec_lane, cost_basis:(if $rec_cost_basis=="" then null else $rec_cost_basis end), tier:$rec_tier, reason:$rec_reason},
+      '{task:$task, category:$category, difficulty:$difficulty, effort:$effort, score_field:$field, score_field_wanted:$own_field, threshold:$threshold,
+        recommendation:{alias:$rec_alias, model:$rec_resolved, lane:$rec_lane, cost_basis:(if $rec_cost_basis=="" then null else $rec_cost_basis end), tier:$rec_tier, measured:($measured==1), reason:$rec_reason},
         factors:(if $fq=="" and $fcost=="" then null else {quality:(if $fq=="" then null else ($fq|tonumber?) end), quality_source:(if $fqsrc=="" then null else $fqsrc end),
-                 cost_per_task:(if $fcost=="" then null else ($fcost|tonumber?) end), cost_source:(if $fcsrc=="" then null else $fcsrc end),
+                 cost_per_task:(if $fcost=="" then null else ($fcost|tonumber?) end), cost_source:(if $fcsrc=="" then null else $fcsrc end), plan_covered:($fplan=="1"),
                  tok_per_s_p50:(if $ftps=="" then null else ($ftps|tonumber?) end), task_secs:(if $fsecs=="" then null else ($fsecs|tonumber?) end)} end),
         sources:(if $srcs=="" then null else $srcs end),
         shortlist:$shortlist,
@@ -869,6 +850,7 @@ _ADV_LANE_FIELDS
     else
       echo "   bar:   >= ${_dshare}x best runnable score on the same source (score field: $field)"
     fi
+    [ "$_mo" = 1 ] && echo "   scored on: $field (threshold $threshold; the benchmark feed has no usable $own_field right now)"
     echo "   effort tip: start at this level, re-run the same task one rung lower; if quality holds, keep the cheaper rung (medium often matches high at lower cost)."
     if [ "$has_bench" = "1" ]; then
       echo "   benchmark data: live (OpenRouter, $(jq -r '.meta.as_of // "?"' "$OSRC_BENCH_JSON" 2>/dev/null), $bench_count/$total_count models)"
@@ -883,8 +865,9 @@ _ADV_LANE_FIELDS
       echo "   benchmark cache is $_bage (as of $_ba); refresh: $0 advise --refresh \"$task\""
     fi
     [ -n "$conserve_notes" ] && echo "   conservation: $conserve_notes (limits-left folded into the score; disable with OSRC_ADVISE_CONSERVE=0)"
+    local _gate_phrs=""
     if [ -n "$_gate_rows" ]; then
-      local _gate_txt="" _gate_phrs="" _g _gbw _gu _glane _gres _gph _kt _ka _kr _kl _ku _kres
+      local _gate_txt="" _g _gbw _gu _glane _gres _gph _kt _ka _kr _kl _ku _kres
       while IFS= read -r _g; do
         [ -n "$_g" ] || continue
         _gbw="${_g%%=*}"; _gu="${_g#*=}"; _gu="${_gu%% *}"
@@ -925,16 +908,16 @@ _ADV_LANE_FIELDS
       _shp="$(awk -v q="$f_q" -v b="$_bq" 'BEGIN{if(b>0)printf "%.0f",100*q/b; else print "?"}')"
       echo "   quality: $f_q ($f_qsrc) — ${_shp}% of best runnable ($_bq); gate: >= ${_dshare}x best-on-source"
     fi
-    [ -n "$f_cost" ] && echo "   cost:    \$$(awk -v c="$f_cost" 'BEGIN{printf "%.2f",c}')/task ($f_csrc)"
+    local _fc=""; [ -n "$f_cost" ] && _fc="\$$(awk -v c="$f_cost" 'BEGIN{printf "%.2f",c}')/task"
+    if [ "$_pf$f_plan" = 11 ]; then echo "   cost:    \$0 cash, on your plan${_fc:+ (at list price: $_fc, $f_csrc)}"
+    elif [ -n "$_fc" ]; then echo "   cost:    $_fc ($f_csrc)"; fi
     local _runner _r2 _r3 _rc _rs
-    _runner="$(printf '%s\n' "$results2" | awk -F'|' -v win="$rec_resolved" -v fn="$frontier_needed" '
-      NF>=18 && $8=="1" && $9!="1" && $12!="" && $18<3 && $2!=win && $11!="" && (fn!="1" || $4=="frontier") {
-        c=$12+0; if (!n || c<bc) { n++; bc=c; keep=$0 }
-      } END { if (n) print keep }')"
+    _runner="$(printf '%s\n' "$results2" | awk -F'|' -v win="$rec_resolved" -v fn="$frontier_needed" -v pf="$_pf" "$_OSRC_WARM_PICK_AWK")"
     if [ -n "$_runner" ]; then
       _r2="$(cut -d'|' -f2 <<<"$_runner")"; _r3="$(cut -d'|' -f3 <<<"$_runner")"
       _rc="$(cut -d'|' -f12 <<<"$_runner")"; _rs="$(cut -d'|' -f13 <<<"$_runner")"
-      echo "   runner-up: $_r2 on $_r3 — \$$(awk -v c="$_rc" 'BEGIN{printf "%.2f",c}')/task ($_rs)"
+      [ -n "$_rc" ] && _rc=" — \$$(awk -v c="$_rc" 'BEGIN{printf "%.2f",c}')/task ($_rs)"
+      echo "   runner-up: $_r2 on $_r3$_rc"
     fi
     if [ -n "$f_tps" ] || [ -n "$f_secs" ]; then
       echo "   speed:   ${f_tps:-?} tok/s p50 (OR 30m telemetry${f_lat:+, lat ${f_lat}ms})${f_secs:+ · ~$(awk -v s="$f_secs" 'BEGIN{printf "%.0f",s}')s/task (tbench)}"
@@ -952,7 +935,7 @@ _ADV_LANE_FIELDS
         printf '%s' "$_hr_rows"
         printf '%s' "$_parked_rows"
         printf '%s\n' "$results2"
-      } | awk -F'|' -v win="$rec_resolved|$rec_lane" '
+      } | awk -F'|' -v win="$rec_resolved|$pick_lane" -v pf="$_pf" '
         $1=="G"{ gph[$2]=$3; next }
         $1=="HR"{ hr[$2]=$3; next }
         $1=="S2"{ stale[$2]=$3; next }
@@ -963,9 +946,9 @@ _ADV_LANE_FIELDS
           sk="1"$2
           if($10=="")v=v"unscored: no live-source row"
           else if($8!="1")v=v"below bar "$19
-          else if($12=="")v=v"no cost"
+          else if($12=="" && !(pf=="1" && $20=="1"))v=v"no cost"
           else if($18+0>=3)v=v"lane failing (24h)"
-          else { v=v"qualifies"; sk="0"sprintf("%012.4f",$12) }
+          else { v=v"qualifies" ($20=="1"?" (plan)":""); sk="0" ((pf=="1" && $20!="1")?2:1) sprintf("%012.4f",$12) }
           pk=($2"|"$3==win)?">>":"  "
           if(pk==">>"){ v="pick"; sk="00"sprintf("%012.4f",$12+0) }
           lft=(hr[$3]==""?"?":(100-hr[$3])"%")

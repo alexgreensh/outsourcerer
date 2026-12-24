@@ -43,7 +43,7 @@ _osrc_hub_is_orch() {
   [ -d "$(_osrc_hub_seen "$1")" ] || [ -f "$OSRC_HOME/hub/projects/$1.json" ] && return 0
   for f in "$OSRC_HOME/owners/$1"/*; do
     [ -f "$f" ] || continue
-    case "${f##*/}" in .*|watch.*) continue ;; esac
+    case "${f##*/}" in .*|watch.*|plan.*) continue ;; esac
     return 0
   done
   return 1
@@ -62,7 +62,7 @@ osrc_hub_beat_if_known() {
 osrc_hub_seen_lane() {
   local s d; s="$(_osrc_hub_sid "${1:-}")"
   [ -n "$s" ] && [ -n "${2:-}" ] || return 0
-  case "$2" in */*|.*|watch.*) return 0 ;; esac
+  case "$2" in */*|.*|watch.*|plan.*) return 0 ;; esac
   d="$(_osrc_hub_seen "$s")"; [ -L "$d" ] && return 0
   mkdir -p "$d" 2>/dev/null && touch "$d/.beat" "$d/$2" 2>/dev/null
   return 0
@@ -93,7 +93,7 @@ _osrc_hub_ended_ids() {
   for f in "$d"/*; do
     [ -f "$f" ] || continue
     id="${f##*/}"
-    case "$id" in .*|watch.*) continue ;; esac
+    case "$id" in .*|watch.*|plan.*) continue ;; esac
     [ -e "$OSRC_HOME/owners/$1/$id" ] && continue
     files+=("$f")
   done

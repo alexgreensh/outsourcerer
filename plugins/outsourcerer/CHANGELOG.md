@@ -2,6 +2,21 @@
 
 All notable changes to the Outsourcerer plugin are documented here.
 
+## 0.21.0
+
+- **A started plan advances by itself.** A plan used to move only while someone ran `plan run`, so a finished job could wait for hours. Now a small background process per plan checks each finished job, lands it if you asked for `--auto-land`, and starts what is ready, about once a minute.
+- **A plan that needs you says so until you act.** A land conflict, a held task, a failed task or a plan that stopped moving is now a `supervise` event with the exact next command, repeated while it is unresolved. `plan auto status` shows it on request, `plan auto off` stops it for one plan, and `OSRC_PLAN_AUTO=0` for all.
+- **No desktop pop-ups unless you ask for them.** Desktop notifications are now off by default, because the session that runs the lanes already gets every event. `outsourcerer notify on` brings them back, `notify off` stops them, `notify status` says which. Beacons and watchers that are already running this version follow the switch without a restart. `OSRC_NOTIFY_CMD` keeps working when set, and events still reach `supervise`, Mission Control and the log.
+- **`sol`, `terra` and `luna` follow Codex's own model list.** They meant GPT-5.6 even after Codex retired it. They now follow the successor Codex names (today `sol` is `gpt-6.2-sol` and `terra` is `gpt-6.1-terra`), in every lane, in `advise`, in the exclude list and in the effort floor. Without that list they keep their written ids.
+- **`-m astra` runs on your ChatGPT plan and `-m neon` on your Google plan.** Both used to go to Devin, which can bill. Excluding `gpt-6.3-astra` now refuses `-m astra` too.
+- **A bare model name nobody knows is refused** instead of sent to Devin. Name the lane with `--provider` to use it anyway.
+- **New Claude models are known without an update.** The cached model catalog now refreshes in the background once it is a day old. It used to refresh only when missing or on request, so one cache was 4 months old. The check runs in `brief`, `advise` and `suggest`, needs no key and never delays a pick. A missing catalog is fetched by `brief`. `OSRC_MODELS_TTL` (seconds) changes the age, `OSRC_MODELS_AUTO_REFRESH=0` turns it off.
+- **`fable`, `opus`, `sonnet` and `haiku` follow the newest release in that catalog**, in the exclude list and in `advise`. Offline they mean Fable 5.2, Opus 5.6, Sonnet 5.6 and Haiku 5.5. Excluding an older version still leaves the alias usable; excluding the current one refuses it.
+- **`advise` no longer waits for its own background refresh** when its output is captured.
+- **`crew` no longer loses work.** A worker's worktree is removed only when everything in it was integrated. Uncommitted, untracked or git-ignored files (dependency caches excepted) keep it, and a reverted worker keeps its branch.
+- **`crew` integrates only finished, committed work.** Commits from a failed, blocked or killed worker are kept for you to look at, not merged. Files, commits or branch switches made by the `--check` command never reach your branch.
+- **`crew` never overwrites your untracked or git-ignored files.** If the result adds a file you already have, it stops, names the file and keeps the result on its own branch. A secret scan that cannot read the changes now blocks them.
+
 ## 0.20.0
 
 - **Mission Control shows the same number everywhere.** "Waiting on you" means one thing on Home, on the project page and in the sidebar: open questions from the last week plus agents that cannot go on. A plain board note or a question you already answered no longer counts. Older questions fold.

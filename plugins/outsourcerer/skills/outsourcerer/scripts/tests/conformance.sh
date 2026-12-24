@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 . "$(dirname "${BASH_SOURCE[0]}")/lib_sigint.sh" && _osrc_sigint_restore "$@"; _osrc_sigint_rc=$?   # before any trap or scratch dir
 . "$(dirname "${BASH_SOURCE[0]}")/lib_scratch.sh" || exit 1
+. "$(dirname "${BASH_SOURCE[0]}")/lib_shards.sh" || exit 1
 # sealed-run-requires: nested-sandbox
 # conformance.sh — U5: per-lane conformance harness (the don't-ship-blind gate).
 #
@@ -37,6 +38,10 @@ note() { echo "SKIP: $1"; skip=$((skip+1)); }
 echo "=== STATIC gate: Phase-0 invariants wired ==="
 
 # 1. Every unit test suite is green (aggregate).
+# No suite downloads the live model catalog (test_model_catalog.sh switches it on over a fake curl).
+export OSRC_MODELS_AUTO_REFRESH=0
+# Nor does one read this machine's Codex model list (test_codex_names.sh writes its own).
+export OSRC_CODEX_MODELS_CACHE=/nonexistent/models_cache.json
 _ALL_SUITES="test_atomic_mkdir_claim test_atomic_lock_paths test_stale_lock_races test_cloud_gate test_no_silent_escalation test_hardening test_escalation_classify \
          test_devin_tls_diagnostics test_devin_printmode_hang test_lane_fallback test_interactive_default test_session_capabilities \
          test_harness_isolation test_autodetach test_advise test_claudex test_copilot \
@@ -80,6 +85,7 @@ _ALL_SUITES="$_ALL_SUITES test_pr10_falsestall_before_quota"
 _ALL_SUITES="$_ALL_SUITES test_cline_lane"
 _ALL_SUITES="$_ALL_SUITES test_skill_bundle"
 _ALL_SUITES="$_ALL_SUITES test_gemini_catalog"
+_ALL_SUITES="$_ALL_SUITES test_live_models"
 _ALL_SUITES="$_ALL_SUITES test_tab_empty_ledger"
 _ALL_SUITES="$_ALL_SUITES test_tokenrouter_lane"
 _ALL_SUITES="$_ALL_SUITES test_fleet_cc_peers"
@@ -110,7 +116,7 @@ _ALL_SUITES="$_ALL_SUITES test_remote_review"
 _ALL_SUITES="$_ALL_SUITES test_require_interactive"
 _ALL_SUITES="$_ALL_SUITES test_session_send_verify"
 _ALL_SUITES="$_ALL_SUITES test_session_control"
-_ALL_SUITES="$_ALL_SUITES test_screen_state test_screen_alerts test_approver_table test_approver_tick test_composer_menu"   # screen reader + approver; D21 menu-under-composer
+_ALL_SUITES="$_ALL_SUITES test_screen_state test_screen_alerts test_approver_table test_approver_tick test_composer_menu test_prompt_keys"   # screen reader + approver; D21 menu-under-composer
 _ALL_SUITES="$_ALL_SUITES test_codex_code_mode_host"
 _ALL_SUITES="$_ALL_SUITES test_codex_windows_sandbox"
 _ALL_SUITES="$_ALL_SUITES test_cloud_autoisolate"
@@ -121,6 +127,7 @@ _ALL_SUITES="$_ALL_SUITES test_mc_stale_log"
 _ALL_SUITES="$_ALL_SUITES test_sed_extract_targets"
 _ALL_SUITES="$_ALL_SUITES test_quota"
 _ALL_SUITES="$_ALL_SUITES test_model_denylist"
+_ALL_SUITES="$_ALL_SUITES test_model_catalog test_codex_names"
 _ALL_SUITES="$_ALL_SUITES test_utf8_guard"
 _ALL_SUITES="$_ALL_SUITES test_supervise_pgroup_kill"
 _ALL_SUITES="$_ALL_SUITES test_session_model_pin_guard"
@@ -145,6 +152,8 @@ _ALL_SUITES="$_ALL_SUITES test_devin_nowrite_floor test_noinit_cap"
 _ALL_SUITES="$_ALL_SUITES test_supervise_pid_baseline"
 _ALL_SUITES="$_ALL_SUITES test_supervise_stop"
 _ALL_SUITES="$_ALL_SUITES test_supervise_events"
+_ALL_SUITES="$_ALL_SUITES test_plan_auto"   # a started plan advances by itself and reports what it cannot settle (lib/plan-auto.sh)
+_ALL_SUITES="$_ALL_SUITES test_advise_rules"   # plan before cash, substitute index, per-use lanes (lib/advise-rules.sh)
 _ALL_SUITES="$_ALL_SUITES test_cash_cap"   # per-job cash cap: warn, wrap-up note, park, resume (lib/cashcap.sh)
 _ALL_SUITES="$_ALL_SUITES test_cash_cap_failclosed"   # cash cap refuses when it cannot read a live meter (H1-H3)
 _ALL_SUITES="$_ALL_SUITES test_watch_lane"
@@ -168,7 +177,9 @@ _ALL_SUITES="$_ALL_SUITES test_factory_land"
 _ALL_SUITES="$_ALL_SUITES test_factory_tasks"
 _ALL_SUITES="$_ALL_SUITES test_lock_owner_probe"
 _ALL_SUITES="$_ALL_SUITES test_factory_exclude"
-_ALL_SUITES="$_ALL_SUITES test_factory_flow"
+_ALL_SUITES="$_ALL_SUITES test_crew"   # crew transaction: only finished, committed work is integrated; nothing unsaved is deleted or overwritten
+_ALL_SUITES="$_ALL_SUITES test_factory_flow test_factory_flow_l5"   # the plan scheduler and flows; parallel plans, gate, review cap, plan start
+_ALL_SUITES="$_ALL_SUITES test_jq_text"   # lib/jq-text.sh: same text as jq through tr, fewer processes; one jq per task list
 _ALL_SUITES="$_ALL_SUITES test_fanout test_underused test_cc_plan_slow"   # wide by default: derived cap, EVENT underused, FAN OUT nudge; D14 slow plan read
 _ALL_SUITES="$_ALL_SUITES test_factory_e2e"
 _ALL_SUITES="$_ALL_SUITES test_factory_pstack"
@@ -187,7 +198,7 @@ _ALL_SUITES="$_ALL_SUITES test_no_pipe_grep_q test_no_pipe_grep_q_fixtures test_
 _ALL_SUITES="$_ALL_SUITES test_attention"   # one attention state per lane (lib/attention.sh)
 _ALL_SUITES="$_ALL_SUITES test_hub_pileup test_job_slots test_hub_slow"   # exports never pile up; one job cap per machine; a slow export is waited for
 _ALL_SUITES="$_ALL_SUITES test_job_state"   # one meaning per job state, and the cancel transition (lib/job_state.sh)
-_ALL_SUITES="$_ALL_SUITES test_no_pipe_grep_q test_no_pipe_grep_q_fixtures test_tests_set_home test_no_real_browser test_no_gnu_timeout test_no_subst_ppid test_declare_f_roundtrip test_agy_headless"
+_ALL_SUITES="$_ALL_SUITES test_state_upkeep"   # files runs leave under OSRC_HOME, the event log rotation
 _ALL_SUITES="$_ALL_SUITES test_no_dead_pid_scan"
 _ALL_SUITES="$_ALL_SUITES test_python_utf8"
 _ALL_SUITES="$_ALL_SUITES test_release_0175"
@@ -195,7 +206,7 @@ _ALL_SUITES="$_ALL_SUITES test_sigint_ignored_start"
 _ALL_SUITES="$_ALL_SUITES test_lane_coord test_send_lock_wait test_rv_watch"   # file leases + inbox --wait; concurrent sends wait for the ledger lock
 _ALL_SUITES="$_ALL_SUITES test_rv_disk"   # 0.18.0 release review: cleanup <id> content safety, disk pause records
 _ALL_SUITES="$_ALL_SUITES test_rv_hub test_rv_factory"   # release review pass 2 (F32-F58): Mission Control truth, hub token, factory verdicts, landing, gates, plan start
-_ALL_SUITES="$_ALL_SUITES test_notify test_notify_paths"   # lane needs-you/done reaches the person: dedupe, cap, quiet hours, channels
+_ALL_SUITES="$_ALL_SUITES test_notify test_notify_paths test_notify_switch"   # lane needs-you/done reaches the person: dedupe, cap, quiet hours, channels
 _ALL_SUITES="$_ALL_SUITES test_plumbing_lanes_plans"   # ship-task Devin rung, --provider alias table, plan start reruns, current plan per owner
 _ALL_SUITES="$_ALL_SUITES test_naming_aliases"   # friendly aliases (checkin, spend, advisors, connect, supervise --install, autopilot/ask-first) reach the same handler
 _ALL_SUITES="$_ALL_SUITES test_first_run"   # install-cli launcher (resolution, never overwrite) + one-time first-run hello
@@ -203,9 +214,10 @@ _ALL_SUITES="$_ALL_SUITES test_retry_search"   # retries search, not repeat: Tri
 _ALL_SUITES="$_ALL_SUITES test_swarm"   # swarm hygiene: lane msg defaults to all, independent candidates, cross-family judges
 _ALL_SUITES="$_ALL_SUITES test_hub_phone test_hub_phone_ack"   # Mission Control on the phone: hub link pin, EVENT mc-sync, payload caps; baseline moves only on hub link synced, owned lock (M9/M10)
 _ALL_SUITES="$_ALL_SUITES test_conformance_zero_suites test_devin_probe_ratelimit"   # a filter selecting no suite fails; doctor + sibling probe know the free-model rate limit
+_ALL_SUITES="$_ALL_SUITES test_preflight_gate test_conformance_shards"   # the local gate and this list: silent crashes, missing files, even shards
 _ALL_SUITES="$_ALL_SUITES test_devin_mcp_reap test_devin_harvest test_sendq_races"   # D8 + D21 sendq races (torture); D8: Devin jobs get a lean MCP home (only --with mcp= servers)
 # test_devin_harvest (torture H12): overlay harvest keeps symlinks, never clobbers concurrent user edits, keeps Devin config.json writes
-_PYTHON_SUITES="test_approval_audit test_shim test_sealed_runner test_sealed_fixes test_review_packet test_supervise_signal test_lean_launch test_rotation_context test_supervise_auto test_agentic_local_cert test_review_lifecycle test_supervise_tick test_sandbox_final test_shell_scratch"
+_PYTHON_SUITES="test_approval_audit test_shim test_sealed_runner test_sealed_fixes test_review_packet test_supervise_signal test_lean_launch test_rotation_context test_supervise_auto test_agentic_local_cert test_review_lifecycle test_supervise_tick test_sandbox_final test_shell_scratch test_hub_post_body"
 _ALL_SUITES="$_ALL_SUITES $_PYTHON_SUITES"
 # Per-suite wall-clock bound. A suite that wedges must fail the gate loudly and quickly, not park
 # it: without a bound a busy-spinning suite would hold the gate indefinitely. Default 600s,
@@ -259,9 +271,9 @@ _run_unit_suite_bounded() {   # <suite.sh>; results in _suite_out, _suite_rc, _s
   # jobs/sessions/locks/registry state perturb a later tmux/session-heavy suite, so suites that
   # pass standalone failed only in the aggregate. Isolate the state (a suite that sets its own
   # OSRC_HOME still overrides this).
-  local suite="$1" secs out_file pid_file expired _home root wd_pid _st pp0
+  local suite="$1" secs out_file pid_file expired _home root wd_pid _st pp0 _t0=$SECONDS
   export TMPDIR="${TMPDIR:-/tmp}"
-  _suite_out=""; _suite_rc=0; _suite_timed_out=0; _suite_secs=""
+  _suite_out=""; _suite_rc=0; _suite_timed_out=0; _suite_secs=""; _suite_took=0
   case "${OSRC_SUITE_TIMEOUT:-}" in
     0) secs=0 ;;                                   # 0 explicitly disables the bound
     ''|*[!0-9]*) secs="$_SUITE_TIMEOUT_DEFAULT" ;; # unset or non-numeric falls back to the default
@@ -342,6 +354,7 @@ _run_unit_suite_bounded() {   # <suite.sh>; results in _suite_out, _suite_rc, _s
   elif [ -n "$wd_pid" ]; then
     kill "$wd_pid" 2>/dev/null; wait "$wd_pid" 2>/dev/null
   fi
+  _suite_took=$((SECONDS - _t0))
   _suite_out="$(cat "$out_file" 2>/dev/null)"
   rm -f "$out_file" "$pid_file" "$expired" 2>/dev/null
   rm -rf "$_home" 2>/dev/null
@@ -387,15 +400,14 @@ _gate_int_sweep() {
 # PATH), not the suite's sandbox: a suite whose run auto-detached into a session was scoping the
 # developer's real Devin skills home and launching the real devin CLI. TMUX_TMPDIR moves the
 # default socket, so every pane a suite opens lands on a throwaway server with the suite's env.
-# OSRC_CONFORMANCE_SHARD=i/n runs every n-th suite starting at i (1-based), so CI can split the
-# ~30 min gate across parallel jobs. The static checks below still run in every shard (seconds).
+# OSRC_CONFORMANCE_SHARD=i/n runs one of n shards (i is 1-based), split by running time in
+# lib_shards.sh, so CI can run the gate as parallel jobs. The static checks run in every shard.
 case "${OSRC_CONFORMANCE_SHARD:-}" in
   '') ;;
   */*) _sh_i="${OSRC_CONFORMANCE_SHARD%/*}"; _sh_n="${OSRC_CONFORMANCE_SHARD#*/}"
        case "$_sh_i$_sh_n" in *[!0-9]*|'') echo "FAIL: OSRC_CONFORMANCE_SHARD must be i/n"; exit 1 ;; esac
        [ "$_sh_n" -ge 1 ] && [ "$_sh_i" -ge 1 ] && [ "$_sh_i" -le "$_sh_n" ] || { echo "FAIL: OSRC_CONFORMANCE_SHARD out of range"; exit 1; }
-       _sh_list=""; _sh_k=0
-       for t in $_ALL_SUITES; do _sh_k=$((_sh_k + 1)); [ $(( (_sh_k - 1) % _sh_n + 1 )) -eq "$_sh_i" ] && _sh_list="$_sh_list $t"; done
+       _sh_list="$(_shard_suites "$_sh_i" "$_sh_n" $_ALL_SUITES)" || { echo "FAIL: could not split the suites into shards"; exit 1; }
        _RUN_SUITES="$_sh_list"; echo "shard $_sh_i/$_sh_n:$(echo $_sh_list | wc -w) suites" ;;
   *) echo "FAIL: OSRC_CONFORMANCE_SHARD must be i/n"; exit 1 ;;
 esac
@@ -502,8 +514,8 @@ if [ "$_JOBS" -le 1 ]; then
     _suite_path="$SCRIPT_DIR/$t.sh"; [ -f "$_suite_path" ] || _suite_path="$SCRIPT_DIR/$t.py"
     if [ -f "$_suite_path" ]; then
       _run_unit_suite_bounded "$_suite_path"
-      _report_unit_suite_result "$t"
-    else note "unit suite $t absent"; fi
+      _report_unit_suite_result "$t"; echo "TIME: $t ${_suite_took}s"
+    else bad "unit suite $t is registered but its file is missing"; fi
   done
 else
   # Parallel pool. Job control (set -m) is what keeps a suite's signal handling the same as in the
@@ -532,7 +544,7 @@ else
         ( export TMUX_TMPDIR="$_conf_tmux_dir/$t"
           _run_unit_suite_bounded "$_suite_path"
           printf '%s' "$_suite_out" > "$_par_dir/$t.out"
-          printf '%s %s %s\n' "$_suite_rc" "$_suite_timed_out" "$_suite_secs" > "$_par_dir/$t.meta.tmp"
+          printf '%s %s %s %s\n' "$_suite_rc" "$_suite_timed_out" "$_suite_secs" "$_suite_took" > "$_par_dir/$t.meta.tmp"
           mv -f "$_par_dir/$t.meta.tmp" "$_par_dir/$t.meta"
           env -u TMUX -u TMUX_PANE tmux -L osrc-test-$$ kill-server >/dev/null 2>&1 ) >/dev/null 2>&1 &
         _par_pid[$_l]=$!; _active=$((_active + 1))
@@ -551,7 +563,7 @@ else
          && case "$(ps -o state= -p "${_par_pid[$_k]}" 2>/dev/null | tr -d '[:space:]')" in Z*) true ;; '') ! kill -0 "${_par_pid[$_k]}" 2>/dev/null ;; *) false ;; esac \
          && [ ! -f "$_par_dir/${_par_order[$_k]}.meta" ]; then
         echo "FAIL: the worker running ${_par_order[$_k]} exited without a result" > "$_par_dir/${_par_order[$_k]}.out"
-        echo "1 0 0" > "$_par_dir/${_par_order[$_k]}.meta"
+        echo "1 0 0 0" > "$_par_dir/${_par_order[$_k]}.meta"
       fi
       if [ -z "${_par_done[$_k]:-}" ] && [ -f "$_par_dir/${_par_order[$_k]}.meta" ]; then
         wait "${_par_pid[$_k]}" 2>/dev/null; _par_done[$_k]=1; _active=$((_active - 1)); _moved=1
@@ -559,11 +571,11 @@ else
     done
     while [ "$_i" -lt "$_par_n" ] && [ -f "$_par_dir/${_par_order[$_i]}.meta" ]; do
       t="${_par_order[$_i]}"
-      if [ "$(cat "$_par_dir/$t.meta")" = absent ]; then note "unit suite $t absent"
+      if [ "$(cat "$_par_dir/$t.meta")" = absent ]; then bad "unit suite $t is registered but its file is missing"
       else
-        read -r _suite_rc _suite_timed_out _suite_secs < "$_par_dir/$t.meta"
+        read -r _suite_rc _suite_timed_out _suite_secs _suite_took < "$_par_dir/$t.meta"
         _suite_out="$(cat "$_par_dir/$t.out" 2>/dev/null)"
-        _report_unit_suite_result "$t"
+        _report_unit_suite_result "$t"; echo "TIME: $t ${_suite_took}s"
       fi
       _i=$((_i + 1)); _moved=1
     done
@@ -606,6 +618,16 @@ for _f in "$SCRIPT_DIR"/test_*.py; do
 done
 [ -z "$_unreg" ] && ok "every test_*.py in this directory is registered with the runner" \
   || bad "Python suite(s) present but never run by the gate:$_unreg"
+
+# The other direction: a listed suite whose file was renamed or deleted must fail in every shard, and a
+# suite listed twice would run twice.
+_gone=""; _twice=""; _seen=" "
+for _n in $_ALL_SUITES; do
+  [ -f "$SCRIPT_DIR/$_n.sh" ] || [ -f "$SCRIPT_DIR/$_n.py" ] || _gone="$_gone $_n"
+  case "$_seen" in *" $_n "*) _twice="$_twice $_n" ;; *) _seen="$_seen$_n " ;; esac
+done
+[ -z "$_gone" ] && ok "every registered suite has a file" || bad "registered suite(s) with no file:$_gone"
+[ -z "$_twice" ] && ok "no suite is registered twice" || bad "suite(s) registered more than once:$_twice"
 
 # 2b. INSTALL DRIFT: a second installed copy running different code than this one is the failure that
 # makes every other gate here meaningless — the suite passes against a tree the user never executes.

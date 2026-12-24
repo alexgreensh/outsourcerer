@@ -178,12 +178,9 @@ _osrc_lane_event() { # <kind> <target> <detail> <next> [owner]
   if type _sv_append >/dev/null 2>&1; then
     _sv_append "$1" "$2" "$3" "$4" lane-msg "${5:-}" && return 0
   fi
-  local f gen; f="$(_osrc_lanes_dir)/events.jsonl"
+  local f; f="$(_osrc_lanes_dir)/events.jsonl"
   mkdir -p "$(_osrc_lanes_dir)" 2>/dev/null || return 1
-  if [ "$(wc -c 2>/dev/null < "$f" | tr -d ' ')" -gt "${OSRC_LANES_LOG_MAX:-5000000}" ] 2>/dev/null; then
-    gen=$(( $(cat "$(_osrc_lanes_dir)/events.gen" 2>/dev/null || echo 0) + 1 ))
-    mv -f "$f" "$f.1" 2>/dev/null && printf '%s\n' "$gen" > "$(_osrc_lanes_dir)/events.gen"
-  fi
+  ! type _osrc_events_rotate >/dev/null 2>&1 || _osrc_events_rotate "$f"   # lib/events_rotate.sh
   jq -cn --argjson ts "$(date +%s)" --arg k "$1" --arg t "$2" --arg d "$3" --arg n "$4" --arg src lane-msg --arg o "${5:-}" \
     '{ts:$ts,kind:$k,target:$t,detail:$d,next:$n,src:$src} + (if $o == "" then {} else {owner:$o} end)' >> "$f"
 }
@@ -801,7 +798,7 @@ cmd_brief() {
   # reports, deletes nothing, and prints nothing when the mirror is healthy. Pruning of truly-gone
   # links is left to the explicit `doctor --fix`/`parity`. Opt out with OSRC_BRIEF_NO_HEAL=1 (e.g. a
   # strictly read-only audit). Never fatal.
-  [ "${OSRC_BRIEF_NO_HEAL:-0}" = "1" ] || _parity_repair_deadlinks 2>/dev/null || true
+  [ "${OSRC_BRIEF_NO_HEAL:-0}" = "1" ] || { _parity_repair_deadlinks 2>/dev/null; _models_refresh_if_stale bootstrap; } || true
 }
 
 # MOVED: _watch_digest (was ~13454). CHANGE: prints the watched job's unread lane-message count

@@ -1,119 +1,94 @@
 #!/usr/bin/env bash
-. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib_sandbox.sh" || { echo "FAIL: sandbox library" >&2; exit 1; }
-osrc_test_sandbox || { echo "FAIL: sandbox" >&2; exit 1; }
-# test_lane_liveness.sh — "installed" must never be reported as "will answer".
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib_fake_clis.sh" || { echo "FAIL: fake CLI library" >&2; exit 1; }
+osrc_fake_clis || { echo "FAIL: fake CLIs" >&2; exit 1; }
+export HOME="$OSRC_TEST_ROOT/h"   # the sandbox home, never the real one
+# test_lane_liveness.sh: "installed" must never be reported as "will answer".
 #
-# A lane stays installed and authenticated while its subscription window is exhausted, its token has
-# expired, or its backend has stopped answering. Reporting that lane as ready is how work gets routed
-# somewhere that cannot take it — the same failure the gemini/agy probe was built for, still open on
-# the three lanes people actually use most: codex-native, claude-native, and devin (whose `logged_in`
-# is a login-FILE check that sends no request at all).
-#
-# Two properties are load-bearing and both are tested here:
-#   1. A lane that does not answer is reported as NOT ANSWERING, never READY, and the probe is BOUNDED
-#      (a dead lane must cost seconds; an unbounded probe hangs `doctor` itself).
-#   2. The timeout knob is a BARE number of seconds. agy's OSRC_DOCTOR_PROBE_TIMEOUT carries an 's'
-#      suffix for agy's own --print-timeout flag; feeding that to _timeout would break the probe, so
-#      the two knobs must stay distinct.
+# A lane stays installed and signed in while its plan window is used up, its token has expired, or its
+# backend has stopped answering. The real `doctor` runs here against fake codex, claude, devin and agy
+# CLIs that answer, hang, or refuse, and the checks read its report and the requests it sent:
+#   1. A lane that does not answer is reported as NOT ANSWERING, never READY, with the reason, and the
+#      probe is bounded, so a dead lane cannot hang doctor.
+#   2. OSRC_DOCTOR_PING_TIMEOUT is a bare number of seconds. OSRC_DOCTOR_PROBE_TIMEOUT belongs to agy's
+#      own --print-timeout flag and has an 's' suffix. Each must reach only its own user.
 set -uo pipefail
-
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-SRC="$SCRIPT_DIR/../outsourcerer.sh"
-[ -f "$SRC" ] || { echo "FAIL: cannot find $SRC"; exit 1; }
-bash -n "$SRC" || { echo "FAIL: bash -n failed"; exit 1; }
 
 pass=0; fail=0
 ok()  { echo "PASS: $1"; pass=$((pass+1)); }
 bad() { echo "FAIL: $1"; fail=$((fail+1)); }
+devin_catalog glm-5-2 Free
 
-. "$SRC" >/dev/null 2>&1
-type -t _timeout >/dev/null || { echo "FAIL: _timeout not loaded"; exit 1; }
-
-# --- behavioural: a lane that hangs must be bounded and classified -------------------------------
-# Use a stub lane that spawns a GRANDCHILD, because that is the case that actually broke: killing only
-# the direct child leaves the grandchild holding the inherited stdout, and the `$( )` capture below
-# stays blocked long after the bound fired, so a "bounded" probe can still block far past its limit.
-# This must exercise the REAL _timeout from the script — a local copy of the logic would happily keep
-# passing while the shipped function stayed broken.
-dead_lane() { sh -c 'sleep 300' ; }
-
-probe_classify() {   # mirrors the doctor() probe branch structure
-  local _ppt _prc=0
-  _ppt="$(_timeout 2 dead_lane 2>&1)" || _prc=$?
-  if [ "$_prc" -eq 0 ] && grep -qi 'pong' <<<"$_ppt"; then
-    echo "READY (probed just now, answered)"
-  else
-    case "$_ppt" in
-      *[Aa]uth*|*401*|*403*|*[Uu]nauthor*) echo "INSTALLED BUT NOT ANSWERING — auth rejected." ;;
-      *429*|*[Rr]ate*|*[Ll]imit*|*[Qq]uota*|*[Ee]xhaust*) echo "INSTALLED BUT NOT ANSWERING — plan window exhausted." ;;
-      *) echo "INSTALLED BUT NOT ANSWERING (rc=$_prc) — a real request did not come back." ;;
-    esac
-  fi
+# doctor_case <name> <shell code for codex, claude and devin> [ping]: one doctor run with its own state,
+# report and call log. agy always answers.
+doctor_case() {
+  local name="$1" d="$OSRC_TEST_ROOT/case-$1" c t0
+  mkdir -p "$d/bin" "$d/home" "$d/reply"
+  cp "$OSRC_TEST_ROOT"/bin/* "$d/bin/"; cp -R "$HOME" "$d/h"; cp "$OSRC_TEST_ROOT/devin-catalog.json" "$d/"
+  (
+    export OSRC_TEST_ROOT="$d" PATH="$d/bin:$PATH" HOME="$d/h" OSRC_HOME="$d/home" FAKE_CALLS="$d/calls"; : > "$FAKE_CALLS"
+    for c in codex claude devin; do reply "$c" "$2"; done
+    reply agy 'echo ok'; reply curl 'exit 0'
+    export OSRC_DOCTOR_PING="${3-1}" OSRC_DOCTOR_PING_TIMEOUT=3 OSRC_DEVIN_PROBE_SECS=3 OSRC_DOCTOR_PROBE_TIMEOUT=25s
+    t0=$SECONDS; engine doctor > "$d/report"; echo $((SECONDS - t0)) > "$d/secs"
+  )
 }
+# The cases share nothing, so they run side by side. The hanging CLI starts a grandchild: killing only
+# the direct child would leave that one holding the output, and doctor waiting for it.
+doctor_case answers 'echo PONG' &
+doctor_case hangs 'sh -c "sleep 120; echo late"; echo PONG' &
+doctor_case auth 'echo "HTTP 401 Unauthorized"; exit 1' &
+doctor_case limit 'echo "429: usage limit reached"; exit 1' &
+doctor_case mumbles 'echo "welcome"' &
+doctor_case crashes 'echo PONG; exit 9' &
+doctor_case paidout 'echo "Your weekly usage quota has been exhausted"; exit 1' &
+doctor_case noping 'echo PONG' 0 &
+wait
+says() { grep -qE -- "$2" "$OSRC_TEST_ROOT/case-$1/report"; }
+line() { grep -E -- "$2" "$OSRC_TEST_ROOT/case-$1/report" | head -2 | cut -c1-200; }
 
-t0=$(date +%s); out="$(probe_classify)"; el=$(( $(date +%s) - t0 ))
-
-case "$out" in
-  *"INSTALLED BUT NOT ANSWERING"*) ok "a lane that never answers is reported as NOT ANSWERING" ;;
-  *) bad "a dead lane was not reported as NOT ANSWERING (got: $out)" ;;
-esac
-case "$out" in
-  *READY*) bad "a dead lane produced a READY line" ;;
-  *) ok "a dead lane never produces a READY line" ;;
-esac
-[ "$el" -lt 20 ] \
-  && ok "the probe is bounded (${el}s) so a dead lane cannot hang doctor" \
-  || bad "the probe ran unbounded (${el}s)"
-
-# --- source-level: the three lanes must actually be probed, and honestly labelled ----------------
 for lane in 'codex-native luna' 'claude-native haiku'; do
-  grep -q "$lane: READY" "$SRC" && grep -q "$lane: INSTALLED BUT NOT ANSWERING" "$SRC" \
-    && ok "$lane distinguishes READY from INSTALLED BUT NOT ANSWERING" \
-    || bad "$lane has no real liveness classification"
+  says answers "$lane: READY" && ok "$lane: a lane that answers is READY" || bad "$lane answers: $(line answers "$lane")"
+  for c in hangs auth limit mumbles crashes; do
+    says "$c" "$lane: INSTALLED BUT NOT ANSWERING" && ! says "$c" "$lane: READY" \
+      && ok "$lane: $c is NOT ANSWERING, never READY" || bad "$lane $c: $(line "$c" "$lane")"
+  done
+  says auth "$lane: .*auth rejected" && ok "$lane: a 401 is named as a sign-in problem" || bad "$lane auth: $(line auth "$lane")"
+  says limit "$lane: .*plan window exhausted" && ok "$lane: a 429 is named as a plan limit" || bad "$lane limit: $(line limit "$lane")"
+  says hangs "$lane: .*rc=124" && ok "$lane: the hang was cut off by the time limit" || bad "$lane hang: $(line hangs "$lane")"
+  says noping "${lane% *} .*NOT probed for liveness" && ! says noping "$lane: " \
+    && ok "$lane: without a probe the report says so" || bad "$lane unprobed: $(line noping "${lane% *}")"
 done
-grep -q 'Devin GLM (free): UP' "$SRC" && grep -q 'Devin GLM (free): GENUINELY DOWN' "$SRC" \
-  && ok "Devin GLM free lane distinguishes UP from a timed-out genuinely-down probe" \
-  || bad "Devin GLM free lane has no explicit UP/genuinely-down classification"
-grep -q 'Devin paid tier: EXHAUSTED; free tier (glm-5-2, swe-1-7) still available' "$SRC" \
-  && ok "doctor separates paid-tier exhaustion from free GLM/SWE availability" \
-  || bad "doctor still exposes a blanket Devin quota/down verdict"
+el="$(cat "$OSRC_TEST_ROOT/case-hangs/secs")"
+[ "$el" -lt 90 ] && ok "the probes are bounded: doctor came back in ${el}s with three CLIs that hang for 120s" || bad "doctor took ${el}s"
 
-grep -q 'NOT probed for liveness' "$SRC" \
-  && ok "the unprobed lane lines say so instead of implying readiness" \
-  || bad "lanes are still described as ready from binary existence alone"
+# --- Devin: its free model and its paid quota are separate verdicts ---
+says answers 'Devin free model: UP' && ok "Devin: an answered probe is UP" || bad "Devin answers: $(line answers 'Devin free model')"
+says hangs 'Devin free model: GENUINELY DOWN' && ! says hangs 'Devin free model: UP' && ok "Devin: a probe that times out is GENUINELY DOWN" || bad "Devin hangs: $(line hangs 'Devin free model')"
+says crashes 'Devin free model: UNCONFIRMED' && ok "Devin: another failure is UNCONFIRMED, not down" || bad "Devin crashes: $(line crashes 'Devin free model')"
+says paidout 'Devin paid tier: EXHAUSTED; Free models: glm-5-2' && ! says paidout 'GENUINELY DOWN' \
+  && ok "Devin: a used-up paid tier does not mark the free tier down" || bad "Devin paid out: $(line paidout 'Devin (free model|paid)')"
 
-# The devin probe must send a REAL request rather than re-reading the login file.
-# Model is parameterized ("$model") so a retargeted probe isn't misclassified as
-# paid-exhausted; the assertion still fails if the real PONG request is ever
-# replaced by a login-file check.
-grep -qE 'devin --model .+ --permission-mode auto --respect-workspace-trust false -p PONG' "$SRC" \
-  && ok "the devin lane is probed with a real bounded request" \
-  || bad "the devin lane still reports readiness from a login-file check only"
+# --- the requests themselves ---
+req() { FAKE_CALLS="$OSRC_TEST_ROOT/case-answers/calls" calls "$@"; }
+[ "$(req devin | tail -1)" = PONG ] && ok "the devin lane is probed with a real request" || bad "devin probe: $(req devin | tr '\n' ' ')"
+[ "$(req devin | arg_after --permission-mode)" = auto ] && ok "the devin probe uses a permission mode devin accepts" || bad "devin probe mode: $(req devin | tr '\n' ' ')"
+[ "$(req codex | arg_after --sandbox)" = read-only ] && ok "the codex probe is read-only" || bad "codex probe: $(req codex | tr '\n' ' ')"
+# agy is asked twice: the ping, then the liveness probe, which carries the suffixed value.
+grep -qx 25s <<<"$(req agy 1; req agy 2)" && ok "OSRC_DOCTOR_PROBE_TIMEOUT reaches agy with its suffix" || bad "agy probe: $(req agy 2 | tr '\n' ' ')"
 
-# devin has no 'plan' permission mode (auto|accept-edits|smart|dangerous). An invalid flag would make
-# a HEALTHY lane report as dead — a false alarm is its own bug.
-grep -q 'permission-mode plan' "$SRC" \
-  && bad "the devin probe uses a permission mode devin does not accept" \
-  || ok "the devin probe uses a permission mode devin actually accepts"
-
-# The two timeout knobs must not be conflated.
-grep -q 'OSRC_DOCTOR_PING_TIMEOUT' "$SRC" \
-  && ok "the ping probe has its own bare-seconds timeout knob" \
-  || bad "no timeout knob for the native-lane probe"
-awk '/_timeout "\$\{OSRC_DOCTOR_PROBE_TIMEOUT/{found=1} END{exit !found}' "$SRC" \
-  && bad "agy's suffixed timeout var is being passed to _timeout (it would be rejected)" \
-  || ok "agy's suffixed timeout var is never passed to _timeout"
-
-# --- the launch banner must not assert a lane it cannot know -------------------------------------
-# `-m terra` resolves to codex-native even when the default provider is devin, and that decision is
-# made in the detached child AFTER the launch line prints. Reporting "provider=devin" for a job that
-# ran on codex-native is the tool misreporting its own routing.
-grep -q 'launched (provider=\$PROVIDER)' "$SRC" \
-  && bad "the launch banner still states the default provider as if it were the resolved lane" \
-  || ok "the launch banner does not claim a lane it cannot know yet"
-grep -q 'launched on lane \$PROVIDER, model \$_OSRC_PIN_MODEL' "$SRC" \
-  && ok "the launch banner names the pinned lane and model and points at the real record" \
-  || bad "the launch banner gives no pointer to the lane actually used"
+# --- the launch line of a background job names the lane and model that really run ---
+# The default provider is devin, and -m terra belongs to Codex.
+: > "$FAKE_CALLS"; reply codex 'echo ok'
+out="$(engine bg run -m terra "say hi")"
+i=0; while [ "$i" -lt 60 ] && [ -z "$(calls codex)" ]; do sleep 0.5; i=$((i+1)); done
+ran="$(calls codex | arg_after -m)"
+banner="$(grep -oE 'launched on lane [^ ,]+, model [^ ]+' <<<"$out")"
+[ -n "$ran" ] && [ "$banner" = "launched on lane cxnative, model $ran" ] \
+  && ok "the launch line names the lane and model that ran ($ran)" || bad "launch line '$banner', codex ran '$ran'"
+grep -q 'provider=devin' <<<"$out" && bad "the launch line claims the default provider" || ok "the launch line does not claim the default provider"
+[ -z "$(calls devin)" ] && ok "devin was not started" || bad "devin was started: $(calls devin | tr '\n' ' ')"
+id="$(sed -n 's/.*job \([^ ]*\) launched on lane.*/\1/p' <<<"$out")"
+i=0; while [ "$i" -lt 60 ] && case "$(cat "$OSRC_HOME/jobs/$id/status" 2>/dev/null)" in running|queued|'') true ;; *) false ;; esac; do sleep 0.5; i=$((i+1)); done
 
 echo
 echo "RESULT: $pass passed, $fail failed"

@@ -46,7 +46,7 @@ _sg_card_nag() {
   # the stop guard once nothing more urgent blocks the stop, and supervise's card EVENT).
   local owns=0 f
   [ "${_SG_CARD_OWNED:-0}" = 1 ] && for f in "$OSRC_HOME/owners/$sid"/*; do
-    [ -f "$f" ] || continue; case "${f##*/}" in watch.*) continue ;; esac; owns=1; break; done
+    [ -f "$f" ] || continue; case "${f##*/}" in watch.*|plan.*) continue ;; esac; owns=1; break; done
   [ -f "$pf" ] || [ -f "$df" ] || [ "$owns" = 1 ] || return 1
   if [ ! -L "$OSRC_HOME/hub/status" ] && [ -f "$sf" ] && [ ! -L "$sf" ]; then
     jq -e 'type == "object" and (.shippedBy == "user" or .status == "shipped")' "$sf" >/dev/null 2>&1 && return 1

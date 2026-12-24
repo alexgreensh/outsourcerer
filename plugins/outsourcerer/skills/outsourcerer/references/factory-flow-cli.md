@@ -1,6 +1,6 @@
 # Factory: `plan run` and `flow` (scheduler + flows)
 
-Source: `scripts/factory-flow.sh`. Tests: `scripts/tests/test_factory_flow.sh`.
+Source: `scripts/factory-flow.sh`. Tests: `scripts/tests/test_factory_flow.sh` and `test_factory_flow_l5.sh`.
 
 ## `plan start <plan> <tasks-file|-> [--goal "..."] [--max-parallel N] [--run] [--dry-run]`
 
@@ -88,7 +88,7 @@ Drives a plan until it is finished or needs you. Each pass ("tick") does two thi
    - Resource gate, checked once per pass: a repo gate script (profile `gate` or `OSRC_FACTORY_GATE`: one path, no
      arguments, run as `<gate> can-run`; exit 0 goes, exit 1 pauses with its first output line as the reason, any
      other exit or no answer within `OSRC_FACTORY_GATE_TIMEOUT` (30s) also pauses the pass, naming the rc; a path that
-     is not a file is ignored with one warning), then the launch disk gate (free disk under the launch floor,
+     is not a file holds launches until it is there), then the launch disk gate (free disk under the launch floor,
      max(10GB, 5% of the disk) unless `OSRC_DISK_MIN_GB` sets it, pauses until free disk is back over the floor, exactly as at launch: free space, `cleanup --apply`, or `cleanup --ack` for an ASK list; a factory pass never takes or mints the one-use override code; `OSRC_DISK_MIN_GB=0` turns it off), then
      1-minute load per core over `OSRC_FACTORY_LOAD_MAX` (2), then on macOS swap use over
      `OSRC_FACTORY_SWAP_MAX_PCT` (off by default: a healthy Mac sits at 90%+ because macOS grows swap on demand; set a percent to turn it on). The reason names
@@ -117,12 +117,12 @@ It stops with one plain line saying why:
 |---|---|
 | 0 | all tasks are done or canceled, with no unresolved landing error; also an empty plan |
 | 3 | nothing else can move: held or failed tasks, blocked dependencies, or landing errors need attention |
-| 2 | time cap (`--max-minutes`, default 240) reached; running jobs keep going, run `plan run` again to resume |
+| 2 | time cap (`--max-minutes`, default 240) reached; running jobs keep going. With `--max-minutes` given, nothing more moves until you run `plan run` again; at the default cap the plan goes on in the background |
 | 124 | `--once` finished its single pass with work remaining, including ready tasks even if no job is running |
-| 4 | another `plan run` is already driving this plan (nothing was done) |
+| 4 | another `plan run` is already driving this plan (nothing was done). The background driver is not "another": a hand-run `plan run` waits for its current pass, up to `OSRC_PLAN_PASS_WAIT` seconds (120) |
 | 1 | error |
 
-- `--once`: one pass, for the heartbeat or an orchestrator turn.
+- `--once`: one pass, for an orchestrator turn. The plan keeps advancing after it (next section).
 - `--interval`: seconds between passes, default 30. `--max-parallel`, `--interval` and
   `--max-minutes` require positive whole numbers.
 - `--auto-land`: land each plain build (ship) task through the merge gate as soon as it is done. Builds made by a
@@ -137,10 +137,36 @@ It stops with one plain line saying why:
 - Only one `plan run` can drive a plan at a time (lock at `plans/<plan>/run.lock`). A lock left by a crashed run is
   taken over automatically, under a second guard lock and only if its owner record is unchanged, so a slow taker
   never removes a fresh lock. A run that cannot record itself as the owner (disk full) refuses to start.
-- Ctrl-C / SIGTERM stop at once (the wait between passes is interruptible), release the lock and put back the
+- Ctrl-C / SIGTERM stop at once (the wait between passes is interruptible; Ctrl-C also switches automatic advancing off for the plan), release the lock and put back the
   caller's own INT/TERM traps. Running jobs keep going.
 - Wake events: task held and task failed come from the task store on the state change (one each, never doubled);
   `plan run` adds "plan finished" (once per finished state, not every pass).
+
+## A started plan advances by itself: `plan auto [status | on | off] [plan]`
+
+After `plan run` (or `plan start`) returns with work left, one small background process per plan runs a `--once` pass
+every `OSRC_PLAN_ADVANCE_SECS` seconds (60), with the same `--max-parallel`, `--auto-land`, `--setup` and provider. A
+finished job is checked, landed if you asked for `--auto-land`, retried or held, and ready tasks start. Nobody has to call
+`plan run` again. The task commands, `land`, the heartbeat and every `supervise` poll restart the process if it died.
+
+What it cannot settle is a `supervise` event for the target `plan.<name>`, for the session that started the plan. The event
+has the exact `NEXT` command and repeats on the usual reminder clock until it is settled:
+
+| kind | when | NEXT |
+|---|---|---|
+| `question` | a task is held for your decision, or waits on a task that will never finish | `task release ... --answer`, or `task retry` |
+| `failed` | a task failed for good, or a finished build did not land | `task retry`, or `land` (after a conflict: `git -C <worktree> rebase <branch>` first) |
+| `stalled` | a job ended or a task is ready, and nothing moved for `OSRC_PLAN_STUCK_SECS` (300) | `plan run <plan> --once` |
+| `idle` | you started a task by hand with `task start` and other tasks are ready | `plan run <plan> --once` |
+| `done` | the plan finished; the text names finished builds that are not landed | `land`, or `plan show` |
+
+- A task started by hand with `task start` is only checked. Its plan starts nothing else until you use `plan run`.
+- A build whose commits are already in the target branch, merged some other way, is not reported.
+- Consent to spend is never carried over. A launch that needs it is refused in the background and raises an event.
+- `plan auto off` stops both the passes and the events; `plan run` or `plan auto on` resumes them. `OSRC_PLAN_AUTO=0` turns the
+  process off everywhere, as do `OSRC_HEARTBEAT_DISABLED=1`, `OSRC_FLEET_SUPERVISION=0` and Windows. `supervise` then still
+  reports a finished job nobody checked. The passes log to `plans/<plan>/auto.log`.
+- The process ends with the plan, or once the plan cannot move and nothing changed for `OSRC_PLAN_KEEP_HOURS` (24).
 
 ## `flow ls | show <name> | run <name> [--plan p] [--var k=v ...] [--repo path] [--dry-run]`
 
@@ -162,9 +188,12 @@ Built-in flows (`references/flows/`); your own in `$OSRC_HOME/flows/<name>.json`
 
 | flow | stages |
 |---|---|
-| `council-build` (`--var setup=...` for land) | two advisors on different frontier families (sol, opus) -> synthesize (opus) -> build (glm-5-2, then swe-1-7, kimi-k3) with `check` -> fidelity review (sol, must say VERDICT: PASS) -> land |
-| `spec-build` | spec (opus) -> plan (sol) -> build (glm-5-2...) -> verify against the spec (sol, VERDICT) |
+| `council-build` (`--var setup=...` for land) | two advisors on different frontier families (sol, opus) -> synthesize (opus) -> build (`devin-free`, then sonnet, terra) with `check` -> fidelity review (sol, must say VERDICT: PASS) -> land |
+| `spec-build` | spec (opus) -> plan (sol) -> build (`devin-free`, then sonnet, terra) -> verify against the spec (sol, VERDICT) |
 | `best-of-n` | `--var n=3` candidates built in parallel on different models -> compare (sol) -> captain picks |
+
+`devin-free` as a model name means the model the live Devin catalog marks Free today (the one a bare
+Devin run picks), looked up when the flow is expanded.
 
 Models respect the exclude list: a stage tries its model, then its fallbacks, skipping excluded ones. If all are
 excluded the task gets no model and the router picks (which also respects the list).
@@ -176,8 +205,8 @@ excluded the task gets no model and the router picks (which also respects the li
  "vars": {"goal": "required", "check": "optional", "n": {"default": "3"}},
  "stages": [
    {"id": "build", "title": "Build {{goal}}", "shape": "ship", "verb": "edit", "deps": ["plan"],
-    "model": "glm-5-2", "fallback": ["swe-1-7"], "check": "{{check}}", "setup": "npm ci", "prompt": "...", "retries": 1},
-   {"id": "cand", "repeat": "{{n}}", "models": ["glm-5-2", "swe-1-7"], "prompt": "candidate {{i}} of {{n}}", "shape": "ship", "verb": "edit"},
+    "model": "devin-free", "fallback": ["sonnet"], "check": "{{check}}", "setup": "npm ci", "prompt": "...", "retries": 1},
+   {"id": "cand", "repeat": "{{n}}", "models": ["devin-free", "sonnet"], "prompt": "candidate {{i}} of {{n}}", "shape": "ship", "verb": "edit"},
    {"id": "review", "deps": ["build"], "verdict": true, "model": "sol", "prompt": "... end with VERDICT: PASS or VERDICT: FAIL - why"},
    {"id": "decide", "deps": ["review"], "hold": true, "title": "Captain decides"},
    {"id": "land", "land": "build", "deps": ["review"]}

@@ -21,7 +21,7 @@ outsourcerer land <task-id|job-id> [--plan P] [--check CMD | --no-check] [--setu
 | `--into BRANCH` | branch to land on | plan `base_branch`, else the repo's checked-out branch |
 | `--pr` | push the branch to `origin` and `gh pr create`, instead of moving BRANCH | off unless the task specifies `deliver: pr` |
 | `--dry-run` | run every step (done check, merge, setup, re-check) in scratch; move nothing and write nothing to the task or its evidence. Outputs go to `$OSRC_HOME/land/dry-run/<plan>_<tid>/` | off |
-| `--force` | land a task marked `failed` (after the full gate). Never lands a held or canceled task | off |
+| `--force` | land a task marked `failed`, or one whose review has not started (after the full gate). Never lands a held or canceled task, and never overrides a review that has started | off |
 
 `--pr` and `--dry-run` together are refused, as are `--check` and `--no-check`. Exit 0 = landed / branch verified / PR opened / dry run green / already landed. Exit 1 = refused, with one plain line saying why and what to do next.
 
@@ -39,7 +39,7 @@ rc 0 = done, rc 1 = not done. Prints one line: `t3 done: ...` or `t3 not done: .
 1. a job is on record and its status is `done` / `done?`
 2. the worktree exists (task `.worktree`, fallback the job's `worktree.json`)
 3. a usable base commit (task `.base_sha`, fallback `worktree.json`)
-4. at least one commit in `base..HEAD`
+4. at least one commit in `base..HEAD`. A retry that starts from an earlier attempt's commit also needs a commit of its own when no check is set (uncommitted work is committed for it first, or refused when that is unsafe); a passing check can vouch for the earlier commits
 5. no uncommitted changes to tracked files (untracked files are ignored)
 6. HEAD is on a named branch (`refs/heads/*` contains it), not only a detached HEAD
 7. no live secret added in the newly introduced commits: added (`+`) lines are scanned for key VALUES (`sk-…`, Stripe `sk_live_`/`rk_live_`, `ghp_`, `github_pat_`, Slack `xox?-`/`xapp-`, AWS `AKIA…`, Google `AIza…`, PEM private keys). Naming a variable such as `OPENROUTER_API_KEY` is allowed. Adding a secret then deleting it in a later commit still blocks delivery; remove it from the introduced history. An unreadable diff fails closed
@@ -57,7 +57,7 @@ rc 0 = done, rc 1 = not done. Prints one line: `t3 done: ...` or `t3 not done: .
 
 ## What `land` does
 
-0. **Task state.** Land starts only from `running`, `verifying` or `done` (`failed` only with `--force`). `todo`, `held` and `canceled` are refused with the next step to take. The state is checked again after waiting in the queue and once more right before the target moves, so a cancel or hold that arrives mid-land wins (nothing moves). Scout tasks are refused; a task already `landed` is a no-op (exit 0).
+0. **Task state.** Land starts only from `running`, `verifying` or `done` (`failed` only with `--force`). `todo`, `held` and `canceled` are refused with the next step to take. The state is checked again after waiting in the queue and once more right before the target moves, so a cancel or hold that arrives mid-land wins (nothing moves). Scout tasks are refused; a task already `landed` is a no-op (exit 0), unless its branch has gained commits since: those go through the full gate and are landed.
 1. **Done contract** (outside the queue). Refuses unless it passes. It is evaluated in-process: the exact head commit it verified is kept privately and is the one merged, so neither later edits in the worker worktree nor a concurrent rewrite of `evidence.json` can change what lands.
 2. **Merge queue.** A per-repository lock keyed by the canonical Git common directory, so linked worktrees share one queue. A waiter prints once who holds it (`land p/t3 into main (since ...)`, pid). Bounded wait: `OSRC_LAND_LOCK_WAIT` seconds (default 900), then a clear "gave up" line. A lock whose owner process is provably dead is reclaimed; a live owner is never broken by age, and unavailable process inspection is not proof of death. The owner is the land's own (sub)shell pid, also on bash 3.2. Owner-record publication must succeed before acquisition succeeds. Reclamation is guarded, and release checks ownership. Holding the lock, land removes scratch `land-*` worktrees left by a land that was killed (owner recorded in `$OSRC_HOME/land/active/`, dead or missing); a live owner's is kept.
 3. If the target is in the middle of a rebase or bisect in any worktree of the repo (`rebase-merge`/`rebase-apply` `head-name`, `BISECT_START`): refuse. Checked again right before the target moves.
@@ -75,8 +75,9 @@ rc 0 = done, rc 1 = not done. Prints one line: `t3 done: ...` or `t3 not done: .
 12. Mark the task `landed=true, landed_sha, landed_into, evidence`, and `state=done` when it is still in a state land may finish (a hold/cancel that slipped in after the last look is kept, with a note); event `landed`.
 
 Before moving refs, land persists `land_intent = {target, verified_head, merged_sha, ts}`.
-A retry reconciles that receipt if the target moved but the final task update was interrupted.
+A retry reconciles that receipt if the target moved but the final task update was interrupted. It is used only while the worker's branch is still at the commit it records; later commits go through the full gate.
 A flow review records `reviewed_head`; land refuses when it differs from the build's `head_sha`.
+A review that has not started also blocks landing (`--force` lands without it), unless it runs after the land step.
 
 On exits handled by the trap, the integration worktree is removed and the lock released.
 A hard kill can leave artifacts for the next land to reclaim. The worker's worktree and branch

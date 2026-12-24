@@ -166,7 +166,9 @@ _resolve_bench_slug() {
     gemini-pro)        mapped="$(_gemini_bench_slug pro)" ;;
     gemini-*-neon*|gemini-*-argon*|gemini-*-hydrogen*|gemini-*-carbon*)
                      mapped="$(_agy_or_bench_slug "$1")" ;;
-    *) mapped="$(printf '%s\n' "$_NATIVE_BENCH_MAP" | awk -F'|' -v a="$1" '$1==a{print $2; exit}')" ;;
+    *) mapped="$(printf '%s\n' "$_NATIVE_BENCH_MAP" | awk -F'|' -v a="$1" '$1==a{print $2; exit}')"
+       # An OpenAI text model without a row has the same name there, under the vendor prefix.
+       case "$mapped:$1" in :gpt-image*) ;; :gpt-*) mapped="openai/$1" ;; esac ;;
   esac
   [ -n "$mapped" ] && { printf '%s' "$mapped"; return 0; }
   printf '%s' "${1%:free}"

@@ -278,7 +278,7 @@ _sv_unknown_persistent() { # <session-id>
 _sv_observe() { # <id> <now> [src] [owner]
   local id="$1" now="$2" src="${3:-supervise}" owner="${4:-}" st code h out ev stall cap sig rf
   SV_K=""; SV_D=""; SV_H=0; SV_OUT=0; SV_DROP=0; SV_PEND=0; SV_NX=""; SV_WT=""; SV_STOPPED=0; SV_RM=""; SV_HA=""; SV_STALL_START=""
-  case "$id" in watch.*) _sv_observe_watch "$id" "$src" "$owner"; return 0 ;; esac
+  case "$id" in watch.*) _sv_observe_watch "$id" "$src" "$owner"; return 0 ;; plan.*) _sv_observe_plan "$id"; return 0 ;; esac   # lib/plan-auto.sh
   # Disk-paused (SIGSTOPped by lib/disk_policy.sh): its screen and log are frozen on purpose. Owed a
   # waiter, one `disk-paused` event per pause (hourly reminder), no nudge, and the stall clock restarts so a
   # resumed lane is never read as stalled for the time it spent paused.
@@ -452,14 +452,13 @@ _sv_ev_next() { printf '%s\n' "$1" | sed -n 's/^NEXT //p' | head -1; }
 
 _sv_append() { # <kind> <target> <detail> <next> <src> [owner]
   local f; f="$(_sv_lanes)/events.jsonl"; mkdir -p "$(_sv_lanes)" 2>/dev/null || return 1
-  if [ "$(wc -c 2>/dev/null < "$f" | tr -d ' ')" -gt "$(_sv_num "${OSRC_LANES_LOG_MAX:-}" 5000000)" ] 2>/dev/null; then
-    # Rotation bumps the generation; a cursor from the previous generation finishes .1 first.
-    mv -f "$f" "$f.1" 2>/dev/null && printf '%s\n' $(( $(_sv_num "$(cat "$(_sv_lanes)/events.gen" 2>/dev/null)" 0) + 1 )) > "$(_sv_lanes)/events.gen"
-  fi
+  ! type _osrc_events_rotate >/dev/null 2>&1 || _osrc_events_rotate "$f"   # lib/events_rotate.sh
   _SV_SEQ=$(( ${_SV_SEQ:-0} + 1 ))   # row id: unique per append (ts, pid, sequence, random)
-  jq -cn --argjson ts "$(_sv_now)" --arg k "$1" --arg t "$2" --arg d "$3" --arg n "$4" --arg src "$5" --arg o "${6:-}" \
+  local row   # built first, so the log is open only for the write and a rotation cannot slip in between
+  row="$(jq -cn --argjson ts "$(_sv_now)" --arg k "$1" --arg t "$2" --arg d "$3" --arg n "$4" --arg src "$5" --arg o "${6:-}" \
     --arg id "${7:-$(_sv_now)-$$-$_SV_SEQ-$RANDOM}" \
-    '{id:$id,ts:$ts,kind:$k,target:$t,detail:$d,next:$n,src:$src} + (if $o == "" then {} else {owner:$o} end)' >> "$f" || return 1
+    '{id:$id,ts:$ts,kind:$k,target:$t,detail:$d,next:$n,src:$src} + (if $o == "" then {} else {owner:$o} end)')" || return 1
+  printf '%s\n' "$row" >> "$f" || return 1
   declare -F osrc_notify_event >/dev/null && osrc_notify_event "$1" "$2"   # tell the person (lib/notify.sh)
   return 0
 }
@@ -485,6 +484,7 @@ _sv_emit() { # <id> <now> <src> [owner]
 # each tick, so the log fills even while no supervise is running.
 _sv_observe_all() { # [src]
   local now d id o; now="$(_sv_now)"
+  _pa_sweep "${1:-beacon}"   # started plans: restart a dead driver, report the ones no session owns
   [ -d "$OSRC_HOME/owners" ] || return 0
   for d in "$OSRC_HOME"/owners/*/; do
     [ -d "$d" ] || continue

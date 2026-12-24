@@ -28,10 +28,7 @@
 # ---------------------------------------------------------------- basics
 
 # Native Windows jq emits CRLF. Preserve jq's exit status as well as normalized text.
-_ft_jq() {
-  jq "$@" | tr -d '\r'
-  return "${PIPESTATUS[0]}"
-}
+_ft_jq() { _osrc_jq_text "$@"; }   # lib/jq-text.sh
 
 _factory_now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 
@@ -280,6 +277,9 @@ _task_get() {
 _task_list() {
   local plan="$1" f td
   td="$(_plan_dir "$plan")/tasks"
+  set -- "$td"/t*.json   # one jq reads all; a bad file fails it, then one at a time
+  [ -f "$1" ] && _ft_jq -ces --argjson n "$#" 'if length == $n and all(.[]; type == "object" and (.id|type) == "string")
+    then sort_by(.id | ltrimstr("t") | tonumber? // 0) else error("bad") end' "$@" 2>/dev/null && return 0
   {
     for f in "$td"/t*.json; do
       [ -f "$f" ] || continue
@@ -325,7 +325,7 @@ _task_update_locked() {
     echo "outsourcerer: could not update $plan/$tid (the change did not apply to this task as it stands)." >&2; return 1; }
   f="$(_task_file "$plan" "$tid")"
   _factory_write_json "$f" "$new" || { echo "outsourcerer: could not save $f" >&2; return 1; }
-  from="$(printf '%s' "$cur" | _ft_jq -r '.state // ""')"; to="$(printf '%s' "$new" | _ft_jq -r '.state // ""')"
+  { IFS= read -r from; IFS= read -r to; } <<<"$(printf '%s\n%s\n' "$cur" "$new" | _ft_jq -r '.state // ""')"
   if [ "$from" != "$to" ]; then
     _task_event_full "$plan" "$tid" state "$from" "$to" "${FACTORY_EVENT_NOTE:-}" || true
     _FACTORY_LAST_FROM="$from"; _FACTORY_LAST_TO="$to"
@@ -847,7 +847,7 @@ cmd_plan() {
       case "$sub" in *[!a-z_]*) ;; *)
         if type "cmd_plan_$sub" >/dev/null 2>&1; then "cmd_plan_$sub" "$@"; return $?; fi ;;
       esac
-      die "unknown plan command '$sub'. Try: plan new|ls|show|use|rm|run|start" ;;
+      die "unknown plan command '$sub'. Try: plan new|ls|show|use|rm|run|start|auto" ;;
   esac
 }
 
@@ -858,7 +858,7 @@ outsourcerer plan ls
 outsourcerer plan show [name]
 outsourcerer plan use <name>
 outsourcerer plan rm <name> [--force]
-outsourcerer plan run [name] ...        (needs factory-flow.sh)
+outsourcerer plan run [name] ...        plan auto [status|on|off] [name]   (needs factory-flow.sh)
 outsourcerer plan start <name> <tasks-file|-> [--dry-run] [--run]   (one list -> a running plan)
 EOF
 }
@@ -1038,7 +1038,7 @@ cmd_task() {
     brief)    _task_cli_brief "$@" ;;
     -h|--help|help) _task_cli_help ;;
     *) die "unknown task command '$sub'. Try: task add|ls|show|ready|start|hold|release|done|fail|cancel|retry" ;;
-  esac
+  esac && _pa_poke "$sub"   # a started plan picks the change up (lib/plan-auto.sh)
 }
 
 _task_cli_help() {
@@ -1224,7 +1224,7 @@ _task_deadline() {
   case "$w" in
     +[0-9]*[smhdw])
       n="${w#+}"; u="${n##*[0-9]}"; n="${n%"$u"}"
-      case "$n" in ''|*[!0-9]*) return 1 ;; esac
+      case "$n" in ''|*[!0-9]*) return 1 ;; esac; n=$((10#$n))   # base 10: a leading zero is not octal
       case "$u" in s) e=$((now + n)) ;; m) e=$((now + n * 60)) ;; h) e=$((now + n * 3600)) ;; d) e=$((now + n * 86400)) ;; w) e=$((now + n * 604800)) ;; *) return 1 ;; esac ;;
     [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]Z) e="$(_ft_jq -nr --arg t "${w%Z}:00Z" '$t | fromdateiso8601' 2>/dev/null)" || return 1 ;;
     [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) e="$(_ft_jq -nr --arg t "$w" '$t | fromdateiso8601' 2>/dev/null)" || return 1 ;;
@@ -1528,7 +1528,7 @@ _task_adopt_job() {
     'if .state != "running" or (.job // "") != "" or (.attempt_token // "") != $tok then error("claim lost")
      else .job=$j | .jobs=((.jobs // []) + [$j]) | .claimed_by=""
        | .worktree=($r.path // $m.worktree // $w) | .branch=($r.branch // $m.branch // $b)
-       | .base_sha=($r.base_sha // $m.base_sha // .base_sha // "") end' \
+       | .base_sha=(if (.base_sha // "") != "" then .base_sha else ($r.base_sha // $m.base_sha // "") end) end' \
     --arg j "$job" --arg tok "$tok" --arg w "$wt" --arg b "$br" --argjson m "$meta" --argjson r "$receipt"
 }
 

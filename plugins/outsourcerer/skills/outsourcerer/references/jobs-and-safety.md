@@ -353,7 +353,8 @@ unknown` from PROOF, not presence: `subscription` requires positive credential e
 plan login (the same probes the limits feed uses) AND the absence of every per-use redirect —
 API keys, `ANTHROPIC_AUTH_TOKEN`/`ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL`, `CODEX_API_KEY`,
 `CLAUDE_CODE_USE_BEDROCK`/`_VERTEX`, `apiKeyHelper`/`env.ANTHROPIC_API_KEY` in
-`~/.claude/settings.json`, and any `cloud`/`hosted` vehicle are all `metered` even when a plan
+`~/.claude/settings.json`, a custom `model_provider` or an `openai_base_url` in Codex's
+`config.toml` (yours, the machine's or the project's), and any `cloud`/`hosted` vehicle are all `metered` even when a plan
 login also exists. A CLI on PATH with no provable login is `unknown`, and `unknown` is treated
 as `metered`: when billing cannot be proven, the lane asks first. Devin is the strict case —
 `subscription` only when the LIVE `devin models list` catalog tags the exact model
@@ -383,8 +384,8 @@ Consent names what it was shown and nothing more: an OpenRouter consent covers t
 the prompt listed ("on transport failure escalates to: ..."), never a model outside it; a factory
 command's one `--spend-ok` binds to the first task's `lane|model`, and a task on a different paid
 model asks on its own. The Devin health probe (`doctor`, limit checks) sends a request with no
-prompt, so it pings only an id with the spend gate's own Free proof or the plan-included
-`glm-5-2`; an `OSRC_DEVIN_PROBE_MODEL` without that proof is skipped. A cap that cannot be
+prompt, so it pings only an id with the spend gate's own Free proof. Offline that
+is `swe-2-high` or `swe-2-flash-high`, and only when no saved catalog says otherwise; an `OSRC_DEVIN_PROBE_MODEL` without that proof is skipped. A cap that cannot be
 verified (no fresh meter reading, or a malformed spec such as `weekly<=4O`) refuses an auto
 launch on that lane (hop, else refuse; `--force-lane` overrides). If a spend or cap library is
 missing or damaged (an interrupted update), every launch refuses with exit 70 until reinstall.
@@ -431,6 +432,11 @@ authenticated agent CLIs correctly emits `[]` (and `osrc_limits_summary` remains
 function alias for the feed). L9's hub export consumes the JSON verbatim. (`lane` is owned
 by L2's remote-lane command in lib/remote.sh — `lane ls` lists remote lanes; the L7 verbs are
 `cap`, `billing`, `summary`, `limits`.)
+
+A capped job whose OpenRouter calls cannot be priced does not run on unwatched: each poll looks
+up a few call ids once each, least-tried first, and after `OSRC_CASHCAP_UNPRICED_TRIES` (6) polls and
+`OSRC_CASHCAP_UNPRICED_SECS` (300) seconds without a price the job wraps up and parks, as it does at
+its cap. `cashcap.json` counts those calls in `unpriced_calls`.
 
 ## Windows (Git Bash, no WSL)
 
@@ -578,9 +584,15 @@ so a skipped event never sleeps forever. Events are appended to
 keeps a cursor (offset + log generation, so a 5 MB rotation finishes the old file first), and every
 event carries its owner session, so a supervise re-armed after compaction, a restart or a reaped
 background shell returns at once with what happened in between, including runs the stop guard already
-pruned (the guard logs a finished run's event before it removes the marker). Poll cadence: `OSRC_SUPERVISE_POLL` (10 s).
+pruned (the guard logs a finished run's event before it removes the marker). A started plan is a target too,
+`plan.<name>`: it advances by itself and raises an event when it needs you (`factory-flow-cli.md`). Poll cadence: `OSRC_SUPERVISE_POLL` (10 s).
 
-**You get told too** (lib/notify.sh). When a lane's event is `approval`, `question`, `limit` or `failed`
+**You can be told too** (lib/notify.sh). Desktop notifications are off by default: the orchestrating session
+gets every event from `supervise`, and Mission Control and the log have them too. `outsourcerer notify on` turns
+them on, `notify off` turns them off and `notify status` says which. The switch lives in
+`$OSRC_HOME/notify/desktop` and is read on every send, so running beacons and watchers follow it without a
+restart. It also covers the watcher's own two notices (undelivered lane events, unwatched lanes).
+`OSRC_NOTIFY_CMD` works whether the switch is on or off. With either one, when a lane's event is `approval`, `question`, `limit` or `failed`
 (needs you) or `done` (finished), one notification goes to you: the lane id plus a fixed headline,
 never lane output. So do a blocked message box, a cash cap at 80%, a job parked by its cash cap, and a
 launch refused for want of spend consent or by a plan cap (hourly per lane at most). One per lane and state; an event that means the lane moved on
@@ -590,8 +602,9 @@ capped, quiet or failed waits in `$OSRC_HOME/notify/pending` and goes out with a
 notifier is tried again after 1 to 20 min, and news older than a day is dropped. Several waiting lanes share
 one message. Channel: `OSRC_NOTIFY_CMD` (gets title `$1`, body `$2`, and `OSRC_NOTIFY_LANE`/`_STATE`/`_KIND`;
 for a shared message `_LANE` holds every lane id, separated by spaces, and `_KIND` is `digest`; exit non-zero
-to have it sent again; point it at a phone push service and the text leaves this machine), else macOS
-Notification Center, else Linux `notify-send`, else off. `OSRC_NOTIFY=0` turns it off. Sends are logged in
+to have it sent again; point it at a phone push service and the text leaves this machine), else, after `notify on`,
+macOS Notification Center or Linux `notify-send`, else none. `OSRC_NOTIFY=0` also turns lane notifications
+off, your command included, but only in processes started with it. Sends are logged in
 `$OSRC_HOME/notify/log`.
 
 `wait <id>` keeps its contract for one run: it returns when that run ends and prints its output, exit 0

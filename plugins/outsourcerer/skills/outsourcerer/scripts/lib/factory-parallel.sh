@@ -17,7 +17,7 @@
 #   - optional per-repo profile <repo>/.outsourcerer.toml ([factory] check, gate, parallel;
 #     [factory.heavy] "cmd" = "where"; [factory.bench] "path/" = true). Read line by line, never sourced.
 
-_osrc_fp_jq() { jq "$@" | tr -d '\r'; return "${PIPESTATUS[0]}"; }
+_osrc_fp_jq() { _osrc_jq_text "$@"; }   # lib/jq-text.sh
 
 # ---------------------------------------------------------------- repo profile
 

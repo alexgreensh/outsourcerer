@@ -134,7 +134,7 @@
 # `session` runs through the bundled winpty broker instead of tmux (start/send/answer/read/clear/stop);
 # everything else works (bg/fanout cover the same ground for long or parallel work, supervised).
 # The cc/codex backends read OPENROUTER_API_KEY from ~/.env and, when no -m is given, ESCALATE
-# through a model chain (OR_OFFLOAD_CHAIN, default tencent/hy3:free -> z-ai/glm-5.2 ->
+# through a model chain (OR_OFFLOAD_CHAIN, default: the newest GLM, then
 # deepseek/deepseek-v4-pro) on hard failure. run/research/edit/yolo work on all three providers.
 # INTERACTIVE sessions: `outsourcerer session start -m <model>` is the one turnkey path and is
 # provider-aware. THE ALIAS PICKS THE LANE: `-m terra` (or sol/luna/gpt-5.x) starts NATIVE codex on your
@@ -149,7 +149,7 @@
 # --reasoning), or OUTSOURCERER_EFFORT. Native on codex lanes (model_reasoning_effort) and Claude
 # lanes (MAX_THINKING_TOKENS); a prompt input on every lane, with an advisory receipt where no native
 # knob exists. The dispatch banner states which. See effort-and-tiers.md.
-# CAPABILITY TIER != price: glm-5.2/hy3/deepseek/kimi are `capable` (frontier capability, budget price,
+# CAPABILITY TIER != price: glm/deepseek/kimi are `capable` (frontier capability, budget price,
 # ~Opus-4.8 class) and get the thin frontier wrapper, not the budget worker-drone scaffold.
 # Model is a parameter everywhere. Default is overridable via OUTSOURCERER_MODEL.
 # Plan-limit status on Devin CHANGES over time, this script never hardcodes it; use `models`.
@@ -177,11 +177,11 @@ set -uo pipefail
 export PATH="$HOME/.local/bin:$PATH"
 # Version identifier. Single source of truth; bump the rightmost
 # number for patch releases. `doctor` and `--version` both read this.
-OSRC_VERSION="0.20.0"
+OSRC_VERSION="0.21.0"
 # Script-level fallback only: lanes with a descriptor default_model use theirs, and dv
 # picks its implicit model at RUN TIME from the live catalog's Free set (_devin_default_
 # free_model in lib/spend.sh) — this constant never reaches a dv dispatch.
-DEFAULT_MODEL="${OUTSOURCERER_MODEL:-glm-5.2}"
+DEFAULT_MODEL="${OUTSOURCERER_MODEL:-glm}"
 
 # ---- platform detection (mac | linux | windows-gitbash). Windows = Git Bash / MSYS2, NO WSL
 # required: `session` start is unavailable there (read only); everything else works. See doctor's platform section.
@@ -279,9 +279,8 @@ unset OSRC_PROVIDER_INJECTED
 # display hint the gate never executes.
 unset OSRC_SPEND_OK OSRC_SPEND_GATE OSRC_CAP_GATE _OSRC_DISK_OVERRIDE_OK _OSRC_SPEND_BOUND_LANE _OSRC_SPEND_BOUND_MODEL _OSRC_SPEND_BOUND_SET _OSRC_PREFLIGHT_PAIR
 # OpenRouter escalation chain for cc/codex when no explicit -m is given (all support tool-calling).
-# Lead with a model that currently EXISTS. tencent/hy3:free was first here and returns HTTP 404
-# model_not_found, so every OpenRouter delegation opened by calling a dead model and paid a wasted
-# round trip for it. A chain is a fallback mechanism, not a place to keep retired ids.
+# Offline fallback: _live_glm_load (lib/live-models.sh) moves the head to the newest GLM in the cached
+# catalog. Every id here must exist: a retired one costs a wasted round trip on each delegation.
 OR_CHAIN_DEFAULT="z-ai/glm-5.2,deepseek/deepseek-v4-pro"
 
 # Absolute path to THIS script (for the reverse bridge / parity-codex AGENTS.md snippet).
@@ -559,7 +558,7 @@ EFFORT="${OUTSOURCERER_EFFORT:-}"
 #       join the auto-escalation chain and are reachable only via their native lane.
 # tier = CAPABILITY class (drives prompt scaffold + stall windows), NOT price:
 #   frontier = premium flagship (Opus/GPT-5.6/Gemini-pro)      -> thin wrapper, generous windows
-#   capable  = frontier-CAPABILITY, budget PRICE (GLM-5.2/Hy3/DeepSeek, ~Opus-4.8 class)
+#   capable  = frontier-CAPABILITY, budget PRICE (GLM/DeepSeek, ~Opus-4.8 class)
 #              -> SAME thin wrapper + generous windows as frontier; just cheap per token. This row
 #                 is the fix for "cheap == dumb": a budget-priced strong model is NOT hand-held.
 #   mid      = solid mid (Sonnet/Luna/gemini-flash)            -> planned wrapper
@@ -568,6 +567,8 @@ OSRC_MODEL_TABLE="
 sol|gpt-5.6-sol|cx|frontier
 terra|gpt-5.6-terra|cx|frontier
 luna|gpt-5.6-luna|cx|mid
+astra|gpt-6.3-astra|cx|frontier
+gpt-6.3-astra|gpt-6.3-astra|cx|frontier
 gpt-5.5|gpt-5.5|cx|frontier
 gpt-5.6-sol|gpt-5.6-sol|cx|frontier
 gpt-5.6-terra|gpt-5.6-terra|cx|frontier
@@ -584,8 +585,6 @@ claude-sonnet-5|claude-sonnet-5|cc|mid
 claude-haiku-4-5-20251001|claude-haiku-4-5-20251001|cc|budget
 glm|z-ai/glm-5.2|or|capable
 z-ai/glm-5.2|z-ai/glm-5.2|or|capable
-hy3|tencent/hy3:free|or|capable
-tencent/hy3:free|tencent/hy3:free|or|capable
 deepseek|deepseek/deepseek-v4-pro|or|capable
 deepseek/deepseek-v4-pro|deepseek/deepseek-v4-pro|or|capable
 glm-5.2|glm-5.2|dv|capable
@@ -614,6 +613,7 @@ gemini-pro|gemini-pro|gm|frontier
 gemini-flash|gemini-flash|gm|mid
 gemini-flash-lite|gemini-flash-lite|gm|budget
 gemini-neon|gemini-4-neon-high|gm|frontier
+neon|gemini-4-neon-high|gm|frontier
 gemini-4-neon-high|gemini-4-neon-high|gm|frontier
 nano-banana|nano-banana|gi|budget
 gpt-image|gpt-image-2|ci|budget
@@ -625,6 +625,10 @@ gpt-image-2|gpt-image-2|ci|budget
 # LIVE catalog (`agy models` / the Gemini API model list) by _agy_model_token / _gemini_api_id, newest
 # family member wins. Nothing in this table should ever name a dated Gemini release again.
 #
+# CODEX CODENAMES (sol/terra/luna/astra) follow Codex's own model list; the ids above are the fallback.
+# When the libs load late (this file is sourced), the late loader below makes this call instead.
+OSRC_CODEX_SOL_ID="gpt-5.6-sol"; OSRC_CODEX_LUNA_ID="gpt-5.6-luna"
+if declare -F _codex_names_apply >/dev/null; then _codex_names_apply; fi   # lib/codex-names.sh
 # USER OVERRIDE: $OSRC_HOME/models.local. Same `alias|id|lane|tier` rows, `#` comments allowed, and
 # its rows WIN over the built-in table (prepended; resolve_model_row is first-hit). A retired or
 # renamed id on ANY lane is then a one-line user fix that survives plugin updates, instead of a patch
@@ -638,17 +642,19 @@ if [ -f "$OSRC_HOME/models.local" ]; then
 $OSRC_MODEL_TABLE"
   unset _osrc_ml
 fi
+! declare -F _live_glm_load >/dev/null || _live_glm_load   # lib/live-models.sh: `glm` = the newest GLM in the cached OpenRouter catalog
 
 # CURRENT ids of the floating Claude aliases (what `-m opus` etc. runs today). Used ONLY by the exclude
 # list (#45) to decide whether excluding a specific version also refuses the bare alias: excluding an
-# OLD model (claude-opus-4-8) must leave `-m opus` usable. UPDATE THIS LINE ON EVERY CLAUDE RELEASE.
-# Other aliases need no entry: the model table above already maps them (sol -> gpt-5.6-sol, glm ->
+# OLD model (claude-opus-4-8) must leave `-m opus` usable. OFFLINE FALLBACK: _claude_ids_load
+# (lib/model-catalog.sh) replaces both lists with the newest ids in the cached catalog.
+# Other aliases need no entry: the model table above already maps them (sol -> its Codex id, glm ->
 # z-ai/glm-5.2, swe -> swe-1.7); Gemini family aliases pick their id live and fail closed.
-OSRC_CLAUDE_CURRENT_IDS="fable|claude-fable-5-1 opus|claude-opus-5-5 sonnet|claude-sonnet-5-5 haiku|claude-haiku-5-5"
+OSRC_CLAUDE_CURRENT_IDS="fable|claude-fable-5-2 opus|claude-opus-5-6 sonnet|claude-sonnet-5-6 haiku|claude-haiku-5-5"
 # Point releases, "<point release>:<its parent>". Excluding the parent also refuses a bare alias whose
-# current id is listed here (exclude claude-fable-5 -> -m fable refused). Never inferred from version
-# shape: claude-sonnet-5-5 is NOT a point release of claude-sonnet-5. UPDATE ON EVERY CLAUDE RELEASE.
-OSRC_CLAUDE_POINT_RELEASES="claude-fable-5-1:claude-fable-5"
+# current id is listed here (exclude claude-fable-5 -> -m fable refused). Minor 1 to 4 only:
+# claude-sonnet-5-6 is NOT a point release of claude-sonnet-5.
+OSRC_CLAUDE_POINT_RELEASES="claude-fable-5-2:claude-fable-5"
 
 # Interactive tmux session name, derived from the working directory AND, when set,
 # the owning Claude Code session id. Deriving it from the cwd alone means two
@@ -896,9 +902,9 @@ _devin_zombie_preflight() {
   printf '>>> [devin preflight] reaped %s orphaned devin process(es); continuing with a bounded free-tier probe.\n' "$count" >&2
 }
 
-# Convert a bounded glm probe result into a lane verdict; paid quota and plan-tier language are separate states, never a free-lane-down result (the plan-tier RE lives in lib/devin-free.sh).
+# Convert a bounded free-model probe result into a lane verdict; paid quota and plan-tier language are separate states, never a free-lane-down result (the plan-tier RE lives in lib/devin-free.sh).
 _devin_probe_classify() {
-  local rc="${1:-1}" text="${2:-}" model="${3:-${OSRC_DEVIN_PROBE_MODEL:-glm-5-2}}"
+  local rc="${1:-1}" text="${2:-}" model="${3:-${OSRC_DEVIN_PROBE_MODEL:-}}"
   # Here-strings, not pipelines: the probe text can outgrow the pipe buffer, and under pipefail
   # `printf | grep -q` then returns grep's early-exit SIGPIPE (141), flipping a real match to a miss.
   if [ "$rc" -eq 0 ] 2>/dev/null && grep -qi 'pong' <<<"$text"; then printf 'up'; return; fi
@@ -912,11 +918,11 @@ _devin_probe_classify() {
 # _devin_free_own_quota (a free model naming its own quota) lives in lib/devin-free.sh.
 # _devin_probe_pick lives in lib/devin-free.sh (probes only a proven-Free model).
 
-# A real, minimal request against the known plan-included model. _timeout is
+# A real, minimal request against a proven-Free model. _timeout is
 # bash-native, captures output safely, and returns 124 when the bound fires.
 _devin_free_probe() {
   local model
-  model="$(_devin_probe_pick "${OSRC_DEVIN_PROBE_MODEL:-glm-5-2}")" || { echo "no Devin probe model is proven free (excluded, or the live catalog does not mark it Free); probe skipped" >&2; return 3; }
+  model="$(_devin_probe_pick "${OSRC_DEVIN_PROBE_MODEL:-}")" || { echo "no Devin probe model is proven free (excluded, or the live catalog does not mark it Free); probe skipped" >&2; return 3; }
   _timeout "${OSRC_DEVIN_PROBE_SECS:-30}" \
     devin --model "$model" --permission-mode auto --respect-workspace-trust false -p PONG </dev/null
 }
@@ -959,7 +965,7 @@ _lane_free_probe() {
     out="$(_lane_probe_file "$lane")"
     : > "$out" 2>/dev/null && chmod 600 "$out" 2>/dev/null || out=""
   fi
-  model="$(_devin_probe_pick "${2:-${OSRC_DEVIN_PROBE_MODEL:-glm-5-2}}")" || {
+  model="$(_devin_probe_pick "${2:-${OSRC_DEVIN_PROBE_MODEL:-}}")" || {
     [ -n "$out" ] && printf 'no Devin probe model is proven free (excluded, or not catalog Free)\n' > "$out"
     printf 'unreachable'; return 0; }
   if ! have devin; then
@@ -974,32 +980,19 @@ _lane_free_probe() {
   if [ "$rc" -eq 0 ]; then printf 'answered'; return 0; fi
   printf 'unreachable'; return 0
 }
-# _devin_plan_probe_model <refused-model> -> the free model to probe after a plan-quota refusal. The
-# default probe model (OSRC_DEVIN_PROBE_MODEL, glm-5-2) unless THAT is the model Devin just refused,
-# in which case the alternate plan-included model (OSRC_DEVIN_PROBE_MODEL_ALT, swe-1-7) is used:
-# re-asking the refused model proves nothing about the "shared bucket" claim, a sibling does.
+# _devin_plan_probe_model <refused-model> -> the Free model to probe after a plan-quota refusal, never
+# the refused one: re-asking it proves nothing about the shared bucket, a sibling does. Order:
+# OSRC_DEVIN_PROBE_MODEL, OSRC_DEVIN_PROBE_MODEL_ALT, the live catalog's Free pick, then swe-2-high
+# when the catalog is unavailable. _lane_free_probe still requires Free proof before it sends anything.
 _devin_plan_probe_model() {
-  local refused probe alt
+  local refused c
   refused="$(printf '%s' "${1:-}" | tr '[:upper:]' '[:lower:]' | tr '._' '--')"
-  # The alt probe is swe-2, NOT swe-1-7. swe-1-7 shares the same daily plan bucket as glm/kimi, so
-  # probing it after a glm refusal just re-confirms the bucket is spent. swe-2 is a SEPARATE Free tier
-  # (Devin catalog cost_tier=Free; verified live 2026-09-18: swe-2 answered while glm-5-2 was daily-
-  # capped) — so probing it discovers whether free work can still run on the lane, which is the whole
-  # point of the "one refusal does not prove every model is spent" check.
-  # alt = a truly-Free model discovered from the live catalog (self-heals as Devin changes its Free
-  # tier), falling back to swe-2-high (the exact known Free variant) when the catalog is unavailable or the env
-  # override is unset.
-  probe="${OSRC_DEVIN_PROBE_MODEL:-glm-5-2}"
-  # The alt lookup is a live (bounded) catalog refresh, so it is evaluated only when it will actually
-  # be used: a refusal from any model other than the default probe keeps the default and never needs
-  # the catalog. Evaluating it eagerly made every plan-quota block spend a `devin models list` fetch
-  # on a value it then discarded.
-  if [ "$(printf '%s' "$probe" | tr '[:upper:]' '[:lower:]' | tr '._' '--')" = "$refused" ]; then
-    alt="${OSRC_DEVIN_PROBE_MODEL_ALT:-$(_devin_first_catalog_free_model)}"; probe="${alt:-swe-2-high}"
-  fi
-  # #45: never probe a model the user excluded; pick the next allowed one that is not the refused model.
-  if _model_excluded "$probe"; then probe="$(OSRC_DEVIN_PROBE_SKIP="$refused" _devin_probe_pick)" || probe=""; fi
-  printf '%s' "$probe"
+  for c in "${OSRC_DEVIN_PROBE_MODEL:-}" "${OSRC_DEVIN_PROBE_MODEL_ALT:-}" "$(_devin_first_catalog_free_model)" swe-2-high; do
+    [ -n "$c" ] && [ "$(printf '%s' "$c" | tr '[:upper:]' '[:lower:]' | tr '._' '--')" != "$refused" ] || continue
+    _model_excluded "$c" && continue   # #45: never probe a model the user excluded
+    printf '%s' "$c"; return 0
+  done
+  OSRC_DEVIN_PROBE_SKIP="$refused" _devin_probe_pick || :
 }
 
 # Required before every Devin launch path. Reaping comes before even auth status,
@@ -1090,7 +1083,7 @@ parse_model() {
 }
 
 # Which Devin model serves an OpenRouter-lane alias (cross-lane sibling), empty if none.
-# GLM and DeepSeek are dual-lane today (OpenRouter id <-> Devin id). hy3 is OpenRouter-only.
+# GLM and DeepSeek are dual-lane today (OpenRouter id <-> Devin id).
 # This is now the OFFLINE FALLBACK only: _devin_resolve_model consults the live catalog first.
 # `deepseek-v4-pro` is a family id — Devin ships DeepSeek V4 Pro as effort variants
 # (deepseek-v4-pro-low/-high/-max), so the bare family id launches on whichever effort Devin
@@ -1099,7 +1092,8 @@ parse_model() {
 # (the family id passed directly) is matched too, so `-m deepseek-v4-pro` also pins a variant.
 _devin_model_for() {
   case "$1" in
-    glm|z-ai/glm-5.2|glm-5.2|glm-5-2) printf 'glm-5.2' ;;
+    glm) _live_devin_glm 2>/dev/null || printf 'glm-5.2' ;;   # newest in the saved Devin catalog
+    z-ai/glm-5.2|glm-5.2|glm-5-2) printf 'glm-5.2' ;;
     glm-5.3|glm-5-3|z-ai/glm-5.3) printf 'glm-5-3' ;;
     glm-5.3-flash|glm-5-3-flash|z-ai/glm-5.3-flash) printf 'glm-5-3-flash' ;;
     glm-5.3-*) printf 'glm-5-3-%s' "${1#glm-5.3-}" ;;   # glm-5.3-high / glm-5.3-flash-high -> Devin's dashed variant uid
@@ -1120,23 +1114,6 @@ _deepseek_effort_suffix() {
     medium|high) printf 'high' ;;
     xhigh|max)   printf 'max' ;;
     *)           printf 'high' ;;   # no effort pinned -> safe default
-  esac
-}
-
-# GPT-6 / Astra dropped `none` and `minimal` reasoning effort — codex hard-errors on them ("--effort
-# is not supported ..."). Floor those two to `low` when the target model is that family, so
-# `-m gpt-6 --effort minimal` runs instead of failing. Keyed on model FAMILY (version-agnostic:
-# gpt-6/astra and any future codename), so it never touches Claude (whose MAX_THINKING_TOKENS map
-# handles minimal=0) or other codex models that still accept minimal. Mutates the global EFFORT once
-# in the parser, so every downstream `-c model_reasoning_effort=` site inherits the safe value.
-_floor_effort_for_model() {
-  case "${MODEL:-}" in
-    *astra*|*gpt-6*)
-      case "${EFFORT:-}" in
-        none|minimal)
-          printf '>>> [effort] %s unsupported on %s; floored to low\n' "$EFFORT" "$MODEL" >&2
-          EFFORT=low ;;
-      esac ;;
   esac
 }
 
@@ -1165,7 +1142,8 @@ _devin_catalog_raw() {
 # OpenRouter lane, not back to Devin). Empty when there is no OpenRouter sibling (SWE/Kimi are Devin-only).
 _devin_free_or_alias() {
   case "$(printf '%s' "${1:-}" | tr '[:upper:]' '[:lower:]')" in
-    glm|glm-5.2|z-ai/glm-5.2) printf 'glm' ;;
+    glm) printf 'glm' ;;
+    glm-5.2|glm-5-2|z-ai/glm-5.2) printf 'z-ai/glm-5.2' ;;
     deepseek|deepseek-v4-pro|deepseek/deepseek-v4-pro) printf 'deepseek' ;;
     *) printf '' ;;
   esac
@@ -2652,7 +2630,7 @@ Finish your edits, then run the task's own unit tests and requested --check with
         "Switch lanes OFF Devin: OpenRouter (--provider cc -m glm | -m deepseek) for grind, or a native lane (Claude Code / Codex / Gemini) for judgment work."
     elif _devin_quota_refusal "$_dverr"; then
       # A pure ACU/paid block: the free-tier-still-available line IS valid here (separate pool).
-      printf '>>> [devin quota] paid Devin models exhausted; free tier (glm-5-2, swe-1-7) still available. Retry on one of those plan-included models.\n' >&2
+      printf '>>> [devin quota] paid Devin models exhausted; Free models: %s. Retry on one of those.\n' "$(_live_free_names)" >&2
       # Reconcile a declared daily cap with reality: a real refusal means this model is spent until the
       # next reset, even if our ledger count hasn't reached the cap. No-op unless a cap is declared.
       _quota_note_refusal dv "$MODEL" 2>/dev/null || true
@@ -2788,9 +2766,9 @@ _codex_image_available() {
   _OSRC_CODEX_IMG=0
   have codex || return 1
   local out
-  out="$(codex login status 2>&1)" || return 1
+  out="$(_timeout 10 codex login status 2>&1)" || return 1
   grep -qi "logged in" <<<"$out" || return 1
-  out="$(codex features list 2>&1)" || return 1
+  out="$(_timeout 10 codex features list 2>&1)" || return 1
   # Here-strings, not pipelines: a feature list longer than the pipe buffer makes
   # `printf | grep -q` take grep's early-exit SIGPIPE (141) under pipefail, a false miss.
   grep -qi "image_generation" <<<"$out" || return 1
@@ -2902,7 +2880,7 @@ _codex_win_sandbox_args() {
 _or_chain() {
   local tier="${1:-auto}"
   if [ "$MODEL_EXPLICIT" = "1" ]; then
-    # Resolve an alias to its real OpenRouter id (glm -> z-ai/glm-5.2). Without this the cc/codex
+    # Resolve an alias to its real OpenRouter id (glm -> z-ai/glm-<newest>). Without this the cc/codex
     # lanes send the bare alias and OpenRouter 400s ("glm is not a valid model ID").
     local row rid; row="$(resolve_model_row "$MODEL")"; rid="${row%%|*}"
     printf '%s' "${rid:-$MODEL}"; return
@@ -2922,7 +2900,7 @@ _or_chain() {
 
 # resolve_model_row <user-model> -> echoes "id|lane|tier" from the table, or "" if unknown.
 resolve_model_row() {
-  printf '%s\n' "$OSRC_MODEL_TABLE" | awk -F'|' -v m="$1" '$1==m {print $2"|"$3"|"$4; x=1; exit} c=="" && tolower($1)==tolower(m) {c=$2"|"$3"|"$4} END {if (!x && c!="") print c}'   # exact first, then case-folded (routing only)
+  printf '%s\n' "$OSRC_MODEL_TABLE" | awk -F'|' -v m="$1" '$1==m {print $2"|"$3"|"$4; x=1; exit} c=="" && tolower($1)==tolower(m) {c=$2"|"$3"|"$4} END {if (!x && c!="") print c; else if (!x && m ~ /^swe-[0-9]/) print m "|dv|" (m ~ /flash|fast|lightning/ ? "mid" : "capable")}'   # exact, then case-folded (routing only); a SWE id newer than the table is still a Devin id
 }
 
 tier_from_price() {   # <openrouter-id> -> budget|mid|frontier from cached pricing, or nonzero
@@ -2970,6 +2948,7 @@ tier_from_name() {    # <model-id> -> capable|frontier|budget by name regex, or 
   case "$1" in
     *mini*|*lite*|*nano*|*tiny*|*micro*|*flash-lite*|*swe-*|*haiku*) echo budget ;;
     *glm*|*deepseek*|*kimi*|*qwen*|*minimax*|*hy[0-9]*|*hunyuan*|*llama-4*|*mistral-large*) echo capable ;;
+    *gpt-*luna*) echo mid ;;
     *opus*|*fable*|*gpt-5.6*|*gpt-6*|*astra*|*sol*|*terra*|*o1-pro*|*o3-pro*) echo frontier ;;
     *) return 1 ;;   # unrecognized -> caller falls through to price, then default mid
   esac
@@ -3669,7 +3648,7 @@ lane_descriptor_gm() {
     "aliases=gmnative antigravity-agy" \
     "providers=gemini gm" \
     "native_of=gemini" \
-    "family_globs=gemini-* gemini *-gemini-*" \
+    "family_globs=gemini-* gemini *-gemini-* neon neon-*" \
     "fixed_lane=yes" \
     "ready_fn=_ready_probe_gm" \
     "fallback_ready_fn=_fallback_ready_gm" \
@@ -3731,7 +3710,7 @@ lane_descriptor_cx() {
     "name=cx" \
     "aliases=cxnative codex-native" \
     "native_of=codex" \
-    "family_globs=gpt-[0-9]* gpt-* sol sol-* terra terra-* luna luna-* o[0-9]-* *-codex" \
+    "family_globs=gpt-[0-9]* gpt-* sol sol-* terra terra-* luna luna-* astra astra-* o[0-9]-* *-codex" \
     "fixed_lane=yes" \
     "cli=codex" \
     "ready_fn=_ready_probe_cx" \
@@ -3759,7 +3738,7 @@ _ready_probe_cx() { have codex || return 1; printf 'codex=sol/terra'; }
 _fallback_ready_cx() { have codex || return 1; }
 _route_check_cx() {
   # Dynamic scope: reads PROVIDER/MODEL from route_delegate.
-  [ "$PROVIDER" = "cc" ] && die "gpt-5.6-* (Sol/Terra/Luna) is ChatGPT-backend-only; dispatching it via OpenRouter/cc 400s. Drop --provider and let '-m $MODEL' use the codex native lane (needs no OpenRouter key)."
+  [ "$PROVIDER" = "cc" ] && die "$MODEL (Sol/Terra/Luna/Astra) is ChatGPT-backend-only; dispatching it via OpenRouter/cc 400s. Drop --provider and let '-m $MODEL' use the codex native lane (needs no OpenRouter key)."
 }
 _session_launch_cx() {
   # Dynamic scope: reads MODEL/MODEL_EXPLICIT/EFFORT from the session-start caller.
@@ -3801,7 +3780,7 @@ lane_descriptor_ci() {
 
 # ---- claudex (ChatGPT-sub models in the Claude Code harness via CLIProxyAPI) --
 # provider_is_lane=yes (the provider pins the lane) but owns_catalog=no — alias
-# resolution still runs (sol -> gpt-5.6-sol) so RESOLVED_LANE is known when the
+# resolution still runs (sol -> its Codex id) so RESOLVED_LANE is known when the
 # provider branch refuses Claude-subscription models. provider_fn owns the whole
 # provider-level branch: refusal + default + fail-fast gate + disp.
 lane_descriptor_claudex() {
@@ -3814,7 +3793,7 @@ lane_descriptor_claudex() {
     "ready_fn=_ready_probe_claudex" \
     "disp=claudex" \
     "dispatch=delegate_claudex" \
-    "default_model=gpt-5.6-sol" \
+    "default_model=$OSRC_CODEX_SOL_ID" \
     "quota_key=claudex" \
     "cost_class=credits" \
     "cost_disclosure=\$0 cash, spends your ChatGPT plan limits" \
@@ -3829,14 +3808,14 @@ _ready_probe_claudex() { _claudex_up 2>/dev/null && printf 'claudex=proxy'; }
 # `[ "$PROVIDER" = "claudex" ]` elif.
 _route_provider_claudex() {
     # CLAUDEX: a ChatGPT-sub model (sol/terra/luna/gpt-5.5) inside the Claude Code HARNESS via the
-    # user's local CLIProxyAPI. Alias resolution DID run above (sol -> gpt-5.6-sol). Guardrails:
+    # user's local CLIProxyAPI. Alias resolution DID run above (sol -> its Codex id). Guardrails:
     #  - Claude-subscription models are REFUSED here: routing Claude OAuth through a third-party
     #    proxy breaks Anthropic's usage policy; the claude-native lane already serves them first-class.
-    #  - no -m defaults to gpt-5.6-sol (the model this lane exists for).
+    #  - no -m defaults to the current Sol (the model this lane exists for).
     case "$RESOLVED_LANE" in
       cc) die "-m $MODEL is a Claude-subscription model; routing it through a third-party proxy breaks Anthropic's usage policy. Drop --provider claudex and run -m $MODEL on the claude-native lane (same harness, fully legit)." ;;
     esac
-    [ "$MODEL_EXPLICIT" = "1" ] || RESOLVED_ID="gpt-5.6-sol"
+    [ "$MODEL_EXPLICIT" = "1" ] || RESOLVED_ID="$OSRC_CODEX_SOL_ID"
     # Fail FAST (pre-cloud-gate, pre-auto-detach): a missing claude CLI or dead proxy must be an
     # instant pointer, not an error buried inside a detached background job.
     have claude || die "claudex lane needs the claude CLI on PATH."
@@ -3911,7 +3890,7 @@ lane_descriptor_or() {
     "credit_gate_fn=_or_credit_gate" \
     "ready_fn=_ready_probe_or" \
     "fallback_ready_fn=_fallback_ready_or" \
-    "default_model=z-ai/glm-5.2" \
+    "default_model=${OR_CHAIN_DEFAULT%%,*}" \
     "quota_key=or" \
     "cost_class=credits" \
     "marginal_class=metered" \
@@ -3994,7 +3973,7 @@ _fallback_ready_or() {
 #      local, whatever the alias table says (so `--provider local -m sol` records local, not cx).
 #   2. IMPLICIT model (no -m): the lane is the PROVIDER's default, NOT the default model's table lane
 #      (devin->dv, cc/codex->the OpenRouter chain=or) — so a bare `--provider cc run` records or, not
-#      the DEFAULT_MODEL glm-5.2's dv.
+#      the DEFAULT_MODEL's own table lane.
 #   3. EXPLICIT model: fixed lanes (native cx/cc/gm, image gi/ci, devin-pinned dv, local) ignore
 #      --provider (a Devin-pinned glm-5.2 stays dv under --provider cc); a provider-routed open-weight
 #      model follows the transport provider (glm+devin->dv, glm+cc->or).
@@ -4837,6 +4816,7 @@ build_mcp_flags_cc() {
   [ "${OSRC_CLAUDE_USER_CONFIG:-0}" = "1" ] && return 0
   _mkdir_private "$OSRC_HOME" || { echo "ERROR: isolation setup: cannot mkdir OSRC_HOME ($OSRC_HOME)" >&2; return 1; }
   chmod 700 "$OSRC_HOME" 2>/dev/null || true
+  type _osrc_tmp_sweep >/dev/null 2>&1 && _osrc_tmp_sweep   # configs of runs that were killed (lib/tmp_sweep.sh)
   local cfg="$OSRC_HOME/with-mcp-$$.json"
   # --with mcp=a,b -> extract ONLY the named servers, and verify EVERY one resolved. A requested
   # server that is absent from ~/.claude.json used to produce an empty-but-valid config and rc=0:
@@ -5533,7 +5513,7 @@ _quota_note_refusal() {  # <lane-or-disp> <model> [reset]
 # A bare family alias is refused when the family word itself is excluded, or when an entry covers the
 # id the alias runs TODAY: the model table for sol/terra/luna/glm/swe..., OSRC_CLAUDE_CURRENT_IDS for
 # fable/opus/sonnet/haiku (an entry also covers the current id when that id is LISTED in
-# OSRC_CLAUDE_POINT_RELEASES as its point release: claude-fable-5 refuses -m fable = claude-fable-5-1;
+# OSRC_CLAUDE_POINT_RELEASES as its point release: claude-fable-5 refuses -m fable = claude-fable-5-2;
 # claude-sonnet-5 and claude-opus-4-8 leave -m sonnet / -m opus alone).
 # Gemini family aliases pick their id live, so any excluded version of the family refuses them (fail
 # closed, and the refusal says why). `claude` covers every Claude family. A glob (* and ? only;
@@ -5593,7 +5573,7 @@ _exclude_active() {
     *) [ -s "$OSRC_EXCLUDE_FILE" ] || return 1 ;;
   esac
   _exclude_load
-  [ -n "$_OSRC_EXCL_LIST$_OSRC_EXCL_BAD" ]
+  [ -n "$_OSRC_EXCL_LIST$_OSRC_EXCL_BAD" ] && _claude_ids_load
 }
 
 # _exclude_bad_warn -> one stderr warning per process when an entry is unparsable (fail closed).
@@ -5621,6 +5601,7 @@ _exclude_env_entries() {
 #   mode=hits  : print "<name>\t<entry>" for every excluded input line (the line is the name)
 #   mode=keep  : print every input line whose FIRST WORD is not excluded (display filters)
 _exclude_awk() {
+  _claude_ids_load
   OSRC_EXCL_TABLE="$OSRC_MODEL_TABLE" OSRC_EXCL_CUR="$OSRC_CLAUDE_CURRENT_IDS" OSRC_EXCL_PR="$OSRC_CLAUDE_POINT_RELEASES" LC_ALL=C awk -v mode="$1" '
     function isnum(t) { return t ~ /^[0-9]+$/ }
     function tokstr(s,   n, a, i, o) {
@@ -5717,8 +5698,8 @@ _exclude_awk() {
         if (cur != "") {
           # The bare alias runs its CURRENT id. An entry covers it when it covers that id exactly, or
           # when that id is LISTED as a point release of what the entry covers (OSRC_CLAUDE_POINT_RELEASES:
-          # claude-fable-5 covers fable = claude-fable-5-1). Never inferred from the version shape:
-          # claude-sonnet-5 is a different model from claude-sonnet-5-5.
+          # claude-fable-5 covers fable = claude-fable-5-2). claude-sonnet-5 is a different model from
+          # claude-sonnet-5-6.
           for (j = 1; j <= EF[e, 0]; j++) {
             for (k = 1; k <= CCm[0]; k++)
               if (cmatch(EF[e, j], CCm[k])) { WHY_ = x " runs " cur " today"; return ENT[e] }
@@ -5904,6 +5885,7 @@ _exclude_known_models() {
   {
     printf '%s\n' "$OSRC_MODEL_TABLE" | awk -F'|' 'NF >= 2 { print $1; print $2 }'
     printf '%s\n' "$_NATIVE_BENCH_MAP" | awk -F'|' 'NF >= 2 { print $2 }'
+    _claude_ids_load; printf '%s\n' $OSRC_CLAUDE_CURRENT_IDS | cut -d'|' -f2
     printf '%s\n' claude-fable-5-high claude-opus-5-high claude-sonnet-5-5 swe-1-8 swe-2 gpt-5.5-mini deepseek-v4-pro-high
     printf '%s\n' "$_AGY_PRO_LASTKNOWN" "$_AGY_FLASH_LASTKNOWN" "$_GI_FLASH_LITE_LASTKNOWN"
     if [ -f "$OSRC_MODELS_JSON" ] && have jq; then jq -r '.data[]?.id // empty' "$OSRC_MODELS_JSON" 2>/dev/null; fi
@@ -5960,7 +5942,7 @@ _exclude_session_default_guard() {
   local prov="${1:-}" cfg="" fams="" label hits allowed
   case "$prov" in
     cc|claude)  cfg="$(_exclude_cc_configured_model)"; fams="fable opus sonnet haiku"; label="Claude Code" ;;
-    codex|cx)   cfg="$(_exclude_cx_configured_model)"; fams="sol terra luna gpt-5.5"; label="Codex" ;;
+    codex|cx)   cfg="$(_exclude_cx_configured_model)"; fams="sol terra luna astra gpt-5.5"; label="Codex" ;;
     gemini|gm)  fams="gemini-pro gemini-flash gemini-flash-lite"; label="Gemini" ;;
     *)
       printf '>>> [exclude] this %s session runs the model %s itself picks by default, which outsourcerer cannot see, so your exclude list cannot be checked against it. Pass -m <model> to be sure.\n' "${prov:-?}" "${prov:-the CLI}" >&2
@@ -6738,6 +6720,8 @@ _external_reply() { # <session-id> <message> [allow-effort]
   composer="$(_external_composer_state "$pane" 2>/dev/null)"
   [ "$composer" = "empty" ] || { _obligation_delivery_unknown "$oid" "$id"; _obligation_guard_end; _endpoint_mutation_unlock "$key"; echo "external composer is unverified; no terminal input was sent" >&2; return 1; }
   tmux send-keys -t "$pane" -l -- "$message" || { _obligation_delivery_unknown "$oid" "$id"; _obligation_guard_end; _endpoint_mutation_unlock "$key"; return 1; }
+  # The adapter proved the composer; only a menu seen on screen since then stops the Enter.
+  _osrc_keys_enter_ok "$pane" || [ $? -ne 1 ] || { _osrc_keys_refused "external reply" "$pane"; _obligation_delivery_unknown "$oid" "$id"; _obligation_guard_end; _endpoint_mutation_unlock "$key"; return 1; }
   tmux send-keys -t "$pane" Enter || { _obligation_delivery_unknown "$oid" "$id"; _obligation_guard_end; _endpoint_mutation_unlock "$key"; return 1; }
   receipt="$(_external_receipt_verify "$pane" "$oid" 2>/dev/null)"
   if _external_receipt_valid "$receipt" "$pane" "$oid" "$generation"; then
@@ -6932,16 +6916,17 @@ _fleet_name_batch_line() { # <index>; stdin batch model output, print one cleane
     }' | _fleet_name_clean
 }
 
-_fleet_name_model() { # <batch-prompt>; free Devin lanes first, then native fallbacks
+_fleet_name_model() { # <batch-prompt>; the Devin Free default first, then native fallbacks
   local prompt="$1" model output bound="${OSRC_FLEET_NAME_TIMEOUT:-90}"
   case "$bound" in ''|*[!0-9]*|0) bound=90 ;; esac
   local out_file pid pgid rc waited monitor_was_on
-  for model in glm-5-2 swe-1-7 haiku sol; do
+  local free; free="$(_devin_default_free_model 2>/dev/null)"
+  for model in $free haiku sol; do
     _model_excluded "$model" && continue   # user exclude list (#45)
     case "$model" in
-      glm-5-2|swe-1-7) have devin || continue ;;
       haiku) have claude || continue ;;
       sol) have codex || continue ;;
+      *) have devin || continue ;;
     esac
     # BOUNDED per attempt. A hung lane (devin cloud parked on a dead backend) never EXITS, so a
     # bare `|| continue` can never fire and naming hung on the first lane forever — the haiku/sol
@@ -9038,17 +9023,6 @@ _gate_resolves() {
   case "${1:-}" in contract:*) return 0 ;; *) return 1 ;; esac
 }
 
-refresh_models() {
-  _mkdir_private "$OSRC_HOME" || true
-  have curl || { echo "curl needed to refresh the model catalog" >&2; return 1; }
-  local _tmp; _tmp="$(mktemp "$OSRC_HOME/.models.XXXXXX" 2>/dev/null || mktemp)"
-  if curl -fsS -m "${OSRC_CURL_TIMEOUT:-30}" "https://openrouter.ai/api/v1/models" -o "$_tmp" 2>/dev/null; then
-    jq -e '.data' "$_tmp" >/dev/null 2>&1 && mv -f "$_tmp" "$OSRC_MODELS_JSON" && echo "refreshed $OSRC_MODELS_JSON" || { rm -f "$_tmp"; echo "refresh failed: invalid JSON" >&2; return 1; }
-  else
-    rm -f "$OSRC_MODELS_JSON.tmp"; echo "model refresh failed (offline?)" >&2; return 1
-  fi
-}
-
 or_credits() {   # best-effort OpenRouter credit line; never fatal
   have curl && have jq || return 0
   _or_load_key 2>/dev/null || return 0
@@ -9074,13 +9048,13 @@ _or_gen_cost() {
   local gid="$1"; [ -n "$gid" ] || return 0
   have curl && have jq || return 0
   _or_load_key 2>/dev/null || return 0
-  local i c
-  for i in 1 2 3 4 5; do
+  local i=0 c n="${2:-5}"   # $2 = tries; the live cash cap asks once per poll
+  while [ "$i" -lt "$n" ]; do i=$((i+1))
     c="$(_curl_with_auth "$OPENROUTER_API_KEY" -fsS -m "${OSRC_CURL_TIMEOUT:-30}" \
          "https://openrouter.ai/api/v1/generation?id=$gid" 2>/dev/null \
          | jq -r '.data.total_cost // empty' 2>/dev/null)"
     case "$c" in ''|*[!0-9.]*) ;; *) printf '%s' "$c"; return 0 ;; esac
-    sleep 2
+    [ "$i" -ge "$n" ] || sleep 2
   done
   return 0
 }
@@ -9318,7 +9292,7 @@ cmd_estimate() {
   echo "  Devin                              $(_lane_cost_disclosure dv)"
   echo "  local                              $(_lane_cost_disclosure local)"
   echo "  TokenRouter                        $(_lane_cost_disclosure tokenrouter)"
-  awk -v i="$intok" 'BEGIN{printf "  %-34s ~$%.4f  (counterfactual @ $15/M in, $75/M out)\n", "OPUS (Claude)", i*0.000015 + 2000*0.000075}'
+  if declare -F _osrc_estimate_opus_line >/dev/null; then _osrc_estimate_opus_line "$intok"; else echo "  OPUS (Claude)                      (no price: lib/advise-rules.sh is missing)"; fi
 }
 
 # cmd_suggest, live discovery of cheap + free models available to you RIGHT NOW, per platform.
@@ -9328,7 +9302,7 @@ cmd_estimate() {
 # to sanity-check it. Junk/non-chat models (safety/guard/moderation/embedding) are filtered by name.
 cmd_suggest() {
   have jq || die "jq needed for suggest (brew install jq)"
-  [ -f "$OSRC_MODELS_JSON" ] || refresh_models >/dev/null 2>&1 || true
+  [ -f "$OSRC_MODELS_JSON" ] || refresh_models >/dev/null 2>&1 || true; _models_refresh_if_stale
   echo "== outsourcerer suggest, low-cash and plan-included models you can use right now =="
   echo "   surfaced by price/availability (quality not scored yet). Try a cheap pick, then"
   echo "   run 'second-opinion' or an advisor panel to confirm it is good enough for the task."
@@ -10802,7 +10776,7 @@ run_job() {
     # this lane always carries an explicit model; just record the lane.
     tokenrouter)  lane="tokenrouter" ;;
     grokbot)      lane="grokbot" ;;
-    claudex)      lane="claudex"; [ "$MODEL_EXPLICIT" = "1" ] || id2="gpt-5.6-sol" ;;
+    claudex)      lane="claudex"; [ "$MODEL_EXPLICIT" = "1" ] || id2="$OSRC_CODEX_SOL_ID" ;;
   esac
   lane="$(_effective_lane "$lane" "$prov" "$MODEL" "$MODEL_EXPLICIT")"
   tier="$(resolve_tier "$id2" "$ttier")"
@@ -11738,284 +11712,7 @@ cmd_logs() {
 # cmd_cleanup/cmd_gc live in lib/cleanup.sh (loaded below); the target-removal path is
 # preserved verbatim as _cmd_cleanup_target.
 
-# =============================================================================
-# CREW — turn `fanout --worktree edit` into a SAFE TRANSACTION.
-# Coordinator only: reuses cmd_fanout (launch/wait), _worktree_setup (isolation, pinned base),
-# _loop_check + _check_signature (grading), cmd_cleanup (teardown), record_outcome (history).
-# A merge conflict -> skip that worker, preserve it, record a NON-learnable outcome (no auto-merge).
-# =============================================================================
-
-# _crew_check <dir> <check> <outfile> -> run the frozen check with cwd=<dir>; echo its rc. Reuses the
-# loop family's bounded runner so a hung check can't wedge the crew (stock macOS has no timeout(1)).
-_crew_check() {
-  local dir="$1" check="$2" out="$3" secs="${OSRC_CHECK_TIMEOUT:-${OSRC_CHECK_TIMEOUT_DEFAULT:-300}}"
-  # </dev/null so a check that reads stdin cannot consume the caller's members-list loop.
-  ( cd "$dir" 2>/dev/null && _loop_check "$secs" "$check" "$out" ) </dev/null; return $?
-}
-
-# _crew_worse <base_rc> <base_sig> <post_rc> <post_sig> -> rc 0 if POST is WORSE than baseline.
-# Ladder (v1): post passes -> not worse; baseline passed & post fails -> worse; both fail & signatures
-# differ -> conservative worse (revert ambiguous change); both fail & identical -> not worse (a
-# non-regressing failing baseline). Signature via _check_signature strips volatile tokens.
-_crew_worse() {
-  local brc="$1" bsig="$2" prc="$3" psig="$4"
-  [ "${prc:-1}" -eq 0 ] 2>/dev/null && return 1
-  [ "${brc:-1}" -eq 0 ] 2>/dev/null && return 0
-  diff -q "$bsig" "$psig" >/dev/null 2>&1 && return 1 || return 0
-}
-
-# _crew_worktree_clean <root> -> rc 0 if the caller tree has no TRACKED changes. Ignores our own
-# untracked worktree dir (.outsourcerer/worktrees/ lives inside the repo and would otherwise read as
-# dirty); ff-only promotion only cares about tracked divergence, and untracked files are never clobbered.
-_crew_worktree_clean() {
-  # -uno = ignore ALL untracked (ff-only never clobbers untracked); only tracked divergence matters.
-  [ -z "$(git -C "$1" status --porcelain -uno 2>/dev/null | head -1)" ]
-}
-
-# _crew_scan_staged <dir> -> rc 0 if the STAGED delta ADDS a live-secret VALUE (block integration).
-# Mirrors the value patterns in _secret_scan (second defense; workers already passed the cloud gate).
-_crew_scan_staged() {
-  # --text/--no-ext-diff/--no-textconv defeat a worker-planted .gitattributes that would hide or
-  # execute during the diff. Only added lines count: deleting a leaked key must not block.
-  # The diff is captured before matching: a staged diff larger than the pipe buffer would SIGPIPE
-  # git on grep's early exit, and pipefail would then report a planted key as "clean" (rc 141).
-  local _sd
-  _sd="$(git -C "$1" diff --cached --text --no-ext-diff --no-textconv --no-color 2>/dev/null)" || return 2
-  grep -Eq "$OSRC_SECRET_ADDED_ERE" <<<"$_sd"
-}
-# Live-secret VALUE shapes (never variable NAMES: code that reads OPENROUTER_API_KEY or
-# AWS_SECRET_ACCESS_KEY from the environment is not a leak). OpenAI/Anthropic sk-, Stripe live
-# sk_live_/rk_live_, GitHub ghp_/github_pat_, Slack xox*/xapp-, AWS AKIA, Google AIza, PEM keys.
-# Shared with the factory merge gate (factory-land.sh scans base..head with the same patterns).
-OSRC_SECRET_VALUES_ALT='sk-[A-Za-z0-9_-]{20,}|sk_live_[A-Za-z0-9]{16,}|rk_live_[A-Za-z0-9]{16,}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[bpoas]-[A-Za-z0-9-]{10,}|xapp-[0-9]+-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|-----BEGIN [A-Z ]*PRIVATE KEY-----'
-# A value anywhere in text (not glued to a preceding letter or digit, so "task-..." is not "sk-...").
-OSRC_SECRET_VALUE_ERE="(^|[^A-Za-z0-9])($OSRC_SECRET_VALUES_ALT)"
-# A value on an ADDED line of a unified diff ("+..."; removed and context lines never match).
-OSRC_SECRET_ADDED_ERE="^[+](.*[^A-Za-z0-9])?($OSRC_SECRET_VALUES_ALT)"
-
-# crew --check '<cmd>' [fanout routing flags] -- "task1" "task2" ...
-cmd_crew() {
-  local check="" a; local -a passthru=() tasks=()
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      --check) [ -n "${2:-}" ] || die "crew --check needs a command"; check="$2"; shift 2 ;;
-      --)      shift; tasks=("$@"); break ;;
-      *)       passthru+=("$1"); shift ;;
-    esac
-  done
-  [ -n "$check" ] || die "crew requires --check '<command>' (run on the baseline and after each worker)"
-  # Exclude list (#45): refuse an excluded -m BEFORE any worktree is created (fanout re-checks too).
-  local _cx_prev=""
-  for a in ${passthru[@]+"${passthru[@]}"}; do
-    case "$_cx_prev" in -m|--model) _exclude_refuse "$a" crew ;; esac
-    _cx_prev="$a"
-  done
-  [ "${#tasks[@]}" -gt 0 ] || die "crew needs tasks after -- (e.g. crew --check 'make test' -- \"do X\" \"do Y\")"
-  have git || die "crew needs git"; have jq || die "crew needs jq"
-
-  # --- Preflight: fail closed (R7) ---
-  local root; root="$(git rev-parse --show-toplevel 2>/dev/null || true)"
-  [ -n "$root" ] || die "crew needs a git repository (cwd is not one). Read-only fanout still works without git."
-  git -C "$root" rev-parse HEAD >/dev/null 2>&1 || die "crew: repo has no HEAD commit — make an initial commit first."
-  git -C "$root" worktree list >/dev/null 2>&1 || die "crew: this git build lacks 'git worktree'."
-  _crew_worktree_clean "$root" || die "crew: caller tree has uncommitted tracked changes — commit or stash first (crew never auto-stashes)."
-  local caller_branch base_sha
-  caller_branch="$(git -C "$root" symbolic-ref --quiet --short HEAD 2>/dev/null || echo '')"
-  [ -n "$caller_branch" ] || die "crew: HEAD is detached — check out a branch to promote onto."
-  base_sha="$(git -C "$root" rev-parse HEAD)"
-
-  # --- Crew state + integration worktree at the PINNED base (baseline runs HERE, before launch) ---
-  local crew_id cdir; crew_id="crew-$(_new_job_id)"; cdir="$OSRC_HOME/fanout/$crew_id"
-  _mkdir_private "$cdir" || true; : > "$cdir/verdicts.jsonl"
-  local iwt ibr; iwt="$root/.outsourcerer/worktrees/$crew_id-int"; ibr="outsourcerer/$crew_id-int"
-  git -C "$root" worktree add -q -b "$ibr" "$iwt" "$base_sha" 2>/dev/null \
-    || die "crew: could not create integration worktree at $iwt"
-  echo "[crew] $crew_id: integration worktree at $base_sha (branch $ibr)" >&2
-
-  # --- Baseline (frozen check) in the integration worktree ---
-  local base_rc bsig="$cdir/baseline.sig" bout="$cdir/baseline.out"
-  _crew_check "$iwt" "$check" "$bout"; base_rc=$?
-  _check_signature < "$bout" > "$bsig" 2>/dev/null || : > "$bsig"
-  local promote_ok=1
-  if [ "$base_rc" = "124" ] || [ "$base_rc" = "125" ]; then
-    echo "[crew] baseline check is UNMEASURABLE (rc=$base_rc) — integrating candidates but auto-promotion DISABLED. Fix the check or use a self-contained one." >&2
-    promote_ok=0
-  else
-    echo "[crew] baseline check rc=$base_rc (this is the bar every worker must not worsen)" >&2
-  fi
-
-  # --- Launch workers isolated, all branched from the SAME pinned base ---
-  jq -cn '$ARGS.positional' --args "${tasks[@]}" > "$cdir/tasks.json"   # newline-safe task list
-  local gid
-  gid="$(OSRC_WORKTREE_REQUIRED=1 OSRC_WORKTREE_BASE="$base_sha" cmd_fanout --worktree --verb edit ${passthru[@]+"${passthru[@]}"} -- "${tasks[@]}")" || true
-  gid="$(printf '%s' "$gid" | tail -1)"
-  case "$gid" in fanout-*) ;; *) git -C "$root" worktree remove --force "$iwt" 2>/dev/null; git -C "$root" branch -D "$ibr" 2>/dev/null; die "crew: worker fanout failed to launch (gid='$gid')" ;; esac
-  echo "$gid" > "$cdir/fanout_gid"
-  _fanout_wait "$gid" || true
-
-  _crew_integrate "$root" "$iwt" "$ibr" "$gid" "$crew_id" "$cdir" "$check" "$base_rc" "$bsig" "$base_sha" "$caller_branch" "$promote_ok"
-}
-
-# _crew_co_trailers <wt> <base> <branch> -> deduped Co-Authored-By trailer lines from the worker
-# branch's commits (base..branch), one per line. The integration squash writes ONE fresh commit, so
-# without this every human co-author trailer the worker harness wrote is silently laundered away.
-# Output feeds the squash -m verbatim (trailer block at the end, blank-line separated).
-_crew_co_trailers() {
-  # Harvest, then VALIDATE each trailer to a strict `Name <email>` shape before it reaches the
-  # squash `-m`: a bounded name (no angle brackets), an angle-bracketed email with an @ and a dot,
-  # end-anchored, and a total length cap. Only well-formed trailers pass through; anything else is
-  # dropped rather than copied verbatim into the commit.
-  git -C "$1" log --format='%B' "${2}..${3}" 2>/dev/null \
-    | sed -n 's/^[[:space:]]*\(Co-Authored-By:[[:space:]]*[^[:space:]].*\)/\1/p' \
-    | grep -E '^Co-Authored-By: [^<>]{1,80} <[^<> ]+@[^<> ]+\.[^<> ]+>$' \
-    | awk 'length <= 140' \
-    | sort -uf
-}
-
-# _crew_integrate <root> <iwt> <ibr> <gid> <crew_id> <cdir> <check> <base_rc> <bsig> <base_sha> <caller_branch> <promote_ok>
-# The post-launch transaction: integrate each worker (squash -> scan -> grade -> keep/revert/skip),
-# ff-only promote from the caller worktree, selective cleanup. Split from the launch so it can be
-# exercised against a pre-built worker group without real delegations. Reads task list from cdir/tasks.json.
-_crew_integrate() {
-  local root="$1" iwt="$2" ibr="$3" gid="$4" crew_id="$5" cdir="$6" check="$7" base_rc="$8" bsig="$9" base_sha="${10}" caller_branch="${11}" promote_ok="${12}"
-  local gd; gd="$(_fanout_dir "$gid")"
-  local -a hooksoff=(-c "core.hooksPath=$cdir/nohooks" -c commit.gpgsign=false -c user.name=outsourcerer-crew -c user.email=outsourcerer-crew@users.noreply.github.com)
-  mkdir -p "$cdir/nohooks"
-  local jid label idx=0 accepted=0 reverted=0 skipped=0
-  while IFS="$(printf '\t')" read -r jid label; do
-    [ -n "$jid" ] || continue
-    idx=$((idx+1))
-    local wj="$OSRC_JOBS/$jid/worktree.json" wbr lane model tclass pre
-    [ -f "$wj" ] || { echo "[crew] $label: no worktree receipt (worker fell back to shared checkout) — skipping, non-learnable." >&2; record_outcome blocked provider_error "" "$jid" "" ""; skipped=$((skipped+1)); continue; }
-    wbr="$(jq -r '.branch' "$wj" 2>/dev/null)"
-    lane="$(_job_field "$jid" '.lane')"; [ "$lane" = "?" ] && lane=""
-    model="$(_job_field "$jid" '.model')"; [ "$model" = "?" ] && model=""
-    # task_class by the ORIGINAL task index encoded in the label (task-NN); non-numeric label -> position.
-    local _ti="${label##*-}"; case "$_ti" in ''|*[!0-9]*) _ti="$idx" ;; *) _ti="$((10#$_ti))" ;; esac
-    tclass="$(_classify_task "$(jq -r --argjson i "$((_ti-1))" '.[$i] // ""' "$cdir/tasks.json" 2>/dev/null)")"
-    pre="$(git -C "$iwt" rev-parse HEAD)"
-    # squash-merge the worker branch into the integration worktree
-    if ! git -C "$iwt" merge --squash "$wbr" >/dev/null 2>&1; then
-      # CONFLICT (not auto-resolved) -> hard-reset to the pre-worker commit, skip + preserve, non-learnable.
-      git -C "$iwt" reset --merge >/dev/null 2>&1 || true
-      git -C "$iwt" checkout -f . >/dev/null 2>&1 || true
-      git -C "$iwt" reset --hard "$pre" >/dev/null 2>&1 || true
-      git -C "$iwt" clean -fdq >/dev/null 2>&1 || true
-      echo "[crew] $label: MERGE CONFLICT — skipped + preserved (resolve manually), non-learnable." >&2
-      record_outcome blocked merge_conflict "" "$jid" "$lane" "$model" "$tclass"
-      printf '{"worker":"%s","verdict":"conflict"}\n' "$label" >> "$cdir/verdicts.jsonl"
-      skipped=$((skipped+1)); continue
-    fi
-    git -C "$iwt" add -A >/dev/null 2>&1
-    if git -C "$iwt" diff --cached --quiet 2>/dev/null; then
-      git -C "$iwt" reset --hard "$pre" >/dev/null 2>&1 || true
-      # An empty squash may mean the worker left UNCOMMITTED edits — preserve them, never force-delete.
-      local _wp; _wp="$(jq -r '.path' "$wj" 2>/dev/null)"
-      if [ -n "$_wp" ] && [ -n "$(git -C "$_wp" status --porcelain 2>/dev/null | head -1)" ]; then
-        echo "[crew] $label: worker left uncommitted changes — preserved, non-learnable." >&2
-        record_outcome blocked provider_error "" "$jid" "$lane" "$model" "$tclass"
-        printf '{"worker":"%s","verdict":"dirty"}\n' "$label" >> "$cdir/verdicts.jsonl"
-      else
-        echo "[crew] $label: no changes — skipped (non-learnable)." >&2
-        record_outcome completed_unverified "" "" "$jid" "$lane" "$model" "$tclass"
-        printf '{"worker":"%s","verdict":"no_change"}\n' "$label" >> "$cdir/verdicts.jsonl"
-      fi
-      skipped=$((skipped+1)); continue
-    fi
-    if _crew_scan_staged "$iwt"; then
-      git -C "$iwt" reset --hard "$pre" >/dev/null 2>&1 || true
-      echo "[crew] $label: SECRET in staged delta — blocked + preserved, non-learnable." >&2
-      record_outcome blocked secret_scan "" "$jid" "$lane" "$model" "$tclass"
-      printf '{"worker":"%s","verdict":"secret"}\n' "$label" >> "$cdir/verdicts.jsonl"
-      skipped=$((skipped+1)); continue
-    fi
-    # squash commit (hooks off + no gpgsign + noreply identity). A failed commit must NOT cascade:
-    # reset and skip so the next worker's pre-commit baseline stays correct. The message carries the
-    # worker branch's deduped Co-Authored-By trailers so human attribution survives the squash.
-    local _sqmsg="crew: $label" _cotr
-    _cotr="$(_crew_co_trailers "$iwt" "$base_sha" "$wbr")"
-    [ -n "$_cotr" ] && _sqmsg="$_sqmsg"$'\n\n'"$_cotr"
-    if ! git -C "$iwt" "${hooksoff[@]}" commit -q -m "$_sqmsg" >/dev/null 2>&1; then
-      git -C "$iwt" reset --hard "$pre" >/dev/null 2>&1 || true
-      echo "[crew] $label: could not commit the integration squash — skipped, non-learnable." >&2
-      record_outcome blocked provider_error "" "$jid" "$lane" "$model" "$tclass"
-      printf '{"worker":"%s","verdict":"blocked"}\n' "$label" >> "$cdir/verdicts.jsonl"
-      skipped=$((skipped+1)); continue
-    fi
-    # grade against the baseline bar
-    local prc psig="$cdir/w-$idx.sig" pout="$cdir/w-$idx.out"
-    _crew_check "$iwt" "$check" "$pout"; prc=$?
-    _check_signature < "$pout" > "$psig" 2>/dev/null || : > "$psig"
-    # A check that could not RUN (timeout/couldn't-start) is infra, never a learnable quality failure.
-    case "$prc" in
-      124|125) git -C "$iwt" reset --hard "$pre" >/dev/null 2>&1
-               echo "[crew] $label: check could not run (rc=$prc) — reverted, non-learnable." >&2
-               record_outcome blocked timeout "" "$jid" "$lane" "$model" "$tclass"
-               printf '{"worker":"%s","verdict":"reverted"}\n' "$label" >> "$cdir/verdicts.jsonl"
-               skipped=$((skipped+1)); continue ;;
-    esac
-    if _crew_worse "$base_rc" "$bsig" "$prc" "$psig"; then
-      git -C "$iwt" reset --hard "$pre" >/dev/null 2>&1
-      local now; now="$(git -C "$iwt" rev-parse HEAD)"
-      [ "$now" = "$pre" ] || die "crew: revert restoration FAILED for $label (HEAD=$now expected=$pre) — aborting, integration preserved at $iwt."
-      git -C "$iwt" clean -fdq >/dev/null 2>&1 || true
-      echo "[crew] $label: regressed the check -> REVERTED (restored $pre)." >&2
-      # Only a MEASURABLE baseline yields a learnable outcome; otherwise the comparison is meaningless.
-      if [ "$promote_ok" = "1" ]; then record_outcome reverted test_failure "" "$jid" "$lane" "$model" "$tclass"
-      else record_outcome completed_unverified "" "" "$jid" "$lane" "$model" "$tclass"; fi
-      printf '{"worker":"%s","verdict":"reverted"}\n' "$label" >> "$cdir/verdicts.jsonl"
-      reverted=$((reverted+1))
-    else
-      echo "[crew] $label: check holds -> KEPT." >&2
-      if [ "$promote_ok" = "1" ]; then record_outcome passed "" "" "$jid" "$lane" "$model" "$tclass"
-      else record_outcome completed_unverified "" "" "$jid" "$lane" "$model" "$tclass"; fi
-      printf '{"worker":"%s","verdict":"accepted"}\n' "$label" >> "$cdir/verdicts.jsonl"
-      accepted=$((accepted+1))
-    fi
-  done < "$gd/members.tsv"
-
-  # --- Promotion: ff-only from the CALLER's own worktree, after re-verify (R5) ---
-  local ahead; ahead="$(git -C "$iwt" rev-list --count "$base_sha..HEAD" 2>/dev/null || echo 0)"
-  echo "[crew] $crew_id: accepted=$accepted reverted=$reverted skipped=$skipped (integration ahead $ahead)" >&2
-  local promoted=0
-  if [ "$promote_ok" = "1" ] && [ "${ahead:-0}" -gt 0 ]; then
-    if [ "$(git -C "$root" rev-parse HEAD)" != "$base_sha" ] || [ "$(git -C "$root" symbolic-ref --quiet --short HEAD 2>/dev/null)" != "$caller_branch" ]; then
-      echo "[crew] caller branch moved/switched during the run — REFUSING to promote. Integration preserved at $iwt (branch $ibr). Inspect, then merge manually." >&2
-    elif ! _crew_worktree_clean "$root"; then
-      echo "[crew] caller tree has uncommitted tracked changes — REFUSING to promote. Integration preserved at $iwt." >&2
-    else
-      git -C "$root" merge --ff-only "$ibr" >/dev/null 2>&1; local _mrc=$?
-      if [ "$_mrc" = "0" ] && [ "$(git -C "$root" rev-parse HEAD)" = "$(git -C "$iwt" rev-parse HEAD)" ]; then
-        echo "[crew] promoted $accepted worker(s) onto $caller_branch (ff-only)." >&2; promoted=1
-      elif [ "$_mrc" = "0" ]; then
-        echo "[crew] promotion applied but caller advanced again in the gap — verify $caller_branch." >&2; promoted=1
-      else
-        echo "[crew] ff-only promotion refused (caller diverged) — integration preserved at $iwt." >&2
-      fi
-    fi
-  elif [ "${ahead:-0}" -eq 0 ]; then
-    echo "[crew] nothing to promote (no worker was accepted)." >&2
-  else
-    echo "[crew] promotion disabled (unmeasurable baseline) — integration preserved at $iwt (branch $ibr)." >&2
-  fi
-
-  # --- Selective cleanup: remove ONLY accepted/reverted/no_change workers; preserve the rest ---
-  local preserved=""
-  while IFS="$(printf '\t')" read -r jid label; do
-    [ -n "$jid" ] || continue
-    local v; v="$(grep -F "\"worker\":\"$label\"" "$cdir/verdicts.jsonl" 2>/dev/null | tail -1 | jq -r '.verdict' 2>/dev/null)"
-    case "$v" in
-      accepted|reverted|no_change) ( cmd_cleanup "$jid" --force ) >/dev/null 2>&1 || true ;;   # subshell: a die inside can't kill crew
-      *) preserved="$preserved $label"; ;;   # conflict / secret / blocked -> keep evidence
-    esac
-  done < "$gd/members.tsv"
-  if [ "$promoted" = "1" ]; then
-    git -C "$root" worktree remove --force "$iwt" 2>/dev/null || true
-    git -C "$root" branch -D "$ibr" 2>/dev/null || true
-  fi
-  [ -n "$preserved" ] && echo "[crew] preserved for inspection:$preserved  (remove with: $0 cleanup <job-id> --force; integration: $iwt)" >&2
-  echo "$crew_id"
-}
+# cmd_crew, its integration transaction and the OSRC_SECRET_* patterns live in lib/crew.sh.
 
 # gc [--older-than DAYS] lives in lib/cleanup.sh (moved for the size ratchet; unchanged).
 
@@ -12567,7 +12264,7 @@ second_opinion() {
   _consume_flags "$@"
   local q="${REST[*]:-}"
   [ -n "$q" ] || die "second-opinion needs a question"
-  local pair="${OSRC_SECOND_OPINION_MODELS:-z-ai/glm-5.2,sol}"
+  local pair="${OSRC_SECOND_OPINION_MODELS:-glm,sol}"
   [ "$MODEL_EXPLICIT" = "1" ] && pair="$MODEL"
   # Keep the adjudicator independent of both default candidates.
   local premium="${OSRC_SECOND_OPINION_PREMIUM:-fable}"
@@ -12578,9 +12275,9 @@ second_opinion() {
   # and the premium judge are automatic choices, so an excluded one is swapped for the next allowed
   # model, out loud, and never run. Nothing allowed left -> stop with the fix.
   if _exclude_active; then
-    # Swaps compare RESOLVED ids (glm and z-ai/glm-5.2 are one model), so a swap can never pair a
+    # Swaps compare RESOLVED ids (an alias and the id it runs are one model), so a swap can never pair a
     # model with itself; the judge must differ from both comparison models the same way.
-    local _so_pool="z-ai/glm-5.2 sol deepseek/deepseek-v4-pro terra kimi gemini-pro opus" _c _x _rc _rid1 _rid2
+    local _so_pool="glm sol deepseek/deepseek-v4-pro terra kimi gemini-pro opus" _c _x _rc _rid1 _rid2
     _rid1="$(_so_rid "$m1")"; _rid2="$(_so_rid "$m2")"
     if _exclude_hit "$m1" || _exclude_hit "$_rid1"; then
       _x="$EXCL_HIT"
@@ -12943,7 +12640,7 @@ delegate_gmnative() {
 
   if [ "$vehicle" = "agy" ]; then
     have agy || die "OSRC_GEMINI_VEHICLE=agy but 'agy' not on PATH. Install it using the official guide: https://antigravity.google/docs/cli/install/"
-    local atok aflag posture; atok="$(_agy_model_token "$id" "${MODEL:-}")"
+    local atok aflag posture; atok="$(_agy_model_token "$id" "${MODEL:-}")" && [ -n "$atok" ] || die "no Gemini model to run for \"${MODEL:-$id}\" (reason above). Nothing was launched."
     _exclude_refuse_resolved "$id" "$atok"   # #45: gemini-pro can resolve to an excluded dated id
     case "$tier" in
       auto)                    aflag=();                                          posture="READ-ONLY (headless -p; no auto-approve)" ;;
@@ -14615,7 +14312,7 @@ _fallback_provider_for_lane() {
 # _fallback_effective <alias> <model> <lane> -> "model@lane" this candidate would ACTUALLY run as
 # under the current provider. Mirrors route_delegate's availability-aware reroute: under the devin
 # provider an OpenRouter alias with a Devin-lane sibling (glm, deepseek) is rerouted onto the
-# Devin lane — so candidate `glm` is REALLY glm-5.2@dv, not z-ai/glm-5.2@or. Without this mapping
+# Devin lane — so candidate `glm` is REALLY the Devin GLM id @dv, not the OpenRouter one @or. Without this mapping
 # the dedupe compares surface names and can re-dispatch the exact engine+model that just failed,
 # burning a bounded attempt on a no-op hop.
 _fallback_effective() {
@@ -15248,7 +14945,7 @@ route_delegate() {
   if [ -n "${_OSRC_PIN_DISP:-}" ]; then _osrc_pinned_resolve; else
   # DROID/CURSOR/HERMES engine lanes skip alias resolution entirely: the engine owns its model catalog
   # (incl. user-configured/BYOK models), so `-m glm` under --provider droid means DROID's "glm",
-  # never our alias table's z-ai/glm-5.2. The skill adapts to the user's tools, not the reverse.
+  # never our alias table's id. The skill adapts to the user's tools, not the reverse.
   # Descriptor-driven: owns_catalog=yes lanes skip the table (the literals below are the
   # unported tail, deleted one per lane port).
   if [ "$MODEL_EXPLICIT" = "1" ] && ! _provider_owns_catalog "$PROVIDER"; then
@@ -15272,7 +14969,7 @@ route_delegate() {
       if _infl="$(lane_from_name "$MODEL")"; then
         RESOLVED_LANE="$_infl"; RESOLVED_ID="$MODEL"
         printf '>>> [route] -m %s has no table alias; inferred its native lane (%s) from the model family, NOT the devin default. Force a lane with --provider if this is wrong.\n' "$MODEL" "$_infl" >&2
-      fi
+      else _refuse_unknown_bare_name "$MODEL"; fi
     fi
   fi
 
@@ -15290,7 +14987,7 @@ route_delegate() {
     # With the CLI present, hermes dispatches for real via `hermes -z` in delegate_hermes.
   elif [ -n "$_pl_lane" ] && [ -n "$(_lane_field "$_pl_lane" provider_fn 2>/dev/null)" ]; then
     # A provider-level branch fn owns the whole route (claudex: Claude-sub refusal,
-    # gpt-5.6-sol default, fail-fast proxy probe, disp). Runs under dynamic scope.
+    # current-Sol default, fail-fast proxy probe, disp). Runs under dynamic scope.
     "$(_lane_field "$_pl_lane" provider_fn)"
   elif [ "$MODEL_EXPLICIT" = "1" ] && [ -n "$RESOLVED_LANE" ]; then
     # Descriptor-first: a ported lane routes via route_check_fn (conflict/image guards)
@@ -15716,47 +15413,6 @@ _session_control_interrupt() { # <pane> <provider>
   return 1
 }
 
-# exit: ask the delegate to quit gracefully. Provider-aware quit keystroke (cc/claude: /exit + Enter;
-# devin/codex/others: Ctrl-D). Verified by polling until the pane returns to a shell prompt (the TUI
-# is gone). Does NOT kill the tmux session and does NOT discard work (the worktree is untouched).
-_session_control_exit() { # <pane> <provider>
-  local pane="$1" prov="$2" i cap bottom trim key
-  _endpoint_mutation_lock "$pane" || return 1
-  key="$(printf '%s' "$pane" | cksum | awk '{print $1}')"
-  case "$prov" in
-    cc|claude)
-      _tmux_reset_input "$pane"   # wipe any draft so /exit is not concatenated onto stale input
-      tmux send-keys -t "$pane" -l -- "/exit" 2>/dev/null || { _endpoint_mutation_unlock "$key"; return 1; }
-      tmux send-keys -t "$pane" Enter 2>/dev/null || { _endpoint_mutation_unlock "$key"; return 1; }
-      ;;
-    *)
-      tmux send-keys -t "$pane" C-d 2>/dev/null || { _endpoint_mutation_unlock "$key"; return 1; }
-      ;;
-  esac
-  _endpoint_mutation_unlock "$key"
-  i=0
-  while [ "$i" -lt "${OSRC_CONTROL_VERIFY_POLLS:-30}" ]; do
-    cap="$(tmux capture-pane -t "$pane" -p 2>/dev/null)" || break
-    bottom="$(printf '%s\n' "$cap" | grep -v '^[[:space:]]*$' | tail -1)"
-    trim="$(printf '%s' "$bottom" | sed -E 's/[[:space:]]+$//')"
-    case "$trim" in
-      *[$%#])
-        SESSION_NAME="$pane" _session_registry_end control-exit || {
-          printf 'receipt: exit sent, but the terminal registry event could not be persisted.\n' >&2
-          return 1
-        }
-        printf 'receipt: exit sent; the delegate returned to a shell. Pane state: %s\n' "$(printf '%s\n' "$cap" | _pane_state_classify 2>/dev/null)"
-        return 0
-        ;;
-    esac
-    sleep 0.1
-    i=$((i + 1))
-  done
-  cap="$(tmux capture-pane -t "$pane" -p 2>/dev/null)" || { _pane_state_json unknown "capture failed"; return 1; }
-  printf 'receipt: exit sent but the delegate did NOT return to a shell. Pane state: %s\n' "$(printf '%s\n' "$cap" | _pane_state_classify 2>/dev/null)" >&2
-  return 1
-}
-
 # relaunch: restart the in-pane delegate with the SAME provider/model/effort it was launched with.
 # Uses tmux respawn-pane (the pane process is replaced; the tmux session, the worktree, and all work
 # are preserved). Verified by the pane PID changing. A new `start` registry record is appended with
@@ -15819,78 +15475,12 @@ _managed_session_clear() { # <session-id>
   _endpoint_mutation_unlock "$key"
 }
 
-_managed_session_model() { # <session-id> [model-name/filter]
-  local session_id="$1" filter="${2:-}" pane="$1" key prov rc=0 mark=""   # mark: verify reads only what the switch drew
-  _managed_endpoint_live "$session_id" "$pane" || return 1
-  # Switching is TUI-specific, so branch on the harness this session was launched with, not a guess.
-  prov="$(_state_jsonl_read "$OSRC_SESSION_REGISTRY" 2>/dev/null | jq -r --arg id "$session_id" 'select(.event=="start" and .session_id==$id) | .provider // empty' | tail -1)"
-  [ -n "$prov" ] || prov="${PROVIDER:-devin}"
-  _endpoint_mutation_lock "$pane" || return 1
-  key="$(printf '%s' "$pane" | cksum | awk '{print $1}')"
-  _managed_endpoint_live "$session_id" "$pane" || { _endpoint_mutation_unlock "$key"; return 1; }
-  case "$prov" in
-    devin|dv)
-      [ -z "$filter" ] || mark="$(_osrc_pane_mark "$pane")"; tmux send-keys -t "$pane" Escape || { _endpoint_mutation_unlock "$key"; return 1; }; sleep 1
-      tmux send-keys -t "$pane" M-m || { _endpoint_mutation_unlock "$key"; return 1; }
-      sleep 1
-      if [ -n "$filter" ]; then
-        filter="$(printf '%s' "$filter" | tr -cd '[:alnum:][:space:]._:/-')"
-        tmux send-keys -t "$pane" -l -- "$filter" || { _endpoint_mutation_unlock "$key"; return 1; }
-        sleep 1
-      fi
-      tmux send-keys -t "$pane" Enter || { _endpoint_mutation_unlock "$key"; return 1; }
-      [ -z "$filter" ] || _osrc_dv_model_verify "$pane" "$filter" "$mark" || rc=1   # fuzzy pick: confirm the gated id (lib/spend-paths.sh)
-      ;;
-    cc|claude)
-      # Claude-native uses the /model picker; a target model name is required (there is no blind switch).
-      # ONE clean attempt: Claude Code's /model picker only opens between turns (a mid-turn /model does
-      # not open it), so this reliably flips an IDLE session — which is the drift-correction case, since
-      # an orchestrator notices drift by reading the session's output, i.e. once it is idle. On a busy
-      # session the attempt declines cleanly (no picker -> _session_model_restore_cc dismisses menus,
-      # footer unchanged); the caller retries when the turn is done. We do NOT loop-and-re-type /model,
-      # which risks queuing stray input into a busy composer.
-      [ -n "$filter" ] || { _endpoint_mutation_unlock "$key"; echo "a claude-native session needs a model name to switch to (e.g. session model fable)" >&2; return 1; }
-      _tmux_reset_input "$pane"
-      _session_model_restore_cc "$pane" "$filter" || rc=1
-      ;;
-    *) _endpoint_mutation_unlock "$key"; return 1 ;;
-  esac
-  _endpoint_mutation_unlock "$key"
-  return "$rc"
-}
-
 SESSION_LAUNCH=()
 SESSION_LAUNCH_ENGINE=""
 
 # session-launch helpers (_session_launch_error, _session_probe_help,
 # _session_help_has_model_flag, _session_assert_model_pinnable, _session_shell_command)
 # moved to scripts/lib/perm.sh (file-size ratchet; loader above).
-
-# bug (session routing): `session start -m terra` launched DEVIN because PROVIDER defaults to devin and the
-# session-start paths never applied the alias->lane map — the exact "sol/terra on Devin" mistake the skill
-# warns about. delegate() already honors "the alias picks the lane" (via lane_from_name); session start was
-# the one path that skipped it. This remaps PROVIDER to a model's NATIVE lane when --provider was not given
-# explicitly. Only unambiguously-native families remap (Claude sub->cc, ChatGPT sub->cx/codex, Gemini->gm);
-# open-weight/dual-lane ids (glm/deepseek/kimi...) are intentionally left on the provider default so a bare
-# `-m glm session start` still rides Devin (free). Table lane is authoritative; lane_from_name is the
-# fallback for a native id not yet tabled.
-_session_infer_provider() {
-  [ "${PROVIDER_EXPLICIT:-0}" = "1" ] && return 0        # an explicit --provider always wins
-  [ "${MODEL_EXPLICIT:-0}" = "1" ] || return 0           # only meaningful when a model was named
-  local row rest lane="" newp=""
-  row="$(resolve_model_row "$MODEL" 2>/dev/null)"; rest="${row#*|}"
-  [ -n "$row" ] && [ "$row" != "$rest" ] && lane="${rest%%|*}"
-  [ -n "$lane" ] || lane="$(lane_from_name "$MODEL" 2>/dev/null)" || lane=""
-  # lane -> --provider token via the descriptor's session_provider field; the case
-  # below is the unported-lane fallback.
-  local _sipl
-  _sipl="$(_lane_by_token "$lane" 2>/dev/null)" && newp="$(_lane_field "$_sipl" session_provider 2>/dev/null)"
-  [ -n "$newp" ] || return 0     # lanes without session_provider -> keep the provider default
-  if [ "$newp" != "$PROVIDER" ]; then
-    printf '>>> [route] -m %s is a native %s-lane model; starting the %s session (the alias picks the lane). Override with --provider.\n' "$MODEL" "$lane" "$newp" >&2
-    PROVIDER="$newp"
-  fi
-}
 
 _session_launch_adapter() {
   local provider="${1:-$PROVIDER}" help_text="" chat_help="" cli="" de=""
@@ -16388,11 +15978,6 @@ _session_model_receipt() { # <lane> <pane> <restore-id>
   if [ -n "$_f" ]; then "$_f" "$2" "$3"; return; fi
   case "$1" in devin|dv) _session_model_receipt_devin "$2" "$3" ;; *) printf 'unknown\n' ;; esac
 }
-_session_model_restore_devin() { # <pane> <model>
-  tmux send-keys -t "$1" M-m || return 1
-  tmux send-keys -t "$1" -l -- "$2" || return 1
-  tmux send-keys -t "$1" Enter
-}
 
 # ---- Claude-native (cc) live model observe + restore ----------------------------------------------
 # The Fable->Opus fallback cascade this guards against: a Claude-native session launched on Fable can
@@ -16431,75 +16016,6 @@ _session_model_observe_cc_builtin() { # <tmux-pane>
   [ "$famhits" -eq 1 ] || { printf 'unknown\n'; return 0; }
   fam="$(_cc_model_family "$mf")" || { printf 'unknown\n'; return 0; }
   printf '%s\n' "$fam"
-}
-
-# Flip a live Claude Code session back to <requested> via its /model picker. Never touches the GLOBAL
-# default: it navigates to the target row and presses 's' (this-session-only). Returns 0 ONLY when the
-# footer confirms the switch afterward -- a verified restore, not a blind keystroke.
-_session_model_restore_cc() { # <tmux-pane> <requested-model>
-  local pane="$1" requested="$2" fam cap ln n label rownum="" cursornum="" delta i
-  fam="$(_cc_model_family "$requested")" || return 1
-  tmux send-keys -t "$pane" -l -- "/model" || { _cc_dismiss_menus "$pane"; return 1; }
-  tmux send-keys -t "$pane" Enter || { _cc_dismiss_menus "$pane"; return 1; }
-  sleep "${OSRC_CC_PICKER_WAIT:-2}"
-  cap="$(tmux capture-pane -t "$pane" -p 2>/dev/null)" || { _cc_dismiss_menus "$pane"; return 1; }
-  # Prove the picker is actually open before navigating (its legend is unique), else abort clean.
-  printf '%s\n' "$cap" | grep -qE 'use this session only|Select model' || { _cc_dismiss_menus "$pane"; return 1; }
-  # Match the target on the LABEL word right after "N." (so family=opus picks the "Opus" row, not the
-  # "Default (recommended) Opus 5" row), and read which row the pointer sits on.
-  while IFS= read -r ln; do
-    n="$(printf '%s' "$ln" | sed -nE 's/^[^0-9]*([0-9]+)\.[[:space:]].*/\1/p')"
-    [ -n "$n" ] || continue
-    label="$(printf '%s' "$ln" | sed -nE 's/^[^0-9]*[0-9]+\.[[:space:]]+([A-Za-z]+).*/\1/p' | tr '[:upper:]' '[:lower:]')"
-    [ "$label" = "$fam" ] && rownum="$n"
-    case "$ln" in *❯*) cursornum="$n" ;; esac
-  done <<EOF
-$cap
-EOF
-  [ -n "$rownum" ] && [ -n "$cursornum" ] || { _cc_dismiss_menus "$pane"; return 1; }
-  delta=$((cursornum - rownum))
-  # Guard each navigation keystroke: a partial move would land the selector on the wrong row, and the
-  # next 's' would switch to the WRONG model. On any failed send, dismiss and decline before selecting.
-  if [ "$delta" -gt 0 ]; then i=0; while [ "$i" -lt "$delta" ]; do tmux send-keys -t "$pane" Up || { _cc_dismiss_menus "$pane"; return 1; }; i=$((i+1)); done
-  elif [ "$delta" -lt 0 ]; then i=0; while [ "$i" -lt "$((0 - delta))" ]; do tmux send-keys -t "$pane" Down || { _cc_dismiss_menus "$pane"; return 1; }; i=$((i+1)); done; fi
-  sleep "${OSRC_CC_PICKER_NAV_WAIT:-1}"
-  tmux send-keys -t "$pane" -l -- "s" || { _cc_dismiss_menus "$pane"; return 1; }
-  sleep "${OSRC_CC_PICKER_WAIT:-2}"
-  # A session that already holds conversation history triggers a SECOND confirmation ("Switch model? …
-  # This conversation is cached … ❯ 1. Yes, switch / 2. No") because switching forces a history re-read.
-  # A drifted, working session always has history, so this path is the common one — confirm it (cursor
-  # defaults to "Yes"). A fresh session skips the dialog and this is a no-op.
-  cap="$(tmux capture-pane -t "$pane" -p 2>/dev/null)"
-  if printf '%s\n' "$cap" | grep -qE 'Switch model\?|Yes, switch to'; then
-    tmux send-keys -t "$pane" Enter || { _cc_dismiss_menus "$pane"; return 1; }
-  fi
-  # Poll the footer rather than reading it once: the confirmation + history re-read settles with a
-  # variable delay, so a single fixed-delay read can miss a switch that DID happen (a false negative).
-  local tries=0
-  while [ "$tries" -lt "${OSRC_CC_VERIFY_TRIES:-8}" ]; do
-    [ "$(_session_model_observe_cc_builtin "$pane")" = "$fam" ] && return 0
-    sleep 1; tries=$((tries + 1))
-  done
-  # Never leave the session stuck in a picker/confirmation because our keystrokes were ignored or the
-  # wording changed: close any lingering menu before reporting failure, so a failed auto-restore cannot
-  # convert the interactive session into a blocking UI state.
-  _cc_dismiss_menus "$pane"
-  return 1
-}
-
-# Leave the session clean after a failed/aborted restore: Escape any open picker/confirmation (bounded),
-# THEN clear the composer line (C-u) so a typed-but-unsubmitted "/model" can't linger or be sent later.
-# Safe when nothing is open (Escape on an empty composer is a no-op; C-u only edits the input line and
-# never interrupts a turn — restore runs against an idle session).
-_cc_dismiss_menus() { # <tmux-pane>
-  local pane="$1" i cap
-  for i in 1 2 3; do
-    cap="$(tmux capture-pane -t "$pane" -p 2>/dev/null)" || break
-    printf '%s\n' "$cap" | grep -qE 'use this session only|Select model|Switch model\?|Yes, switch to|No, go back' || break
-    tmux send-keys -t "$pane" Escape 2>/dev/null || break
-    sleep 1
-  done
-  tmux send-keys -t "$pane" C-u 2>/dev/null || true   # wipe any leftover composer text (e.g. a queued /model)
 }
 
 # 0 only when Claude Code's input line is CONFIDENTLY empty (prompt glyph then whitespace, or the dim
@@ -17514,11 +17030,11 @@ doctor() {
     local _ppt _prc
     # --ignore-user-config: the diagnostic itself must not wedge on a user's interactive-auth MCP
     # server (auth survives the flag; this is exactly the isolation the delegate paths now use).
-    _model_excluded gpt-5.6-luna && echo "      codex-native luna: ping skipped (on your exclude list)"
-    if have codex && ! _model_excluded gpt-5.6-luna; then
+    _model_excluded "$OSRC_CODEX_LUNA_ID" && echo "      codex-native luna: ping skipped (on your exclude list)"
+    if have codex && ! _model_excluded "$OSRC_CODEX_LUNA_ID"; then
       _ppt=""; _prc=0
       _codex_win_sandbox_args   # same Windows sandbox carry-over as the delegate paths
-      _ppt="$(_timeout "${OSRC_DOCTOR_PING_TIMEOUT:-30}" codex exec --ignore-user-config ${_CODEX_WIN_ARGS[@]+"${_CODEX_WIN_ARGS[@]}"} --skip-git-repo-check --sandbox read-only -m gpt-5.6-luna "reply PONG" 2>&1)" || _prc=$?
+      _ppt="$(_timeout "${OSRC_DOCTOR_PING_TIMEOUT:-30}" codex exec --ignore-user-config ${_CODEX_WIN_ARGS[@]+"${_CODEX_WIN_ARGS[@]}"} --skip-git-repo-check --sandbox read-only -m "$OSRC_CODEX_LUNA_ID" "reply PONG" 2>&1)" || _prc=$?
       # The reply is captured, so match it via a here-string: a reply larger than the pipe buffer
       # would otherwise make `printf | grep -q` take SIGPIPE (141) under pipefail and read as "down".
       if [ "$_prc" -eq 0 ] && grep -qi 'pong' <<<"$_ppt"; then
@@ -17553,8 +17069,8 @@ doctor() {
     fi
     if have agy; then
       local _agtok; _agtok="$(_agy_model_token gemini-flash 2>/dev/null)"
-      if _model_excluded gemini-flash || _model_excluded "$_agtok"; then echo "      antigravity-agy: ping skipped ($_agtok is on your exclude list)"
-      else env -u GEMINI_API_KEY -u GOOGLE_API_KEY agy -p "reply PONG" --model "$(_agy_model_token gemini-flash)" --effort low --print-timeout 60s >/dev/null 2>&1 && echo "      antigravity-agy (keyless): PONG (Antigravity login active)" || echo "      antigravity-agy: no reply (open Antigravity / sign in once so agy inherits your login)"; fi
+      if [ -z "$_agtok" ]; then echo "      antigravity-agy: ping skipped (agy lists no flash-class model)"; elif _model_excluded gemini-flash || _model_excluded "$_agtok"; then echo "      antigravity-agy: ping skipped ($_agtok is on your exclude list)"
+      else env -u GEMINI_API_KEY -u GOOGLE_API_KEY agy -p "reply PONG" --model "$(_agy_model_token gemini-flash)" $(_agy_probe_effort "$_agtok") --print-timeout 60s >/dev/null 2>&1 && echo "      antigravity-agy (keyless): PONG (Antigravity login active)" || echo "      antigravity-agy: no reply (open Antigravity / sign in once so agy inherits your login)"; fi
     fi
     # gemini-cli is RETIRED (Antigravity `agy` is the only Gemini text vehicle) — no ping.
   else
@@ -17672,10 +17188,11 @@ doctor() {
     # only thing that distinguishes the two. OSRC_DOCTOR_PROBE=0 skips it.
     local _aglive=""
     if [ "$_doff" = "1" ]; then echo "    agy liveness: probe skipped (OSRC_DOCTOR_OFFLINE)"
-    elif _aglive="$(_agy_model_token gemini-flash 2>/dev/null)"; _model_excluded gemini-flash || _model_excluded "$_aglive"; then echo "    agy liveness: probe skipped ($_aglive is on your exclude list)"
+    elif _aglive="$(_agy_model_token gemini-flash 2>/dev/null)"; [ -z "$_aglive" ]; then echo "    agy liveness: probe skipped (agy lists no flash-class model)"
+    elif _model_excluded gemini-flash || _model_excluded "$_aglive"; then echo "    agy liveness: probe skipped ($_aglive is on your exclude list)"
     elif [ "${OSRC_DOCTOR_PROBE:-1}" = "1" ]; then
       local _pt _prc=0
-      _pt="$(env -u GEMINI_API_KEY -u GOOGLE_API_KEY agy -p "reply with the single word: ok" --model "$(_agy_model_token gemini-flash)" --effort low \
+      _pt="$(env -u GEMINI_API_KEY -u GOOGLE_API_KEY agy -p "reply with the single word: ok" --model "$(_agy_model_token gemini-flash)" $(_agy_probe_effort "$_aglive") \
               --print-timeout "${OSRC_DOCTOR_PROBE_TIMEOUT:-25s}" 2>&1)" || _prc=$?
       case "$_pt" in
         *[Oo][Kk]*) echo "    agy liveness: RESPONDS (probed just now with a real request)" ;;
@@ -17723,62 +17240,7 @@ doctor() {
   else
     echo "  auth:  NOT logged in -> run:  ! devin auth login"
   fi
-  # Free GLM health and paid ACU quota are independent states. Only a timed-out
-  # real glm-5-2 request earns the GENUINELY DOWN verdict.
-  if [ "$_doff" = "1" ]; then
-    echo "  Devin GLM (free): probe skipped (OSRC_DOCTOR_OFFLINE)"
-    echo "  Devin paid tier: usage check skipped (OSRC_DOCTOR_OFFLINE); free tier remains separate"
-  elif [ "$_dauth" = "1" ]; then
-    local _dpt _drc=0 _dstate _du="" _durc=0 _dpick
-    if _exclude_active; then
-      if ! _dpick="$(_devin_probe_pick "${OSRC_DEVIN_PROBE_MODEL:-glm-5-2}")"; then
-        echo "  Devin free probe: skipped (every probe model is on your exclude list)"; _dstate=skipped
-      elif [ "$_dpick" != "${OSRC_DEVIN_PROBE_MODEL:-glm-5-2}" ]; then
-        echo "  Devin free probe: using $_dpick (${OSRC_DEVIN_PROBE_MODEL:-glm-5-2} is on your exclude list)"
-      fi
-    fi
-    [ "${_dstate:-}" = skipped ] || { _dpt="$(OSRC_DEVIN_PLAN_REPROBE=1 _devin_free_probe 2>&1)" || _drc=$?; _dstate="$(_devin_probe_classify "$_drc" "$_dpt")"; }
-    case "$_dstate" in
-      skipped) : ;;
-      up)
-        _lane_down_clear dv; _devin_doctor_plan_up   # authoritative probe answered: drop any still-unexpired down marker, and a Free-plan record once a Pro-only probe answers (#95)
-        echo "  Devin GLM (free): UP — glm-5-2 plan-included probe answered within ${OSRC_DEVIN_PROBE_SECS:-30}s" ;;
-      paid-tier-exhausted)
-        echo "  Devin GLM (free): NOT MARKED DOWN — probe returned a paid-tier quota signal, which cannot gate glm-5-2/swe-1-7"
-        echo "  Devin paid tier: EXHAUSTED; free tier (glm-5-2, swe-1-7) still available" ;;
-      down-timeout)
-        _lane_down_mark dv   # close the doctor->dispatch loop: the dispatch gate skips a marked lane
-        echo "  Devin GLM (free): GENUINELY DOWN — glm-5-2 probe timed out after ${OSRC_DEVIN_PROBE_SECS:-30}s after orphan reap preflight" ;;
-      free-rate-limited) _devin_doctor_rate_limited "$_dpt" ;;
-      plan-upgrade-required) echo "  Devin GLM (free): PLAN-GATED — devin refused the probe model: $(grep -oiE "$_DEVIN_PLAN_TIER_RE" <<<"$_dpt" | head -1) (plan tier, not an outage or a spent quota; the current plan cannot use this model — pick one your plan includes, 'devin models list' marks per-plan access, or see https://devin.ai/pricing)"; _devin_doctor_plan_tier "$_dpt" ;;
-      *) echo "  Devin GLM (free): UNCONFIRMED (bounded probe rc=$_drc, did not time out) — not reporting the free lane unavailable without a timed-out probe" ;;
-    esac
-    # The current devin CLI has NO `usage` subcommand ("'usage' is neither a known subcommand nor an
-    # existing path"), so the old unconditional call failed every time and fell into the "no
-    # exhaustion signal" line — a dead command reported as a clean bill. Feature-detect it instead:
-    # a bounded `devin help`, captured to a variable first (a `| grep -q` pipeline under pipefail
-    # would return grep's early-exit SIGPIPE as a false negative), then look for an INDENTED
-    # line-leading `usage` entry, which is how subcommands are listed and which skips the
-    # "Usage: devin [OPTIONS]" header. A future CLI that re-adds `usage` is picked up automatically;
-    # until then say plainly that the plan/ACU figure lives on the web dashboard.
-    local _dhelp=""
-    _dhelp="$(_timeout "${OSRC_DEVIN_USAGE_SECS:-10}" devin help 2>/dev/null)" || true
-    if grep -qwE '^[[:space:]]+usage' <<<"$_dhelp"; then
-      _du="$(_timeout "${OSRC_DEVIN_USAGE_SECS:-10}" devin usage 2>&1)" || _durc=$?
-      if [ "$_dstate" != "paid-tier-exhausted" ]; then
-        if [ "$(_devin_probe_classify "$_durc" "$_du")" = "paid-tier-exhausted" ]; then
-          echo "  Devin paid tier: EXHAUSTED; free tier (glm-5-2, swe-1-7) still available"
-        else
-          echo "  Devin paid tier: no exhaustion signal detected (bounded usage check; free-tier verdict is independent)"
-        fi
-      fi
-    elif [ "$_dstate" != "paid-tier-exhausted" ]; then
-      echo "  Devin paid tier: not machine-readable (this devin CLI has no 'usage' subcommand); plan quota + ACU balance are at https://app.devin.ai/settings/usage"
-    fi
-  else
-    echo "  Devin GLM (free): UNCONFIRMED — bounded auth status did not report logged in"
-    echo "  Devin paid tier: unknown; free-tier availability was not inferred from quota text"
-  fi
+  _devin_doctor_health "$_doff" "$_dauth"   # lib/devin-health.sh
   echo "  devin cost: $(_lane_cost_disclosure dv)"
   # Proactive diagnostics: a *_PROXY env var in this shell + devin present means devin's Rust TLS
   # client may reject the proxy cert (rustls OSStatus cert-verify), surfacing as a bare "Connection
@@ -17827,7 +17289,7 @@ Plan-limit note (CHANGES OFTEN, verify, never assume):
   Open-weight models (glm*, deepseek*, kimi*, swe*) usually use less of the Devin allocation.
   Premium models (claude*, gpt*, gemini*) typically draw your Devin usage/ACUs faster.
   Pricing shifts frequently, confirm current cost at your Devin usage dashboard before
-  routing heavy work to a premium model. The default is glm-5.2. Every run has
+  routing heavy work to a premium model. With no -m the default is a model the live catalog marks Free. Every run has
   $0 cash cost here and spends your Devin plan limits.
 EOF
 }
@@ -17911,8 +17373,8 @@ cmd_loop() {
         [ -d "$_l" ] || continue
         _st="$(cat "$_l/state" 2>/dev/null || echo '?')"
         _at="$(cat "$_l/attempt" 2>/dev/null || echo '-')"
-        _mx="$(sed -n 's/^max: //p' "$_l/meta" 2>/dev/null || echo '?')"
-        _el="$(sed -n 's/^started: //p' "$_l/meta" 2>/dev/null)"
+        _mx="$(_loop_meta_get "$_l" max)"; _mx="${_mx:-?}"
+        _el="$(_loop_meta_get "$_l" started)"
         case "$_el" in ''|*[!0-9]*) _el="?" ;; *) _el="$(( _now - _el ))s" ;; esac
         _lf="$(cut -c1-46 "$_l/last_fail" 2>/dev/null)"
         printf '%-26s %-9s %-8s %-7s %s\n' "$(basename "$_l")" "$_st" "$_at/$_mx" "$_el" "${_lf:-—}"
@@ -17938,7 +17400,7 @@ cmd_loop() {
       esac
       # An escalate loop's rung position and per-tier stall budget are not saved, so resuming one
       # would silently grade a fresh ladder against old feedback. Refuse, loudly, with the fix.
-      grep -qx 'shape: escalate' "$ldir/meta" 2>/dev/null &&
+      [ "$(_loop_meta_get "$ldir" shape)" = escalate ] &&
         die "loop resume: '$lid' is an escalate loop and those are not resumable — start a fresh one (the cheap rung makes that inexpensive): loop escalate --check \"<cmd>\" \"<task>\"" ;;
     ''|-h|--help|help) die "loop: the built-in shapes are 'verify', 'escalate' and 'resume'. Usage:
   loop verify -m <model> --check \"<cmd>\" [--max N] [--verb edit|yolo] \"<task>\"
@@ -17971,12 +17433,11 @@ Recipes are composed from the existing verbs, not a workflow engine: see referen
   # or verb would silently grade new work against old feedback, so those are read back from meta and
   # refused on the command line; only the attempt ceiling may be raised.
   if [ "$resume" = "1" ]; then
-    task="$(sed -n 's/^task: //p' "$ldir/meta" 2>/dev/null)"
-    check="$(sed -n 's/^check: //p' "$ldir/meta" 2>/dev/null)"
-    model="$(sed -n 's/^model: //p' "$ldir/meta" 2>/dev/null)"
-    max="$(sed -n 's/^max: //p' "$ldir/meta" 2>/dev/null)"
-    verb="$(sed -n 's/^verb: //p' "$ldir/meta" 2>/dev/null)"
-    maxmin="$(sed -n 's/^max-minutes: //p' "$ldir/meta" 2>/dev/null)"
+    _loop_meta_whole "$ldir" ||
+      die "loop resume: the saved settings of '$lid' are missing, unreadable, or hold a multi-line value an older version could not save whole. Start a new loop: loop verify --check \"<cmd>\" \"<task>\""
+    task="$(_loop_meta_get "$ldir" task)"; check="$(_loop_meta_get "$ldir" check)"
+    model="$(_loop_meta_get "$ldir" model)"; max="$(_loop_meta_get "$ldir" max)"
+    verb="$(_loop_meta_get "$ldir" verb)"; maxmin="$(_loop_meta_get "$ldir" max-minutes)"
     [ "$model" = "<default>" ] && model=""
     [ -n "$maxmin" ] || maxmin=0       # loops created before resume existed saved no time cap
     original_max="$max"
@@ -17987,7 +17448,7 @@ Recipes are composed from the existing verbs, not a workflow engine: see referen
     # A resumed --worktree loop must run in the same worktree; the existing setup block below will
     # restore the saved path/cd when this flag is set.
     [ -f "$ldir/worktree.json" ] && use_worktree=1
-    grep -qx 'worktree: 1' "$ldir/meta" 2>/dev/null && use_worktree=1
+    [ "$(_loop_meta_get "$ldir" worktree)" = 1 ] && use_worktree=1
   fi
 
   while [ $# -gt 0 ]; do case "$1" in
@@ -18031,19 +17492,14 @@ Recipes are composed from the existing verbs, not a workflow engine: see referen
     die "loop resume: --max must be greater than the original maximum ($original_max)"
 
   if [ "$resume" = "1" ]; then
-    if [ "$max_set" = "1" ]; then
-      local _mtmp
-      _mtmp="$(mktemp "$ldir/meta.XXXXXX" 2>/dev/null)" || die "loop resume: cannot update metadata"
-      awk -v newmax="$max" '/^max: / { print "max: " newmax; next } { print }' "$ldir/meta" > "$_mtmp" &&
-        mv "$_mtmp" "$ldir/meta" || { rm -f "$_mtmp"; die "loop resume: cannot update metadata"; }
-    fi
-    printf 'resumed: %s\n' "$(date +%s)" >> "$ldir/meta" 2>/dev/null || die "loop resume: cannot update metadata"
+    [ "$max_set" != "1" ] || _loop_meta_set "$ldir" max "$max" || die "loop resume: cannot update metadata"
+    _loop_meta_set "$ldir" resumed "$(date +%s)" || die "loop resume: cannot update metadata"
   else
     lid="$(_new_job_id)"; ldir="$OSRC_HOME/loops/$lid"
     _mkdir_private "$ldir" || die "loop: cannot create loop dir under $OSRC_HOME/loops"
     type _osrc_created_record >/dev/null 2>&1 && _osrc_created_record "$ldir" loop "$lid" "" || true
-    { umask 077; printf 'task: %s\ncheck: %s\nmodel: %s\nmax: %s\nmax-minutes: %s\nverb: %s\nworktree: %s\nstarted: %s\n' \
-        "$task" "$check" "${model:-<default>}" "$max" "$maxmin" "$verb" "$use_worktree" "$(date +%s)" > "$ldir/meta"; } 2>/dev/null || die "loop: cannot write metadata"
+    _loop_meta_write "$ldir" task "$task" check "$check" model "${model:-<default>}" max "$max" max-minutes "$maxmin" \
+      verb "$verb" worktree "$use_worktree" started "$(date +%s)" || die "loop: cannot write metadata"
   fi
   # --worktree: run the delegate AND the acceptance check inside an isolated git worktree, so the
   # loop verifies exactly the tree it mutated. Reuses _worktree_setup (same as bg/fanout).
@@ -18211,14 +17667,13 @@ _escalate_tier_rank() {
 # _escalate_ladder [ladder-csv] [start-model] -> the rungs, one per line, cheapest first.
 # Precedence: an explicit --ladder wins whole; -m pins the FIRST rung and keeps the default tail
 # above it (exact duplicate rungs dropped); otherwise OSRC_ESCALATE_LADDER, else the built-in
-# default haiku -> glm-5.2 -> fable (budget -> capable -> frontier, each rung a real step up in
+# default haiku -> the live Devin Free default -> fable (budget -> capable -> frontier, each rung a real step up in
 # price class, each on a subscription/default lane).
 _escalate_ladder() {
   local lad="${1:-}" m="${2:-}"
   if [ -z "$lad" ]; then
     local _tail
-    if [ -n "$m" ]; then _tail="${OSRC_ESCALATE_LADDER:-glm-5.2,fable}"
-    else _tail="${OSRC_ESCALATE_LADDER:-haiku,glm-5.2,fable}"; fi
+    _tail="$(_live_escalate_tail "${m:+1}")"
     # The default/env tail is an automatic choice: excluded rungs (#45) are dropped, out loud.
     if _exclude_active; then
       local _kept _r
@@ -18243,7 +17698,7 @@ _escalate_ladder_report() {
   [ -n "$_lad" ] || die "loop escalate: the ladder is empty"
   while IFS= read -r _r; do
     _i=$(( _i + 1 ))
-    _row="$(resolve_model_row "$_r")"
+    _row="$(resolve_model_row "$_r")"; [ -n "$_row" ] || ! _osrc_devin_free_for_spend "$_r" || _row="$_r|dv|capable"   # a live Free id newer than the table
     [ -n "$_row" ] || die "loop escalate: ladder rung $_i '$_r' is not a known model (run \`outsourcerer models\` for the live list). Every rung is validated BEFORE anything runs, so a typo at the top can never bill the bottom."
     _id="${_row%%|*}"; _row="${_row#*|}"; _lane="${_row%%|*}"; _tier="${_row##*|}"
     printf '%s\t%s\t%s\t%s\t%s\n' "$_i" "$_r" "$_id" "$_lane" "$_tier"
@@ -18307,7 +17762,7 @@ EOF
     # #45: say when it was the exclude list that shrank the default ladder, not the user's input.
     local _xdrop=""
     if [ -z "$ladder_arg" ] && _exclude_active; then
-      local _xt; if [ -n "$model" ]; then _xt="${OSRC_ESCALATE_LADDER:-glm-5.2,fable}"; else _xt="${OSRC_ESCALATE_LADDER:-haiku,glm-5.2,fable}"; fi
+      local _xt; _xt="$(_live_escalate_tail "${model:+1}" 2>/dev/null)"
       _words_noglob "$(printf '%s' "$_xt" | tr ',' ' ')"
       _xdrop="$(_exclude_hits ${WORDS[@]+"${WORDS[@]}"} | cut -f1 | paste -sd ',' - | sed 's/,/, /g')"
     fi
@@ -18332,8 +17787,8 @@ EOF
   _mkdir_private "$ldir" || die "loop escalate: cannot create loop dir under $OSRC_HOME/loops"
   type _osrc_created_record >/dev/null 2>&1 && _osrc_created_record "$ldir" loop "$lid" "" || true
   _ladcsv="$(printf '%s,' "${RUNGS[@]}")"; _ladcsv="${_ladcsv%,}"
-  { umask 077; printf 'shape: escalate\ntask: %s\ncheck: %s\nladder: %s\nmax: %s\nmax-minutes: %s\nper-tier: %s\nverb: %s\nstarted: %s\n' \
-      "$task" "$check" "$_ladcsv" "$max" "$maxmin" "$pertier" "$verb" "$(date +%s)" > "$ldir/meta"; } 2>/dev/null || die "loop escalate: cannot write metadata"
+  _loop_meta_write "$ldir" shape escalate task "$task" check "$check" ladder "$_ladcsv" max "$max" max-minutes "$maxmin" \
+    per-tier "$pertier" verb "$verb" started "$(date +%s)" || die "loop escalate: cannot write metadata"
 
   local _t0; _t0=$(date +%s)
   echo "[loop escalate] $lid — goal: \`$check\` passes on the CHEAPEST rung that can do it. Ladder: $_ladcsv. Guards: $max attempt(s) total, $pertier failure(s) per tier$( [ "$_maxsec" -gt 0 ] && printf ', %s min' "$maxmin" )." >&2
@@ -18488,7 +17943,7 @@ $feedback"
 # is the caller), so resolve BASH_SOURCE with symlinks followed and fall back to $SCRIPT_DIR.
 _OSRC_FACTORY_DIR="$(_osrc_realpath "${BASH_SOURCE[0]:-$0}" 2>/dev/null)" && _OSRC_FACTORY_DIR="$(dirname "$_OSRC_FACTORY_DIR")" || _OSRC_FACTORY_DIR="$SCRIPT_DIR"
 for _f in factory-tasks factory-land factory-flow; do [ -f "$_OSRC_FACTORY_DIR/$_f.sh" ] && . "$_OSRC_FACTORY_DIR/$_f.sh"; done; unset _f
-[ "$_OSRC_FACTORY_DIR" = "$SCRIPT_DIR" ] || { unset _OSRC_LIBEND_SPEND _OSRC_LIBEND_SPENDPATHS _OSRC_LIBEND_JOBSTATE _OSRC_LIBEND_DEVINFREE _OSRC_LIBEND_CAPS; for _osrc_lib in "$_OSRC_FACTORY_DIR"/lib/*.sh; do [ -r "$_osrc_lib" ] && . "$_osrc_lib"; done; _osrc_spend_failclosed; _OSRC_LT_KEY=stale; _lane_table; }; unset _osrc_lib   # libs loaded late: rebuild the lane table so lib-defined lanes (opencode) are in it
+[ "$_OSRC_FACTORY_DIR" = "$SCRIPT_DIR" ] || { unset _OSRC_LIBEND_SPEND _OSRC_LIBEND_SPENDPATHS _OSRC_LIBEND_JOBSTATE _OSRC_LIBEND_DEVINFREE _OSRC_LIBEND_CAPS; for _osrc_lib in "$_OSRC_FACTORY_DIR"/lib/*.sh; do [ -r "$_osrc_lib" ] && . "$_osrc_lib"; done; _osrc_spend_failclosed; if declare -F _codex_names_apply >/dev/null; then _codex_names_apply; fi; _live_glm_load; _OSRC_LT_KEY=stale; _lane_table; }; unset _osrc_lib   # libs loaded late: rebuild the lane table so lib-defined lanes (opencode) are in it
 
 main() {
   # Mint this run's marker id once, and export it so the prompt the delegate receives and every
@@ -18623,7 +18078,7 @@ main() {
     stop-guard)  cmd_stop_guard "$@" ;;                  # Claude Code Stop hook: block a turn end while owned runs have no waiter (#48)
     adopt)       cmd_adopt "$@" ;;                        # session handover: move another session's owned targets here (adopt --list | adopt <old-sid>)
     handover)    cmd_handover "$@" ;;                     # write the markdown brief a fresh session picks this fleet up with [--out FILE]
-    boost) cmd_boost "$@" ;; lane) cmd_lane "$@" ;; review) cmd_review "$@" ;; guards) cmd_guards "$@" ;; proof) cmd_proof "$@" ;;   # remote lanes, reviewer queue, diff guards, proof files (lib/remote.sh, review.sh, guards.sh, proof.sh)
+    boost) cmd_boost "$@" ;; notify) cmd_notify "$@" ;; lane) cmd_lane "$@" ;; review) cmd_review "$@" ;; guards) cmd_guards "$@" ;; proof) cmd_proof "$@" ;;   # remote lanes, reviewer queue, diff guards, proof files (lib/remote.sh, review.sh, guards.sh, proof.sh)
     team)        osrc_team "$@" ;; lease) osrc_lease "$@" ;; resume) osrc_cashcap_resume "$@" ;;   # team score (tests passed - token-cost penalty); file leases (lib/lease.sh)
     wait)        cmd_wait "$@" ;;                          # BLOCK until a job is terminal; honest exit code (0 done|done?, 3 blocked|permission-blocked, 1 other failure, 124 --for elapsed while live)
     result)      cmd_result "$@" ;;                        # print a job's final message (last.txt)
@@ -18660,7 +18115,7 @@ main() {
     *) case "$cmd" in
          -*) die "'$cmd' looks like a flag, not a subcommand. Global flags (--provider X, --cloud-ack) are accepted before OR after the subcommand, but a subcommand is required. Example: $0 run --provider cc --cloud-ack \"task\"" ;;
        esac
-       die "unknown subcommand '$cmd' (try: doctor|checkin|brief|mode|consent|cloud|exclude|models|plan|task|land|flow|lane|review|guards|team|run|research|edit|yolo|explore|deals|bg|fanout|fleet|status|classify|explain|rundown|bearings|heartbeat|watch|wait|supervise|result|logs|cancel|cleanup|gc|tab|spend|mc|hub|estimate|suggest|advise|bench|second-opinion|advisors|image|continue|session|adopt|handover|connect|parity|parity-codex|parity-droid|parity-cursor|parity-hermes; providers: devin|cc|codex|droid|cursor|hermes|warp|cline|pi|gemini|gm|claudex|local|tokenrouter|grokbot|opencode)" ;;
+       die "unknown subcommand '$cmd' (try: doctor|checkin|brief|mode|consent|cloud|exclude|models|plan|task|land|flow|lane|review|guards|team|run|research|edit|yolo|explore|deals|bg|fanout|fleet|status|classify|explain|rundown|bearings|heartbeat|watch|wait|supervise|notify|result|logs|cancel|cleanup|gc|tab|spend|mc|hub|estimate|suggest|advise|bench|second-opinion|advisors|image|continue|session|adopt|handover|connect|parity|parity-codex|parity-droid|parity-cursor|parity-hermes; providers: devin|cc|codex|droid|cursor|hermes|warp|cline|pi|gemini|gm|claudex|local|tokenrouter|grokbot|opencode)" ;;
 
   esac
   # ---- blind-turn guard: refuse to end the orchestrating turn while live delegated work needs a

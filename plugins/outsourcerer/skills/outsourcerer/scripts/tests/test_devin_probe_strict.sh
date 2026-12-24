@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # test_devin_probe_strict.sh — the Devin health probe asks no consent, so it may only ping a model
-# with STRICT proof of Free (the spend gate's own _osrc_devin_free_for_spend, or the exact literal
-# glm-5-2, offline only). The free LABEL never fires on a glob or bare alias, and both Free-set builders share one
+# with STRICT proof of Free (the spend gate's own _osrc_devin_free_for_spend, whose offline
+# rule is swe-2-high / swe-2-flash-high). The free LABEL never fires on a glob or bare alias, and both Free-set builders share one
 # freshness rule and one catalog parse per catalog mtime (torture-room security F1, pattern F1/F5,
 # performance F2/F3). Hermetic: own OSRC_HOME, no devin on PATH unless a stub is installed.
 set -uo pipefail
@@ -48,16 +48,16 @@ PAID="swe-2-flash-high-lightning swe-2-flash-max-lightning glm-5-3-flash-high gl
 
 # 1. offline (no catalog, devin absent from the catalog's point of view): every paid/alias id is skipped
 for m in $PAID; do
-  eq "offline probe skips $m" "$(run "$T/off" 300 "_devin_probe_pick $m")" glm-5-2
+  eq "offline probe skips $m" "$(run "$T/off" 300 "_devin_probe_pick $m")" swe-2-high
   eq "offline: $m not labelled free" "$(run "$T/off" 300 "_devin_is_free_model $m && echo free || echo paid")" paid
 done
 eq "offline probe keeps proven swe-2-high" "$(run "$T/off" 300 '_devin_probe_pick swe-2-high')" swe-2-high
 eq "glm excluded -> offline-proven swe-2-high" "$(EXCL=glm run "$T/off" 300 '_devin_probe_pick swe-2-flash-max-lightning')" swe-2-high
 
-# 2. fresh catalog: only exact cost_tier=Free ids are probeable. The plan literals glm-5-2 / swe-1-7
-# are offline-only: a reachable catalog that does not mark them Free (a re-pricing) wins (rv F7).
+# 2. fresh catalog: only exact cost_tier=Free ids are probeable, and a paid request moves to the
+# live Free default. glm-5-2 / swe-1-7 have no standing of their own (rv F7).
 for m in $PAID; do
-  eq "fresh catalog probe skips $m (glm-5-2 not catalog Free: nothing probed)" "$(run "$T/home" 999999 "_devin_probe_pick $m")" ""
+  eq "fresh catalog probe skips $m for the live Free default" "$(run "$T/home" 999999 "_devin_probe_pick $m")" x-high
 done
 eq "fresh catalog: Free x-high probeable" "$(run "$T/home" 999999 '_devin_probe_pick x-high')" x-high
 eq "fresh catalog: swe-1-7 literal not catalog Free is skipped" "$(run "$T/home" 999999 '_devin_probe_pick swe-1-7 x-high')" x-high
@@ -66,13 +66,17 @@ echo '{"families":[{"family_uid":"glm","variants":[{"model_uid":"glm-5-2","cost_
 echo '["glm-5-2"]' > "$T/glmfree/catalogs/dv.json"
 eq "fresh catalog marking glm-5-2 Free: probe keeps it" "$(run "$T/glmfree" 999999 '_devin_probe_pick kimi-k3')" glm-5-2
 
+cp -R "$T/home" "$T/nofree"; rm -f "$T/nofree/.devin-free-ids"
+echo '{"families":[{"family_uid":"glm","variants":[{"model_uid":"glm-5-2","cost_tier":"Low cost"},{"model_uid":"swe-2-high","cost_tier":"Low cost"}]}]}' > "$T/nofree/catalogs/dv.raw.json"
+eq "fresh catalog with nothing Free: nothing probed" "$(run "$T/nofree" 999999 '_devin_probe_pick glm-5-2 swe-2-high')" ""
+
 # 3. env override end to end: _devin_free_probe with a stub devin never sends a paid --model
 : > "$T/devin.models"
 OSRC_DEVIN_PROBE_MODEL=swe-2-flash-high-lightning run "$T/home" 999999 '_devin_free_probe >/dev/null'
-eq "doctor probe with paid OSRC_DEVIN_PROBE_MODEL pings nothing unproven" "$(cat "$T/devin.models")" ""
+eq "doctor probe with paid OSRC_DEVIN_PROBE_MODEL pings only the proven Free id" "$(cat "$T/devin.models")" x-high
 : > "$T/devin.models"
 OSRC_DEVIN_PROBE_MODEL=swe-2-flash-high-lightning run "$T/off" 300 '_devin_free_probe >/dev/null'
-eq "offline doctor probe with paid OSRC_DEVIN_PROBE_MODEL pings glm-5-2" "$(cat "$T/devin.models")" glm-5-2
+eq "offline doctor probe with paid OSRC_DEVIN_PROBE_MODEL pings swe-2-high" "$(cat "$T/devin.models")" swe-2-high
 
 # 4. stale catalog: neither builder proves Free from it (one freshness rule)
 cp -R "$T/home" "$T/stale"; touch -t 202001010000 "$T/stale/catalogs/dv.json" "$T/stale/catalogs/dv.raw.json"

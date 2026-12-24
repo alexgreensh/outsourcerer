@@ -54,7 +54,7 @@ _FF_RC_BUSY=4
 
 _ff_need_jq() { have jq || die "the factory needs jq; install it (brew install jq, or apt install jq) and try again"; }
 # Native Windows jq emits CRLF; preserve its exit status while normalizing output.
-_ff_jq() ( set -o pipefail; jq "$@" | tr -d '\r' )
+_ff_jq() { _osrc_jq_text "$@"; }   # lib/jq-text.sh
 _ff_owner_dead() {
   local cur rc=0
   case "${1:-}" in ''|*[!0-9]*) return 1 ;; esac
@@ -880,7 +880,7 @@ _ff_on_signal() {   # <exit-code>: stop now, release the lock, put the caller's 
 _ff_sleep() { sleep "$1" & _FF_SLEEPER=$!; wait "$_FF_SLEEPER" 2>/dev/null; _FF_SLEEPER=""; }
 
 cmd_plan_run() {
-  local plan="" max="" once=0 interval=30 maxmin=240 a pd t0 tick=0 c total done_n canceled failed held running ready todo landfail why sl rc pass pend="" lastpend=""
+  local plan="" max="" once=0 interval=30 maxmin=240 a pd t0 tick=0 c total done_n canceled failed held running ready todo landfail why sl rc pass pend="" lastpend="" capped=0
   _FF_AUTO_LAND=0; _FF_SETUP=""
   while [ "$#" -gt 0 ]; do
     a="$1"
@@ -889,8 +889,8 @@ cmd_plan_run() {
       --max-parallel=*) max="${a#*=}"; [ -n "$max" ] || die "plan run --max-parallel needs a value"; shift ;;
       --interval) _factory_optval "$1" "$#" || return 1; interval="$2"; shift 2 ;;
       --interval=*) interval="${a#*=}"; shift ;;
-      --max-minutes) _factory_optval "$1" "$#" || return 1; maxmin="$2"; shift 2 ;;
-      --max-minutes=*) maxmin="${a#*=}"; shift ;;
+      --max-minutes) _factory_optval "$1" "$#" || return 1; maxmin="$2"; capped=1; shift 2 ;;
+      --max-minutes=*) maxmin="${a#*=}"; capped=1; shift ;;
       --once) once=1; shift ;;
       --auto-land) _FF_AUTO_LAND=1; shift ;;
       --setup) [ -n "${2:-}" ] || die "plan run --setup needs a command, e.g. --setup \"npm ci\""; _FF_SETUP="$2"; shift 2 ;;
@@ -915,7 +915,7 @@ cmd_plan_run() {
   local OSRC_FACTORY_ROOT="${OSRC_FACTORY_ROOT:-$(_ff_jq -r '.repo // ""' "$pd/plan.json" 2>/dev/null)}"
   max="$(_osrc_fp_max_parallel "$max")" || return 1
 
-  _ff_lock_acquire "$pd/run.lock"; rc=$?
+  _pa_lock "$pd/run.lock"; rc=$?   # lib/plan-auto.sh
   if [ "$rc" -eq 1 ]; then
     echo "another 'plan run' is already driving $plan (pid $_FF_LOCK_HOLDER); not starting a second one so nothing runs twice." >&2
     return "$_FF_RC_BUSY"
@@ -928,7 +928,7 @@ cmd_plan_run() {
   # sourcing caller's own EXIT handler. If the process dies hard (kill -9, die), the lock's owner pid
   # is dead and the next `plan run` reclaims it.
   _FF_SAVED_INT="$(trap -p INT)"; _FF_SAVED_TERM="$(trap -p TERM)"
-  trap '_ff_on_signal 130' INT; trap '_ff_on_signal 143' TERM
+  trap '_pa_set "$plan" ".mode = \"off\""; _pa_disown "$plan"; _ff_on_signal 130' INT; trap '_ff_on_signal 143' TERM; _pa_enroll "$plan" on "$max" "$_FF_AUTO_LAND" "$_FF_SETUP"
 
   t0=$(date +%s); _FF_DEADLINE=$(( t0 + maxmin * 60 ))
   while :; do
@@ -972,7 +972,7 @@ cmd_plan_run() {
       echo "one tick done: $running underway, $ready ready. Run 'plan run $plan' to keep driving it."; rc=124
     fi
     if [ -n "$rc" ]; then
-      _ff_lock_release; _ff_restore_traps
+      _ff_lock_release; _ff_restore_traps; _pa_after "$plan" "$rc" "$capped"
       return "$rc"
     fi
     sl="$interval"
@@ -1176,7 +1176,7 @@ _FF_SUBST_JQ='def sub($v): if type == "string" then gsub("\\{\\{(?<k>[A-Za-z_][A
 # substituted, models chosen against the exclude list). Each item keeps "sid" (stage id), "copy_of"
 # (base stage id for repeated stages), the original deps (stage ids) and "cands" (model candidates).
 _ff_flow_expand() {
-  local flow="$1" vars="$2" n i k cnt base stage out="[]" model models
+  local flow="$1" vars="$2" n i k cnt base stage out="[]" model models free=""
   n="$(printf '%s' "$flow" | _ff_jq '.stages | length')"
   i=0
   while [ "$i" -lt "$n" ]; do
@@ -1184,10 +1184,10 @@ _ff_flow_expand() {
     cnt="$(_ff_jq_with "$vars" "$stage" -r "$_FF_SUBST_JQ"' input as $v | input | (.repeat // "1") | tostring | sub($v)')"
     case "$cnt" in ''|*[!0-9]*) die "stage $(printf '%s' "$stage" | _ff_jq -r .id) repeats '$cnt' times; that must be a whole number (for example --var n=3)" ;; esac
     { [ "$cnt" -ge 1 ] && [ "$cnt" -le 10 ]; } || die "stage $(printf '%s' "$stage" | _ff_jq -r .id) repeats $cnt times; pick 1 to 10"
-    k=1; _FF_AVOID=""
+    k=1; _FF_AVOID=""; [ -n "$free" ] || case "$stage" in *'"devin-free"'*) free="$(_devin_default_free_model 2>/dev/null)" ;; esac   # "devin-free" in a flow = the live Free default
     while [ "$k" -le "$cnt" ]; do
       # Per-copy vars add {{i}} (copy number) and {{n}} (copy count); flow vars win if they define them.
-      base="$(_ff_jq_with "$vars" "$stage" --arg i "$k" --arg n "$cnt" "$_FF_SUBST_JQ"'
+      base="$(_ff_jq_with "$vars" "$stage" --arg i "$k" --arg n "$cnt" --arg free "$free" "$_FF_SUBST_JQ"'
         input as $v | input
         | ({i: $i, n: $n} + $v) as $vv
         | . as $s
@@ -1199,7 +1199,7 @@ _ff_flow_expand() {
            provider: ($s.provider // ""), independent: ($s.independent // false), judge: ($s.judge // false),
            cands: ((if ($s.models // []) | length > 0
                     then ($s.models | length) as $L | [range(0; $L)] | map($s.models[(. + ($i | tonumber) - 1) % $L])
-                    else [($s.model // "")] + ($s.fallback // []) end) | map(sub($vv)) | map(select(. != "")))}')" \
+                    else [($s.model // "")] + ($s.fallback // []) end) | map(sub($vv) | if . == "devin-free" then $free else . end) | map(select(. != "")))}')" \
         || die "could not expand stage $(printf '%s' "$stage" | _ff_jq -r .id)"
       models="$(printf '%s' "$base" | _ff_jq -r '.cands[]')"
       # shellcheck disable=SC2086

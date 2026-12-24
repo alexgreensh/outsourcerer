@@ -1,68 +1,85 @@
 #!/usr/bin/env bash
-# test_interactive_default.sh — U7: headless coding jobs get the Bash toolset so they no longer
-# wedge on an unanswerable permission prompt (the #1 headless failure). run stays read-only.
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib_fake_clis.sh" || { echo "FAIL: fake CLI library" >&2; exit 1; }
+osrc_fake_clis || { echo "FAIL: fake CLIs" >&2; exit 1; }
+export HOME="$OSRC_TEST_ROOT/h"   # the sandbox home, never the real one
+# test_interactive_default.sh: which tools a headless Claude run is granted. A coding run gets the full
+# set, so it never waits on a permission prompt nobody can answer; `run` stays read-only. The real
+# engine runs against a fake claude, and the checks read the arguments claude was started with.
 set -uo pipefail
-
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-SRC="$SCRIPT_DIR/../outsourcerer.sh"
-[ -f "$SRC" ] || { echo "FAIL: cannot find $SRC"; exit 1; }
 
 pass=0; fail=0
 ok()  { echo "PASS: $1"; pass=$((pass+1)); }
 bad() { echo "FAIL: $1"; fail=$((fail+1)); }
 
-# --- cc lane (OpenRouter GLM/HY3) grants the toolset ---
-grep -q 'accept-edits|dangerous) tools=(--allowedTools Read Edit Write Bash Grep Glob)' "$SRC" \
-  && ok "mutating tiers get Read Edit Write Bash Grep Glob" || bad "mutating toolset missing"
-grep -q 'auto)                   tools=(--allowedTools Read Grep Glob)' "$SRC" \
-  && ok "auto (run) stays read-only (Read Grep Glob, no Bash/Write)" || bad "auto toolset wrong"
-
-# --- both claude -p invocations pass the tools array BEFORE --permission-mode (variadic termination) ---
-n_wired=$(grep -cE '\$\{tools\[@\]\+"\$\{tools\[@\]\}"\} --permission-mode' "$SRC")
-[ "$n_wired" -ge 3 ] && ok "tools[] wired before --permission-mode in >=3 invocations (cc + native x2) ($n_wired)" \
-  || bad "tools[] not wired in all invocations (found $n_wired, want >=3)"
-
-# --- OSRC_ALLOWED_TOOLS override is honored in both lanes ---
-n_override=$(grep -c 'OSRC_ALLOWED_TOOLS:-' "$SRC")
-[ "$n_override" -ge 2 ] && ok "OSRC_ALLOWED_TOOLS override honored in cc + native lanes ($n_override)" \
-  || bad "OSRC_ALLOWED_TOOLS override missing (found $n_override)"
-
-# --- functional: mock claude, confirm Bash is passed for a mutating run, absent for read-only ---
-TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
-cat > "$TMP/claude" <<'EOF'
-#!/usr/bin/env bash
-printf '%s\n' "$@" > "$OSRC_ARGDUMP"
-# emit a minimal success JSON so delegate_cc's rc==0 path is taken
-echo '{"result":"ok"}'
-exit 0
-EOF
-chmod +x "$TMP/claude"
-
-# Extract just the toolset-decision snippet to exercise it in isolation (the inline logic).
-decide_tools() {
-  local tier="$1"; local tools=()
-  if [ -n "${OSRC_ALLOWED_TOOLS:-}" ]; then tools=(--allowedTools $OSRC_ALLOWED_TOOLS)
-  else case "$tier" in
-    auto)                   tools=(--allowedTools Read Grep Glob) ;;
-    accept-edits|dangerous) tools=(--allowedTools Read Edit Write Bash Grep Glob) ;;
-  esac; fi
-  printf '%s ' "${tools[@]}"
+READ="Read Grep Glob"; CODE="Read Edit Write Bash Grep Glob"
+export OSRC_CLAUDEX_TOKEN=fake
+# launch <name> <args...>: one engine run; leaves claude's arguments in $OSRC_TEST_ROOT/<name>.args.
+launch() {
+  local name="$1"; shift
+  : > "$FAKE_CALLS"
+  out="$(engine "$@")"; rc=$?
+  calls claude > "$OSRC_TEST_ROOT/$name.args"
 }
-[[ "$(decide_tools accept-edits)" == *Bash* ]] && ok "edit tier -> Bash granted (headless coding works)" || bad "edit tier missing Bash"
-[[ "$(decide_tools dangerous)" == *Bash* ]] && ok "yolo tier -> Bash granted" || bad "yolo tier missing Bash"
-[[ "$(decide_tools auto)" != *Bash* ]] && ok "run tier -> NO Bash (read-only preserved)" || bad "run tier wrongly got Bash"
-OSRC_ALLOWED_TOOLS="Read" ; [[ "$(decide_tools accept-edits)" == "--allowedTools Read " ]] && ok "OSRC_ALLOWED_TOOLS override wins" || bad "override not honored"; unset OSRC_ALLOWED_TOOLS
+# grants <label> <name> <tools> <permission mode>: that launch granted exactly these tools, and the
+# list ends at --permission-mode, so the prompt (the last argument) is not read as one more tool.
+grants() {
+  local label="$1" f="$OSRC_TEST_ROOT/$2.args" got mode last
+  got="$(granted_tools < "$f")"; mode="$(arg_after --permission-mode < "$f")"; last="$(tail -1 "$f")"
+  if [ "$got" = "$3" ] && [ "$mode" = "$4" ] && [ "$rc" -eq 0 ] && grep -q 'say hi' <<<"$last"; then ok "$label: $3, mode $4"
+  else bad "$label: tools '$got' (want '$3'), mode '$mode' (want '$4'), rc=$rc, last argument '$(cut -c1-60 <<<"$last")': $(tail -1 <<<"$out" | cut -c1-200)"; fi
+}
+
+lane_checks() {
+  local lane="$1" pre
+  export FAKE_CALLS="$OSRC_TEST_ROOT/$lane.calls" OSRC_HOME="$OSRC_TEST_ROOT/$lane.home"; mkdir -p "$OSRC_HOME"
+  case "$lane" in
+    native)     set -- -m haiku ;;
+    openrouter) set -- -m glm ;;
+    claudex)    set -- -m sol ;;
+  esac
+  case "$lane" in native) pre="" ;; openrouter) pre="--spend-ok --provider cc" ;; claudex) pre="--spend-ok --provider claudex" ;; esac
+  launch "$lane-run" $pre run "$@" "say hi";   grants "$lane run" "$lane-run" "$READ" default
+  launch "$lane-edit" $pre edit "$@" "say hi"; grants "$lane edit" "$lane-edit" "$CODE" acceptEdits
+  launch "$lane-yolo" $pre yolo "$@" "say hi"; grants "$lane yolo" "$lane-yolo" "$CODE" bypassPermissions
+  export OSRC_ALLOWED_TOOLS="Read LS"
+  launch "$lane-own" $pre edit "$@" "say hi"; grants "$lane edit with OSRC_ALLOWED_TOOLS" "$lane-own" "Read LS" acceptEdits
+  unset OSRC_ALLOWED_TOOLS
+  # Background jobs use a second launch line, with streamed output.
+  export OSRC_STREAM=1
+  launch "$lane-stream" $pre run "$@" "say hi"; grants "$lane run, streamed" "$lane-stream" "$READ" default
+  grep -qx 'stream-json' "$OSRC_TEST_ROOT/$lane-stream.args" && ok "$lane: the streamed launch line was the one tested" || bad "$lane: OSRC_STREAM=1 did not stream"
+  unset OSRC_STREAM
+}
+# The lanes share nothing, so they run side by side; their results are counted here.
+for lane in native openrouter claudex; do ( lane_checks "$lane" ) > "$OSRC_TEST_ROOT/$lane.out" 2>&1 & done
+wait
+for lane in native openrouter claudex; do
+  cat "$OSRC_TEST_ROOT/$lane.out"
+  n="$(grep -c '^PASS: ' "$OSRC_TEST_ROOT/$lane.out")"; pass=$((pass+n))
+  n="$(grep -c '^FAIL: ' "$OSRC_TEST_ROOT/$lane.out")"; fail=$((fail+n))
+  [ "$(grep -cE '^(PASS|FAIL): ' "$OSRC_TEST_ROOT/$lane.out")" -eq 6 ] || bad "$lane: not all 6 checks ran"
+done
+
+# A read-only run may also use Bash in one case: inside the user's own Claude Code, on autopilot.
+engine mode auto >/dev/null
+CLAUDECODE=1 launch trusted run -m haiku "say hi"; grants "run inside Claude Code on autopilot" trusted "$READ Bash" default
+launch outside run -m haiku "say hi"; grants "run on autopilot outside Claude Code" outside "$READ" default
+engine mode manual >/dev/null
+CLAUDECODE=1 launch askfirst run -m haiku "say hi"; grants "run inside Claude Code on ask-first" askfirst "$READ" default
 
 # --- interactive session adapters are capability-gated before either transport creates state ---
-grep -q '^_session_launch_adapter()' "$SRC" \
-  && ok "session launch capability adapter is defined" || bad "session launch capability adapter missing"
-n_session_adapter_calls=$(grep -c '_session_launch_adapter' "$SRC")
-[ "$n_session_adapter_calls" -ge 3 ] \
+SRC="$ENGINE"
+n_session_adapter_calls=$(grep -cE '^[[:space:]]+_session_launch_adapter "\$PROVIDER"' "$SRC")
+[ "$n_session_adapter_calls" -ge 2 ] \
   && ok "Unix and Windows session transports share the capability adapter" \
-  || bad "capability adapter is not shared by both transports (found $n_session_adapter_calls references)"
-grep -q 'SESSION_LAUNCH=("droid" "--auto" "medium")' "$SRC" \
+  || bad "capability adapter is not shared by both transports (found $n_session_adapter_calls calls)"
+printf '#!/bin/sh\nprintf "interactive mode default\\nexec non-interactive\\n--auto low medium high\\n"\n' > "$OSRC_TEST_ROOT/bin/droid"
+droid_launch() { ( set --; . "$SRC" >/dev/null 2>&1; MODEL_EXPLICIT=0 MODEL="" EFFORT=""; _session_launch_adapter droid >/dev/null 2>&1 && printf '%s ' "${SESSION_LAUNCH[@]}" ); }
+[ "$(droid_launch)" = "droid --auto medium " ] \
   && ok "Droid interactive sessions use the advertised bounded-autonomy launch" \
-  || bad "Droid interactive launch does not select --auto medium"
+  || bad "Droid interactive launch is '$(droid_launch)', not droid --auto medium"
+printf '#!/bin/sh\necho "exec only"\n' > "$OSRC_TEST_ROOT/bin/droid"
+[ -z "$(droid_launch)" ] && ok "a droid without an interactive mode is refused" || bad "a droid without an interactive mode was launched"
 
 # --- regression: `session start -m <native-alias>` must start that model's NATIVE lane, not devin ---
 # _session_infer_provider remaps PROVIDER when --provider was not explicit and the alias names a native

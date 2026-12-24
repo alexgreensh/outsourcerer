@@ -340,7 +340,7 @@ SH
   _heartbeat_election_acquire() { _HEARTBEAT_ELECTION_KIND=flock; return 0; }
   _heartbeat_election_release() { _HEARTBEAT_ELECTION_KIND=""; return 0; }
   _heartbeat_leader_evict_stale() {
-    if [ -n "${_HEARTBEAT_ELECTION_KIND:-}" ]; then printf locked > "$marker"; else printf unlocked > "$marker"; fi
+    if [ -n "${_HEARTBEAT_ELECTION_KIND:-}" ]; then printf locked >> "$marker"; else printf unlocked >> "$marker"; fi
     return 0
   }
   fake="$TMP/election-beacon"
@@ -354,7 +354,7 @@ SH
   chmod +x "$fake"
   export OSRC_HEARTBEAT_EXECUTABLE="$fake" OSRC_HEARTBEAT_START_TIMEOUT=1
   _heartbeat_start >/dev/null 2>&1 || true
-  [ "$(cat "$marker" 2>/dev/null)" = locked ]
+  [ "$(cat "$marker" 2>/dev/null)" = locked ] || exit 1
   rm -rf "$OSRC_HEARTBEAT/leader" "$OSRC_HEARTBEAT/.election"
 ) && ok "heartbeat stale eviction runs under the election lock" \
   || bad "heartbeat stale eviction ran outside the election lock"

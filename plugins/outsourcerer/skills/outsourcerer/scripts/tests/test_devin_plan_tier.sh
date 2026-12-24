@@ -65,7 +65,8 @@ hook_line="$(grep -n '_devin_plan_tier_note "$MODEL" "$_dverr"' "$SRC" | head -1
 chain_line="$(grep -n '\[ "\$rc" -ne 0 \] && \[ "\$_dv_free" = "1" \]; then' "$SRC" | head -1 | cut -d: -f1)"
 [ -n "$hook_line" ] && [ -n "$chain_line" ] && [ "$hook_line" -lt "$chain_line" ] \
   && ok "dispatch: one shared plan-tier hook precedes both failure chains" || bad "dispatch: shared hook missing or misplaced"
-grep -q 'plan-upgrade-required)' "$SRC" && grep -q 'PLAN-GATED' "$SRC" \
+HEALTH="${SRC%/*}/lib/devin-health.sh"
+grep -q 'plan-upgrade-required)' "$HEALTH" && grep -q 'PLAN-GATED' "$HEALTH" && grep -q '_devin_doctor_health "\$_doff" "\$_dauth"' "$SRC" \
   && ok "doctor: plan-upgrade-required verdict is surfaced" || bad "doctor: verdict not surfaced"
 # A real check where it can measure; an honest SKIP (never a PASS) where origin/main is not available.
 _grow="$(git -C "$SCRIPT_DIR" diff --numstat origin/main -- "$SRC" 2>/dev/null | awk '{print $1-$2}')"

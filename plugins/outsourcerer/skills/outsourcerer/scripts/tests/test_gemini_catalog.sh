@@ -109,7 +109,7 @@ rm -f "$OSRC_HOME/models.local"
 # --- catalog UNREACHABLE: fail open ----------------------------------------------------------------
 ( export OSRC_HOME="$TMP/osrc-offline" PATH="/usr/bin:/bin"; . "$SRC" >/dev/null 2>&1
   [ "$(_agy_model_token gemini-3.5-flash 2>/dev/null)" = "gemini-3.5-flash" ] && echo "PASS: with no catalog an explicit id passes through (agy stays the authority)" || echo "FAIL: offline rewrote an explicit id to $(_agy_model_token gemini-3.5-flash 2>/dev/null)"
-  t="$(_agy_model_token gemini-flash 2>/dev/null)"; case "$t" in gemini-[0-9]*-flash) echo "PASS: with no catalog the bare alias still yields a flash id ($t)" ;; *) echo "FAIL: offline alias gave '$t'" ;; esac
+  t="$(_agy_model_token gemini-flash 2>/dev/null)"; case "$t" in gemini-[0-9]*-hydrogen-medium) echo "PASS: with no catalog the bare alias still yields the last known light id ($t)" ;; *) echo "FAIL: offline alias gave '$t'" ;; esac
   [ "$t" = "$_AGY_FLASH_LASTKNOWN" ] && echo "PASS: the last-known id is reached ONLY when the catalog is unreachable" || echo "FAIL: offline alias is not the last-known constant"
 ) > "$TMP/sub.out"; while IFS= read -r line; do case "$line" in PASS:*) ok "${line#PASS: }" ;; *) bad "${line#FAIL: }" ;; esac; done < "$TMP/sub.out"
 

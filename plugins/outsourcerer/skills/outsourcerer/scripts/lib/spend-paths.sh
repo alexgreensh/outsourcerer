@@ -163,6 +163,35 @@ _osrc_task_spend_own() {  # <task-json> <dispatch-model> -> rc0 when the task's 
   _OSRC_TASK_OWN_CONSENT=1
 }
 
+# _osrc_codex_custom_provider -> rc0 when a Codex config file Codex would read here sends requests
+# to anything but the built-in OpenAI provider: a model_provider (top level or in the selected
+# profile) other than "openai", or an openai_base_url. Interactive Codex sessions load that file,
+# so a ChatGPT login says nothing about who bills them. Looks at $CODEX_HOME, the system config
+# and any .codex/config.toml from the current folder up. Errs toward yes.
+_osrc_codex_custom_provider() {
+  local f d="$PWD"
+  local -a files
+  files=("${CODEX_HOME:-$HOME/.codex}/config.toml" "${OSRC_CODEX_SYSTEM_CONFIG:-/etc/codex/config.toml}")
+  while [ -n "$d" ] && [ "$d" != / ]; do files+=("$d/.codex/config.toml"); d="${d%/*}"; done
+  for f in "${files[@]}"; do
+    [ -f "$f" ] || continue
+    awk '
+      function val(s){ sub(/^[^=]*=[ \t]*/,"",s)
+        if(s ~ /^"/){ s=substr(s,2); sub(/".*$/,"",s) } else if(s ~ /^\047/){ s=substr(s,2); sub(/\047.*$/,"",s) }
+        else sub(/[ \t]*(#.*)?$/,"",s); return s }
+      { sub(/\r$/,""); sub(/^[ \t]+/,"") }
+      /^#/ || /^$/ { next }
+      /^\[/ { sec=$0; sub(/^\[+[ \t]*/,"",sec); sub(/[ \t]*\].*$/,"",sec); gsub(/["\047 \t]/,"",sec); next }
+      /=/ { k=$0; sub(/[ \t]*=.*$/,"",k); gsub(/["\047 \t]/,"",k); if(sec!="") k=sec "." k
+        if(k=="profile") prof=val($0)
+        if(k ~ /(^|\.)(model_provider|openai_base_url)$/) set[k]=val($0) }
+      function hit(pre,  p,u){ p=set[pre "model_provider"]; u=set[pre "openai_base_url"]
+        return ((p!="" && p!="openai") || u!="") }
+      END{ exit !(hit("") || (prof!="" && hit("profiles." prof "."))) }' "$f" && return 0
+  done
+  return 1
+}
+
 _OSRC_LIBEND_SPENDPATHS=1   # last line: the loader proves this lib loaded whole (_osrc_spend_libs_ok)
 
 # _osrc_dv_model_verify <pane> <gated-id> [mark] -> Devin's picker selects by fuzzy search text, so
@@ -175,7 +204,7 @@ _OSRC_LIBEND_SPENDPATHS=1   # last line: the loader proves this lib loaded whole
 # ids on the visible pane with the mark's copy, which covers a full history and a frame repainted
 # on the same rows.
 _osrc_dv_model_verify() {
-  local pane="$1" want seen="" ids i prev mark="${3:-}"
+  local pane="$1" want seen="" ids i prev undone="" mark="${3:-}"
   want="$(printf '%s' "${2:-}" | tr '[:upper:]' '[:lower:]')"
   ids="$(_catalog_load dv 2>/dev/null | tr '[:upper:]' '[:lower:]')"
   for i in 1 2 3; do
@@ -192,12 +221,16 @@ _osrc_dv_model_verify() {
   if [ -z "$seen" ]; then
     # Unreadable: put the pane back on the model the session record names, so the record (which the
     # send, cap and watcher gates judge) never trails a model the pane may be running.
-    [ -n "$prev" ] && _session_model_restore_devin "$pane" "$prev" >/dev/null 2>&1
-    echo "ERROR: session model: could not read which model the Devin picker selected, so the switch to $2 is UNVERIFIED${prev:+ and was undone (back to $prev)} (a fuzzy match can land on a paid sibling). Check now:  $0 session read   and stop the session if it shows another model." >&2
+    # An open prompt stops the way back too: say so, never "undone".
+    if [ -n "$prev" ]; then
+      if _session_model_restore_devin "$pane" "$prev" >/dev/null 2>&1; then undone=" and was undone (back to $prev)"; else undone=" and could NOT be undone (back to $prev)"; fi
+    fi
+    echo "ERROR: session model: could not read which model the Devin picker selected, so the switch to $2 is UNVERIFIED${undone} (a fuzzy match can land on a paid sibling). Check now:  $0 session read   and stop the session if it shows another model." >&2
     return 1
   fi
   echo "ERROR: session model: the Devin picker selected $seen, not $2 (the model the spend gate judged).${prev:+ Switching back to $prev.} Re-run with the exact id:  $0 session model <id>" >&2
-  [ -n "$prev" ] && _session_model_restore_devin "$pane" "$prev" >/dev/null 2>&1
+  [ -z "$prev" ] || _session_model_restore_devin "$pane" "$prev" >/dev/null 2>&1 ||
+    echo "ERROR: session model: switching back to $prev did not go through; the session may still run $seen." >&2
   return 1
 }
 # _osrc_dv_pane_id <ids> -> the last catalog id (lowercase) on the last 3 non-blank lines of stdin.

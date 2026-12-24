@@ -13,9 +13,9 @@ if [ "${OSRC_TEST_FLEET_NAME_RUNNER:-0}" = 1 ]; then
     esac
   done
   case "$model" in
-    glm-5-2) exit 1 ;;
-    swe-1-7) printf '   \n'; exit 0 ;;
-    haiku) printf '%s\n' '1: Cache Human Fleet Names' '2: Repair Fleet Fallback Order' ;;
+    swe-2-high) exit 1 ;;
+    haiku) printf '   \n'; exit 0 ;;
+    sol) printf '%s\n' '1: Cache Human Fleet Names' '2: Repair Fleet Fallback Order' ;;
     *) exit 91 ;;
   esac
   exit 0
@@ -29,7 +29,7 @@ if [ "${OSRC_TEST_FLEET_NAME_GROUP_RUNNER:-0}" = 1 ]; then
       *) shift ;;
     esac
   done
-  [ "$model" = glm-5-2 ] || exit 1
+  [ "$model" = swe-2-high ] || exit 1
   # The intermediate shell exits immediately, reparenting sleep away from this
   # runner's process tree while preserving the runner's isolated process group.
   sh -c 'sleep 30 & printf "%s\n" "$!" > "$1"' sh "$GROUP_CHILD_FILE"
@@ -47,6 +47,7 @@ ok(){ echo "PASS: $1"; pass=$((pass+1)); }
 bad(){ echo "FAIL: $1"; fail=$((fail+1)); }
 
 export OSRC_HOME="$FIXTURE/state"
+export OSRC_FREE_CATALOG_CHECK=0   # the Free default is the offline one, never this machine's own Devin catalog
 export OSRC_CLAUDE_SESSIONS_DIR="$FIXTURE/claude-sessions"
 export OSRC_CLAUDE_PROJECTS_DIR="$FIXTURE/claude-projects"
 export OSRC_FLEET_SELF_PID=999998
@@ -69,11 +70,11 @@ unset MODEL_CALLS OSRC_TEST_FLEET_NAME_RUNNER
 [ "$fallback_rc" -eq 0 ] \
   && [ "$(printf '%s\n' "$fallback_output" | wc -l | tr -d ' ')" -eq 2 ] \
   && [ "$(wc -l < "$model_calls" | tr -d ' ')" -eq 3 ] \
-  && { _t3b_pipe="$(sed -n '1p' "$model_calls")" && grep -q '^run -m glm-5-2 batch prompt$' <<<"$_t3b_pipe"; } \
-  && { _t3b_pipe="$(sed -n '2p' "$model_calls")" && grep -q '^run -m swe-1-7 batch prompt$' <<<"$_t3b_pipe"; } \
-  && { _t3b_pipe="$(sed -n '3p' "$model_calls")" && grep -q '^run -m haiku batch prompt$' <<<"$_t3b_pipe"; } \
+  && { _t3b_pipe="$(sed -n '1p' "$model_calls")" && grep -q '^run -m swe-2-high batch prompt$' <<<"$_t3b_pipe"; } \
+  && { _t3b_pipe="$(sed -n '2p' "$model_calls")" && grep -q '^run -m haiku batch prompt$' <<<"$_t3b_pipe"; } \
+  && { _t3b_pipe="$(sed -n '3p' "$model_calls")" && grep -q '^run -m sol batch prompt$' <<<"$_t3b_pipe"; } \
   && ! grep -q -- '--provider' "$model_calls" \
-  && ok "batch model uses free Devin aliases before native fallbacks without --provider" \
+  && ok "batch model uses the Devin Free default before native fallbacks without --provider" \
   || bad "batch model fallback order or provider isolation was wrong"
 
 command sleep 30 & live_pid=$!

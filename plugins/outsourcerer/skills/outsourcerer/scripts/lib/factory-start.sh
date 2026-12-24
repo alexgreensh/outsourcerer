@@ -209,6 +209,6 @@ EOF
   if [ "$run" = 1 ]; then cmd_plan_run "$plan" --max-parallel "$max"; return $?; fi
   cmd_plan_run "$plan" --once --max-parallel "$max"
   local rc=$?
-  [ "$rc" = 124 ] && { echo "Keep it moving with: outsourcerer plan run $plan   (or let the heartbeat drive it)"; return 0; }
+  [ "$rc" = 124 ] && { _pa_enabled && echo "Watch it with: outsourcerer plan run $plan   (or carry on: it advances by itself)" || echo "Keep it moving with: outsourcerer plan run $plan"; return 0; }
   return "$rc"
 }

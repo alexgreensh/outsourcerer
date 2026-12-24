@@ -85,7 +85,7 @@ does the next rung get delegated, carrying the last failure across as feedback.
 outsourcerer loop escalate [-m <cheap>] [--ladder "m1,m2,m3"] --check "npm test" [--max N] [--max-minutes M] [--per-tier R] "make the auth tests pass"
 ```
 
-- Default ladder: `haiku,glm-5.2,fable`, or `-m <model>` followed by `glm-5.2,fable` (override with
+- Default ladder: `haiku`, the live Devin Free default, `fable`, or `-m <model>` followed by the last two (override with
   `OSRC_ESCALATE_LADDER`). Rungs on the exclude list are dropped from the default ladder, out loud.
 - The ladder needs 2 to 4 rungs, cheapest first. Every rung is validated before anything runs, so a typo
   at the top can never bill the bottom. A rung that steps down in tier gets a warning but still runs.
@@ -144,7 +144,7 @@ loop: score=$(outsourcerer second-opinion "score this 1-10 against: <rubric>. <d
 
 ### council-build: debate → decide → build → verify → test → launch
 
-Model-typed roles: advisors = frontier (sol/fable/opus), builder = capable-cheap (glm/hy3), tester = you
+Model-typed roles: advisors = frontier (sol/fable/opus), builder = capable-cheap (the live Free default, glm), tester = you
 (the orchestrator). Any stage can block and route back. The factory's `council-build` flow runs this
 shape as a plan (`references/factory.md`); the manual version:
 

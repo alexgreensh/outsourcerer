@@ -1,55 +1,69 @@
 #!/usr/bin/env bash
-. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib_sandbox.sh" || { echo "FAIL: sandbox library" >&2; exit 1; }
-osrc_test_sandbox || { echo "FAIL: sandbox" >&2; exit 1; }
-# test_cc_devin_selfheal.sh — cc-lane OpenRouter exhaustion (e.g. 402 insufficient credit) heals
-# across to the Devin lane for dual-lane models (glm today), instead of dying on OpenRouter with
-# a healthy Devin sibling sitting unused. Companion to the existing codex->cc self-heal
-# (test_no_silent_escalation.sh) and the default-provider availability-aware reroute (test_lane_fallback.sh).
-#
-# Root cause this guards: `claude -p` reports an OpenRouter transport/affordability error (e.g.
-# "API Error: 402 ... requires more credits") as a stream-json STDOUT message, not on stderr. A
-# stderr-only capture (delegate_cc's original `2>"$cap"`) leaves _is_transport_failure permanently
-# blind to it -- verified live against a real $0-credit OpenRouter key: stderr contained only an
-# unrelated "Advisor disabled" warning, never the actual 402. That silently turned every OpenRouter
-# credit exhaustion into an unretried, unescalated task failure.
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib_fake_clis.sh" || { echo "FAIL: fake CLI library" >&2; exit 1; }
+osrc_fake_clis || { echo "FAIL: fake CLIs" >&2; exit 1; }
+export HOME="$OSRC_TEST_ROOT/h"   # the sandbox home, never the real one
+# test_cc_devin_selfheal.sh: when OpenRouter cannot serve a model that Devin also runs (glm today), the
+# job moves to Devin instead of dying. The real engine runs against a fake claude that answers the way
+# `claude -p` does when OpenRouter is out of credit (the error is on stdout, not stderr) and a fake
+# devin, and the checks read what each was started with. Companions: test_no_silent_escalation.sh
+# (codex to cc) and test_lane_fallback.sh (default-provider reroute).
 set -uo pipefail
-
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-SRC="$SCRIPT_DIR/../outsourcerer.sh"
-[ -f "$SRC" ] || { echo "FAIL: cannot find $SRC"; exit 1; }
 
 pass=0; fail=0
 ok()  { echo "PASS: $1"; pass=$((pass+1)); }
 bad() { echo "FAIL: $1"; fail=$((fail+1)); }
 
-# Extract + eval only the pure functions (avoid running main), same technique as test_lane_fallback.sh.
-eval "$(sed -n '/^_devin_model_for() {/,/^}/p' "$SRC")"
-eval "$(sed -n '/^_is_transport_failure() {/,/^}/p' "$SRC")"
-
-# --- Scenario 1: the real 402 string (captured from a live run against a $0-credit OpenRouter
-# key) IS classified as a transport failure -- this only matters once it can actually reach the
-# classifier, which is Scenario 2 below. ---
+# The words of a real OpenRouter refusal on a key with no credit.
 real_402='API Error: 402 This request requires more credits, or fewer max_tokens. You requested up to 32000 tokens, but can only afford 9090. To increase, visit https://openrouter.ai/settings/credits and upgrade to a paid account'
-_is_transport_failure "$real_402" 1 && ok "_is_transport_failure classifies the real OpenRouter 402 string" || bad "real 402 string not classified as transport failure"
+( set --; . "$ENGINE" >/dev/null 2>&1; _is_transport_failure "$real_402" 1 ) \
+  && ok "_is_transport_failure classifies the real OpenRouter 402 string" || bad "real 402 string not classified as transport failure"
 
-# --- Scenario 2: delegate_cc captures COMBINED stdout+stderr (not stderr-only), so the 402 above
-# (a stdout/stream-json message, verified live) actually reaches _is_transport_failure. ---
-grep -q 'claude -p ${bare\[@\]+"${bare\[@\]}"} ${sfx\[@\]+"${sfx\[@\]}"} ${CC_MCP_FLAGS\[@\]+"${CC_MCP_FLAGS\[@\]}"} ${tools\[@\]+"${tools\[@\]}"} --permission-mode "$emode" "$wrapped" 2>&1 | tee "$cap"' "$SRC" \
-  && ok "delegate_cc captures combined stdout+stderr via 2>&1 | tee (not stderr-only)" \
-  || bad "delegate_cc still stderr-only captures (2>\"\$cap\"); OpenRouter 402s are stdout-only and invisible to _is_transport_failure"
-grep -q 'rc=${PIPESTATUS\[0\]}' "$SRC" && ok "delegate_cc reads rc via PIPESTATUS[0] after the pipe (not \$? of tee)" || bad "delegate_cc rc capture wrong after piping to tee"
+go() {   # <args...>: one OpenRouter run with consent; leaves out, rc and the devin arguments in $dv
+  : > "$FAKE_CALLS"
+  out="$(engine --spend-ok --provider cc "$@")"; rc=$?
+  calls devin > "$OSRC_TEST_ROOT/dv"; dv="$OSRC_TEST_ROOT/dv"
+}
+show() { echo "rc=$rc devin='$(tr '\n' ' ' < "$dv" | cut -c1-120)' $(tail -2 <<<"$out" | tr '\n' ' ' | cut -c1-240)"; }
+healed() {   # <permission mode>: devin was started once, on its own id for glm, with the task
+  case "$(arg_after --model < "$dv")" in glm-5-*) ;; *) return 1 ;; esac
+  [ "$(arg_after --permission-mode < "$dv")" = "$1" ] && grep -q 'say hi' "$dv" && [ -z "$(calls devin 2)" ] && [ "$rc" -eq 0 ]
+}
+devin_catalog glm-5-2 Free
+reply devin 'echo "answer from devin"'
 
-# --- Scenario 3: cross-lane self-heal is wired -- OpenRouter chain exhaustion for a dual-lane
-# model retries on Devin, gated by a transport-failure flag and an opt-out. ---
-grep -q 'last_transport=1' "$SRC" && ok "delegate_cc tracks a last_transport flag across the retry loop" || bad "last_transport flag missing"
-[ "$(grep -c '_devin_model_for "\$MODEL"' "$SRC")" -ge 2 ] && ok "_devin_model_for is consulted in >=2 places (availability-aware default-provider reroute + cc self-heal)" || bad "cc self-heal does not consult _devin_model_for"
-grep -q 'OSRC_NO_CROSS_LANE' "$SRC" && ok "cross-lane self-heal has an opt-out (OSRC_NO_CROSS_LANE)" || bad "no opt-out for cross-lane self-heal"
-grep -q 'PROVIDER=devin delegate "\$tier" "" \${ORIGARGS\[@\]+"\${ORIGARGS\[@\]}"}' "$SRC" && ok "self-heal re-dispatches to the Devin lane via ORIGARGS (preserves --effort/--with/etc.)" || bad "self-heal dispatch to devin missing or does not preserve original flags"
+# --- out of credit, reported on stdout ---
+reply claude "echo '$real_402'; exit 7"
+go run -m glm --effort low "say hi"
+healed auto && grep -q 'answer from devin' <<<"$out" && ok "a 402 on stdout moves a read-only run to Devin, still read-only" || bad "no heal on a stdout 402: $(show)"
+grep -q 'Reasoning effort: low' "$dv" && ok "the original flags move along (--effort)" || bad "--effort was lost: $(show)"
+grep -q '\[self-heal\] OpenRouter exhausted' <<<"$out" && ok "the move is announced" || bad "silent lane change: $(show)"
+go edit --model glm "say hi"
+healed accept-edits && ok "an edit run moves to Devin with edit rights, also with the long --model flag" || bad "edit heal: $(show)"
 
-# --- Scenario 4: ORIGARGS is captured before _consume_flags mutates state, and the model token
-# gets rewritten to the Devin id before re-dispatch (mirrors the availability-aware rewrite). ---
-grep -q 'local ORIGARGS=("\$@")   # preserved verbatim for the cross-lane self-heal (-> devin)' "$SRC" && ok "delegate_cc preserves ORIGARGS before _consume_flags" || bad "ORIGARGS not preserved at top of delegate_cc"
-grep -q 'case "\${ORIGARGS\[\$_i\]}" in -m|--model) \[ \$((_i+1)) -lt \${#ORIGARGS\[@\]} \] && ORIGARGS\[\$((_i+1))\]="\$_dvm" ;; esac' "$SRC" && ok "self-heal rewrites the -m token in ORIGARGS to the Devin id" || bad "model-token rewrite in ORIGARGS missing"
+# --- out of credit, reported on stderr ---
+reply claude "echo '$real_402' >&2; exit 7"
+go run -m glm "say hi"
+healed auto && ok "a 402 on stderr moves the run too" || bad "no heal on a stderr 402: $(show)"
+
+# --- opt-out, and the exit code of claude (not of the pipe behind it) ---
+reply claude "echo '$real_402'; exit 7"
+export OSRC_NO_CROSS_LANE=1; go run -m glm "say hi"; unset OSRC_NO_CROSS_LANE
+[ ! -s "$dv" ] && [ "$rc" -eq 7 ] && ok "OSRC_NO_CROSS_LANE=1 stays on OpenRouter and returns claude's exit code" || bad "opt-out: $(show)"
+
+# --- a paid Devin model needs its own consent: the OpenRouter one does not cover it ---
+# A fresh state folder: the engine keeps the live catalog for a few minutes.
+devin_catalog glm-5-2 "High cost"; free_home="$OSRC_HOME"; export OSRC_HOME="$OSRC_TEST_ROOT/paid"; mkdir -p "$OSRC_HOME"
+go run -m glm "say hi"
+[ ! -s "$dv" ] && [ "$rc" -ne 0 ] && grep -q 'spend gate' <<<"$out" && ok "a paid Devin model is refused, not billed" || bad "paid heal: $(show)"
+devin_catalog glm-5-2 Free; OSRC_HOME="$free_home"
+
+# --- cases that must not move ---
+go run -m minimax/minimax-m9 "say hi"
+[ ! -s "$dv" ] && [ "$rc" -eq 7 ] && ok "a model Devin does not run stays failed" || bad "model without a Devin twin: $(show)"
+reply claude 'echo "2 tests failed"; exit 1'; go edit -m glm "say hi"
+[ ! -s "$dv" ] && [ "$rc" -eq 1 ] && [ -z "$(calls claude 2)" ] && ok "a failed task is not retried anywhere" || bad "task failure: $(show)"
+reply claude 'echo "answer from claude"'; go run -m glm "say hi"
+[ ! -s "$dv" ] && [ "$rc" -eq 0 ] && ok "a working OpenRouter run stays there" || bad "success: $(show)"
 
 echo
 echo "RESULT: $pass passed, $fail failed"
