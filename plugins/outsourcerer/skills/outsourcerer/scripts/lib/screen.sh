@@ -367,6 +367,7 @@ $l"; else case "$l" in "\$ "?*) c="${l#\$ }" ;; esac; fi
   i="$(_osrc_scr_last "› *" $((n - 5 > 0 ? n - 5 : 0)))"
   [ "$i" -ge 0 ] || i="$(_osrc_scr_last "›" $((n - 5 > 0 ? n - 5 : 0)))"
   [ "$i" -ge 0 ] || { _osrc_scr_cx_wrapped $((n - 12 > 0 ? n - 12 : 0)); i="$_SCR_CX_AT"; [ "$i" -ge 0 ] || { _osrc_scr_generic; return 0; }; }
+  [ -n "$_SCR_CX_MORE" ] || _osrc_scr_cx_wrapped "$i" || :   # two or three rows: the first is near the footer, and is not all of it
   c="$(_osrc_scr_trim "${_SCR_L[$i]#›}")$_SCR_CX_MORE"
   [ "${_SCR_D[$i]}" = 1 ] && c=""
   case "$c" in "Ask Codex to do anything"|"Find and fix a bug in @filename"|"Explain this codebase"|"Summarize recent commits"|"Write tests for @filename"|"Improve documentation in @filename"|"Run /review on my current changes"|"Implement {feature}"|"Use /skills to list available skills") c="" ;; esac
