@@ -630,7 +630,7 @@ _session_relaunch_cc() {
   [ -n "$tokens" ] || return 1
   suffix="$(osrc_perm_string_suffix cc "${PERM_PROFILE:-default}")" || return 1
   flag="$(_cc_effort_flag "$2")"
-  printf 'env MAX_THINKING_TOKENS=%q -u CLAUDECODE -u CLAUDE_CODE_ENTRYPOINT -u CLAUDE_CODE_SESSION_ID -u CLAUDE_CODE_CHILD_SESSION -u CLAUDE_CODE_EXECPATH claude --model %q' "$tokens" "$1"
+  printf 'env -u CLAUDECODE -u CLAUDE_CODE_ENTRYPOINT -u CLAUDE_CODE_SESSION_ID -u CLAUDE_CODE_CHILD_SESSION -u CLAUDE_CODE_EXECPATH MAX_THINKING_TOKENS=%q claude --model %q' "$tokens" "$1"
   if _session_cc_uuid_valid "$resume"; then printf ' --resume %q' "$resume"
   elif [ -n "$resume" ]; then printf ' --continue'; echo "session relaunch: resume id '$resume' is not a UUID; falling back to --continue" >&2
   else printf ' --continue'; fi

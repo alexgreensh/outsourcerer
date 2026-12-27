@@ -15419,7 +15419,7 @@ _session_control_interrupt() { # <pane> <provider>
 # an incremented generation so _managed_endpoint_live keeps proving the endpoint live against the new
 # process. Never tears down or discards work.
 _session_control_relaunch() { # <pane> <provider> <model> <effort>
-  local pane="$1" prov="$2" model="$3" effort="${4:-}" launch pid_before pid_after gen i resume_id="$( type _session_cc_resume_for >/dev/null 2>&1 && _session_cc_resume_for "$2" "$1" )"
+  local pane="$1" prov="$2" model="$3" effort="${4:-}" launch cmd pid_before pid_after gen i resume_id="$( type _session_cc_resume_for >/dev/null 2>&1 && _session_cc_resume_for "$2" "$1" )"
   # #45: never relaunch onto a model the user excluded after the session started.
   if [ -n "$model" ] && _exclude_hit "$model"; then
     echo "relaunch refused: this session was started on $model, which you have since excluded (exclude list entry: $EXCL_HIT). Stop it and start a new one with an allowed model:  $0 session stop && $0 --provider $prov session start -m <model>" >&2
@@ -15443,8 +15443,8 @@ _session_control_relaunch() { # <pane> <provider> <model> <effort>
       return 1 ;;
   esac
   tmux has-session -t "$pane" 2>/dev/null || return 1
-  pid_before="$(tmux display-message -p -t "$pane" '#{pane_pid}' 2>/dev/null)" || return 1
-  tmux respawn-pane -k -t "$pane" "$launch" || return 1
+  pid_before="$(tmux display-message -p -t "$pane" '#{pane_pid}' 2>/dev/null)" && cmd="$(_session_launch_short "$launch")" && [ -n "$cmd" ] || { echo "relaunch: the new command could not be prepared, so nothing was stopped; '$pane' runs on." >&2; return 1; }
+  tmux respawn-pane -k -t "$pane" "$cmd" || return 1
   pid_after=""
   i=0
   while [ "$i" -lt "${OSRC_CONTROL_VERIFY_POLLS:-20}" ]; do
