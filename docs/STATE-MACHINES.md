@@ -25,6 +25,23 @@ sent job:        offered -> accepted -> running -> done        (here; `unknown` 
 hosted job:      absent -> accepted -> running -> done         (on the other computer)
 ```
 
+## Condition wait
+
+Each owner and key has one target in `$OSRC_HOME/waitfor/`. The creation check
+counts. A terminal result stays available until the owner cancels the key.
+
+<!-- machine: waitfor; files: lib/waitfor.py; start: waiting; final: fired gave-up canceled -->
+
+| From | Event | To | Code |
+|---|---|---|---|
+| waiting | First sample, mismatch, timeout or failed check with retries left | waiting | `_sv_observe_waitfor` |
+| waiting | Supervisor restarts, resume with the saved count and baseline | waiting | `_sv_observe_waitfor` |
+| waiting | Exit matches or stdout changes | fired | `_sv_observe_waitfor` |
+| waiting | Budget used up or state unreadable | gave-up | `_sv_observe_waitfor` |
+| waiting | Owner cancels | canceled | `cmd_waitfor` |
+| fired | Owner clears key | canceled | `cmd_waitfor` |
+| gave-up | Owner clears key | canceled | `cmd_waitfor` |
+
 ## Job
 
 One delegated run. State: `$OSRC_JOBS/<id>/status`. Words and readers: `lib/job_state.sh`.
