@@ -57,16 +57,28 @@ _osrc_slots_lives() {
 # _osrc_slots_count <file...> -> sets _OSRC_SLOTS_N to how many of their processes still run; the files of the
 # dead go through _osrc_slots_drop. One ps for all of them: one each was 32 launches per look with 12 running and 20 waiting.
 _osrc_slots_count() {
-  local f p s ids="" now=""
+  local f p s ids="" now="" mode=count extra
+  case "${1:-}" in --list|--preview) mode="$1"; shift ;; esac
   _OSRC_SLOTS_N=0
   for f in "$@"; do p=""; { read -r p; } 2>/dev/null < "$f"; case "$p" in ''|*[!0-9]*) ;; *) ids="$ids,$p" ;; esac; done
   [ -z "$ids" ] || now="$(TZ=UTC0 LC_ALL=C ps -o pid=,lstart=,stat= -p "${ids#,}" 2>/dev/null | sed 's/^ *//;s/ *$//')"
   for f in "$@"; do
     [ -f "$f" ] || continue
     p=""; s=""; { read -r p; read -r s; } 2>/dev/null < "$f"
-    case "$p" in ''|*[!0-9]*) rm -f "$f"; continue ;; esac
-    if _osrc_slots_lives "$p" "$s" || _osrc_slots_drop "$f"; then _OSRC_SLOTS_N=$((_OSRC_SLOTS_N + 1)); fi
+    case "$p" in ''|*[!0-9]*) [ "$mode" = --preview ] || rm -f "$f"; continue ;; esac
+    # A heavy supervisor may have handed this ticket to its child between reads.
+    case "$mode,$ids," in
+      count,*|*,"$p",*) ;;
+      *) extra="$(TZ=UTC0 LC_ALL=C ps -o pid=,lstart=,stat= -p "$p" 2>/dev/null | sed 's/^ *//;s/ *$//')"
+         [ -z "$extra" ] || now="$now
+$extra" ;;
+    esac
+    if _osrc_slots_lives "$p" "$s" || { [ "$mode" != --preview ] && _osrc_slots_drop "$f"; }; then
+      _OSRC_SLOTS_N=$((_OSRC_SLOTS_N + 1))
+      [ "$mode" = count ] || printf '%s\n' "${f##*/}"
+    fi
   done
+  return 0
 }
 
 # _osrc_slots_try <dir> <ticket> <id> <cap> -> 0 when this job got a slot. Sets _OSRC_SLOTS_BUSY.

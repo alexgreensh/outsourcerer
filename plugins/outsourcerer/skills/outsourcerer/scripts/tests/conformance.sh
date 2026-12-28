@@ -1,5 +1,13 @@
 #!/usr/bin/env bash
+# Join before scratch setup clears the caller's project and reserve settings.
+# Nested gate probes always select suites, even when testing an invalid filter.
+# Only GitHub Actions skips admission for a full, unfiltered gate.
+if [ "${GITHUB_ACTIONS:-}" != true ] && [ "${OSRC_CONFORMANCE_ADMITTED:-}" != 1 ] &&
+   [ -z "${OSRC_CONFORMANCE_SUITES:-}" ]; then
+  exec env -u OSRC_SOURCED OSRC_CONFORMANCE_ADMITTED=1 "$BASH" "$(dirname "$0")/../outsourcerer.sh" heavy run -- "$BASH" "$0" "$@"
+fi
 . "$(dirname "${BASH_SOURCE[0]}")/lib_sigint.sh" && _osrc_sigint_restore "$@"; _osrc_sigint_rc=$?   # before any trap or scratch dir
+unset OSRC_CONFORMANCE_ADMITTED
 . "$(dirname "${BASH_SOURCE[0]}")/lib_scratch.sh" || exit 1
 . "$(dirname "${BASH_SOURCE[0]}")/lib_shards.sh" || exit 1
 # sealed-run-requires: nested-sandbox
@@ -171,6 +179,7 @@ _ALL_SUITES="$_ALL_SUITES test_verdict"   # a check result teaches advise, about
 _ALL_SUITES="$_ALL_SUITES test_rules"
 _ALL_SUITES="$_ALL_SUITES test_state_map"   # docs/STATE-MACHINES.md and the code name the same states, each with a way out
 _ALL_SUITES="$_ALL_SUITES test_admit"   # machine-wide heavy runs and background job pressure
+_ALL_SUITES="$_ALL_SUITES test_load_plan"
 _ALL_SUITES="$_ALL_SUITES test_machine"   # a job sent to another computer runs once or not at all (lib/machine.sh, machine-host.sh)
 _ALL_SUITES="$_ALL_SUITES test_lane_plan_limit"
 _ALL_SUITES="$_ALL_SUITES test_limit_park"   # a session at its plan limit parks its lane and moves the work (lib/limit-park.sh)

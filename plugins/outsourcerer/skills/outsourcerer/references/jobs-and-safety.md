@@ -59,25 +59,59 @@ The job still takes a slot. `OSRC_JOBS_MAX=0` disables both checks. Nested jobs 
 
 ### Queue a local heavy command
 
-Use the same `OSRC_HOME` in each session (the default is shared across projects).
+Use `heavy where` to preview the size and queue decision without starting a command or
+writing files. Use the same `OSRC_HOME` in each session to share one queue per machine.
 
 ```bash
+outsourcerer heavy where -- cargo test
+outsourcerer heavy run -- cargo test
+OSRC_HEAVY_PROJECT=docs outsourcerer heavy run --mem 3 -- make check
 outsourcerer heavy run --cores 4 --mem 8 -- make -j4
+outsourcerer heavy first docs
+outsourcerer heavy first off
 outsourcerer heavy status
 outsourcerer heavy quiet 15m
 outsourcerer heavy resume
 ```
 
-Declare positive whole cores and GB (1024 MB each). These are reservations, not enforced
-limits. Set the command's own parallelism accordingly. Commands start in arrival order when
-their combined reservations fit the machine, live memory covers the new request, and load
-and swap meet the same thresholds as background jobs. Missing live readings are ignored.
-Unknown total RAM allows one run at a time. An impossible request exits 2.
+**Size.** Each explicit value wins independently. Use positive whole cores and GB
+(1024 MB per GB). These are estimates. Defaults in cores/GB are 6/6 for builds,
+4/4 for tests and benchmarks, 4/8 for conformance, 2/4 for installs and 2/2 otherwise.
+Defaults scale down to fit smaller machines. After five usable runs of the same command
+and arguments, each estimate uses the 90th percentile of the last 50 peak measurements.
 
-`heavy status` shows the session, executable name, PID, claims and wait reason.
-Set `OSRC_HEAVY_SESSION` to give your session a short label. Command arguments stay out
-of the queue. The command replaces the waiter and keeps its exit code. Ctrl-C cancels a
-wait. The next poll (default 2 seconds, `OSRC_HEAVY_POLL`) or status read frees dead places.
+**Room.** A short idle CPU sample and available memory include work outside this queue.
+The planner also subtracts claims up to five seconds old, then relies on measurements.
+`OSRC_HEAVY_RESERVE_CORES` defaults to 2 and `OSRC_HEAVY_RESERVE_GB` to 8. Each
+reserve is capped at a quarter of the machine, rounded down to whole cores or MB.
+The load and swap checks still apply. Unknown CPU or memory permits one job at a time.
+A request that can never fit after reserves exits 2.
+
+**Workers.** When memory fits but CPU is tight, the planner can offer at least two
+workers for Cargo builds and tests, pytest-xdist with `-n auto`, Vitest and this
+project's conformance gate. It only sets environment variables. Explicit `--cores`,
+a worker count on the command line or a worker environment setting keeps your choice.
+Other commands wait. Full conformance runs and shards enter this queue automatically.
+An explicit `OSRC_CONFORMANCE_SUITES` selection runs directly. Reduced runs do not
+lower estimates. The planner never edits command arguments.
+
+**Order.** `heavy first PROJECT` moves that project's waiters ahead without disturbing
+running work. `off` restores arrival order. After `OSRC_HEAVY_MAX_WAIT_SECS`
+(default 1200), the oldest overdue waiter goes first. Set `OSRC_HEAVY_PROJECT` to
+a short project name, otherwise the current folder name is used. Names allow letters,
+digits and `._:@+-` up to 80 characters. Other folder names appear as `local`.
+Set `OSRC_HEAVY_SESSION` for a short session label. `heavy status` shows the projects,
+sessions, PIDs, claims, idle cores, available MB and reasons for waiting.
+
+**History and cancellation.** A supervisor passes through stdin, output, termination
+signals and exit status. The command has its own PID. Ctrl-C cancels a wait. A status
+read or the next poll (`OSRC_HEAVY_POLL`, default 2 seconds) reclaims dead tickets.
+Every five seconds one process snapshot estimates total CPU and resident memory across
+the command tree. Short spikes can fall between samples. The local file
+`heavy-admission/history.jsonl` holds at most 2,000 records with a command hash, kind,
+peak cores and MB, elapsed seconds and exit code. Command text, arguments and paths
+stay out of history and tickets. Exit 137 with memory pressure raises the next memory
+estimate without retrying. An explicit `--mem` still overrides it.
 
 Quiet time delays new local heavy runs, including local heavy loop checks. It leaves running
 work and ordinary background jobs alone. Use minutes (`15` or `15m`) or seconds (`30s`).

@@ -8,6 +8,7 @@ work="$(mktemp -d "${TMPDIR%/}/.test-admit.XXXXXX")" || exit 1
 export work HOME="$work/home" OSRC_HOME="$work/state" OSRC_SOURCED=1
 export OSRC_HEAVY_POLL=0.1 OSRC_JOBS_POLL=0.1 OSRC_JOBS_MAX=1 OSRC_FACTORY_LANE_MB=768
 export OSRC_MAC_LOAD_MAX_PC=2 OSRC_MAC_SWAP_MAX_PCT=80 OSRC_HEAVY_SESSION=test
+export OSRC_HEAVY_RESERVE_GB=0
 unset OUTSOURCERER_DEPTH OSRC_JOBS_FORCE CLAUDE_CODE_SESSION_ID
 mkdir -p "$HOME" "$OSRC_HOME/jobs" || exit 1
 cleanup() {
@@ -48,6 +49,7 @@ pass "pressure boundaries, missing data and deliberate memory comparison error"
 cat > "$work/cli" <<'EOF'
 . "$SRC" >/dev/null || exit 1
 _osrc_fp_ncpu() { echo 2; }
+_osrc_load_idle() { echo 2; }
 _osrc_fo_mem_mb() { cat "$work/available"; }
 sysctl() {
   case "$2" in
@@ -96,15 +98,16 @@ pass "exit 37 and literal arguments survive, impossible and invalid requests fai
 
 start alpha 1 3; a=$!
 await test -s "$work/alpha"
-[ "$(cat "$work/alpha")" = "$a" ] || fail "command did not take over the holder PID"
+worker="$(cat "$work/alpha")"
+[ "$(ps -o ppid= -p "$worker" | tr -d ' ')" = "$a" ] || fail "command has no ticket supervisor"
 start beta 1 2; b=$!
 await grep -q 'memory' "$work/beta.log"
 start gamma 1 1; c=$!
 await grep -q 'behind beta' "$work/gamma.log"
 out="$(heavy status)" || fail status
-case "$out" in *'running alpha:bash'*'waiting beta:bash'*memory*'waiting gamma:bash'*'behind beta'*) ;; *) fail "queue: $out" ;; esac
+case "$out" in *'running alpha:other'*'waiting beta:other'*memory*'waiting gamma:other'*'behind beta'*) ;; *) fail "queue: $out" ;; esac
 [ ! -e "$work/beta" ] && [ ! -e "$work/gamma" ] || fail "overbooked or skipped ahead"
-kill -KILL "$a" || fail "kill holder"
+kill -KILL "$worker" || fail "kill command"
 if wait "$a" 2>/dev/null; then fail "holder survived"; fi
 await test -s "$work/beta"; await test -s "$work/gamma"
 start delta 1 1; d=$!
@@ -127,7 +130,7 @@ await grep -q 'quiet' "$work/gone.log"
 kill -TERM "$gone" || fail "cancel waiter"
 if wait "$gone" 2>/dev/null; then fail "canceled waiter ran"; fi
 out="$(heavy status)" || fail status
-case "$out" in *'gone:bash'*) fail "dead waiter in queue" ;; esac
+case "$out" in *'gone:other'*) fail "dead waiter in queue" ;; esac
 heavy resume || fail resume
 await test -s "$work/paused"; end paused "$p"
 heavy quiet 1s || fail timer

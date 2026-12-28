@@ -6,7 +6,7 @@
 #   doctor                         Preflight: platform, state-home writability, lanes, auth, consent.
 #   brief                          Session-start handshake: ready lanes, live limits, conserve rec, mode.
 #   accounts [add NAME [DIR]|check NAME|rm NAME]  Manage Claude accounts; --account NAME selects one.
-#   heavy run|status|quiet|resume  Queue local commands by core and memory needs. See heavy --help.
+#   heavy run|where|first|status|quiet|resume  Plan local commands. See heavy --help.
 #   mode [status|autopilot|ask-first|hybrid|reset]   Driving mode (persisted; auto|manual still accepted).
 #   consent status|grant|revoke    Remember cloud consent in ~/.outsourcerer. Every delegation still scans for secrets.
 #   cloud start|where|ls           Hosted-session (cloud) delegation: claude|devin|codex cloud VMs.
@@ -301,6 +301,9 @@ SCRIPT_DIR="$(dirname "$SCRIPT_PATH")"
 OSRC_HOME="${OSRC_HOME:-$HOME/.outsourcerer}"
 OSRC_JOBS="$OSRC_HOME/jobs"
 for _osrc_lib in "$SCRIPT_DIR"/lib/*.sh; do [ -r "$_osrc_lib" ] && . "$_osrc_lib"; done; unset _osrc_lib; declare -F _osrc_provider_alias >/dev/null || _osrc_provider_alias() { printf '%s' "${1:-}"; }; _osrc_spend_failclosed() { _osrc_spend_libs_ok 2>/dev/null && return 0; for _osrc_lib in ${_OSRC_SPEND_GATE_FNS:-_osrc_spend_gate _osrc_session_spend_gate _osrc_spend_ok _osrc_lane_spendable _osrc_dv_launch_prepare _osrc_dv_launch_id _osrc_session_relaunch_gated _osrc_session_model_gate _osrc_or_member_gate _osrc_cap_gate _osrc_session_cap_gate}; do eval "$_osrc_lib() { echo \"ERROR: a spend/cap gate library under \$SCRIPT_DIR/lib is missing or damaged; refusing to launch anything. Reinstall outsourcerer.\" >&2; exit 70; }"; done; unset _osrc_lib; }; _osrc_spend_failclosed  # re-run after the last lib load (line ~18616)
+if [ "${OSRC_SOURCED:-}" != 1 ] && [ "${1:-}" = heavy ] && declare -F cmd_heavy >/dev/null; then
+  _OSRC_FACTORY_DIR="$SCRIPT_DIR"; shift; cmd_heavy "$@"; exit $?
+fi
 OSRC_MODELS_JSON="$OSRC_HOME/models.json"
 OSRC_LEDGER="$OSRC_HOME/ledger.jsonl"
 OSRC_SESSIONS="$OSRC_HOME/sessions"
@@ -17288,7 +17291,7 @@ _loop_check() {
   if [ "$_hm" = "nice" ]; then
     if _osrc_admit_loop_lock "${OSRC_HEAVY_LOCK_WAIT:-120}"; then _hl=1
     else _osrc_heavy_stall "$check" "$PWD" "$outfile" "heavy-locked"; return "${OSRC_HEAVY_RC:-125}"; fi
-    nice -n "${OSRC_HEAVY_NICE:-19}" bash -c "$check" > "$outfile" 2>&1 &
+    OSRC_CONFORMANCE_ADMITTED=1 nice -n "${OSRC_HEAVY_NICE:-19}" bash -c "$check" > "$outfile" 2>&1 &
   else
     bash -c "$check" > "$outfile" 2>&1 &
   fi
@@ -17899,7 +17902,7 @@ for _f in factory-tasks factory-land factory-flow; do [ -f "$_OSRC_FACTORY_DIR/$
 
 main() {
   local _mhost_claim=""
-  # Export one marker for the delegate and every supervisor that grades its output.
+  if [ "${1:-}" = heavy ]; then shift; cmd_heavy "$@"; return; fi
   [ -n "${OSRC_MARK:-}" ] || OSRC_MARK="$(_new_mark)"
   export OSRC_MARK
   # SECURITY: preflight is signaled ONLY by our own re-exec's private argv sentinel, never a trusted
@@ -17911,12 +17914,8 @@ main() {
   # inspection below so the sentinel is consumed and the real subcommand lands in $1.
   unset OSRC_PREFLIGHT _OSRC_PREFLIGHT_FD _OSRC_PIN_DISP _OSRC_PIN_MODEL OSRC_ACCOUNT OSRC_ACCOUNT_DIR
   if [ "${1:-}" = machine ]; then shift; cmd_machine "$@"; return; fi
-  # Same class, same defense: the supervised job child is exempt from the blind-turn guard (see
-  # below), and that exemption must travel in argv, not env. OSRC_JOB_DIR is functional state the
-  # child legitimately reads (capture dirs) AND it is inheritable -- run_job exports it into the
-  # child, so a delegate that runs outsourcerer itself would see its guard silently disabled; and
-  # delegate_codex's own error text tells users to export it, which would switch the guard off for
-  # every run they launch after. A private argv sentinel cannot leak through the environment.
+  # Only a private argv sentinel exempts a supervised child from the blind-turn guard.
+  # OSRC_JOB_DIR is inherited by delegates that may invoke this script themselves.
   local _job_child=0
   # Consume leading internal sentinels in ANY order. Each emitter adds exactly one today, but a
   # caller composing both (or adding a third later) must not strand the second sentinel at $1,
