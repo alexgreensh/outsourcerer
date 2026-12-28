@@ -412,6 +412,9 @@ _sv_observe() { # <id> <now> [src] [owner]
                   # that re-hands in by rewriting its DONE file is a new event.
                   rf="$(_sv_done_fp "$id")"
                   [ -n "$rf" ] && { SV_H="$(printf '%s' "$rf" | cksum | awk '{print $1}')"; SV_D="$SV_D (hand-in ${rf#*:})"; }
+                  if [ "$SVS_LK" != "done:$SV_H" ] && declare -F osrc_proof_observe_session >/dev/null; then
+                    osrc_proof_observe_session "$id" "$rf"
+                  fi
                   # first report of a watched hand-in: remember the screen it was reported on
                   case "$ev:$SVS_LK" in "hand-in "*:"done:$SV_H") ;; "hand-in "*) _sv_handin_note "$id" "$rf" "$h" ;; esac ;;
             idle)

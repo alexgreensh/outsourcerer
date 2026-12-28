@@ -16381,12 +16381,7 @@ session() {
       _owner_record "$SESSION_NAME" || { _session_launch_cleanup "$SESSION_NAME" owner-failed; die "cannot register owner for $SESSION_NAME"; }
       echo "Started tmux session '$SESSION_NAME' running $PROVIDER (model: $MODEL) in $PWD."
       echo "Give it ~8s to boot, then:  $0 session read   |   $0 session send \"…\"   |   $0 session answer [y|n|<i>|<label>]   |   $0 session control <interrupt|exit|relaunch>   |   $0 session clear   |   $0 session model [name]   |   $0 session stop"
-      if [ -n "$_done_when" ]; then
-        osrc_done_set "$SESSION_NAME" "$_done_when" "$PWD" || die "session start: could not record the done contract for '$SESSION_NAME'"
-        echo "Done contract recorded: $_done_when"
-      else
-        osrc_done_clear "$SESSION_NAME" 2>/dev/null || true
-      fi
+      _osrc_done_start "$SESSION_NAME" "$_done_when" "$PWD"
       echo "To be woken when it needs you: after each session send, keep ONE '$0 supervise' running as a background command (it covers every run you own)."
       ;;
     send)

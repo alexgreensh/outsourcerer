@@ -10,8 +10,7 @@
 # Worker worktrees are NEVER removed here (that stays with `cleanup`). The only worktree this file
 # creates is the throwaway integration worktree, and a trap removes it on every exit path.
 
-# Own names (never _factory_*): this file is sourced AFTER factory-tasks.sh, so redefining that
-# file's helpers here would silently replace its JSON validation and private (umask 077) writes.
+# Keep _fl helpers private so they never replace factory-tasks.sh helpers.
 _fl_now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 
 # Native Windows jq emits CRLF; retain jq's failure status while normalizing output.
@@ -98,7 +97,7 @@ _factory_gate_reset() {
 # _FG_REASON (one plain line, says what to do next). Fills _FG_* for the evidence record.
 _factory_gate_ship() {
   local wt="$1" base="$2" job="$3" check="$4" outdir="$5" cont dirtyf rc start
-  _FG_BASE="$base"; _FG_CHECK="$check"
+  _FG_BASE="$base"; _FG_CHECK="$check"; _FG_WORKTREE="$wt"
   if [ -z "$job" ]; then _FG_REASON="no worker job is on record for this work yet; start it first"; return 1; fi
   if ! _factory_job_ok "$job"; then
     _FG_REASON="$(_factory_job_wait_reason "$job")"
@@ -228,9 +227,7 @@ _factory_done_eval() {
   return "$_FDC_RC"
 }
 
-# _factory_done_record <plan> <tid> -> persist what _factory_done_eval found: report.md (scout),
-# evidence.json, and the task's .evidence (+ .head_sha for ship). rc1 when the evidence could not be
-# saved (a pass is then downgraded: no proof on disk, no pass).
+# Persist the evaluation. No evidence on disk means no pass.
 _factory_done_record() {
   local plan="$1" tid="$2" tdir="$_FDC_TDIR" ev verdict ej
   mkdir -p "$tdir" 2>/dev/null; ev="$tdir/evidence.json"
@@ -241,6 +238,7 @@ _factory_done_record() {
   fi
   verdict="not_done"; [ "$_FDC_RC" = 0 ] && verdict="done"; ! type _verdict_gate >/dev/null 2>&1 || _verdict_gate "$_FDC_JOB" "$_FDC_RC"
   ej="$(_factory_evidence_json "$tid" "$_FDC_SHAPE" "$_FDC_JOB" "$verdict" "$_FDC_REASON")"
+  if [ "$_FDC_SHAPE" = ship ] && declare -F osrc_proof_observe_ship >/dev/null; then osrc_proof_observe_ship "$plan/$tid"; fi
   if ! _fl_write_json "$ev" "$ej"; then
     echo "warning: could not write $ev" >&2
     if [ "$_FDC_RC" = 0 ]; then _FDC_RC=1; _FDC_REASON="could not save the evidence to $ev; fix the folder's permissions, then check again"; fi

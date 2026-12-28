@@ -11,6 +11,7 @@ JSON_STATE = r'(?<!check)\.state *= *\\?"' + WORD + r'\\?"'
 # How each machine writes its state in the code.
 WRITES = {
     "waitfor": r'record\["state"\] = "' + WORD + r'"',
+    "observation": r'verdict = "' + WORD + '"',
     "job": r'echo "?' + WORD + r'"? > "\$(?:jd|1)/status"',
     "loop": r"(?:\bstate=\"" + WORD + r"\"|printf '" + WORD + r"\\n' > \"\$(?:d|ldir)/state\")",
     "verdict": r"printf '?(passed|failed|blocked)\b",

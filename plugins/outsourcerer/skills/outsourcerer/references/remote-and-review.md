@@ -124,7 +124,62 @@ Run inside a lane worktree before READY: `outsourcerer guards run --base <branch
 - `--json` prints one object: `{mode, passed, failed:[{guard, mode, what:[...], fix, findings?}], guards_changed, guards_changed_paths, allowed, reviewer_required, reviewer_reasons, ran, skipped, base, base_sha, lane, elapsed_s}`. `passed` is the gate verdict (exit 0); `reviewer_required` means a person must look even though it passed. Feed `what` and `fix` straight into the retry brief.
 - Committing guards: Outsourcerer's `.git/info/exclude` block ignores `.outsourcerer/*` (worktrees, lane state) but carves out `guards/`, `guards.conf` and `verify`, so these commit with a plain `git add`; it migrates the old single `/.outsourcerer/` line on first use. A tracked `.gitignore` entry `.outsourcerer/` (directory form) defeats the carve-out; use `.outsourcerer/*` there.
 
-## Proof (lib/proof.sh): READY needs a proof for its head sha
+## Review the first week of proof
+
+Run `outsourcerer proof report` for the last seven days. The report shows the exact
+hand-ins enforcement would have stopped, why, and which flags still need a decision.
+The first week starts with the first observation. Observation stays on after day seven.
+It never turns on enforcement, sends work back, runs an extra test command or spends
+a retry. Existing task contracts, remote READY checks and explicit proof gates still apply.
+
+From outside a lane, use the ID printed next to a flag to classify it.
+
+```sh
+outsourcerer proof mark 12 false-alarm
+outsourcerer proof mark 13 real
+outsourcerer proof mark 13 unreviewed
+outsourcerer proof report --days 14 --json
+```
+
+The false-alarm percentage is false alarms divided by reviewed flags. It stays
+unknown until someone reviews a flag. A later pass never labels an earlier failure.
+The JSON lists each distinct result by task or lane, job, stage, base and commit.
+Repeated polls with the same result count once. New results keep the previous evidence.
+Ship evaluations (including forced completions), successful session finish contracts,
+READY and local hand-ins enter the denominator. Intermediate pushes, standalone runs,
+aborted workers and unsuccessful background probes stay in the JSON for diagnosis.
+
+The observer reuses recorded check exits. It flags missing checks, stale or dirty
+proof, failures, guard findings and incident misses. A marker alone provides no test evidence.
+History lives in `$OSRC_HOME/proof/observations.sqlite3` on the observing machine,
+separate from the lane gate. It stores results and rule definitions, without command
+text or logs. Use `proof show` or the task's `evidence.json` for the original output.
+
+### Turn a missed regression into a check
+
+Commit a rule to `.outsourcerer/guards/.proof-checks.json` on the base branch.
+Only lanes pinned to a base containing it see it. The file is a JSON list of at most
+20 rules with three printable fields each (up to 300 characters).
+
+```json
+[
+  {"trigger":"src/cart/*","check":"changed:tests/cart/*","incident":"Discount applied twice"},
+  {"trigger":"src/parser.py","check":"contains:tests/parser.py:test_empty_input","incident":"Empty input crashed the parser"}
+]
+```
+
+The trigger matches changed paths, including deletions, from the merge base to the
+exact head. Globs are case-sensitive and `*` spans directories. `changed:` requires
+a matching change other than a deletion. `contains:` looks for literal text in a
+regular UTF-8 file at the head. The rule file and inspected files may each be up
+to 256 KiB. Rules never run shell commands. Malformed rules flag the observation.
+
+After **30 distinct hand-in commits** without a miss, the observer retires a rule
+locally and lists it in the report. Unmatched commits count. A rule that caught a miss
+stays active. A new commit changing the list starts a new count. Retirement leaves the
+base branch untouched.
+
+## Explicit proof and READY (lib/proof.sh)
 
 ```
 proof run [--lane ID] [--dir DIR] [--base REF] [--cmd "<check>"]... [--method none|review --reason R] [--no-detect] [--json]
@@ -132,8 +187,8 @@ proof show <lane> [--json] | stamp <lane> | check <lane> [sha] | sendback <lane>
 proof base <lane> [--dir DIR] [REF|SHA]      show or pin the lane's base sha
 ```
 
-- The base is a sha pinned once per lane (`proof/<lane>/base.json`), at lane start: `session start
-  --done-when` pins the lane's start HEAD (`lane-start`), a remote lane pins the fetched base at its first READY, `proof base` pins it by
+- The base is a sha pinned once per lane (`proof/<lane>/base.json`). In a Git checkout,
+  `session start` pins the lane's start HEAD (`lane-start`), a remote lane pins the fetched base at its first READY, `proof base` pins it by
   hand. Verify, `guards run --base <sha>` and the checks-changed diff all use it, so the base moving
   under a running lane changes nothing, and a lane working on main with no remote is judged against
   main's tip when it started. `proof.json` records `base` (the ref) and `base_sha`. Without a pin,

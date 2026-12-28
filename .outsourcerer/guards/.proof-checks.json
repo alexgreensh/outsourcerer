@@ -1,0 +1,7 @@
+[
+  {
+    "trigger": "plugins/outsourcerer/skills/outsourcerer/scripts/factory-land.sh",
+    "check": "contains:plugins/outsourcerer/skills/outsourcerer/scripts/factory-land.sh:osrc_proof_observe_ship",
+    "incident": "Ship checks ran without leaving proof for the checked commit"
+  }
+]
