@@ -1,7 +1,9 @@
 # Loops: bounded delegation cycles
 
 A loop = **act → verify (external) → repeat until done or a cap fires.** Every loop ends in exactly one
-honest state: `success` · `blocked` · `max_turns` · `max_time`. State lives on disk under
+honest state: `success` · `blocked` · `max_turns` · `max_time` · `needs-approval`, or `interrupted` when its
+process was killed (`loop resume` picks it up). Every graded attempt also teaches `advise` which model
+passed. All states and moves: `docs/STATE-MACHINES.md` in the repo. State lives on disk under
 `~/.outsourcerer/loops/<id>/`. No loop runs unattended-infinite. Verification is external to the model
 that did the work: tests, lint, or build are ideal, a second model is the fallback, and the model's own
 "I'm done" is never enough on its own.

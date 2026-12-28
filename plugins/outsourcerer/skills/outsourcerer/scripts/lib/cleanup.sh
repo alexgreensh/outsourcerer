@@ -387,7 +387,7 @@ _osrc_cleanup_verdict() {
       # whose result was collected, or past the 3-day TTL. A blocked or
       # still-running loop's state file is evidence, not trash.
       local lst
-      lst="$(cat "$OSRC_HOME/loops/$sess/state" 2>/dev/null)"
+      lst="$(_loop_state "$OSRC_HOME/loops/$sess")"
       case "$lst" in
         success|done)
           _osrc_job_collected "$sess" \

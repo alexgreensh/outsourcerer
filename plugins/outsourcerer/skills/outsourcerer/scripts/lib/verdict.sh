@@ -1,6 +1,6 @@
 # lib/verdict.sh — a check's result becomes something `advise` can learn from. The acceptance check is
 # the only judge: a pass or a real test failure is recorded against the worker that actually ran, and
-# a check that could not run says nothing about the worker. State map: references/loops.md ("What a check teaches").
+# a check that could not run says nothing about the worker. State map: docs/STATE-MACHINES.md.
 
 # _verdict_outcome <check-rc> [check-output-file] -> "outcome<TAB>reason".
 # 124 timeout, 125 not started, 126/127 a missing command, >=128 killed: the machine's fault, never `failed`.

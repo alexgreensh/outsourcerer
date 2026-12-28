@@ -17321,16 +17321,16 @@ cmd_loop() {
       # What anyone needs mid-run: is it moving, how far in, and what is still wrong.
       local _l _st _at _mx _el _lf _now; _now=$(date +%s)
       [ -d "$OSRC_HOME/loops" ] || { echo "no loops yet"; return 0; }
-      printf '%-26s %-9s %-8s %-7s %s\n' "LOOP" "STATE" "ATTEMPT" "ELAPSED" "LAST FAILURE"
+      printf '%-26s %-11s %-8s %-7s %s\n' "LOOP" "STATE" "ATTEMPT" "ELAPSED" "LAST FAILURE"
       for _l in "$OSRC_HOME/loops"/*/; do
         [ -d "$_l" ] || continue
-        _st="$(cat "$_l/state" 2>/dev/null || echo '?')"
+        _st="$(_loop_state "$_l")"
         _at="$(cat "$_l/attempt" 2>/dev/null || echo '-')"
         _mx="$(_loop_meta_get "$_l" max)"; _mx="${_mx:-?}"
         _el="$(_loop_meta_get "$_l" started)"
         case "$_el" in ''|*[!0-9]*) _el="?" ;; *) _el="$(( _now - _el ))s" ;; esac
         _lf="$(cut -c1-46 "$_l/last_fail" 2>/dev/null)"
-        printf '%-26s %-9s %-8s %-7s %s\n' "$(basename "$_l")" "$_st" "$_at/$_mx" "$_el" "${_lf:-—}"
+        printf '%-26s %-11s %-8s %-7s %s\n' "$(basename "$_l")" "$_st" "$_at/$_mx" "$_el" "${_lf:-—}"
       done
       return 0 ;;
     verify) ;;
@@ -17346,10 +17346,11 @@ cmd_loop() {
       case "$lid" in *[!A-Za-z0-9._-]*|'') die "loop resume: invalid loop id" ;; esac
       ldir="$OSRC_HOME/loops/$lid"
       [ -d "$ldir" ] || die "loop resume: no such loop '$lid' (see: loop status)"
-      case "$(cat "$ldir/state" 2>/dev/null)" in
+      local _was; _was="$(_loop_state "$ldir")"
+      case "$_was" in
         success) die "loop resume: '$lid' already succeeded; refusing to rerun a successful loop" ;;
-        blocked|max_turns|max_time|needs-approval) ;;
-        *) die "loop resume: '$lid' is not a resumable terminal loop (state: $(cat "$ldir/state" 2>/dev/null || echo '?'))" ;;
+        blocked|max_turns|max_time|needs-approval|interrupted) ;;
+        *) die "loop resume: '$lid' is not a resumable terminal loop (state: $_was)" ;;
       esac
       # An escalate loop's rung position and per-tier stall budget are not saved, so resuming one
       # would silently grade a fresh ladder against old feedback. Refuse, loudly, with the fix.
@@ -17396,6 +17397,7 @@ Recipes are composed from the existing verbs, not a workflow engine: see referen
     original_max="$max"
     prior_attempt="$(cat "$ldir/attempt" 2>/dev/null || echo 0)"
     case "$prior_attempt" in ''|*[!0-9]*) die "loop resume: corrupt attempt state in '$lid'" ;; esac
+    [ "$_was" != interrupted ] || [ "$prior_attempt" -lt 1 ] || prior_attempt=$(( prior_attempt - 1 ))   # it never got a verdict: run it again
     [ -n "$task" ] && [ -n "$check" ] && [ -n "$max" ] && [ -n "$verb" ] ||
       die "loop resume: '$lid' has incomplete metadata and cannot be resumed safely"
     # A resumed --worktree loop must run in the same worktree; the existing setup block below will
@@ -17490,7 +17492,7 @@ Recipes are composed from the existing verbs, not a workflow engine: see referen
   # Live state on disk from the FIRST second. A loop that only records its verdict at the end is
   # unobservable exactly while it matters: you cannot tell a loop grinding usefully from one that is
   # stuck, so you cannot decide whether to steer it or kill it.
-  printf 'running\n' > "$ldir/state" 2>/dev/null || die "loop verify: cannot write state"
+  _loop_claim "$ldir" || die "loop verify: '$lid' is already running, or its state cannot be written"
   local attempt="$(( prior_attempt + 1 ))" last_attempt="$prior_attempt"
   local feedback="" prev_fail="" have_prev=0 state="max_turns" mflag=""
   [ -n "$model" ] && mflag="-m"
@@ -17748,7 +17750,7 @@ EOF
   echo "[loop escalate] $lid — goal: \`$check\` passes on the CHEAPEST rung that can do it. Ladder: $_ladcsv. Guards: $max attempt(s) total, $pertier failure(s) per tier$( [ "$_maxsec" -gt 0 ] && printf ', %s min' "$maxmin" )." >&2
   # Live state on disk from the FIRST second, same as loop verify: a loop you cannot observe
   # mid-run is a loop you cannot steer or stop.
-  printf 'running\n' > "$ldir/state" 2>/dev/null || die "loop escalate: cannot write state"
+  _loop_claim "$ldir" || die "loop escalate: cannot write state"
 
   local attempt=1 last_attempt=0 rung=0 fails_on_rung=0 feedback="" prev_fail="" have_prev=0 state="max_turns"
   while [ "$attempt" -le "$max" ] && [ "$rung" -lt "$nrung" ]; do

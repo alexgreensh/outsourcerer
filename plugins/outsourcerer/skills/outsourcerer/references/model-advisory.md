@@ -74,7 +74,8 @@ For each model in the alias table (`OSRC_MODEL_TABLE`), the advisory:
    a tier stand-in never outranks a measured model. A pick with no benchmark data at all is
    labelled as such (`recommendation.measured: false`).
 3. Applies the task difficulty, requested effort, capability tier, and local outcome history to
-   the benchmark score. Capable models receive a value preference; explicit frontier requirements
+   the benchmark score. History comes from real checks (task checks, `land`, loops): passed or failed
+   counts for the model that ran, a timeout or missing tool counts for nobody. Capable models receive a value preference; explicit frontier requirements
    outweigh every adjustment. **Kimi K3's near-frontier adjustment (+20) is reasoning-shaped only:**
    it applies to a `hard` task in the `reasoning` category, never to `code`/`agentic` work. Kimi's
    edge is deep analysis; its long pure-reasoning bursts are the wrong shape for edit-run-verify,
