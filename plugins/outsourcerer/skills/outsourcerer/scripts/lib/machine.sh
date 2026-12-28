@@ -8,8 +8,8 @@
 _machine_file() { printf '%s/machines/jobs/%s.json' "$OSRC_HOME" "$1"; }
 _machine_get() { jq -r --arg k "$2" '.[$k] // ""' "$(_machine_file "$1")" 2>/dev/null; }
 
-# _machine_transport <machine> < request -> one reply line. Replaced by the SSH transport and by tests.
-_machine_transport() { echo "machine: no transport for '$1' yet" >&2; return 1; }
+_machine_transport() { python3 -I "$_OSRC_FACTORY_DIR/lib/machine_io.py" ssh "$1" | head -c 65537; }
+_machine_exists() { _osrc_id_ok "${1:-}" && [ -f "$(_machine_file "$1")" ]; }
 
 _machine_update() {   # <id> <jq args...>, under the record's lock
   local f n=0 rc; f="$(_machine_file "$1")"; shift
@@ -25,7 +25,8 @@ _MACHINE_RANK='def rank: {offered:0,accepted:1,running:2,canceling:3}[.] // 4;'
 _machine_confirm() {   # <id> <reply> <jq filter that sets the state>
   _machine_update "$1" --argjson r "$2" "$_MACHINE_RANK
     if (.known | rank) == 4 or (\$r.state | rank) < (.known | rank) then .
-    else $3 | .known = .state | .reason = (\$r.reason // \"\") | .branch = (\$r.branch // \"\") | .head = (\$r.head // \"\") end"
+    elif \$r.state == \"refused\" and .known != \"offered\" then .state=\"unknown\" | .reason=\"contradictory refusal\"
+    else $3 | .known = .state | .reason = (\$r.reason // \"\") | .branch = (\$r.branch // \"\") | .head = (\$r.head // \"\") | .result = (\$r.result // \"\") end"
 }
 _machine_unsure() {   # <id> <why>
   _machine_update "$1" --arg why "$2" "$_MACHINE_RANK"' if (.known | rank) == 4 then . else .state="unknown" | .reason=$why end'
@@ -36,7 +37,14 @@ _machine_apply() {   # <id> <reply>
     accepted)  _machine_confirm "$1" "$2" '.state="accepted"' ;;
     running)   _machine_confirm "$1" "$2" '.state="running"' ;;
     canceling) _machine_confirm "$1" "$2" '.state="canceling"' ;;
-    done)      _machine_confirm "$1" "$2" '.state="done"' ;;
+    done)      if [ -n "$(_machine_get "$1" root)" ] && ! _machine_receive "$1" "$2"; then
+                 # The host has seen the id. Never replay the offer to fetch a result.
+                 _machine_update "$1" "$_MACHINE_RANK"' if (.known | rank)==4 then . else
+                   if .known=="offered" then .known="running" else . end |
+                   .state="unknown" | .reason="cannot verify the result branch yet, retry status" end'
+                 return 1
+               fi
+               _machine_confirm "$1" "$2" '.state="done"' ;;
     failed)    _machine_confirm "$1" "$2" '.state="failed"' ;;
     blocked)   _machine_confirm "$1" "$2" '.state="blocked"' ;;
     canceled)  _machine_confirm "$1" "$2" '.state="canceled"' ;;
@@ -51,13 +59,17 @@ _machine_apply() {   # <id> <reply>
 
 # _machine_ask <id> <op> -> send, then record the answer. rc 1 when there was no usable answer.
 _machine_ask() {
-  local f req reply; f="$(_machine_file "$1")"
+  local f req reply target; f="$(_machine_file "$1")"
   req="$(jq -c --arg op "$2" '{v:1,op:$op,id} + (if $op == "offer" then {job} else {} end)' "$f" 2>/dev/null)" || return 1
-  reply="$(printf '%s\n' "$req" | _machine_transport "$(_machine_get "$1" machine)" | tail -n 1)"
-  if printf '%s' "$reply" | jq -e --arg id "$1" '.v == 1 and .id == $id and (.state | type == "string")' >/dev/null 2>&1; then
+  target="$(jq -r '.target // .machine' "$f")" || return 1
+  if reply="$(printf '%s\n' "$req" | _machine_transport "$target")" &&
+    printf '%s' "$reply" | jq -Rse --arg id "$1" 'utf8bytelength<=65536 and (fromjson | .v == 1 and .id == $id
+      and (.state | type == "string" and test("^[a-z]+\\z"))
+      and ([.reason,.result,.head,.branch] | all(. == null or type == "string"))
+      and (if .state=="done" then true else (.branch//"")=="" and (.head//"")=="" end))' >/dev/null 2>&1; then
     _machine_apply "$1" "$reply"; return
   fi
-  _machine_unsure "$1" "$(printf '%s' "$reply" | jq -r '.error // empty' 2>/dev/null | grep . || echo "no answer")"
+  _machine_unsure "$1" "can't check, no reliable answer"
   return 1
 }
 
@@ -68,7 +80,8 @@ _machine_offer() {
   _osrc_id_ok "$1" || return 2
   ( umask 077; mkdir -p "${f%/*}" ) 2>/dev/null || return 2
   tmp="$(umask 077; mktemp "${f%/*}/.new.XXXXXX")" || return 2
-  jq -cn --arg id "$1" --arg m "$2" --argjson job "$3" '{id:$id,machine:$m,job:$job,known:"offered",cancel:false} | .state="offered"' > "$tmp" 2>/dev/null \
+  jq -cn --arg id "$1" --arg m "$2" --argjson job "$3" --arg target "${4:-$2}" --arg root "${5:-}" \
+    '{id:$id,machine:$m,job:$job,target:$target,root:$root,known:"offered",cancel:false} | .state="offered"' > "$tmp" 2>/dev/null \
     && ln "$tmp" "$f" 2>/dev/null || { rm -f "$tmp"; return 2; }
   rm -f "$tmp"
   _machine_ask "$1" offer
@@ -80,6 +93,7 @@ _machine_sync() {
   [ -n "$known" ] || return 2
   case "$known" in offered|accepted|running|canceling) ;; *) return 0 ;; esac   # ended
   if [ "$(_machine_get "$1" cancel)" = true ]; then _machine_ask "$1" cancel
+  elif [ "$known" = offered ] && [ "$(_machine_get "$1" withdraw)" = true ]; then _machine_ask "$1" withdraw
   elif [ "$known" = offered ]; then _machine_ask "$1" offer
   else _machine_ask "$1" status; fi
 }
@@ -91,6 +105,8 @@ _machine_cancel() {
 
 # _machine_reclaim <id> -> rc 0 only when this job can never run there, so it may run somewhere else.
 _machine_reclaim() {
-  [ "$(_machine_get "$1" known)" != offered ] || _machine_ask "$1" withdraw
+  if [ "$(_machine_get "$1" known)" = offered ]; then
+    _machine_update "$1" '.withdraw=true' && _machine_ask "$1" withdraw || return 1
+  fi
   case "$(_machine_get "$1" state)" in refused|canceled) return 0 ;; *) return 1 ;; esac
 }

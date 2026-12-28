@@ -187,7 +187,8 @@ that record, without the network.
 
 A job this computer sent to another one. Record: `$OSRC_HOME/machines/jobs/<id>.json`. `known` keeps the last
 state the other side confirmed; answers that arrive late never move it back. **Only `refused` or `canceled` means
-the work may run somewhere else.** The protocol is not connected to a command yet.
+the work may run somewhere else.** `bg --on` saves the destination before sending. A finished job
+stays unknown here until its branch arrives and Git verifies its head and base.
 
 <!-- machine: sent; files: lib/machine.sh; start: offered; final: refused done failed blocked canceled -->
 
@@ -201,6 +202,7 @@ the work may run somewhere else.** The protocol is not connected to a command ye
 | accepted | `cancel` before a worker started | canceled | `_machine_cancel` |
 | running | no answer | unknown | `_machine_unsure` |
 | running | finished | done | `_machine_apply` |
+| running | result transfer interrupted or invalid | unknown | `_machine_unsure` |
 | running | the worker failed | failed | `_machine_apply` |
 | running | the worker needs a person | blocked | `_machine_apply` |
 | running | `cancel` | canceling | `_machine_cancel` |
@@ -210,6 +212,11 @@ the work may run somewhere else.** The protocol is not connected to a command ye
 | unknown | asked again: an unconfirmed offer or cancel is sent again | accepted | `_machine_sync` |
 | unknown | asked again: it runs | running | `_machine_sync` |
 | unknown | asked again: it ended | done | `_machine_sync` |
+| unknown | still silent | unknown | `_machine_sync` |
+| unknown | cancel confirmed | canceled | `_machine_cancel` |
+| unknown | cancel in progress | canceling | `_machine_sync` |
+| unknown | worker failed | failed | `_machine_sync` |
+| unknown | needs a person | blocked | `_machine_sync` |
 | unknown | withdrawn, and it never arrived | refused | `_machine_reclaim` |
 
 ## Hosted job
@@ -225,13 +232,18 @@ so two offers, or an offer and a withdrawal, cannot both win. An unreadable reco
 | absent | withdrawal: reserves the id | refused | `_mhost_withdraw` |
 | absent | cancel: reserves the id | canceled | `_mhost_cancel` |
 | accepted | one worker takes it | running | `_mhost_start` |
+| accepted | logged-in worker never claimed it before the deadline | failed | `_mhost_expire` |
 | accepted | cancel | canceled | `_mhost_cancel` |
 | running | finished | done | `_mhost_end` |
 | running | failed | failed | `_mhost_end` |
+| running | launcher died, resume tracking the linked background job | running | `_mhost_reconcile` |
+| running | launcher or background job died without a result | failed | `_mhost_reconcile` |
 | running | needs a person | blocked | `_mhost_end` |
 | running | cancel | canceling | `_mhost_cancel` |
 | canceling | the worker stopped | canceled | `_mhost_end` |
 | canceling | the worker finished first | done | `_mhost_end` |
+| canceling | linked job failed before cancellation | failed | `_mhost_end` |
+| canceling | linked job blocked before cancellation | blocked | `_mhost_end` |
 
 ## Not tabulated yet
 

@@ -10019,8 +10019,7 @@ _bg_launch() {
   # consents nothing.
   OSRC_JOB_TOKEN="$(_new_job_id)"
   _osrc_spend_marker_write "$jd" "$PROVIDER" "$@"
-  # A factory task launch links the job to its task the moment the job exists, so a launcher killed
-  # before it records the job id still leaves a job the scheduler can find and adopt.
+  # Link a factory job early so a replacement scheduler can adopt it.
   case "${OSRC_TASK_REF:-}" in ?*/?*) printf '%s\n' "$OSRC_TASK_REF" > "$jd/task_ref" 2>/dev/null || true ;; esac
   [ -z "${OSRC_TASK_ATTEMPT:-}" ] || printf '%s\n' "$OSRC_TASK_ATTEMPT" > "$jd/task_attempt" 2>/dev/null || true
   # Keep job history bounded even when nobody remembers to run `gc`.  This is
@@ -10045,6 +10044,7 @@ _bg_launch() {
     rm -rf "$jd" 2>/dev/null; echo "bg: cannot write job status under $jd (filesystem full/unwritable?)" >&2; return 1
   fi
   _owner_record "$id" || { echo "bg: cannot register owner for $id" >&2; rm -rf "$jd"; return 1; }
+  [ -z "${_mhost_claim:-}" ] || _mhost_link "$_mhost_claim" "$id" || { _osrc_job_mark_canceled "$jd"; return 1; }
   _osrc_pin_internal_args
   OSRC_PROVIDER_EXPLICIT="${PROVIDER_EXPLICIT:-0}" OSRC_PROVIDER_ARG="${OSRC_PROVIDER_ARG:-0}" OSRC_SPEND_NEXT="${OSRC_SPEND_NEXT:-}" OSRC_JOB_TOKEN="$OSRC_JOB_TOKEN" nohup "$SCRIPT_PATH" ${_OSRC_PIN_ARGS[@]+"${_OSRC_PIN_ARGS[@]}"} __runjob "$id" "$PROVIDER" "$@" >/dev/null 2>&1 &
   # Verified supervision arm (SPEC heartbeat-liveness A+B): nothing claims "armed" over a dead
@@ -10180,8 +10180,9 @@ _bg_capture_provider() {
 # machinery — rebuilds NEXT as the refused command + --spend-ok after the verb).
 
 cmd_bg() {
-  # flag-placement tolerance: global flags are legal between `bg` and the verb.
+  local _bg_on=""
   while :; do case "${1:-}" in
+    --on) [ -n "${2:-}" ] && [ -z "$_bg_on" ] || die "bg --on needs one machine name or auto"; _bg_on="$2"; shift 2 ;;
     --worktree)  export OSRC_WORKTREE=1; shift ;;
     --account)   [ -n "${2:-}" ] || die "--account needs a name"; OSRC_ACCOUNT="$2"; shift 2 ;;
     --cloud-ack) export OSRC_CLOUD_ACK=1; shift ;;
@@ -10196,11 +10197,7 @@ cmd_bg() {
   # matching the main parser's documented "before OR after the subcommand" rule (see line ~2016). See
   # _bg_capture_provider for why cmd_bg must PRE-CAPTURE the provider rather than leave it to the leaf.
   _bg_capture_provider "$@"; set -- ${_BG_ARGV[@]+"${_BG_ARGV[@]}"}
-  # PARENT-SIDE VALIDATION. Everything below must fail HERE, before _bg_launch mints a job dir and
-  # prints an id. An invalid invocation is costly precisely because the caller receives an id and
-  # believes work has started; the command only dies later inside the detached child, so the caller
-  # moves on from work that never ran.
-  #
+  # Validate before minting an id so a bad invocation cannot leave a phantom job.
   # An unexpanded shell variable is a CALLER bug, never a task: a wrong quoting pattern can emit a
   # whole run of these, each one a phantom job with an id.
   case "${1:-}" in
@@ -10319,6 +10316,8 @@ cmd_bg() {
   PROVIDER="$_OSRC_PIN_PROVIDER"; PROVIDER_EXPLICIT=1
   _osrc_pin_argv "$@" || die "bg: incomplete flag in pinned arguments"; set -- "${_OSRC_PIN_ARGV[@]}"
   _bg_cloud_preack "$@"   # ack in the PARENT so a refusal `die`s the whole command (not just a subshell)
+  if [ -n "$_bg_on" ]; then _machine_bg "$_bg_on" "$@"; return; fi
+  [ -z "${_mhost_claim:-}" ] || _mhost_pin "$_mhost_claim" || die "machine: worker route differs from the approved route"
   local id; id="$(_bg_launch "$@")"
   [ -n "$id" ] || die "bg: launch failed -- no job id was minted (nothing was started)."
   echo "$id"
@@ -11396,6 +11395,7 @@ cmd_explain() {
 }
 
 cmd_status() {
+  if _machine_exists "${1:-}" || { [ "${1:-}" = --json ] && _machine_exists "${2:-}"; }; then _machine_show status "$@"; return; fi
   _mark_watched "${1:-}"; [ -n "${1:-}" ] || _cloudrun_orphans 2>/dev/null   # lib/cloudrun.sh: failed cloud launches that may still bill
   local id="${1:-}"
   # A bare status used to call _status_line for every historical job.  Each line
@@ -11540,8 +11540,7 @@ cmd_wait() {
     esac
   done
   [ -n "$id" ] || die "wait needs a job id"
-  # A tmux session id (an auto-detached run, or a `session start`) waits on the session instead.
-  # Run it as a background command and an agent harness wakes the moment it returns (issue #48).
+  if _machine_exists "$id"; then _machine_wait "$id" "$forset" "$forsec"; return; fi
   if [ ! -d "$OSRC_JOBS/$id" ]; then
     _wait_session "$id" "$forset" "$forsec"
     return $?
@@ -11607,6 +11606,7 @@ cmd_wait() {
 }
 
 cmd_result() {
+  if _machine_exists "${1:-}"; then _machine_show result "$1"; return; fi
   _mark_watched "${1:-}"
   local id="${1:-}"; [ -n "$id" ] || die "result needs a job id"
   local jd="$OSRC_JOBS/$id"; [ -d "$jd" ] || die "no such job: $id"
@@ -17900,10 +17900,8 @@ for _f in factory-tasks factory-land factory-flow; do [ -f "$_OSRC_FACTORY_DIR/$
 [ "$_OSRC_FACTORY_DIR" = "$SCRIPT_DIR" ] || { unset _OSRC_LIBEND_SPEND _OSRC_LIBEND_SPENDPATHS _OSRC_LIBEND_JOBSTATE _OSRC_LIBEND_DEVINFREE _OSRC_LIBEND_CAPS; for _osrc_lib in "$_OSRC_FACTORY_DIR"/lib/*.sh; do [ -r "$_osrc_lib" ] && . "$_osrc_lib"; done; _osrc_spend_failclosed; if declare -F _codex_names_apply >/dev/null; then _codex_names_apply; fi; _live_glm_load; _OSRC_LT_KEY=stale; _lane_table; }; unset _osrc_lib   # libs loaded late: rebuild the lane table so lib-defined lanes (opencode) are in it
 
 main() {
-  # Mint this run's marker id once, and export it so the prompt the delegate receives and every
-  # supervisor that grades its output agree on the same value. A detached bg job re-enters this
-  # script as a fresh process and inherits it; if it ever arrives unset, one is minted there and the
-  # prompt/reader in THAT process still match each other.
+  local _mhost_claim=""
+  # Export one marker for the delegate and every supervisor that grades its output.
   [ -n "${OSRC_MARK:-}" ] || OSRC_MARK="$(_new_mark)"
   export OSRC_MARK
   # SECURITY: preflight is signaled ONLY by our own re-exec's private argv sentinel, never a trusted
@@ -17914,6 +17912,7 @@ main() {
   # value, then honor the sentinel (argv cannot leak through the environment). Must run before the $1
   # inspection below so the sentinel is consumed and the real subcommand lands in $1.
   unset OSRC_PREFLIGHT _OSRC_PREFLIGHT_FD _OSRC_PIN_DISP _OSRC_PIN_MODEL OSRC_ACCOUNT OSRC_ACCOUNT_DIR
+  if [ "${1:-}" = machine ]; then shift; cmd_machine "$@"; return; fi
   # Same class, same defense: the supervised job child is exempt from the blind-turn guard (see
   # below), and that exemption must travel in argv, not env. OSRC_JOB_DIR is functional state the
   # child legitimately reads (capture dirs) AND it is inheritable -- run_job exports it into the
@@ -18038,7 +18037,7 @@ main() {
     wait)        cmd_wait "$@" ;;                          # BLOCK until a job is terminal; honest exit code (0 done|done?, 3 blocked|permission-blocked, 1 other failure, 124 --for elapsed while live)
     result)      cmd_result "$@" ;;                        # print a job's final message (last.txt)
     logs)        cmd_logs "$@" ;;                          # tail a job's raw log (forensics only)
-    cancel)      cmd_cancel "$@" ;;                        # kill a job + mark canceled
+    cancel)      if _machine_exists "${1:-}"; then _machine_show cancel "$1"; else cmd_cancel "$@"; fi ;;
     cleanup)     cmd_cleanup "$@" ;;                       # manifest dry run; <id> [--force] removes a worktree; --apply/--ack
     disk)        _osrc_disk_cmd "$@" ;;                    # disk status | resume (lib/disk_policy.sh)
     gc)          cmd_gc "$@" ;;                            # remove old completed job dirs (gc --older-than DAYS)
