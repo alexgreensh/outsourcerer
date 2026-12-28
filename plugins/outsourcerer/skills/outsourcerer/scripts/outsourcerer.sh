@@ -5035,7 +5035,7 @@ record_ledger() {
   # the advise-learning bucket. All additive JSON fields (existing readers ignore unknown keys).
   # Prefer pre-set env (a bg/loop child sets the real task_class before this fires) then derive.
   local run_id task_class repo_key
-  run_id="${OSRC_RUN_ID:-$(_ensure_run_id)}"
+  run_id="${OSRC_LOOP_RUN_ID:-${OSRC_RUN_ID:-$(_ensure_run_id)}}"   # a loop names each attempt (lib/verdict.sh)
   task_class="${OSRC_TASK_CLASS:-$(_classify_task "$task")}"
   # Validate the env overrides so a caller can't defeat the guarantees: repo_key MUST be a cksum
   # (numeric) or the PII promise breaks (a raw URL/path would be stored verbatim); task_class MUST be
@@ -8880,54 +8880,7 @@ record_outcome() {
 
 # _status_to_outcome, _outcome_refine_job, _session_outcome_record: lib/outcome_map.sh.
 
-# _history_mult <lane> <model> <category> -> "mult|n_eff|passed_eff|scope"
-# Bayesian shrinkage toward a fixed neutral prior (0.70), 60-day half-life decay, clamped +/-20%.
-# Zero history -> mult 1.00 by construction (NO cold-start penalty, NO threshold cliff). Buckets:
-# (lane,repo_key,category) when it has n_eff>=3, else (lane,category) global. Portable: jq does the
-# ISO date math, awk does the exponent (^ is POSIX awk, unlike jq's unreliable pow).
-_history_mult() {
-  local lane="$1" model="$2" cat="$3" rk
-  rk="$(_repo_key)"
-  # Collect outcome files into a QUOTED array — an OSRC_HOME with spaces (Git Bash, custom paths)
-  # would word-split an unquoted list and silently disable learning.
-  local -a ofiles=(); local _f
-  while IFS= read -r _f; do [ -n "$_f" ] && ofiles+=("$_f"); done < <(_outcomes_files)
-  { [ "${#ofiles[@]}" -gt 0 ] && have jq; } || { printf '1.00|0.00|0.00|none'; return 0; }
-  # Emit "isrepo<TAB>age_days<TAB>passed" for learning-eligible rows within 90 days.
-  # RESILIENT PARSE (-R + fromjson?): one malformed/partial line can't kill the whole fold.
-  local rows
-  rows="$(jq -rR --arg lane "$lane" --arg cat "$cat" --arg rk "$rk" '
-    fromjson? // empty
-    | select(.event=="outcome" and .lane==$lane and .task_class==$cat
-           and (.outcome=="passed" or .outcome=="failed" or .outcome=="reverted"))
-    # A bad/missing/non-ISO ts must NOT crash jq mid-stream (that silently truncated the fold — the
-    # try/catch is downstream of fromjson? so it needs its own guard). Bad ts -> null -> dropped.
-    | (try (.ts|fromdateiso8601) catch null) as $t
-    | select($t != null)
-    | ((now - $t) / 86400) as $age
-    | select($age <= 90)
-    # Clamp a future ts (clock skew / manual edit) to age 0 so its weight can never exceed 1 (no
-    # phantom amplification of n_eff / bucket selection).
-    | [ (if .repo_key==$rk then 1 else 0 end), (if $age<0 then 0 else $age end), (if .outcome=="passed" then 1 else 0 end) ]
-    | @tsv
-  ' "${ofiles[@]}" 2>/dev/null)"
-  [ -n "$rows" ] || { printf '1.00|0.00|0.00|none'; return 0; }
-  printf '%s\n' "$rows" | awk -F'\t' '
-    # Bucket SELECTION uses the raw observation count (>=3 real repo runs); the shrinkage MATH uses the
-    # decayed sums. (Selecting on the decayed sum would miss "3 fresh runs" whose sum is ~2.9998.)
-    NF<3 { next }   # skip any malformed TSV line (never miscount a partial row as weight-1/passed-0)
-    { w=0.5^($2/60); tw+=w; tp+=w*$3; if($1==1){rw+=w; rp+=w*$3; rc++} }
-    END{
-      K=8; prior=0.70;
-      # Repo bucket needs BOTH >=3 real observations AND >=2.5 effective weight, so 3 FRESH runs
-      # select repo but 3 STALE ones (decayed <2.5) fall back to a rich fresh global set.
-      if(rc>=3 && rw>=2.5){ n=rw; s=rp; scope="repo" } else { n=tw; s=tp; scope="global" }
-      if(n<=0){ printf "1.00|0.00|0.00|none"; exit }
-      mult=((K*prior)+s)/(prior*(K+n));
-      if(mult<0.80)mult=0.80; if(mult>1.20)mult=1.20;
-      printf "%.2f|%.2f|%.2f|%s", mult, n, s, scope;
-    }'
-}
+# The history fold (_history_fold) and check verdicts (_verdict_loop, _verdict_job): lib/verdict.sh.
 
 # _free_gate <kind> <payload> -> returns 0 pass / 1 fail / 2 unknown (tri-state; never suppresses
 # escalation on absence of evidence). Zero-LLM, zero-cost, no installs, no state mutation.
@@ -10690,7 +10643,7 @@ _worktree_setup() {
 run_job() {
   local id="$1" prov="$2"; shift 2
   # The job id IS this delegation's durable run_id; the outcome row will join on it.
-  export OSRC_RUN_ID="$id"
+  export OSRC_RUN_ID="$id"; unset OSRC_LOOP_RUN_ID   # a job started inside a loop attempt is its own run
   # This detached job process creates last.txt/out.log (incl. the Codex --output-last-message
   # path that writes last.txt DURING _supervise). Set a private umask up front so NONE of them are ever
   # briefly world-readable. No restore needed -- this is a dedicated short-lived process that exits after.
@@ -17563,7 +17516,7 @@ Recipes are composed from the existing verbs, not a workflow engine: see referen
     # Every attempt would then see the same pre-edit failure, the stall guard would fire, and the loop
     # would report `blocked` while the real work landed in the background, unwatched. The loop is its
     # own supervisor and is the thing meant to be long-running, so it always waits in the foreground. Loop consent rides argv.
-    rm -f "$ldir/attempt-$attempt.rc"; OSRC_NO_AUTODETACH=1 "$SCRIPT_PATH" $([ "${OSRC_SPEND_OK:-0}" = 1 ] && echo --spend-ok) "$verb" ${mflag:+$mflag "$model"} "$aprompt" > "$ldir/attempt-$attempt.out" 2>&1 || echo "$?" > "$ldir/attempt-$attempt.rc"
+    rm -f "$ldir/attempt-$attempt.rc"; OSRC_LOOP_RUN_ID="$lid-a$attempt" OSRC_NO_AUTODETACH=1 "$SCRIPT_PATH" $([ "${OSRC_SPEND_OK:-0}" = 1 ] && echo --spend-ok) "$verb" ${mflag:+$mflag "$model"} "$aprompt" > "$ldir/attempt-$attempt.out" 2>&1 || echo "$?" > "$ldir/attempt-$attempt.rc"
     _osrc_loop_needs_approval verify "$lid" "$ldir" "$attempt" "$0 --spend-ok loop resume $lid" && { state="needs-approval"; last_attempt=$(( attempt - 1 )); break; }
     # Defense in depth: if a delegate ever detaches anyway, the check below would silently grade stale
     # files. Refuse to grade rather than emit a confident wrong verdict.
@@ -17594,6 +17547,7 @@ Recipes are composed from the existing verbs, not a workflow engine: see referen
       fi
     fi
     _loop_check "$check_timeout" "$check" "$ldir/check-$attempt.out"; crc=$?
+    type _verdict_loop >/dev/null 2>&1 && _verdict_loop "$lid" "$attempt" "$crc" "$ldir/check-$attempt.out" "$task"
     cout="$(cat "$ldir/check-$attempt.out" 2>/dev/null)"
     if [ "$crc" -eq 125 ]; then _osrc_loop_notrun verify "$lid" "$attempt" "$ldir"; state="blocked"; break; elif [ "$crc" -eq 124 ]; then
       printf 'acceptance check timed out after %ss\n' "$check_timeout" > "$ldir/last_fail" 2>/dev/null || die "loop verify: cannot write failure state"
@@ -17810,7 +17764,7 @@ $feedback"
     # Same foreground contract as loop verify: a detached delegate returns a job id instantly, so the check would grade
     # unwritten files — and a false failure would also spend the next rung's money. The loop always waits.
     local _a0 _ael; _a0=$(date +%s)
-    rm -f "$ldir/attempt-$attempt.rc"; OSRC_NO_AUTODETACH=1 "$SCRIPT_PATH" $(_osrc_escalate_spend_ok "$rung") "$verb" -m "${RUNGS[$rung]}" "$aprompt" > "$ldir/attempt-$attempt.out" 2>&1 || echo "$?" > "$ldir/attempt-$attempt.rc"
+    rm -f "$ldir/attempt-$attempt.rc"; OSRC_LOOP_RUN_ID="$lid-a$attempt" OSRC_NO_AUTODETACH=1 "$SCRIPT_PATH" $(_osrc_escalate_spend_ok "$rung") "$verb" -m "${RUNGS[$rung]}" "$aprompt" > "$ldir/attempt-$attempt.out" 2>&1 || echo "$?" > "$ldir/attempt-$attempt.rc"
     _osrc_loop_needs_approval escalate "$lid" "$ldir" "$attempt" "$(_osrc_escalate_next "$rung")" && { state="needs-approval"; last_attempt=$(( attempt - 1 )); break; }
     _ael=$(( $(date +%s) - _a0 ))
     local _skip_check=0 _result=fail cout="" crc=0
@@ -17842,6 +17796,7 @@ $feedback"
         fi
       fi
       _loop_check "$check_timeout" "$check" "$ldir/check-$attempt.out"; crc=$?
+      type _verdict_loop >/dev/null 2>&1 && _verdict_loop "$lid" "$attempt" "$crc" "$ldir/check-$attempt.out" "$task"
       cout="$(cat "$ldir/check-$attempt.out" 2>/dev/null)"
       if [ "$crc" -eq 125 ]; then _result="notrun"; state="blocked"; _osrc_loop_notrun escalate "$lid" "$attempt" "$ldir"; elif [ "$crc" -eq 124 ]; then
         printf 'acceptance check timed out after %ss\n' "$check_timeout" > "$ldir/last_fail" 2>/dev/null || die "loop escalate: cannot write failure state"

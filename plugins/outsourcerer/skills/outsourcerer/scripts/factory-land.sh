@@ -81,7 +81,7 @@ _factory_scan_range() {
 # _FG_SIG (cksum of the normalized signature) and _FG_TAIL (last lines, capped).
 _factory_check_run() {
   local rc=0
-  _crew_check "$1" "$2" "$3"; rc=$?
+  _FG_OUT="$3"; _crew_check "$1" "$2" "$3"; rc=$?
   _FG_CHECK_RC="$rc"
   _FG_SIG="$(_check_signature < "$3" 2>/dev/null | cksum | awk '{print $1}')"
   _FG_TAIL="$(tail -n 20 "$3" 2>/dev/null | cut -c1-300 | head -c 4000)"
@@ -239,7 +239,7 @@ _factory_done_record() {
     if ( umask 077; printf '%s\n' "$_FDC_REPORT" > "$rtmp" ) 2>/dev/null && mv -f "$rtmp" "$tdir/report.md"; then :
     else rm -f "$rtmp" 2>/dev/null; _FDC_RC=1; _FDC_REASON="could not save the report to $tdir/report.md"; fi
   fi
-  verdict="not_done"; [ "$_FDC_RC" = 0 ] && verdict="done"
+  verdict="not_done"; [ "$_FDC_RC" = 0 ] && verdict="done"; ! type _verdict_gate >/dev/null 2>&1 || _verdict_gate "$_FDC_JOB" "$_FDC_RC"
   ej="$(_factory_evidence_json "$tid" "$_FDC_SHAPE" "$_FDC_JOB" "$verdict" "$_FDC_REASON")"
   if ! _fl_write_json "$ev" "$ej"; then
     echo "warning: could not write $ev" >&2
@@ -733,7 +733,7 @@ _land_run() {
     _factory_gate_reset
     if _factory_gate_ship "$wt" "$base" "$jid" "$check" "$out_dir"; then
       if [ "$dry" = 0 ]; then
-        local job_evidence
+        local job_evidence; ! type _verdict_gate >/dev/null 2>&1 || _verdict_gate "$jid" 0
         job_evidence="$(_factory_evidence_json "$jid" ship "$jid" done "$_FG_REASON")"
         if [ -n "$intent" ]; then job_evidence="$(_fl_jq --argjson receipt "$intent" '.land_intent=$receipt' <<<"$job_evidence")"; fi
         _fl_write_json "$evf" "$job_evidence" \
@@ -741,7 +741,7 @@ _land_run() {
       fi
       reason="$jid done: $_FG_REASON"
     else
-      [ "$dry" = 1 ] || _fl_write_json "$evf" "$(_factory_evidence_json "$jid" ship "$jid" not_done "$_FG_REASON")" || true
+      [ "$dry" = 1 ] || ! type _verdict_gate >/dev/null 2>&1 || _verdict_gate "$jid" 1; [ "$dry" = 1 ] || _fl_write_json "$evf" "$(_factory_evidence_json "$jid" ship "$jid" not_done "$_FG_REASON")" || true
       die "land: not landing $jid. $_FG_REASON"
     fi
     [ -n "$check" ] || echo "[land] note: --no-check given; neither the work nor the merged result is verified by a check." >&2
