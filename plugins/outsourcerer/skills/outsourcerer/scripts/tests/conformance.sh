@@ -168,6 +168,7 @@ _ALL_SUITES="$_ALL_SUITES test_devin_plan_quota_probe"
 _ALL_SUITES="$_ALL_SUITES test_devin_free_ratelimit"
 _ALL_SUITES="$_ALL_SUITES test_outcome_map"
 _ALL_SUITES="$_ALL_SUITES test_verdict"   # a check result teaches advise, about the model that ran (lib/verdict.sh)
+_ALL_SUITES="$_ALL_SUITES test_rules"
 _ALL_SUITES="$_ALL_SUITES test_state_map"   # docs/STATE-MACHINES.md and the code name the same states, each with a way out
 _ALL_SUITES="$_ALL_SUITES test_admit"   # machine-wide heavy runs and background job pressure
 _ALL_SUITES="$_ALL_SUITES test_machine"   # a job sent to another computer runs once or not at all (lib/machine.sh, machine-host.sh)

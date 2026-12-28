@@ -114,6 +114,24 @@ review show|ack|requeue|drop|sendback <item> | rotate | events
   Installed plugins and skills are still inherited.
 - Nothing merges automatically.
 
+## Repeated findings
+
+Two different reviewed heads in the same repository with the same open Must-fix or Nit list item
+draft a guard in **observe** mode. Failed factory reviews also count by task attempt. Replaying
+a verdict, checked items and Pre-existing notes do not count. A leading `path:line:` can change.
+
+Run `outsourcerer rules list` to see both examples and the literal checked on added lines.
+The first backtick span supplies the literal, or the whole finding if there is no span. For
+example, a finding of “Avoid `traceDebug()` in this module” checks for `traceDebug()`.
+No review text runs as code or as a regular expression.
+
+1. While observing, refine the check with `outsourcerer rules literal ID "traceDebug("`.
+2. Try `outsourcerer guards run --base main`. Matches appear under `review-rules`. Even
+   `--mode enforce` cannot promote an observing rule.
+3. Run `outsourcerer rules enforce ID` and confirm the ID in your local terminal to block
+   matches under the normal guard policy. `outsourcerer rules observe ID` turns blocking off.
+4. `outsourcerer rules delete ID` forgets the guard and ignores repeats for 30 days.
+
 ## Repo guards (`guards run`, lib/guards.sh)
 
 Run inside a lane worktree before READY: `outsourcerer guards run --base <branch the lane merges into> [--mode off|observe|enforce] [--json] [--allow "<reason>"]`. Always pin `--base`: a base naming HEAD or the checked-out branch is refused (exit 2), since its guards would come from the lane. Every guard sees one diff (merge-base of the base and HEAD against the working tree, plus untracked files), taken with `--text --no-textconv --no-renames` so `.gitattributes` cannot hide a file and a rename shows both paths. Guards and their config come from the BASE ref, never the lane: a diff touching `.outsourcerer/guards/`, `.outsourcerer/guards.conf`, any `.gitattributes`, `.file-size-allow` or `scripts/check_file_size.py` is reported as `guards_changed` for the reviewer and the lane's copy never runs.

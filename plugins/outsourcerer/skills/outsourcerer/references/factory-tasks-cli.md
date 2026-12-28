@@ -61,8 +61,8 @@ accepted before or after the `plan`, `task`, `land` and `flow` subcommands.
 | `task ready` | Ready tasks (`tid<TAB>title`), shallowest in the dependency graph first, then by id. |
 | `task start <tid>` | Claim and launch one ready task as a background job; prints the job id. Refuses if the task is held, blocked (names the blocker), or already underway. A brief too thin to act on (no prompt or title; a hand-added ship task with no spec, check, dependency or captain's answer) is held instead, without using an attempt. |
 | `task brief <tid>` | Build and print the brief a worker would get (also saved to `tasks/<tid>/brief.md`). |
-| `task hold <tid> --reason "question" [--until "when"] [--default "answer"] [--risk reversible\|irreversible\|paid\|publish]` | Park a task for a human decision. Allowed from todo, verifying, failed (or re-hold). Raises a heartbeat wake event. Only this task waits; the rest of the plan keeps running. `--until` takes `+30m`, `+2h`, `+1d` or `2026-10-24T09:00Z`. With `--default` (which needs `--until`), `plan run` releases the task with that answer once the deadline passes; `task show` marks it as defaulted. `--risk irreversible\|paid\|publish` means the default is never applied by itself. |
-| `task release <tid> --answer "decision" [--done]` | Answer a held task. It returns to todo and the answer goes into its own brief and its dependents' briefs. `--done` closes it instead, with the answer as its result (for pure decision items like "pick the winning candidate"). |
+| `task hold <tid> --reason "question" [--until "when"] [--default "answer"] [--risk label]` | Park a todo, failed, verifying or held task for a decision. A matching accepted rule answers immediately. Otherwise the heartbeat wakes you. A default needs a deadline such as `+30m`, `+2h`, `+1d` or `2026-10-24T09:00Z`. Only safe holds can use it. See [Answer rules](#answer-rules). |
+| `task release <tid> --answer "decision" [--by person\|agent] [--said "exact words"] [--done]` | Answer a held task. It returns to todo and the answer goes into its own brief and its dependents' briefs. `--done` closes it instead, with the answer as its result. Only a registered orchestrator can use `--by person --said`. |
 | `task done <tid> [--result "..."] [--force]` | Run the done check (the done contract in `factory-land-cli.md` when `factory-land.sh` is present; otherwise a basic check: the job ended `done`/`done?` with a non-empty result). Passes through `verifying`; on failure the previous state is restored and the reason printed. On success a scout's output is copied to `report.md` and an empty result is filled with a short summary. `--force` marks done by hand without a check (also for tasks with no job). |
 | `task fail <tid> [--reason "..."]` | Mark failed (stops a live job). Dependents stay blocked. Raises a wake event. |
 | `task cancel <tid>` | Mark canceled (stops a live job). Dependents stay blocked. |
@@ -71,6 +71,53 @@ accepted before or after the `plan`, `task`, `land` and `flow` subcommands.
 For a flow reviewer with `require_verdict: true`, ordinary `task done` also requires a PASS
 under the verdict rules in `factory-flow-cli.md`. FAIL or ambiguous output requires a new review
 or an explicit `--force` override.
+
+### Answer rules
+
+**Answer in chat.** A registered orchestrator can pass along the user's reply without a separate
+terminal. Pass only words the user really wrote about this question. Silence, or an earlier answer
+to something else, is not an answer.
+
+```sh
+outsourcerer task release t1 --plan notes --answer markdown --by person --said "Use Markdown for these notes."
+outsourcerer rules accept ID --said "Yes, use Markdown for this question every time."
+```
+
+Append `--said "exact words"` to `rules accept`, `enforce`, `literal`, `pause`, `observe`, `delete` or
+`undo` after the usual arguments. An empty quote is refused. Workers, jobs, lanes and CI cannot
+relay. Registration identifies the session. The orchestrator must check the quote.
+
+`task show` and the plan event log label relayed answers. `task show --json` records
+`hold.answered_by` as `person`, `hold.relayed_by` as the session and `hold.said` as the first
+**500 characters**. Rule receipts retain the relay too. A later automatic answer still counts
+as `agent`, with the approval in `hold.rule_receipt`.
+
+**Answer in a terminal.** Run `outsourcerer task release t1 --plan notes --answer markdown`.
+Check the question and answer, then type the task ID. This records a direct `person` answer.
+Other noninteractive answers count as `agent`. Only a deadline can record `default`.
+
+**Always label risky holds.** Use `--risk paid` or `money` for spending, `delete` or `irreversible`
+for destructive changes, `access` for permissions and `publish` or `public` for anything public.
+These need a person every time. Rules never learn them, agents cannot release them and deadlines
+cannot answer. Set the risk with `task hold` or `risk=` alongside `hold=` in a task list.
+Only those explicit labels require a person. Words like `remove`, `token` and `merge`, and
+`--deliver pr` or `branch`, exclude the hold from learning and automatic rule answers.
+Agents can still release it and its deadline default still applies.
+
+Two different tasks with the same personal answer to the same question produce a **draft**.
+Matching ignores case, extra whitespace and trailing question marks. The scope is the plan's
+repository path, or that plan alone when it has no repository. Explicit holds and flow decisions
+use the question and flow title respectively. Worker errors and recovery instructions cannot
+train rules. Questions and answers are limited to 500 characters for learning, with single-line answers.
+
+- `outsourcerer rules list` shows the scope, question, answer and two examples.
+- `outsourcerer rules accept ID` shows the rule again. Confirm its ID to apply it to future matching holds.
+- `outsourcerer task show t3 --plan notes` also shows the automatic answer and receipt. It counts as an agent answer.
+- `outsourcerer rules undo notes t3 RECEIPT` pauses the rule and restores the hold without a timed default. Use the exact command on the receipt **before dispatch**. It cannot recall started work.
+- `outsourcerer rules pause ID` returns the rule to draft. `outsourcerer rules delete ID` suppresses it for **30 days**. Only two fresh examples after that can bring it back.
+
+Rules and [review guards](remote-and-review.md#repeated-findings) stay in `$OSRC_HOME/rules.sqlite`.
+Terminal confirmation assumes you control the local account and files.
 
 ### `task add` options
 

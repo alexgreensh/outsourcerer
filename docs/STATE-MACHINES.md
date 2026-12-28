@@ -154,14 +154,18 @@ last one per job in `$OSRC_JOBS/<id>/verdict`. `advise` reads the newest verdict
 
 State: `$OSRC_HOME/plans/<plan>/tasks/<tid>.json`. Every change goes through `_task_update` under the plan lock.
 
-<!-- machine: task; files: factory-tasks.sh factory-flow.sh factory-land.sh lib/factory-parallel.sh; start: todo; final: done -->
+<!-- machine: task; files: factory-tasks.sh factory-flow.sh factory-land.sh lib/factory-parallel.sh lib/rules.sh; start: todo; final: done -->
 
 | From | Event | To | Code |
 |---|---|---|---|
 | todo | claimed for launch | running | `_task_claim_locked` |
 | todo | needs a person first, or `task hold` | held | `_task_claim_locked` |
 | todo | a question answered by its default | done | `_ff_dispatch` |
-| held | `task release --answer`, or the default at its deadline | todo | `_ff_apply_defaults` |
+| held | Deadline default unless explicitly marked person-only | todo | `_ff_apply_defaults` |
+| held | Terminal answer, registered orchestrator relaying a person, or agent on ordinary holds | todo | `_task_cli_release` |
+| held | Invalid relay, incomplete risk setup, or agent or deadline on explicit person-only hold | held | `_rules_transition` |
+| todo | approved rule answers a new hold | todo | `_rules_transition` |
+| todo | undo receipt before dispatch | held | `_rules_undo` |
 | held | the answer is the result | done | `_task_cli_release` |
 | running | the job finished | verifying | `_ff_reconcile` |
 | running | the job asks something, or two jobs match one attempt | held | `_ff_hold` |
@@ -175,6 +179,8 @@ State: `$OSRC_HOME/plans/<plan>/tasks/<tid>.json`. Every change goes through `_t
 | failed | `task done` runs the check again | verifying | `_task_cli_done` |
 | running | `task cancel` (any state but done) | canceled | `_task_cli_cancel` |
 | canceled | `task retry` | todo | `_task_cli_retry` |
+| canceled | retry with unanswered explicit risk | held | `_task_cli_retry` |
+| failed | retry with unanswered explicit risk | held | `_task_cli_retry` |
 
 - A dead checker: `verifying` keeps its owner's pid and start time; `_ff_reconcile` takes it over once that
   process is gone or the claim is stale.
@@ -303,6 +309,36 @@ never spend proof rounds. A retry keeps the earlier evidence for the report.
 | pending | checks pass on the exact head | passed | `osrc_proof_observe` |
 | pending | missing evidence, failure, timeout or cancelled check | flagged | `osrc_proof_observe` |
 | pending | interrupted before recording, resume or retry | pending | `osrc_proof_observe` |
+
+## Settled answers and review guards
+
+Only an explicit `paid`, `money`, `irreversible`, `delete`, `access`, `publish` or `public` risk
+requires a person. Risk words and nonlocal delivery only exclude learning and matching.
+For all personal rule changes, a registered orchestrator can relay the person's words.
+Refused relays leave the rule unchanged. A successful relay records the session and quote.
+
+<!-- machine: rules; files: lib/rules.py; start: learning; final:  -->
+
+| From | Event | To | Function |
+|---|---|---|---|
+| learning | Two matching personal answers | draft | `_rules` |
+| learning | Two distinct reviews report the same finding | observe | `_rules` |
+| draft | Different personal answer, start over | learning | `_rules` |
+| draft | Person accepts in terminal or through registered orchestrator | active | `cmd_rules` |
+| draft | Invalid relay or canceled confirmation, retry with same ID | draft | `cmd_rules` |
+| draft | Cancel by deleting | deleted | `cmd_rules` |
+| active | Matching safe hold, save receipt | active | `_rules` |
+| active | Different personal answer, start over | learning | `_rules` |
+| active | Pause or undo, restore hold on undo before work starts | draft | `cmd_rules` |
+| active | Delete | deleted | `cmd_rules` |
+| observe | Person refines the literal | observe | `cmd_rules` |
+| observe | Person enables enforcement | enforce | `cmd_rules` |
+| enforce | Person pauses enforcement | observe | `cmd_rules` |
+| observe | Delete | deleted | `cmd_rules` |
+| enforce | Delete | deleted | `cmd_rules` |
+| deleted | Ignore matches for 30 days | deleted | `_rules` |
+| deleted | Resume learning on fresh evidence after 30 days | learning | `_rules` |
+| learning | Failure or lock timeout, retry on next answer or review | learning | `_rules` |
 
 ## Open gaps
 

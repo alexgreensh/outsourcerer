@@ -166,10 +166,16 @@ _osrc_guards_collect() {
   done < <(git ls-tree -z "$base" -- .outsourcerer/guards/ 2>/dev/null)
   awk -F'\t' '{ if (!($1 in p)) o[++k] = $1; p[$1] = $2 } END { for (i = 1; i <= k; i++) print o[i] "\t" p[o[i]] }' \
     "$d/list.raw" >"$d/list"
+  if [ -f "${OSRC_HOME:-$HOME/.outsourcerer}/rules.sqlite" ]; then
+    printf 'review-rules\t%s\n' "$_OSRC_GUARDS_LIBDIR/../rules.py" >>"$d/list"
+  fi
 }
 
 _osrc_guards_exec() { # <path>: interpreter by extension, else the #! line
   case "$1" in
+    "$_OSRC_GUARDS_LIBDIR/../rules.py")
+      OSRC_GUARD_MODE_OVERRIDE="${flag_mode:-}" python3 -I "$1" "${OSRC_HOME:-$HOME/.outsourcerer}" guard \
+        "$PWD" "$(git remote get-url origin 2>/dev/null)" "$(git rev-parse --git-common-dir 2>/dev/null | sed 's|/\.git$||')" ;;
     *.py) python3 -I "$1" ;;
     *.sh) bash "$1" ;;
     *) "$1" ;;
@@ -184,11 +190,12 @@ _osrc_guards_log() { # <file> <line>
 # _osrc_guards_diff <merge-base> <dir>: writes <dir>/diff and <dir>/files (one path per line).
 _osrc_guards_diff() {
   local mb="$1" d="$2" u
-  _osrc_guards_rawdiff "$mb" -- . >"$d/diff" 2>/dev/null
+  _osrc_guards_rawdiff "$mb" -- . >"$d/diff" 2>/dev/null || return 2
   _osrc_guards_git diff --name-only -z --no-renames "$mb" -- . 2>/dev/null | tr '\0' '\n' >"$d/files"
   while IFS= read -r -d '' u; do
     [ -f "$u" ] || continue
-    _osrc_guards_rawdiff --no-index -- /dev/null "$u" >>"$d/diff" 2>/dev/null
+    # --no-index returns 1 for an ordinary addition, including when sourced under errexit.
+    _osrc_guards_rawdiff --no-index -- /dev/null "$u" >>"$d/diff" 2>/dev/null || [ "$?" = 1 ] || return 2
     printf '%s\n' "$u" >>"$d/files"
   done < <(_osrc_guards_git ls-files -z --others --exclude-standard 2>/dev/null)
 }
@@ -246,7 +253,7 @@ _osrc_guards_run() {
   git show "$base_sha:.outsourcerer/guards.conf" >"$T/cfg/guards.conf" 2>/dev/null || rm -f "$T/cfg/guards.conf"
   git show "$base_sha:.outsourcerer/guards/slop.allow" >"$T/cfg/slop.allow" 2>/dev/null || rm -f "$T/cfg/slop.allow"
   git show "$base_sha:.file-size-allow" >"$T/cfg/.file-size-allow" 2>/dev/null || rm -f "$T/cfg/.file-size-allow"
-  _osrc_guards_diff "$mb" "$T"
+  _osrc_guards_diff "$mb" "$T" || { echo "guards: could not read the complete diff" >&2; return 2; }
 
   local u changed_paths=""
   while IFS= read -r u; do
