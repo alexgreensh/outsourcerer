@@ -73,6 +73,18 @@ osrc_done_validate() {
   return 0
 }
 
+_osrc_done_start() {
+  if [ -n "$2" ]; then
+    osrc_done_set "$1" "$2" "$3" || die "session start: could not record the done contract for '$1'"
+    echo "Done contract recorded: $2"
+  else
+    osrc_done_clear "$1" 2>/dev/null || return 0
+    if declare -F osrc_proof_pin_base >/dev/null && git -C "$3" rev-parse --verify HEAD >/dev/null 2>&1; then
+      osrc_proof_pin_base "$1" "$3" HEAD start >/dev/null || echo "proof: cannot pin $1" >&2
+    fi
+  fi
+}
+
 # osrc_done_set <name> <spec> <cwd> -> write $OSRC_HOME/done/<name>.json atomically.
 osrc_done_set() {
   local name="${1:-}" spec="${2:-}" cwd="${3:-}" dir f tmp
@@ -211,7 +223,11 @@ _osrc_done_cache_peek() { # <name>
 # the bound (default 300 s, OSRC_DONE_CHECK_SECS); a timeout or any nonzero exit is not-done.
 _osrc_done_check_run() { # <name> <cwd> <cmd> <spec> — background body: run, cache, release
   local name="$1" cwd="$2" cmd="$3" spec="$4" rc state cur f
+  local before=""
   f="$(_osrc_done_dir)/$name.json"
+  if [ ! -f "$OSRC_HOME/remote/$name.json" ] && declare -F osrc_proof_observe_contract >/dev/null; then
+    before="$(_osrc_proof_clean_head "$cwd")" || before=""
+  fi
   if type _timeout >/dev/null 2>&1; then
     _timeout "${OSRC_DONE_CHECK_SECS:-300}" bash -c 'cd "$1" && eval "$2"' _ "$cwd" "$cmd" </dev/null >/dev/null 2>&1
   else
@@ -221,7 +237,12 @@ _osrc_done_check_run() { # <name> <cwd> <cmd> <spec> — background body: run, c
   [ "$rc" -eq 0 ] && state=done || state=not-done
   # A contract replaced while the probe ran must not inherit this verdict.
   cur="$(jq -r '.spec // empty' "$f" 2>/dev/null)"
-  [ "$cur" = "$spec" ] && _osrc_done_cache_write "$name" "$state"
+  if [ "$cur" = "$spec" ] && [ "$(jq -r '.cwd // ""' "$f" 2>/dev/null)" = "$cwd" ]; then
+    _osrc_done_cache_write "$name" "$state"
+    if [ ! -f "$OSRC_HOME/remote/$name.json" ] && declare -F osrc_proof_observe_contract >/dev/null; then
+      osrc_proof_observe_contract "$name" "$cwd" "$before" "$rc"
+    fi
+  fi
 }
 
 # Try to take $OSRC_HOME/done/<name>.checklock. rc0 = this caller holds it. A lock whose epoch is

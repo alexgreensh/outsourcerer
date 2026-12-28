@@ -227,6 +227,19 @@ Listed so nobody takes this map for complete. Tabulate one when you change it.
 - Landing steps in `factory-land.sh`, proof rounds in `lib/proof.sh`, sessions and their obligations and wake
   queue in `outsourcerer.sh`, cloud starts in `lib/cloudrun.sh`, leases in `lib/lease.sh`.
 
+## Default proof observations
+
+Each hand-in records what enforcement would have done for that head. Observations
+never spend proof rounds. A retry keeps the earlier evidence for the report.
+
+<!-- machine: observation; files: lib/proof_observe.py; start: pending; final: passed flagged; derived: pending -->
+
+| From | Event | To | Function |
+|---|---|---|---|
+| pending | checks pass on the exact head | passed | `osrc_proof_observe` |
+| pending | missing evidence, failure, timeout or cancelled check | flagged | `osrc_proof_observe` |
+| pending | interrupted before recording, resume or retry | pending | `osrc_proof_observe` |
+
 ## Open gaps
 
 | Gap | Effect | Status |

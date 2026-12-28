@@ -300,6 +300,9 @@ _osrc_lane_poll_locked() { # <id> <json> <now>
   elif type _osrc_review_item_exists_for_lane >/dev/null 2>&1 \
        && [ "${OSRC_REVIEW_REREVIEW_ANY:-0}" = 1 ] && _osrc_review_item_exists_for_lane "$id"; then
     _osrc_lane_check_and_enqueue "$id" "$f" "$head" "$now"
+  elif declare -F osrc_proof_observe >/dev/null; then
+    if [ -n "$rrc" ]; then osrc_proof_observe ready "$id" "" "$head" "" "$rrc"
+    else osrc_proof_observe push "$id" "" "$head" "" pending; fi
   fi
   return 0
 }
@@ -394,6 +397,7 @@ _osrc_lane_check_start() { # <id> <json> <head> <now> <command>
   local id="$1" f="$2" head="$3" now="$4" check="$5" sha7 cache log rcfile pid
   sha7="${head:0:7}"; log="$OSRC_HOME/remote/$id-$sha7.check.log"; rcfile="$OSRC_HOME/remote/$id-$sha7.rc"
   if ! cache="$(_osrc_lane_cache "$id" "$f")"; then
+    ! declare -F osrc_proof_observe >/dev/null || osrc_proof_observe ready "$id" "" "$head" "" 125
     _osrc_jq_set "$f" --arg h "$head" --argjson now "$now" '.check={head:$h,state:"done",rc:125,ts:$now,log:"",pid:0,why:"could not fetch the branch to run the check"}'
     return 0
   fi
@@ -415,6 +419,7 @@ _osrc_lane_check_run() { # <id> <cache> <head> <command> <log> <rcfile>   (backg
     git --git-dir="$cache" worktree prune >/dev/null 2>&1
   else
     rc=125
+    ! declare -F osrc_proof_observe >/dev/null || osrc_proof_observe ready "$id" "$cache" "$head" "" 125
   fi
   printf '%s' "$rc" > "$rcfile.tmp" && mv -f "$rcfile.tmp" "$rcfile"
 }
@@ -427,6 +432,7 @@ _osrc_lane_check_collect() { # <id> <json> <now>   (called under the lane lock)
     # runner gone without a result (killed, reaped by a sandbox)? say so instead of waiting forever
     if [ "$pid" -gt 0 ] 2>/dev/null && ! kill -0 "$pid" 2>/dev/null && [ ! -s "$rcfile" ]; then
       _osrc_jq_set "$f" '.check.state="done" | .check.rc=125 | .check.why="check runner died before writing a result"'
+      ! declare -F osrc_proof_observe >/dev/null || osrc_proof_observe ready "$id" "" "$head" "" cancelled
     fi
     return 0
   fi

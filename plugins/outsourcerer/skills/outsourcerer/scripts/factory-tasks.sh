@@ -328,7 +328,7 @@ _task_update_locked() {
   { IFS= read -r from; IFS= read -r to; } <<<"$(printf '%s\n%s\n' "$cur" "$new" | _ft_jq -r '.state // ""')"
   if [ "$from" != "$to" ]; then
     _task_event_full "$plan" "$tid" state "$from" "$to" "${FACTORY_EVENT_NOTE:-}" || true
-    _FACTORY_LAST_FROM="$from"; _FACTORY_LAST_TO="$to"
+    _FACTORY_LAST_FROM="$from"; _FACTORY_LAST_TO="$to"; _FACTORY_LAST_PRIOR="$cur"
   fi
   return 0
 }
@@ -346,21 +346,20 @@ _task_wake_if_needed() {
 }
 
 # _task_update <plan> <tid> <jq-filter> [--arg k v | --argjson k v ...]
-# Applies the filter to the task atomically under the plan lock and bumps .updated. A filter that
-# errors (for example `if .state != "todo" then error("no") else ... end`) changes nothing and
-# returns 1, which makes guarded transitions race-free. A .state change appends a "state" event
-# (note from FACTORY_EVENT_NOTE) and, for held/failed, a wake event.
+# Guarded transitions under the lock. Wake and observe the captured attempt after release.
 _task_update() {
-  local plan="$1" tid="$2" rc=0
+  local plan="$1" tid="$2" rc=0 _FACTORY_LAST_PRIOR=""
   _plan_lock "$plan" || return 1
   _task_update_locked "$@" || rc=1
   _plan_unlock "$plan"
+  if [ "$rc" = 0 ] && [ -n "$_FACTORY_LAST_PRIOR" ] && declare -F osrc_proof_observe_transition >/dev/null; then
+    osrc_proof_observe_transition "$plan/$tid" "$_FACTORY_LAST_PRIOR" "$_FACTORY_LAST_FROM" "$_FACTORY_LAST_TO"
+  fi
   [ "$rc" -eq 0 ] && _task_wake_if_needed "$plan" "$tid"
   return "$rc"
 }
 
-# Fields a caller of _task_new may not set: identity, bookkeeping the dispatcher and done contract own,
-# and landing records. They are reset to their defaults whatever the caller passed.
+# Callers cannot prefill identity, dispatch, proof or landing records.
 _FACTORY_TASK_PROTECTED='["schema","id","plan","attempts","job","jobs","worktree","branch","base_sha","head_sha","evidence","created","updated","landed","landed_into","landed_sha","pr","claimed_at","claimed_by","launch_failed","spend_ok"]'
 
 # _task_new <plan> <json-object> -> allocate the next tid under the lock, merge the fields over the
@@ -1350,7 +1349,7 @@ _task_cli_done() {
     canceled) die "$tid was canceled. Run it again with: outsourcerer task retry $tid --plan $_TASK_PLAN" ;;
   esac
   if [ "$force" = 1 ]; then
-    FACTORY_EVENT_NOTE="marked done by hand${result:+: $result}" _task_update "$_TASK_PLAN" "$tid" \
+    _OSRC_FORCED_DONE=1 FACTORY_EVENT_NOTE="marked done by hand${result:+: $result}" _task_update "$_TASK_PLAN" "$tid" \
       'if .state == "canceled" then error("canceled") else .state = "done" | (if $r != "" then .result = $r else . end) end' --arg r "$result" \
       || die "$tid could not be marked done (it was canceled meanwhile?). See: outsourcerer task show $tid --plan $_TASK_PLAN"
     echo "$tid marked done by hand (no check was run)."
