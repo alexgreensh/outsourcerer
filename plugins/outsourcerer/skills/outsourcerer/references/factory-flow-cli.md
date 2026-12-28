@@ -94,7 +94,7 @@ Drives a plan until it is finished or needs you. Each pass ("tick") does two thi
      `OSRC_FACTORY_SWAP_MAX_PCT` (off by default: a healthy Mac sits at 90%+ because macOS grows swap on demand; set a percent to turn it on). The reason names
      the reading and the setting; 0 turns a check off. A paused pass starts nothing and fails nothing, and the
      reason prints when it changes. Missing readings never pause. `OSRC_FACTORY_GATE=off` turns the gate off.
-     (Heavy commands use their own macOS thresholds, `OSRC_MAC_LOAD_MAX_PC`, 2, and `OSRC_MAC_SWAP_MAX_PCT`, 80.)
+     (Heavy commands and background jobs use `OSRC_MAC_LOAD_MAX_PC`, 2, and `OSRC_MAC_SWAP_MAX_PCT`, off unless set; loop checks default it to 80.)
    - Review cap: `review_rounds` counts review rounds that failed and were sent back. A further round past
      `OSRC_FACTORY_REVIEW_ROUNDS` (default 3) holds the reviewer for the captain and writes a pending record at
      `$OSRC_HOME/plans/<plan>/escalations/<reviewer-tid>-r<round>.json`, one per round. `task release <reviewer> --answer "..."` runs the

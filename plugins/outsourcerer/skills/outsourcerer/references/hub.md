@@ -203,9 +203,9 @@ outsourcerer hub cards preferences
 ```
 
 **Repeats.** A new `hub report --ask` reuses the ID of an open question or one
-closed within **5 minutes** in that session. At least **45%** of distinct words
-in the union must appear in both questions. Changes to standalone numbers or
-negations keep them separate. A new revision needs its own answer, even for
+closed within **5 minutes** in that session. Only filler words ("can I", "now",
+"please") may differ: another name, place, number or a "not" makes it a separate
+question, so one decision never hides another. A new revision needs its own answer, even for
 identical text. Compare both the question and revision before using a saved answer.
 For a merged project, the local page and `cards list` group similar questions
 under the newest open copy. A snoozed copy keeps the group asleep until it

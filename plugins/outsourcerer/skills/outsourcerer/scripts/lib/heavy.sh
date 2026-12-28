@@ -292,7 +292,7 @@ osrc_mac_load() {
 # or swap use exceeds OSRC_MAC_SWAP_MAX_PCT (default 80). Unknown readings never overload.
 _osrc_mac_overloaded() {
   local reason
-  reason="$(_osrc_admit_pressure "$(osrc_mac_load)" 0)"
+  reason="$(_osrc_admit_pressure "$(osrc_mac_load)" 0 80)"
   [ -n "$reason" ]
 }
 

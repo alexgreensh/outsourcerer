@@ -33,7 +33,10 @@ pressure_contract() {
     [ -z "$(_osrc_admit_pressure 'load_per_core=? swap_pct=? available_mb=?' 768)" ] &&
     [ "$(_osrc_admit_pressure 'load_per_core=3' 768)" = 'load/core 3 above 2' ] &&
     [ "$(_osrc_admit_pressure 'swap_pct=81' 768)" = 'swap 81% above 80%' ] &&
-    [ "$(_osrc_admit_pressure "$sample" 769)" = 'memory 768 MB available, need 769 MB' ]
+    [ "$(_osrc_admit_pressure "$sample" 769)" = 'memory 768 MB available, need 769 MB' ] &&
+    ( unset OSRC_MAC_SWAP_MAX_PCT
+      [ -z "$(_osrc_admit_pressure 'load_per_core=1 swap_pct=95' 768)" ] &&
+        [ "$(_osrc_admit_pressure 'swap_pct=95' 0 80)" = 'swap 95% above 80%' ] )
 }
 admit="$here/../lib/admit.sh"
 ( . "$admit" && pressure_contract ) || fail "load, swap or memory threshold"

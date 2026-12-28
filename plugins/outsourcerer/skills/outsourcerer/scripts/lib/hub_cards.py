@@ -13,6 +13,8 @@ import time
 import uuid
 
 RECENT = 300
+FILLER = set("a an the this that these those is are be do does did can could should shall would will may i we you me us "
+             "my our your it to of for in on at now please just still again instead ok okay and so then here".split())
 FALLBACK = 86400
 SLUG = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}")
 CLOSED = "done decided answered closed resolved approved settled declined dropped".split()
@@ -43,11 +45,10 @@ def similarity(a, b):
     if norm(a) == norm(b):
         return 1
     left, right = (set(re.findall(r"\w+", norm(x))) for x in (a, b))
-    # A different amount, issue number or negation can reverse the decision.
-    if any(w.isdigit() or w in {"not", "never", "no", "without"} for w in left ^ right):
+    # One different name, place, amount or "not" makes it another decision, and folding would hide the first one.
+    if not left & right - FILLER or (left ^ right) - FILLER:
         return 0
-    score = len(left & right) / max(1, len(left | right))
-    return score if score >= .45 else 0
+    return len(left & right) / len(left | right)
 
 
 def rows(doc):

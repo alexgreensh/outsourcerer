@@ -52,8 +52,8 @@ starts by itself, oldest first. Do not relaunch it; `cancel` works while it wait
 caps of one `fanout` (`OSRC_FANOUT_MAX`) or one plan (`--max-parallel`).
 
 **Background jobs also wait for room.** A free slot waits if one-minute load per core exceeds
-`OSRC_MAC_LOAD_MAX_PC` (2), swap exceeds `OSRC_MAC_SWAP_MAX_PCT` (80%), or available memory
-falls below `OSRC_FACTORY_LANE_MB` (768 MB). Progress shows the reading. Use
+`OSRC_MAC_LOAD_MAX_PC` (2), swap exceeds `OSRC_MAC_SWAP_MAX_PCT` (off unless set: a healthy
+Mac can sit at 95%), or available memory falls below `OSRC_FACTORY_LANE_MB` (768 MB). Progress shows the reading. Use
 `outsourcerer bg --force run "task"` to skip the pressure check and pass earlier waiters.
 The job still takes a slot. `OSRC_JOBS_MAX=0` disables both checks. Nested jobs still skip both.
 

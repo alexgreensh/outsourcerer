@@ -102,6 +102,11 @@ cmd_hub "$@"
         self.assertFalse(cards.similarity("Approve change 11?", "Approve change 12?"))
         self.assertFalse(cards.similarity("Move the meeting?", "Do not move the meeting?"))
         self.assertFalse(cards.similarity(ASK, "Which chart shows sales?"))
+        for a, b in (("Deploy to staging?", "Deploy to production?"),
+                     ("Should I send the draft to Dana?", "Should I send the draft to Noy?"),
+                     ("Merge the wait build?", "Merge the proof build?"), ("Can I do it?", "Should we do this?")):
+            self.assertFalse(cards.similarity(a, b), (a, b))
+        self.assertTrue(cards.similarity("Can I merge this now?", "Can I merge this?"))
 
     def test_reassigned_session_keeps_project_questions_separate(self):
         self.run_cli("report", "--project", "one")
