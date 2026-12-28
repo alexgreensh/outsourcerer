@@ -19,6 +19,10 @@ _osrc_load_decide() {
 }
 
 _osrc_load_exec() {
-  [ "$workers" = 0 ] || echo "heavy: run with $workers workers" >&2
+  case "$workers" in
+    0) ;;
+    1) echo "heavy: run with 1 worker" >&2 ;;
+    *) echo "heavy: run with $workers workers" >&2 ;;
+  esac
   exec python3 -I "$_OSRC_FACTORY_DIR/lib/load_plan.py" exec "$d" "$spec" "$workers" "$@"
 }

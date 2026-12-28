@@ -33,8 +33,8 @@ for part in atomic-claim devin-lock admit job_slots load-plan; do
     . "$SCRIPT_ROOT/lib/$part.sh" || exit 1
 done
 _mkdir_private() { (umask 077; mkdir -p "$1"); }
-_osrc_admit_capacity() { max_cpu=8; max_mb=32768; }
-osrc_mac_load() { echo "load_per_core=0 available_mb=$RAM idle_cores=$IDLE"; }
+_osrc_admit_capacity() { max_cpu=${CPUS:-8}; max_mb=${TOTAL_MB:-32768}; }
+osrc_mac_load() { echo "load_per_core=${LOAD:-0} available_mb=$RAM idle_cores=$IDLE"; }
 cmd_heavy "$@"
 """
 
@@ -152,10 +152,58 @@ class Planner(unittest.TestCase):
         for idle, mem in (("?", 32768), (8, "?")):
             self.assertEqual(decision(idle, mem)[0], "waiting")
             self.assertEqual(decision(idle, mem, [])[0], "full")
-        self.assertIn("wait", self.preview("make", IDLE="6"))
-        self.assertIn(": run", self.preview("make", IDLE="6", OSRC_HEAVY_RESERVE_CORES="0"))
-        self.assertIn("wait", self.preview("make", RAM="12000"))
-        self.assertIn(": run", self.preview("make", RAM="12000", OSRC_HEAVY_RESERVE_GB="0"))
+        def explicit(**env):
+            return self.cli("where", "--cores", "6", "--mem", "6", "--", "make", **env)
+        self.assertIn("wait", explicit(IDLE="6"))
+        self.assertIn(": run", explicit(IDLE="6", OSRC_HEAVY_RESERVE_CORES="0"))
+        self.assertIn("wait", explicit(RAM="12000"))
+        self.assertIn(": run", explicit(RAM="12000", OSRC_HEAVY_RESERVE_GB="0"))
+
+    def test_budget_caps_history_and_kills_but_rejects_explicit_excess(self):
+        self.d.mkdir(parents=True)
+        args = ("cargo", "build", "-j18")
+        key = p.size(self.d, 18, 32768, "", "", args)[3]
+        spec = f"6 6 build {key} 0 default default"
+        for _ in range(5):
+            p.record(self.d, spec, 1, 0, (18, 30000), 0)
+        self.assertIn("16 cores (learned), 24 GB (learned): run alone",
+                      self.preview(*args, CPUS="18", IDLE="18"))
+        with patch.object(p, "memory_pressure", return_value=True), contextlib.redirect_stderr(io.StringIO()):
+            p.record(self.d, spec, 1, 137, (1, 40000), 0)
+        self.assertIn("24 GB (memory-kill): run alone", self.preview(*args))
+        for flag, value in (("--cores", "7"), ("--mem", "25")):
+            self.cli("run", flag, value, "--", "true", rc=2)
+
+    def test_head_uses_spare_machine_without_bypassing_gates(self):
+        gate = ("bash", "conformance.sh")
+        self.assertIn("3 cores (default), 5 GB (default): run with 1 worker alone",
+                      self.preview(*gate, CPUS="3", TOTAL_MB="7168", RAM="4000"))
+        self.assertIn("run with 1 worker alone", self.preview(*gate, TOTAL_MB="16384", RAM="8000"))
+        self.assertIn("run alone", self.preview("jest", CPUS="18", IDLE="3"))
+        self.assertIn("wait, memory", self.cli("where", "--mem", "4", "--", "jest", RAM="8000"))
+        self.assertIn("wait, load/core", self.preview("jest", IDLE="0", LOAD="3"))
+        self.cli("quiet", "30s")
+        self.assertIn("wait, quiet", self.preview("jest", IDLE="0"))
+        self.cli("resume")
+        loop = p.Ticket(2, 0, 0, "loop", "project", 1, 0, 1)
+        job = p.Ticket(3, 4, 4, "jest", "project", 1, 0, 2, "default", "default")
+        self.assertEqual(p.decide(job, [loop], 8, 32768, "", 100, "")[2], "exclusive loop check")
+
+    def test_solo_claim_survives_poll_and_fresh_period(self):
+        self.cli("quiet", "30s")
+        cmd = 'echo ready > "$HOME/ready"; while [ ! -f "$HOME/solo.end" ]; do sleep .04; done'
+        job = sp.Popen(["bash", "-c", shell, "_", "run", "--", "bash", "-c", cmd],
+                       stderr=sp.PIPE, env=dict(self.env, IDLE="0"))
+        self.jobs.append(job)
+        self.until(lambda: list(self.d.glob("waiting.*")))
+        self.cli("resume")
+        self.until(lambda: (self.base / "ready").exists())
+        ticket = p.read_ticket(self.d / f"running.{job.pid}")
+        self.assertTrue(ticket.alone)
+        other = p.Ticket(3, 1, 1, "next", "project", 1, 0, 2)
+        self.assertEqual(p.decide(other, [ticket], 8, 32768, "idle_cores=8 available_mb=32768",
+                                  ticket.stamp + p.FRESH + 1, "")[0], "waiting")
+        self.done("solo", job)
 
     def test_failed_tests_train_but_failed_builds_do_not(self):
         self.d.mkdir(parents=True)
@@ -175,10 +223,10 @@ class Planner(unittest.TestCase):
         cargo.chmod(0o700)
         args = ("cargo", "test", "private-argument")
         self.assertIn("run with 2 workers", self.preview(*args, IDLE="4"))
-        self.assertIn("wait", self.preview(*args, IDLE="3"))
-        self.assertIn("wait", self.preview(*args, "-j3", IDLE="4"))
-        self.assertIn("wait", self.preview(*args, "--", "--test-threads=3", IDLE="4"))
-        self.assertIn("wait", self.preview(*args, IDLE="4", CARGO_BUILD_JOBS="3"))
+        self.assertIn("run with 1 worker alone", self.preview(*args, IDLE="3"))
+        self.assertIn("run alone", self.preview(*args, "-j3", IDLE="4"))
+        self.assertIn("run alone", self.preview(*args, "--", "--test-threads=3", IDLE="4"))
+        self.assertIn("run alone", self.preview(*args, IDLE="4", CARGO_BUILD_JOBS="3"))
         self.assertIn("wait", self.cli("where", "--cores", "5", "--", *args, IDLE="4"))
         self.assertEqual(self.cli("run", "--", *args, IDLE="4"), "2 2 test private-argument")
         self.assertEqual(p.history(self.d / "history.jsonl"), [])
@@ -186,13 +234,91 @@ class Planner(unittest.TestCase):
                          "5 3 test private-argument")
         for command in (["pytest", "-n", "auto"], ["vitest"], ["bash", "conformance.sh"]):
             self.assertIn("run with 2 workers", self.preview(*command, IDLE="4"))
-        self.assertIn("wait", self.preview("pytest", "-n", "5", IDLE="4"))
-        self.assertIn("wait", self.preview("vitest", "--maxWorkers=3", IDLE="4"))
-        self.assertIn("wait", self.preview("make", IDLE="4"))
+        self.assertIn("run alone", self.preview("pytest", "-n", "5", IDLE="4"))
+        self.assertIn("run alone", self.preview("vitest", "--maxWorkers=3", IDLE="4"))
+        self.assertIn("run alone", self.preview("make", IDLE="4"))
         for path in self.home.rglob("*"):
             if path.is_file():
                 for text in (str(self.base), "private-argument", "cargo"):
                     self.assertNotIn(text, path.read_text())
+
+    def test_gate_admission_before_suite_setup(self):
+        # Run the real entry guard with a stub queue and stop before any suite.
+        tests = self.base / "tests"
+        tests.mkdir()
+        gate = tests / "conformance.sh"
+        gate.write_bytes((root / "tests" / gate.name).read_bytes())
+        (self.base / "outsourcerer.sh").write_text('echo "$1 $2"\n')
+        (tests / "lib_sigint.sh").write_text("_osrc_sigint_restore() { :; }\n")
+        (tests / "lib_scratch.sh").write_text('echo "setup-${OSRC_CONFORMANCE_ADMITTED-unset}"; exit 0\n')
+
+        def check(expected, github="", suites="", admitted=""):
+            env = dict(self.env, CI="true", GITHUB_ACTIONS=github, OSRC_CONFORMANCE_SUITES=suites,
+                       OSRC_CONFORMANCE_ADMITTED=admitted)
+            result = sp.run(["bash", str(gate)], capture_output=True, text=True, timeout=3, env=env)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.strip(), expected)
+
+        check("heavy run")
+        check("heavy run", github="false")
+        check("setup-unset", github="true")
+        check("setup-unset", admitted="1")
+        # bash_mode and zero_suites re-enter with filters after the marker
+        # is cleared. suite_timeout extracts functions without entering the gate.
+        for suites in ("test_bash_mode", "test_no_such_suite", " ", "test_no_subst_ppid"):
+            check("setup-unset", suites=suites)
+
+    @unittest.skipUnless(os.name == "posix", "requires a controlling terminal")
+    def test_terminal_interrupt_once_and_direct_interrupt_without_tty(self):
+        import pty
+        master, slave = pty.openpty()
+        self.addCleanup(os.close, master)
+        self.addCleanup(os.close, slave)
+        self.d.mkdir(parents=True)
+        launcher = """
+import fcntl, os, signal, sys, termios
+signal.signal(signal.SIGINT, signal.SIG_DFL)
+if os.isatty(0):
+    fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+os.execv(sys.executable, [sys.executable, "-I", *sys.argv[1:]])
+"""
+        child = """
+import os, signal, sys, time
+from pathlib import Path
+log = Path(sys.argv[1])
+def interrupted(*args):
+    with log.open("a") as out:
+        out.write("I")
+signal.signal(signal.SIGINT, interrupted)
+if os.isatty(0):
+    assert os.tcgetpgrp(0) == os.getpgrp() and input() == "read"
+log.write_text("ready")
+while log.read_text() == "ready":
+    time.sleep(.02)
+time.sleep(.5)
+"""
+        for tty in (False, True):
+            log = self.base / str(tty)
+            job = sp.Popen([sys.executable, "-I", "-c", launcher, p.__file__, "exec", str(self.d),
+                            "2 2 other - 0 default default", "0", sys.executable, "-I", "-c", child, str(log)],
+                           stdin=slave if tty else sp.DEVNULL, start_new_session=True, stderr=sp.PIPE)
+            self.jobs.append(job)
+            if tty:
+                os.write(master, b"read\n")
+            self.until(lambda: log.exists() and log.read_text() == "ready")
+            if tty:
+                # Prevent two deliveries from coalescing into one pending signal.
+                job.send_signal(signal.SIGSTOP)
+                try:
+                    self.until(lambda: os.waitpid(job.pid, os.WUNTRACED | os.WNOHANG)[0])
+                    os.write(master, b"\x03")
+                    self.until(lambda: log.read_text() == "readyI")
+                finally:
+                    job.send_signal(signal.SIGCONT)
+            else:
+                job.send_signal(signal.SIGINT)
+            self.assertEqual(job.wait(timeout=3), 0)
+            self.assertEqual(log.read_text(), "readyI")
 
     def test_mutex_and_signal(self):
         jobs = {name: self.start(name) for name in ("alpha", "beta")}

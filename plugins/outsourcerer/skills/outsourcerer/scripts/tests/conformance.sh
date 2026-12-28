@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Join before scratch setup clears the caller's project and reserve settings.
-if [ "${OSRC_CONFORMANCE_ADMITTED:-}" != 1 ] && [ -z "${OSRC_CONFORMANCE_SUITES:-}" ]; then
+# Nested gate probes always select suites, even when testing an invalid filter.
+# Only GitHub Actions skips admission for a full, unfiltered gate.
+if [ "${GITHUB_ACTIONS:-}" != true ] && [ "${OSRC_CONFORMANCE_ADMITTED:-}" != 1 ] &&
+   [ -z "${OSRC_CONFORMANCE_SUITES:-}" ]; then
   exec env -u OSRC_SOURCED OSRC_CONFORMANCE_ADMITTED=1 "$BASH" "$(dirname "$0")/../outsourcerer.sh" heavy run -- "$BASH" "$0" "$@"
 fi
 . "$(dirname "${BASH_SOURCE[0]}")/lib_sigint.sh" && _osrc_sigint_restore "$@"; _osrc_sigint_rc=$?   # before any trap or scratch dir

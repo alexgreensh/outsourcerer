@@ -114,10 +114,6 @@ def size(directory, cpu, mb, cores, gb, argv):
     capacity, memory = budget(cpu, mb)
     c, g = DEFAULTS[kind]
     scalable = bool(knobs) and not cores and not any(k in os.environ for k in knobs)
-    if not scalable or capacity < 2:
-        c = min(c, capacity)
-    if mb:
-        g = min(g, max(1, memory // 1024))
     cs = gs = "default"
     if len(learned) >= 5:
         index = math.ceil(len(learned) * .9) - 1
@@ -129,6 +125,10 @@ def size(directory, cpu, mb, cores, gb, argv):
         if row["exit"] == 137:
             g, gs = max(g, math.ceil(row["mb"] / 1024)), "memory-kill"
             break
+    # History can come from a larger machine or include a peak above reserve.
+    c = min(c, capacity)
+    if mb:
+        g = min(g, max(1, memory // 1024))
     if cores:
         c, cs = int(cores), "explicit"
     if gb:
@@ -178,6 +178,9 @@ class Ticket:
     stamp: int
     scalable: int
     seq: int
+    cpu_source: str = "explicit"
+    mem_source: str = "explicit"
+    alone: bool = False
 
     def summary(self):
         return (f"{self.owner} pid={self.pid} cores={self.cores or 'all'} "
@@ -193,8 +196,10 @@ def read_ticket(path):
         project, stamp, scalable = "unknown", str(int(path.stat().st_mtime)), "0"
     if not LABEL.fullmatch(owner) or not LABEL.fullmatch(project):
         raise ValueError
+    # Older tickets have no size sources. Keep their reservations strict.
+    cs, gs, mode = lines[4].split() if len(lines) > 4 else ("explicit", "explicit", "full")
     return Ticket(int(lines[0]), int(cores), int(gb), owner, project,
-                  int(stamp), int(scalable), int(path.suffix[1:]))
+                  int(stamp), int(scalable), int(path.suffix[1:]), cs, gs, mode == "alone")
 
 
 def decide(job, running, cpu, mb, sample, sampled, pressure):
@@ -208,25 +213,36 @@ def decide(job, running, cpu, mb, sample, sampled, pressure):
         return state, 0, pressure
     if not job.cores:
         return "full", 0, ""
-    if available is not None and available < job.gb * 1024:
-        return state, 0, f"memory {available:g} MB available, need {job.gb * 1024} MB"
+    auto_cpu = job.cpu_source != "explicit"
+    auto_mem = job.mem_source != "explicit"
+    fills = (auto_cpu and job.cores >= cap) or (auto_mem and mb and job.gb >= memory // 1024)
+    if running and (fills or any(r.alone for r in running)):
+        return state, 0, "needs to run alone"
     if (not mb or available is None or free is None) and running:
         return state, 0, "unknown readings, running one at a time"
     fresh = [r for r in running if r.stamp >= sampled - FRESH]
     room = cap if free is None else min(cpu, free) - (cpu - cap)
     room = max(0, math.floor(room) - sum(r.cores for r in fresh))
+    short_mem = False
     if available is not None:
         ram = min(mb or available, available) - (mb - memory) - sum(r.gb for r in fresh) * 1024
-        if ram < job.gb * 1024:
+        short_mem = ram < job.gb * 1024
+        if short_mem and (running or not auto_mem):
+            if available < job.gb * 1024:
+                return state, 0, f"memory {available:g} MB available, need {job.gb * 1024} MB"
             return state, 0, f"memory {max(0, ram):g} MB after reserve, need {job.gb * 1024} MB"
-    if job.cores <= room:
-        state = "full"
-    elif job.scalable and room >= 2:
-        state = "reduced"
-        return state, room, ""
-    else:
+    short_cpu = room < job.cores
+    if short_cpu and not (job.scalable and room >= 2) and (running or not auto_cpu):
         return state, 0, f"cores {sum(r.cores for r in fresh)}/{cpu} reserved, {room} usable, need {job.cores}"
-    return state, 0, ""
+    # A solo claim lasts until exit, even after the fresh reservation ages out.
+    if fills or short_mem or (short_cpu and not running):
+        workers = 0
+        if job.scalable:
+            workers = 1 if short_mem else max(1, min(room, job.cores))
+        return "alone", workers, ""
+    if short_cpu:
+        return "reduced", room, ""
+    return "full", 0, ""
 
 
 def plan(directory, action, me, owner, project, cpu, mb, sample, sampled, pressure, quiet, spec):
@@ -253,7 +269,7 @@ def plan(directory, action, me, owner, project, cpu, mb, sample, sampled, pressu
         current = next((w for w in waiting if w.pid == int(me)), None)
         if not current:
             seq = max((w.seq for w in waiting), default=0) + 1
-            current = Ticket(int(me), int(cores), int(gb), owner, project, now, int(scalable), seq)
+            current = Ticket(int(me), int(cores), int(gb), owner, project, now, int(scalable), seq, cs, gs)
             waiting.append(current)
     age = setting("MAX_WAIT_SECS", 1200)
 
@@ -279,13 +295,18 @@ def plan(directory, action, me, owner, project, cpu, mb, sample, sampled, pressu
         if not reason:
             state, workers, reason = decide(w, running, cpu, mb, sample, int(sampled), pressure)
         cap, memory = budget(cpu, mb)
-        impossible = (w.cores > cap and not (w.scalable and cap >= 2)) or (mb and w.gb * 1024 > memory)
+        impossible = ((w.cpu_source == "explicit" and w.cores > cap) or
+                      (w.mem_source == "explicit" and mb and w.gb * 1024 > memory))
         if impossible:
             reason = f"request exceeds capacity after reserve ({cap} cores, {memory} MB)"
             if action == "run":
                 print("heavy:", reason, file=sys.stderr)
                 return 2
-        verdict = "wait, " + reason if reason else (f"run with {workers} workers" if workers else "run")
+        verdict = "wait, " + reason if reason else "run"
+        if workers and not reason:
+            verdict += " with 1 worker" if workers == 1 else f" with {workers} workers"
+        if state == "alone" and not reason:
+            verdict += " alone"
         if action == "status":
             print(f"waiting {w.summary()}: {verdict}")
         elif action == "where":
@@ -427,12 +448,27 @@ def record(directory, spec, seconds, code, peak, workers):
     c, mb = peak
     if state == "memory_kill":
         mb = max(mb, int(gb) * 1024) + 1024
-        print(f"heavy: killed under memory pressure (137), need at least "
-              f"{math.ceil(mb / 1024)} GB next time. No retry.", file=sys.stderr)
+        print(f"heavy: killed under memory pressure (137), next estimate "
+              f"{math.ceil(mb / 1024)} GB before budget limits. No retry.", file=sys.stderr)
     elif workers or not usable(kind, code) or not mb:
         return
     save(directory, dict(hash=key, kind=kind, cores=max(1, c), mb=mb,
                          seconds=math.ceil(seconds), exit=code))
+
+
+def shares_foreground(pid):
+    # The controlling terminal can still signal a pipeline with redirected I/O.
+    if not hasattr(os, "tcgetpgrp"):
+        return False
+    try:
+        try:
+            foreground = os.tcgetpgrp(0)
+        except OSError:
+            with open("/dev/tty", "rb", buffering=0) as tty:
+                foreground = os.tcgetpgrp(tty.fileno())
+        return foreground == os.getpgrp() == os.getpgid(pid)
+    except OSError:
+        return False
 
 
 def execute(directory, spec, workers, argv):
@@ -444,11 +480,16 @@ def execute(directory, spec, workers, argv):
         env["OSRC_CONFORMANCE_ADMITTED"] = "1"
     child = None
     pending = []
+    terminal_signals = (signal.SIGINT, getattr(signal, "SIGQUIT", None))
 
     def forward(sig, frame):
         if child is None:
             pending.append(sig)
         elif child.returncode is None:
+            # Python handlers cannot distinguish a direct kill from a tty
+            # broadcast. Favor one Ctrl-C over interrupting cleanup twice.
+            if sig in terminal_signals and shares_foreground(child.pid):
+                return
             try:
                 os.kill(child.pid, sig)
             except ProcessLookupError:

@@ -37,12 +37,12 @@ _osrc_admit_record() {
   case "$1" in
     quiet) printf '%s %s\n' "$2" "$owner" > "$d/.new" && mv -f "$d/.new" "$d/quiet" ;;
     waiting)
-      { _osrc_slots_mark "$me" && printf '%s %s %s\n%s %s %s\n' "$cpu" "$gb" "$owner" "$project" "$ts" "$scalable"; } > "$d/.new" &&
+      { _osrc_slots_mark "$me" && printf '%s %s %s\n%s %s %s\n%s waiting\n' "$cpu" "$gb" "$owner" "$project" "$ts" "$scalable" "$sources"; } > "$d/.new" &&
         mv -f "$d/.new" "$2" ;;
     running)
       local claim="$cpu"
       [ "$workers" = 0 ] || claim="$workers"
-      { _osrc_slots_mark "$me" && printf '%s %s %s\n%s %s 0\n' "$claim" "$gb" "$owner" "$project" "$ts"; } > "$d/.new" &&
+      { _osrc_slots_mark "$me" && printf '%s %s %s\n%s %s 0\n%s %s\n' "$claim" "$gb" "$owner" "$project" "$ts" "$sources" "$state"; } > "$d/.new" &&
         mv -f "$d/.new" "$2" && mv -f "$2" "$d/running.$me" ;;
   esac
 }
@@ -79,7 +79,7 @@ _osrc_admit_step() {
   ticket="$d/waiting.$seq"
   if [ ! -f "$ticket" ]; then _osrc_admit_record waiting "$ticket" || return 1; fi
   case "$state" in
-    full|reduced) _osrc_admit_record running "$ticket" || return 1 ;;
+    full|reduced|alone) _osrc_admit_record running "$ticket" || return 1 ;;
     waiting)
       [ -n "$reason" ] || return 1
       if [ "$timeout" -ge 0 ] && [ $((SECONDS - started)) -ge "$timeout" ]; then
@@ -93,7 +93,7 @@ _osrc_admit_step() {
 _osrc_admit() {
   local action="$1" cpu="$2" gb="$3" duration="$4" timeout="$5" started="$SECONDS"
   local d="$OSRC_HOME/heavy-admission" owner me=0 max_cpu=1 max_mb=0 sample="" reason="" previous="" rc
-  local sampled=0 pressure="" spec="0 0 loop - 0 exclusive exclusive" scalable=0 kind="$6" key sources
+  local sampled=0 pressure="" spec="0 0 loop - 0 exclusive exclusive" scalable=0 kind="$6" key sources="exclusive exclusive"
   local project="${OSRC_HEAVY_PROJECT:-${PWD##*/}}" workers=0
   shift 6
   if [ "$action" = first ]; then project="$1"; fi
