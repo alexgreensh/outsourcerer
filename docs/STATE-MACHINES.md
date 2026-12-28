@@ -512,6 +512,8 @@ Refused relays leave the rule unchanged. A successful relay records the session 
 | draft | Cancel by deleting | deleted | `cmd_rules` |
 | active | Matching safe hold, save receipt | active | `_rules` |
 | active | Different personal answer, start over | learning | `_rules` |
+| active | Forget an example or record a conflicting decision | learning | `cmd_rules` |
+| draft | Forget an example or record a conflicting decision | learning | `cmd_rules` |
 | active | Pause or undo, restore hold on undo before work starts | draft | `cmd_rules` |
 | active | Delete | deleted | `cmd_rules` |
 | observe | Person refines the literal | observe | `cmd_rules` |
@@ -522,6 +524,28 @@ Refused relays leave the rule unchanged. A successful relay records the session 
 | deleted | Ignore matches for 30 days | deleted | `_rules` |
 | deleted | Resume learning on fresh evidence after 30 days | learning | `_rules` |
 | learning | Failure or lock timeout, retry on next answer or review | learning | `_rules` |
+
+## Personal decision history
+
+Each answer has its own ID in the rules database. Looking it up never releases a hold.
+
+<!-- machine: decision_memory; files: lib/decision_memory.py; start: pending; final: forgotten; derived: pending unavailable -->
+
+| From | Event | To | Function |
+|---|---|---|---|
+| pending | Person answers a safe question | current | `record_decision` |
+| pending | Risk, uncertainty or one-time approval | not_reusable | `record_decision` |
+| pending | Cancel, invalid relay or secret | pending | `cmd_rules` |
+| pending | Failure or lock timeout, roll back and continue task | unavailable | `_rules` |
+| unavailable | Retry on next command, resume from committed history | pending | `_rules` |
+| current | Cancel forgetting or roll back a failed change | current | `cmd_rules` |
+| not_reusable | Cancel forgetting or roll back a failed change | not_reusable | `cmd_rules` |
+| superseded | Cancel forgetting or roll back a failed change | superseded | `cmd_rules` |
+| current | New answer to the same question in scope | superseded | `record_decision` |
+| not_reusable | New answer, keep the reason on the old one | superseded | `record_decision` |
+| current | Person forgets this answer | forgotten | `forget_decision` |
+| not_reusable | Person forgets this answer | forgotten | `forget_decision` |
+| superseded | Person forgets this answer | forgotten | `forget_decision` |
 
 ## Room lifetime
 

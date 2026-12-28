@@ -204,6 +204,9 @@ _sv_deliver() { # <ledger> <rows> <batch|all>
   if [ "$3" = batch ]; then rows="$(printf '%s\n' "$rows" | sort -t "$tab" -k1,1n -k2,2nr | awk -F '\t' '!seen[$4]++')"; fi
   [ -z "${_SV_HEAD:-}" ] || printf '%s\n' "$_SV_HEAD"
   printf '%s\n' "$rows" | while IFS="$tab" read -r _p ts kind tgt detail next _id; do
+    if [ "$kind" = question ] && [ "${tgt#plan.}" != "$tgt" ] && [ -e "$OSRC_HOME/rules.sqlite" ] && declare -F _rules_event >/dev/null; then
+      detail="$detail$(_rules_event "$tgt" "$next" "$detail")"
+    fi
     printf 'EVENT %s %s %s %s\nNEXT %s\n' "$kind" "$tgt" "$ts" "$detail" "$next"
   done
   _sv_ledger_add "$1" "$2"
