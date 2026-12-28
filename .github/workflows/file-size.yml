@@ -24,3 +24,6 @@ jobs:
             base="$(git rev-parse HEAD~1 2>/dev/null || git rev-parse HEAD)"
           fi
           python3 scripts/check_file_size.py --base "$base"
+      - name: No workflow uses an elevated trigger
+        shell: bash
+        run: python3 scripts/check_workflows.py && python3 scripts/test_repo_checks.py
