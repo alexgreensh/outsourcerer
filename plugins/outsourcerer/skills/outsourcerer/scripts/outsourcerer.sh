@@ -17317,8 +17317,7 @@ cmd_loop() {
   local shape="${1:-}"; [ $# -gt 0 ] && shift; _osrc_take_spend_ok "$@" 2>/dev/null && set -- "${_OSRC_ARGS[@]+"${_OSRC_ARGS[@]}"}"
   local resume=0 lid="" ldir=""
   case "$shape" in
-    status)
-      # What anyone needs mid-run: is it moving, how far in, and what is still wrong.
+    status)   # is it moving, how far in, and what is still wrong
       local _l _st _at _mx _el _lf _now; _now=$(date +%s)
       [ -d "$OSRC_HOME/loops" ] || { echo "no loops yet"; return 0; }
       printf '%-26s %-11s %-8s %-7s %s\n' "LOOP" "STATE" "ATTEMPT" "ELAPSED" "LAST FAILURE"
@@ -17346,8 +17345,7 @@ cmd_loop() {
       case "$lid" in *[!A-Za-z0-9._-]*|'') die "loop resume: invalid loop id" ;; esac
       ldir="$OSRC_HOME/loops/$lid"
       [ -d "$ldir" ] || die "loop resume: no such loop '$lid' (see: loop status)"
-      local _was; _was="$(_loop_state "$ldir")"
-      case "$_was" in
+      local _was; _was="$(_loop_state "$ldir")"; case "$_was" in
         success) die "loop resume: '$lid' already succeeded; refusing to rerun a successful loop" ;;
         blocked|max_turns|max_time|needs-approval|interrupted) ;;
         *) die "loop resume: '$lid' is not a resumable terminal loop (state: $_was)" ;;
