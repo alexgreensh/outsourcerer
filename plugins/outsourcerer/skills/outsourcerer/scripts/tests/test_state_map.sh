@@ -7,6 +7,7 @@ S="$HERE/.."; MAP="$HERE/../../../../../../docs/STATE-MACHINES.md"
 command -v python3 >/dev/null 2>&1 || { echo "FAIL: python3 is needed"; exit 1; }
 [ -f "$MAP" ] || { echo "FAIL: no map at $MAP"; exit 1; }
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+export HOME="$TMP" OSRC_HOME="$TMP/home"
 pass=0; fail=0
 ok()  { echo "PASS: $1"; pass=$((pass+1)); }
 bad() { echo "FAIL: $1"; fail=$((fail+1)); }

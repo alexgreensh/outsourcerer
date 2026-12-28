@@ -1,4 +1,5 @@
 #!/bin/bash
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh"
 # Keep fixture paths identical to paths resolved by the product on macOS. Under
 # OSRC_TEST_TMPDIR_LINK=1 (conformance.sh's OSRC_TEST_BASH mode) the symlinked TMPDIR is kept as
 # given, so the product is exercised through a symlinked scratch path (the /var -> /private/var shape).

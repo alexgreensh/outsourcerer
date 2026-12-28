@@ -39,6 +39,7 @@ echo "=== STATIC gate: Phase-0 invariants wired ==="
 
 # 1. Every unit test suite is green (aggregate).
 # No suite downloads the live model catalog (test_model_catalog.sh switches it on over a fake curl).
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh"
 export OSRC_MODELS_AUTO_REFRESH=0
 # Nor does one read this machine's Codex model list (test_codex_names.sh writes its own).
 export OSRC_CODEX_MODELS_CACHE=/nonexistent/models_cache.json

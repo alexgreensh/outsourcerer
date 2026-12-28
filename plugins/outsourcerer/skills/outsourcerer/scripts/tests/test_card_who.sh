@@ -15,6 +15,10 @@ pass=0; fail=0; ok() { echo "PASS: $1"; pass=$((pass + 1)); }; bad() { echo "FAI
 HOME="$TMP/home"; OSRC_HOME="$TMP/state"; export HOME OSRC_HOME; mkdir -p "$HOME" "$OSRC_HOME/hub/projects"
 unset CLAUDE_CODE_SESSION_ID; set --; . "$SRC" >/dev/null 2>&1
 
+# 0. The settings of whoever runs the tests are dropped; the no-pop-up switches stay.
+r="$(OSRC_CARD_GUARD=0 OUTSOURCERER_EFFORT=max OSRC_HUB_NO_OPEN=1 bash -c '. "$1"; echo "${OSRC_CARD_GUARD-gone} ${OUTSOURCERER_EFFORT-gone} ${OSRC_HUB_NO_OPEN-gone}"' _ "$HERE/lib_scratch.sh")"
+[ "$r" = "gone gone 1" ] && ok "a personal setting never reaches a test" || bad "personal settings: $r"
+
 # 1. Pass-through.
 base='{"id":"p1","name":"Test","lanes":[]}'
 card='{"board":{"repo":"o/r","tasks":[{"short":"Watchdog","model":"Opus 5.5","lane":"Claude cloud","reviewer":"Fable","prs":"#80","issues":"#84","branch":"cloud/x","worktree":"","pct":100},{"short":"Disk","model":"Sonnet 5.5","lane":7}]}}'

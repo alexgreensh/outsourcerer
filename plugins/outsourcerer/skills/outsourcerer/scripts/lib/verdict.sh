@@ -55,7 +55,7 @@ _verdict_job() {
   oc="${m%%$'\t'*}"
   [ "$oc" != passed ] || [ "$gate" = 0 ] || return 0   # the check passed but the gate refused the tree
   if [ -f "$jd/verdict" ]; then
-    read -r seen seen_head < "$jd/verdict" 2>/dev/null || true
+    read -r seen seen_head 2>/dev/null < "$jd/verdict" || true
     [ "$seen" = "$oc" ] || [ "$seen_head" != "$head" ] && return 0
   fi
   # The job's own ending row already carries lane, model, class and repo. Not there yet: a later check records it.
