@@ -13,6 +13,7 @@ WRITES = {
     "waitfor": r'record\["state"\] = "' + WORD + r'"',
     "observation": r'verdict = "' + WORD + '"',
     "admission": r'_osrc_admit_record ' + WORD + r'\b',
+    "card": r'\bstatus="' + WORD + r'"',
     "job": r'echo "?' + WORD + r'"? > "\$(?:jd|1)/status"',
     "loop": r"(?:\bstate=\"" + WORD + r"\"|printf '" + WORD + r"\\n' > \"\$(?:d|ldir)/state\")",
     "verdict": r"printf '?(passed|failed|blocked)\b",

@@ -41,6 +41,22 @@ counts. A terminal result stays available until the owner cancels the key.
 | waiting | Owner cancels | canceled | `cmd_waitfor` |
 | fired | Owner clears key | canceled | `cmd_waitfor` |
 | gave-up | Owner clears key | canceled | `cmd_waitfor` |
+## Mission Control questions
+
+Each question lives in `hub/decisions/<session>.json`. Snoozing leaves the
+question unanswered. Readers show it again at the deadline even after a restart.
+
+<!-- machine: card; files: lib/hub_cards.py; start: wait; final: done; derived: snoozed -->
+
+| From | Event | To | Code |
+|---|---|---|---|
+| wait | post, refresh a repeat or retry a failed write | wait | `cmd_hub_report` |
+| wait | snooze until a time or event | snoozed | `cmd_hub_cards` |
+| snoozed | timeout, event or cancel snooze | wait | `cmd_hub_cards` |
+| snoozed | failed change, retry or give feedback | snoozed | `cmd_hub_cards` |
+| wait | close question | done | `cmd_hub_report` |
+| snoozed | close question | done | `cmd_hub_report` |
+| done | resume with a near repeat within five minutes | wait | `cmd_hub_report` |
 
 ## Job
 

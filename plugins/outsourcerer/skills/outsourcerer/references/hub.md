@@ -102,7 +102,7 @@ first and carry those four fields over; only the user's Move back clears them.
   can't be told apart from the one the user moved back. If the re-export after a click
   fails, the reply is still 200 with the override plus `export_error` (the click is
   saved; the next good export shows it).
-  Every file the server writes (`hub/status/`, `hub/answers/`, `hub/export.json`) goes
+  Every file the server writes (`hub/status/`, `hub/answers/`, `hub/cards/`, `hub/export.json`) goes
   through one symlink-safe writer: the folder must resolve to exactly
   `<OSRC_HOME>/hub[/sub]` (a symlinked folder is refused), the temp file is created
   exclusively with a random name (mode 600, folder 700), and a symlinked target is
@@ -185,6 +185,45 @@ A half-typed answer survives every poll and re-render: the page keeps a per-deci
 - **Names.** A card's `--name` wins. Otherwise "<Project> · <title>": the project is the humanized repo or folder; the title is the transcript's last `custom-title` (/rename), else last `ai-title`, else last `agent-name` cleaned of `[cloud]`, `owner/` and id tokens, else the first prompt cut to ~6 words. Only the transcript tail is read.
 - **Other sessions** (in the export only, the page does not list them). Other Claude Code sessions (not orchestrators, not lanes) that are working, waiting on you, or wrote their transcript within `OSRC_HUB_ACTIVE_MIN`, from the fleet's peer observation (`_fleet_cc_peer_observations`). Read-only: nothing attaches to or sends to them. Export field `also`; cached `OSRC_HUB_ALSO_TTL` (30) s under `hub serve`.
 - **Renewals** read "in 4 days · Thu 19 Nov", "today · 18:40", "tomorrow · 09:10" (local time, 24h clock) in the page, the export and `lane summary`.
+
+## Question history, snooze and feedback
+
+Open a question in Home or on the project page served by `outsourcerer hub serve`.
+**Snooze or give feedback** leaves it unanswered. **Earlier versions** shows the
+wording and answers that came before. On the command line, use the owner and ID
+from the first command below.
+
+```sh
+outsourcerer hub cards list
+outsourcerer hub cards snooze writer D1 2030-06-01T09:00:00-04:00
+outsourcerer hub cards snooze writer D1 report
+outsourcerer hub cards wake writer D1
+outsourcerer hub cards feedback writer D1 "shorter"
+outsourcerer hub cards preferences
+```
+
+**Repeats.** A new `hub report --ask` reuses the ID of an open question or one
+closed within **5 minutes** in that session. At least **45%** of distinct words
+in the union must appear in both questions. Changes to standalone numbers or
+negations keep them separate. A new revision needs its own answer, even for
+identical text. Compare both the question and revision before using a saved answer.
+For a merged project, the local page and `cards list` group similar questions
+under the newest open copy. A snoozed copy keeps the group asleep until it
+wakes. The raw `hub export` keeps every owner's record.
+
+**Reminders.** Pick a local date and time or the author's next `hub report`,
+with a **24-hour** fallback for the event. The CLI accepts ISO times, local
+unless an offset is given. Snoozed questions stay in **Snoozed**, outside
+the waiting count. Choose **Bring back now** to cancel. The page and CLI check
+deadlines on read, even after a restart. Closing a question ends its reminder.
+
+**Feedback.** Type up to **500 characters**, such as “explain”, “shorter” or
+“less often”. The reporting session gets its writing preferences on each
+`hub report` and can read them with `hub cards preferences`. Supervise sends
+that owner a card event for unread feedback. The feedback itself stays in
+`hub/cards/<owner>.json` alongside reminders and never answers a question.
+The local page uses `POST /api/cards`. The separate hosted artifact has no
+connection to this local endpoint.
 
 ## Attention
 
@@ -271,7 +310,7 @@ decision, which on a merged card is not the card's slug) — the same files
 artifact mode writes, so an orchestrator reading that directory sees local-mode
 answers too.
 
-Endpoints: `GET /api/projects`, `GET /api/answers`, `POST /api/answers`,
+Endpoints: `GET /api/projects`, `GET /api/answers`, `POST /api/answers`, `POST /api/cards`,
 `POST /api/refresh`, `POST /api/projects/<slug>/status`. API routes and POSTs need the `X-Hub-Token` header plus a
 loopback `Host` header (`127.0.0.1`/`localhost`/`[::1]`). `?t=` authenticates
 nothing — the page's own script reads it into `sessionStorage` and sends it

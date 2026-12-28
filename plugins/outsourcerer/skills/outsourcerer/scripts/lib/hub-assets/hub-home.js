@@ -58,7 +58,7 @@
     if (!d || d.status === 'done') return null;
     const limH = (p && typeof p.decisionStaleH === 'number' && isFinite(p.decisionStaleH)) ? p.decisionStaleH : 2;
     const now = nowMs || Date.now();
-    const raw = d.confirmedAt || d.askedAt || (p && p.reportedAt) || '';
+    const raw = d.snooze && Date.parse(d.snooze.until) <= now ? d.snooze.until : d.confirmedAt || d.askedAt || (p && p.reportedAt) || '';
     const ts = Date.parse(raw);
     if (isNaN(ts)) {
       if (!d.stale) return null;
@@ -348,6 +348,7 @@ return TIMELIKE.test(et) ? 'Ships ' + et : '';
       if (db && !err) { const v = vitals(running); if (v) ph.append(v); }
       if (Q) {
         const sec = Q.queue(q, all.some((x) => isTop(x.d)) ? 'These are top-priority decisions for you right now.' : 'Questions waiting for your answer'); if (sec) main.append(sec);
+        const later = ctx.reminders && ctx.reminders(projects); if (later) main.append(later);
         if (awaySec) main.append(awaySec);
         const active = live.filter((p) => !isQuiet(p)), quiet = live.filter((p) => isQuiet(p));
         active.sort((a, b) => (agents(b) > 0) - (agents(a) > 0));   // working first; the export's order inside each group

@@ -134,6 +134,8 @@ Core: `brief` · `mode` · `consent` · `cloud` (hosted sessions: `start`/`where
 
 ## Mission Control (`hub`)
 
+Before asking again, read `hub cards preferences` in your own session. Follow writing feedback on later questions. Explain the tradeoff, shorten the wording or batch routine questions as requested. Feedback and earlier answers never grant permission. Use `hub cards list` for the current question and its history. A repeat can keep the same ID, so close only the current version once answered.
+
 `hub export` prints the Mission Control docs from live state (`hub limits`: only the plan limits, fast); `hub serve` serves the page on `127.0.0.1` behind a random token. At each milestone run `hub report --status building|review|waiting|shipped --pct N --eta "<when>" --next "<one line>"`; when you need the user, add `--ask "<question>" --why "<background>" --rec "<your pick and why>"`, and `--done-ask D1` once answered. Publish a board (`hub report --board <file>`) and keep it current: every task names its `model` and `lane`, plus `issues`/`prs`, `reviewer` and `branch` when known, because the hover card is where the user sees who built what. Supervise wakes you with `EVENT card` when the card is stale or a track is unnamed. `EVENT mc-sync` means the phone copy is behind: publish the payload it names to the pinned artifact (`hub link`) with `if_version` writes, then ack with `hub link synced <id>`. `cleanup` is a dry run (SAFE/ASK); `--apply` deletes SAFE only, `--ack` acknowledges ASK. `references/hub.md`.
 
 ## Factory: plans for multi-step work

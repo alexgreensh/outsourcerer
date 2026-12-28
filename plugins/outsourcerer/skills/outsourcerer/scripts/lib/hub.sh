@@ -981,11 +981,12 @@ cmd_hub() {
   local sub="${1:-}"
   case "$sub" in
     export) shift; cmd_hub_export "$@" ;;
+    cards) shift; cmd_hub_cards "$@" ;;
     serve) shift; cmd_hub_serve "$@" ;;
     limits) shift; type cmd_hub_limits >/dev/null 2>&1 || die "hub limits: lib/hub-limits.sh is missing"; cmd_hub_limits "$@" ;;
     link) shift; type cmd_hub_link >/dev/null 2>&1 || die "hub link: lib/hub-phone.sh is missing"; cmd_hub_link "$@" ;;
     report) shift; type cmd_hub_report >/dev/null 2>&1 || die "hub report: lib/hub-report.sh is missing"; cmd_hub_report "$@" ;;
-    *) die "hub: export [--project SLUG] | serve [--port N] [--no-open] [--new-token] | limits | report --status/--pct/--eta/--next/--name/--ask/--done-ask | link [<url>|off|on|synced [<id>]|--clear]" ;;
+    *) die "hub: export [--project SLUG] | serve [--port N] [--no-open] [--new-token] | limits | report --status/--pct/--eta/--next/--name/--ask/--done-ask | cards --help | link [<url>|off|on|synced [<id>]|--clear]" ;;
   esac
 }
 

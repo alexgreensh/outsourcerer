@@ -4,7 +4,7 @@
 Loopback only (127.0.0.1), Python 3 standard library only. GET / and
 /assets/* are public static content (no data); every API route takes the
 X-Hub-Token header.
-Endpoints: GET / , GET /api/projects, GET /api/answers, POST /api/answers,
+Endpoints: GET / , GET /api/projects, GET /api/answers, POST /api/answers, POST /api/cards,
 POST /api/refresh, POST /api/projects/<id>/status (Mark done / Move back). Re-exports every REFRESH_SECS seconds in a background
 thread, but only while a page has polled within IDLE_SECS and only when
 state under OSRC_HOME actually changed (idle dashboards cost no CPU).
@@ -27,6 +27,10 @@ import urllib.parse
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import socketserver
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # -I omits the script directory
+from hub_cards import Cards
+sys.path.pop(0)
 
 
 class HubHTTPServer(ThreadingHTTPServer):
@@ -83,6 +87,7 @@ class ExportBusy(RuntimeError):
 class Hub:
     def __init__(self, osrc_home, engine, page_path, token):
         self.osrc_home = osrc_home
+        self.cards = Cards(osrc_home)
         self.engine = engine
         self.page_path = page_path
         # Vendored assets (fonts, licences) live next to the page and are the
@@ -513,7 +518,7 @@ class Hub:
 
     def projects_payload(self):
         data, error = self._projects_snapshot()
-        return self._with_status(data), error
+        return self.cards.deck(self._with_status(data)), error
 
     def _projects_snapshot(self):
         self.first_export.wait(timeout=95)   # the startup export, not a second one racing it
@@ -564,34 +569,7 @@ class Hub:
         return out
 
     def write_answer(self, body):
-        if not isinstance(body, dict):
-            return None, "body must be a JSON object"
-        aid = body.get("id")
-        if not isinstance(aid, str) or not ID_RE.fullmatch(aid):
-            return None, "bad answer id"
-        choice, note = ("" if body.get(k) is None else body[k] for k in ("choice", "note"))
-        # The page offers "your own answer" in the note, so a note alone is a full
-        # answer (a typed-only answer used to 400 and vanish). One of the two
-        # must carry text.
-        if not isinstance(choice, str) or len(choice) > 4000:
-            return None, "bad choice"
-        if not isinstance(note, str) or len(note) > 4000:
-            return None, "bad note"
-        if not choice.strip() and not note.strip():
-            return None, "empty answer"
-        rec = {
-            "project": str(body.get("project") or "")[:200],
-            "decision": str(body.get("decision") or "")[:200],
-            "question": str(body.get("question") or "")[:2000],
-            "choice": choice.strip()[:4000],
-            "note": note.strip()[:4000],
-            "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        }
-        try:
-            self._safe_write("answers", aid + ".json", rec)
-        except OSError as e:
-            return None, "cannot write answer: %s" % str(e)[:200]
-        return rec, None
+        return self.cards.write_answer(body, ID_RE, self._safe_write)
 
     # ---- symlink-safe writes ----------------------------------------------------------------
     # Every file the server writes lives in <osrc_home>/hub[/<sub>]. A planted symlink (the
@@ -892,10 +870,10 @@ def make_handler(hub):
                 except ExportBusy as e:   # not a failure: the last good copy, marked
                     if hub.cache is None:
                         return self._send_json({"error": str(e)[:300]}, 503)
-                    return self._send_json(dict(hub._with_status(hub.cache), busy=True))
+                    return self._send_json(dict(hub.cards.deck(hub._with_status(hub.cache)), busy=True))
                 except Exception as e:
                     return self._send_json({"error": str(e)[:300]}, 500)
-                return self._send_json(data)
+                return self._send_json(hub.cards.deck(data))
             if n <= 0:
                 return self._send_json({"error": "bad body"}, 400)
             try:
@@ -906,6 +884,13 @@ def make_handler(hub):
             if m:
                 code, out = hub.write_status(urllib.parse.unquote(m.group(1)), body)
                 return self._send_json(out, code)
+            if u.path == "/api/cards":
+                try:
+                    if not isinstance(body, dict) or not isinstance(body.get("q"), str) or "revision" not in body:
+                        raise ValueError("Missing question")
+                    return self._send_json(hub.cards.change(body))
+                except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                    return self._send_json({"error": "Cannot update this question. Check it and try again."}, 400)
             if u.path == "/api/answers":
                 rec, err = hub.write_answer(body)
                 if err:
