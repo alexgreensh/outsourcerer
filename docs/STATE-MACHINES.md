@@ -89,15 +89,15 @@ An ended job never changes. Trying again is a new job.
 
 ## Heavy admission
 
-Each `heavy run` holds its place by process ID and start time. The command takes over that
-process. The next queue read reclaims finished or abandoned places. A quiet reservation
-has a deadline and survives the session that asked for it.
+Each `heavy run` holds its place by process ID and start time. Its supervisor hands
+the ticket to the command on the first successful process snapshot. A poll or status
+read reclaims abandoned places. A quiet reservation survives its owner until expiry.
 
 <!-- machine: admission; files: lib/admit.sh; start: absent; final: absent; derived: absent -->
 
 | From | Event | To | Code |
 |---|---|---|---|
-| absent | join in arrival order | waiting | `_osrc_admit_step` |
+| absent | join in arrival order within priority | waiting | `_osrc_admit_step` |
 | waiting | earlier request, quiet time or insufficient room, retry | waiting | `_osrc_admit_step` |
 | waiting | at the front with room | running | `_osrc_admit_step` |
 | waiting | canceled, loop lock timeout or waiter died | absent | `_osrc_admit_step` |
@@ -105,6 +105,29 @@ has a deadline and survives the session that asked for it.
 | absent | reserve quiet time | quiet | `_osrc_admit_step` |
 | quiet | extend deadline | quiet | `_osrc_admit_step` |
 | quiet | deadline expires or resume, waiters retry | absent | `_osrc_admit_step` |
+
+## Local load plan
+
+One decision uses the admission tickets above. Preview stops at the decision.
+Only the head can claim room. An overdue waiter outranks the preferred project.
+
+<!-- machine: load_plan; files: lib/load_plan.py; start: sized; final: finished failed memory_kill cancelled timed_out; derived: sized running cancelled timed_out -->
+
+| From | Event | To | Code |
+|---|---|---|---|
+| sized | take a place in the queue | waiting | `_osrc_admit_step` |
+| waiting | quiet, earlier job or too little room, retry after poll or resume | waiting | `_osrc_admit_step` |
+| waiting | owner dies or cancels | cancelled | `_osrc_slots_count` |
+| waiting | bounded loop wait expires | timed_out | `_osrc_admit_step` |
+| waiting | fits at requested size | full | `_osrc_admit_step` |
+| waiting | room for at least two workers | reduced | `_osrc_admit_step` |
+| full | command starts | running | `_osrc_load_exec` |
+| reduced | worker limits set and command starts | running | `_osrc_load_exec` |
+| full | launch fails, skip history | failed | `_osrc_load_exec` |
+| reduced | launch fails, skip history | failed | `_osrc_load_exec` |
+| running | exits zero | finished | `_osrc_load_exec` |
+| running | nonzero exit or signal | failed | `_osrc_load_exec` |
+| running | exit 137 under memory pressure, raise next estimate without retry | memory_kill | `_osrc_load_exec` |
 
 ## Loop
 
