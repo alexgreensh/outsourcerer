@@ -10,6 +10,7 @@ WORD = r"([a-z][a-z_-]*\??)"
 JSON_STATE = r'(?<!check)\.state *= *\\?"' + WORD + r'\\?"'
 # How each machine writes its state in the code.
 WRITES = {
+    "inventory": r'row\["group"\] = "' + WORD + r'"',
     "folder": r'\b\w+\["state"\]\s*=\s*"' + WORD + r'"',
     "waitfor": r'record\["state"\] = "' + WORD + r'"',
     "observation": r'verdict = "' + WORD + '"',

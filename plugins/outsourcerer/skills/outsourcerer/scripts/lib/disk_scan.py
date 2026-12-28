@@ -1,0 +1,273 @@
+"""Read-only disk inventory and explicit adoption into the folder claim journal."""
+import argparse
+import json
+import os
+from pathlib import Path
+import stat
+import subprocess
+import sys
+import time
+
+# -I excludes the script directory. Load only siblings of this installed file.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import disk_discovery as discovery
+import disk_space as space
+import disk_sweep as claims
+
+
+class Review(ValueError):
+    pass
+
+
+def tree_age(path, device):
+    pending = [path]
+    newest = path.lstat().st_mtime
+    stop = time.monotonic() + min(0.2, claims.remaining())
+    count = 0
+    while pending:
+        current = pending.pop()
+        if time.monotonic() >= stop:
+            raise Review("too large to verify inactivity within the scan budget")
+        if claims.folder(current)[0] != device:
+            raise ValueError("nested mount point or link")
+        if (discovery.metadata(current / "HEAD") and discovery.metadata(current / "objects")
+                and discovery.metadata(current / "refs")):
+            raise ValueError("contains a Git repository")
+        with os.scandir(current) as entries:
+            for entry in entries:
+                count += 1
+                if count > 10000 or time.monotonic() >= stop:
+                    raise Review("too large to verify inactivity within the scan budget")
+                if discovery.protected(entry.name):
+                    raise ValueError("contains a protected path: " + entry.name)
+                info = entry.stat(follow_symlinks=False)
+                if info.st_dev != device:
+                    raise ValueError("crosses a volume boundary")
+                newest = max(newest, info.st_mtime)
+                if stat.S_ISDIR(info.st_mode):
+                    pending.append(Path(entry.path))
+                elif not stat.S_ISREG(info.st_mode) or info.st_nlink > 1:
+                    raise Review("contains a link or special file")
+    return max(0, int(time.time() - newest))
+
+
+def no_open_files(path):
+    result = subprocess.run(["lsof", "-nP", "+D", str(path)], timeout=min(1, claims.remaining()),
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if result.stderr or result.returncode not in (0, 1):
+        raise ValueError("could not verify open files")
+    if result.stdout:
+        raise ValueError("files open under this folder")
+
+
+def adopt(home, path, until):
+    identity = discovery.protect_path(home, path)
+    root = claims.private(home / "disk-claims")
+    roots = discovery.watched(home, [])
+    if not any(roots.get(parent, [None])[0] == identity[0] for parent in (path, *path.parents)):
+        raise ValueError("use disk watch on the owning project first")
+    if discovery.keep_list()[0].overlaps(path):
+        raise ValueError("protected by leftovers-keep.txt")
+    kind, marker = discovery.identify(path)
+    if kind not in ("build", "worktree"):
+        raise ValueError(marker)
+    if discovery.metadata(root / claims.journal_name(path)):
+        raise ValueError("already claimed, use disk claim to renew")
+    return claims.claim(home, path, "adopted " + marker, until, adopt_identity=identity)
+
+
+def inspect_folder(home, path, source, keep, issues, cache):
+    row = dict(path=str(path), kind=source.get("manifest", "folder"),
+               owner=source.get("owner", "unknown"), age_s=None, size_kb=None,
+               size_age_s=None, claim=None, measure=False,
+               sources=[key for key in ("claim", "manifest", "watched") if key in source])
+    row["group"] = "found"
+    try:
+        claims.remaining()
+        identity = discovery.protect_path(home, path)
+        row.update(identity=identity, age_s=max(0, int(time.time() - path.stat().st_mtime)))
+        if keep.overlaps(path):
+            raise ValueError("protected by leftovers-keep.txt")
+        if "error" in source:
+            raise ValueError(source["error"])
+        kind, marker = discovery.identify(path)
+        if kind:
+            row["kind"] = kind
+        if kind == "checkout":
+            raise ValueError(marker)
+        old = space.sample(cache, str(path), identity)
+        if old:
+            row.update(size_kb=old["kb"], size_age_s=int(time.time() - old["ts"]))
+        record = source.get("claim")
+        if record:
+            row["claim"] = {k: record[k] for k in ("claim_id", "until", "why")}
+            if not all(isinstance(v, str) and v.strip() for v in row["claim"].values()):
+                raise ValueError("invalid claim")
+            if record["until"].startswith(("job:", "session:")):
+                row["owner"] = record["until"]
+            elif "owner" not in source:
+                row["owner"] = record["why"]
+            claims.verify(record, path)
+        elif discovery.metadata(home / "disk-claims" / claims.journal_name(path)):
+            raise ValueError("claim unavailable or changed, retry")
+        if "nested" in source:
+            raise ValueError("contains another claimed or recorded folder")
+        if issues:
+            raise ValueError("incomplete protection or ownership records, see warnings")
+        if not kind:
+            row["measure"] = bool(record or "manifest" in source)
+            raise ValueError(marker + (", see cleanup for existing rules" if "manifest" in source else ""))
+        if row["owner"] == "unknown":
+            row["owner"] = "likely project " + path.parent.name
+        if kind == "build":
+            row["age_s"] = tree_age(path, identity[0])
+        row["measure"] = True
+        if not record:
+            row["group"] = "unclaimed"
+            row["reason"] = marker + ", no claim, listed only"
+            if kind == "worktree":
+                row["reason"] += ", uncommitted or unpushed work has not been ruled out"
+            return row
+        if kind == "worktree" or "manifest" in source:
+            raise ValueError("requires cleanup SAFE checks for owner and saved work")
+        if home in path.parents and path.parent != home / "builds":
+            raise ValueError("protected application data")
+        if any(discovery.metadata(p / ".git") for p in path.parents):
+            raise ValueError("inside a checkout, tracked or unsaved work cannot be ruled out")
+        result = claims.current(home, path, "check")
+        row["claim"].update(state=result["state"], reason=result["reason"])
+        if result["claim_id"] != record["claim_id"]:
+            raise ValueError("claim changed during scan, retry")
+        if result["state"] != "ended":
+            if result["reason"] == "idle check timed out":
+                raise Review(result["reason"])
+            raise ValueError(result["reason"])
+        if row["age_s"] < 3600:
+            raise ValueError("changed within the last hour")
+        no_open_files(path)
+        with claims.journal(home, path, False) as stream:
+            claims.verify(record, path)
+            if claims.latest(stream) != record:
+                raise ValueError("claim changed during scan, retry")
+        row["group"] = "candidate"
+        row["reason"] = f"{marker}, claim ended ({result['reason']}), idle at least 1h, no open files"
+    except Review as exc:
+        row["measure"] = True
+        row["group"] = "review"
+        row["reason"] = str(exc)
+    except space.ERRORS as exc:
+        row["group"] = "kept"
+        row["reason"] = str(exc)
+    return row
+
+
+def scan(home):
+    root = claims.private(home / "disk-claims")
+    start = time.monotonic()
+    claims.DEADLINE = start + 4
+    warnings, found = [], {}
+    keep, gone, roots, cache = discovery.Protection(), [], {}, {}
+    try:
+        try:
+            keep, gone = discovery.keep_list()
+        except space.ERRORS as exc:
+            warnings.append(f"could not read leftovers-keep.txt: {exc}")
+        try:
+            discovery.recorded(home, found, warnings)
+        except space.ERRORS as exc:
+            warnings.append(f"could not read inventory records: {exc}")
+        try:
+            roots = discovery.watched(home, warnings)
+        except space.ERRORS as exc:
+            warnings.append(f"could not read watch roots: {exc}")
+        incomplete = bool(warnings)
+        try:
+            cache = space.load(root / "sizes.json")
+        except space.ERRORS as exc:
+            warnings.append(f"could not read sizes: {exc}")
+        parents = {p for folder in found for p in folder.parents}
+        discovery.discover(roots, found, warnings, start + 2)
+        rows = []
+        # Check claims and discovered output before routine job records.
+        for path, source in sorted(found.items(), key=lambda pair: set(pair[1]) == {"manifest", "owner"}):
+            if time.monotonic() >= claims.DEADLINE:
+                warnings.append("scan time limit reached, results are partial")
+                break
+            if path in parents:
+                source["nested"] = True
+            rows.append(inspect_folder(home, path, source, keep, incomplete, cache))
+    finally:
+        claims.DEADLINE = None
+    try:
+        space.queue(root, rows, bool(warnings))
+    except space.ERRORS as exc:
+        warnings.append(f"could not schedule size refresh: {exc}")
+    return dict(items=rows, warnings=warnings, partial=bool(warnings), gone=gone,
+                watched=list(map(str, roots)), free_kb=space.free_kb(home), note=space.NOTE)
+
+
+def display(report):
+    print(f"Free now on the state volume: {space.amount(report['free_kb'])}. {space.NOTE}")
+    for key, title in (("candidate", "Could go after a fresh check"),
+                       ("review", "Needs manual review"), ("unclaimed", "Unclaimed, listed only"),
+                       ("kept", "Kept")):
+        selected = [r for r in report["items"] if r["group"] == key]
+        if not selected:
+            continue
+        print(title)
+        for row in selected:
+            size = space.amount(row["size_kb"])
+            if row["size_age_s"] is not None:
+                size += f" measured {space.age(row['size_age_s'])} ago"
+            elif row["measure"]:
+                size = "size pending"
+            print(f"  {ascii(row['path'])} ({row['kind']}, {size}, age {space.age(row['age_s'])}, "
+                  f"owner {ascii(row['owner'])}) | {ascii(row['reason'])}")
+    if not report["items"]:
+        print("No folders listed. Use disk watch ROOT to include a project.")
+    for name in report["gone"]:
+        print("Missing from disk, still on the keep list:", ascii(name))
+    for warning in report["warnings"]:
+        print("Partial scan:", ascii(warning))
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="outsourcerer disk")
+    parser.add_argument("home", type=Path)
+    commands = parser.add_subparsers(dest="verb", required=True)
+    for verb in ("watch", "adopt", "scan", "status", "_measure"):
+        cmd = commands.add_parser(verb, allow_abbrev=False)
+        cmd.add_argument("--json", action="store_true")
+        if verb in ("watch", "adopt"):
+            cmd.add_argument("path")
+        if verb == "adopt":
+            cmd.add_argument("--until", required=True, help=claims.HELP)
+        if verb == "_measure":
+            cmd.add_argument("snapshot")
+    args = parser.parse_args()
+    home = args.home.resolve()
+    if args.verb == "_measure":
+        space.measure(home / "disk-claims", args.snapshot)
+        return
+    if args.verb == "watch":
+        result = discovery.watch(home, discovery.local_path(args.path))
+        message = "Watching " + ascii(result["path"])
+    elif args.verb == "adopt":
+        result = adopt(home, discovery.local_path(args.path), args.until)
+        message = f"Claimed {ascii(result['path'])} until {ascii(args.until)}"
+    elif args.verb == "status":
+        result = space.status(home)
+        message = result["line"]
+    else:
+        result = scan(home)
+        if not args.json:
+            return display(result)
+    print(json.dumps(result, sort_keys=True) if args.json else message)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except space.ERRORS as error:
+        print("disk:", error, file=sys.stderr)
+        sys.exit(1)

@@ -3,21 +3,35 @@ _osrc_folder() {
   python3 -I "$_OSRC_FACTORY_DIR/lib/disk_sweep.py" "$OSRC_HOME" "$@"
 }
 
+_osrc_inventory() {
+  python3 -I "$_OSRC_FACTORY_DIR/lib/disk_scan.py" "$OSRC_HOME" "$@"
+}
+
 _osrc_disk_dispatch() {
   case "${1:-status}" in
     claim|release|check) _osrc_folder "$@" ;;
+    watch|scan|adopt) _osrc_inventory "$@" ;;
     build-dir) shift; _osrc_disk_build_dir "$@" ;;
-    status|resume) _osrc_disk_cmd "$@" ;;
+    status)
+      [ "$#" -eq 0 ] || shift
+      if [ "$#" -eq 0 ]; then _osrc_disk_cmd status || return; fi
+      _osrc_inventory status "$@" ;;
+    resume) _osrc_disk_cmd resume ;;
     help|-h|--help)
       cat <<'EOF'
 disk claim PATH --for WHY --until job:ID|session:ID|merged:BRANCH|tag:NAME|date:ISO|idle:DAYS
 disk check PATH     Show the current claim, state and reason as JSON.
 disk release PATH   End the claim and leave the folder in place.
 disk build-dir [--until COND]   Print a new claimed path. Defaults to the current job or session.
-disk status | resume
+disk watch ROOT     Include this project folder in future scans.
+disk scan           List build output and worktrees. Nothing is removed.
+disk adopt PATH --until COND   Claim a watched folder with an end condition.
+disk status         Show free space, measured gains, decisions and growth.
+disk resume         Resume paused lanes.
+Add --json to watch, scan, adopt or status for machine-readable output.
 EOF
       ;;
-    *) echo "disk: claim | check | release | build-dir | status | resume" >&2; return 2 ;;
+    *) echo "disk: claim | check | release | build-dir | watch | scan | adopt | status | resume" >&2; return 2 ;;
   esac
 }
 

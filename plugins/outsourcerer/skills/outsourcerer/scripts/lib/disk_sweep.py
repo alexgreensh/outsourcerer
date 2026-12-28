@@ -1,6 +1,7 @@
 """Record folder lifetimes. No writes to the folders being checked."""
 import argparse
 import datetime as dt
+import errno
 import hashlib
 import json
 import os
@@ -14,7 +15,17 @@ import uuid
 from contextlib import contextmanager
 
 LIMIT = 4
+DEADLINE = None  # Optional outer budget for a batch of inventory checks.
 HELP = "job:ID, session:ID, merged:BRANCH, tag:NAME, date:ISO or idle:DAYS"
+
+
+def remaining():
+    if DEADLINE is None:
+        return LIMIT
+    seconds = DEADLINE - time.monotonic()
+    if seconds <= 0:
+        raise TimeoutError("scan time limit reached")
+    return min(seconds, LIMIT)
 
 
 def folder(path):
@@ -31,16 +42,19 @@ def private(root):
     return root
 
 
+def journal_name(path):
+    return hashlib.sha256(os.fsencode(os.path.normcase(str(path)))).hexdigest() + ".jsonl"
+
+
 def journal(home, path, create):
     # One append-only log per physical path. Keep a renewal and a release
     # serialized even if two clients opened the same file before either wrote.
-    key = hashlib.sha256(os.fsencode(os.path.normcase(str(path)))).hexdigest()
     root = home / "disk-claims"
     if create:
         private(root)
     elif root.is_symlink():
         raise ValueError("linked state directory")
-    return locked(root / (key + ".jsonl"), create)
+    return locked(root / journal_name(path), create)
 
 
 @contextmanager
@@ -54,12 +68,22 @@ def locked(file, create=True):
         if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
             raise ValueError("unsafe claim file")
         stream.seek(0)
-        if os.name == "nt":
-            import msvcrt
-            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
-        else:
-            import fcntl
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        deadline = time.monotonic() + min(0.5, remaining())
+        while True:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+                    msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError as exc:
+                if exc.errno not in (errno.EAGAIN, errno.EACCES, errno.EWOULDBLOCK):
+                    raise
+                if time.monotonic() >= deadline:
+                    raise ValueError("another check is running, try again shortly") from None
+                time.sleep(0.025)
         yield stream
 
 
@@ -92,7 +116,7 @@ def git(repo, *args, missing=False):
                GIT_NO_REPLACE_OBJECTS="1")
     result = subprocess.run(["git", "-C", str(repo), *args], env=env,
                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                            stderr=subprocess.DEVNULL, timeout=LIMIT, text=True)
+                            stderr=subprocess.DEVNULL, timeout=remaining(), text=True)
     if missing and result.returncode == 1:
         return None
     if result.returncode:
@@ -122,15 +146,15 @@ def condition(until):
     return kind, value
 
 
-def claim(home, path, why, until, create=False):
+def claim(home, path, why, until, create=False, *, adopt_identity=None):
     if until.startswith(("job:", "session:")):
         # Publish the claim before a concurrent archive trim can miss its owner.
         with locked(private(home / "disk-claims") / "ends.lock"):
-            return register(home, path, why, until, create)
-    return register(home, path, why, until, create)
+            return register(home, path, why, until, create, adopt_identity)
+    return register(home, path, why, until, create, adopt_identity)
 
 
-def register(home, path, why, until, create):
+def register(home, path, why, until, create, adopt_identity=None):
     if not why.strip():
         raise ValueError("--for needs a reason")
     for protected in (Path.home().resolve(), home):
@@ -171,6 +195,11 @@ def register(home, path, why, until, create):
     record["state"] = "claimed"
     record["reason"] = "registered"
     with journal(home, path, True) as stream:
+        if adopt_identity is not None:
+            if stream.seek(0, os.SEEK_END):
+                raise ValueError("already claimed, use disk claim to renew")
+            if record["identity"] != adopt_identity:
+                raise ValueError("folder identity changed during adoption")
         if create:
             path.mkdir(mode=0o700)
             record["identity"] = folder(path)
@@ -297,7 +326,7 @@ def job_end(home, owner, record=None, *, archive=False, skip_trim=False):
     result = subprocess.run(["bash", "--noprofile", "--norc", "-c",
                              '. "$1" && _osrc_job_ended "$2"', "disk", script, word],
                             env={k: os.environ[k] for k in ("PATH", "SYSTEMROOT") if k in os.environ},
-                            timeout=LIMIT)
+                            timeout=remaining())
     if result.returncode:
         raise ValueError("unrecognized job status")
     if archive:
@@ -313,7 +342,7 @@ def session_row(registry, owner):
     if not stat.S_ISREG(registry.lstat().st_mode):
         raise ValueError("untrusted session registry")
     last = None
-    deadline = time.monotonic() + LIMIT
+    deadline = time.monotonic() + remaining()
     with registry.open(encoding="utf-8") as stream:
         for line in stream:
             if time.monotonic() > deadline:
@@ -398,7 +427,7 @@ def git_end(record, kind, value):
 
 
 def idle_end(path, days):
-    deadline = time.monotonic() + LIMIT
+    deadline = time.monotonic() + remaining()
     cutoff = time.time() - int(days) * 86400
     device = path.lstat().st_dev
     pending = [path]
@@ -464,6 +493,8 @@ def check(home, path, record):
 def latest(stream):
     last = None
     for line in stream:
+        if DEADLINE is not None:
+            remaining()
         last = line
     if not last or not last.endswith(b"\n"):
         raise ValueError("incomplete claim")

@@ -327,6 +327,25 @@ in the registry. Only manual release persists across changes to the evidence.
 | ended | Activity resumes or the condition no longer holds | claimed | `check` |
 | ended | Lost evidence or changed folder | kept | `check` |
 
+## Disk inventory
+
+Each scan starts fresh. Only watch roots, claims and measurements persist.
+Cancel leaves the last complete snapshot available. Retry with `disk scan`.
+No result grants permission to remove a folder.
+
+<!-- machine: inventory; files: lib/disk_scan.py; start: found; final: candidate kept review unclaimed -->
+
+| From | Event | To | Code |
+|---|---|---|---|
+| found | No claim, list only | unclaimed | `inspect_folder` |
+| found | Protected, active, missing evidence or failed check | kept | `inspect_folder` |
+| found | Links or too much to check for inactivity | review | `inspect_folder` |
+| found | Ended claim, rebuildable output, quiet and no open files | candidate | `inspect_folder` |
+| unclaimed | Adopt under a watched root and rescan | found | `adopt` |
+| kept | Retry after failure, timeout or renewal | found | `inspect_folder` |
+| review | Resume after manual review | found | `inspect_folder` |
+| candidate | Recheck on the next scan | found | `inspect_folder` |
+
 ## Not tabulated yet
 
 Listed so nobody takes this map for complete. Tabulate one when you change it.

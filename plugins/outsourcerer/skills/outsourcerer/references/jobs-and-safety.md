@@ -180,6 +180,67 @@ or session. Outside a recognized job or session, supply a condition, for
 example `outsourcerer disk build-dir --until idle:2`. If the state home
 is unwritable, use the checkout's own build folder.
 
+## See disk use without removing anything
+
+Start with a project folder. Use a physical path, without links.
+
+```bash
+outsourcerer disk watch ./projects
+outsourcerer disk scan
+outsourcerer disk adopt "./projects/build output" --until idle:7
+outsourcerer disk status
+```
+
+Add `--json` to any of these commands. A scan reads the creation manifest,
+folder claims and explicitly watched roots. It skips protected directories,
+links and mount boundaries during discovery. A replaced root needs another
+`disk watch`. Watching a folder gives no permission to remove anything.
+`adopt` takes a marked build folder or worktree under a watched root.
+It uses the [same conditions as a claim](#give-a-folder-an-end-date).
+Use `disk claim` to renew an existing claim.
+
+The scan groups each result by what you can do next.
+
+| JSON `group` | Meaning |
+|---|---|
+| `candidate` | A valid CACHEDIR.TAG signature or Cargo marker beside a profile directory, an ended claim, at least one quiet hour and no open files found. Check again before acting. |
+| `review` | Links, special files or too much data to prove inactivity. Decide by hand. |
+| `unclaimed` | Listed only. Adopt it to give it an end condition. |
+| `kept` | See `reason` for protection, active use, missing evidence or a failed check. |
+
+Worktrees never become candidates here. The [cleanup manifest](hub.md#cleanup-manifest-safeask-rules-disk-gate-cleanup-libcleanupsh)
+still governs recorded worktrees. Build output inside a checkout also stays
+kept when claimed because it may contain work Git has not saved. Folder names
+alone never prove rebuildability. The scan reads `~/.claude/state/leftovers-keep.txt`
+as one absolute or `~/` path per line. Use a tab before a note. Blank lines and
+`#` comment lines are ignored. Missing entries appear in `gone`. The file is
+never edited. An unreadable list blocks candidates.
+
+The scan budgets 4 seconds for checks, including up to 2 seconds for discovery.
+It allows another second for `df`. Discovery stops after 100,000 entries. A build
+tree gets up to 10,000 entries or 0.2 seconds to verify inactivity. Check
+`partial` and `warnings` before interpreting a short list. `age_s` measures time
+since the newest change for fully checked build output, otherwise since the
+folder's own modification. `owner` is a clue from the manifest, claim or project.
+
+Sizes arrive on a later scan. A single low-priority worker uses `du` for up
+to 3 seconds per folder and 12 seconds per pass. It tries older readings first
+and waits 5 minutes between attempts. `size_kb` and `size_age_s` describe the
+last successful measurement of this folder identity. Missing values are null.
+APFS clones, hard links and snapshots can make the gain smaller than the size.
+
+`disk status` keeps the pressure report and adds one line. `disk status --json`
+returns the inventory summary alone. Free space comes from `df -kP` on
+`$OSRC_HOME`. Waiting counts unclaimed and review rows in the last scan.
+Fastest growth compares two measurements of the same folder, normalized per day.
+Weekly gain is the net change in paired free-space readings since Monday
+00:00 UTC on this volume. Other activity can affect that difference.
+Without readings, or with unmeasured removals this week, the result is unknown.
+Existing cleanup logs record paths alone. This feature records no removals.
+For measured removals the reader accepts JSON lines in `$OSRC_HOME/cleanup.log`
+with `event` set to `removed`, ISO timestamp `ts`, numeric filesystem `device`
+and integer `before_kb` and `after_kb` readings.
+
 ## Disk pressure policy
 
 Three floors, derived from the volume holding `$OSRC_HOME`: **launch** = max(10GB, 5% of the

@@ -852,14 +852,14 @@ _osrc_hub_export_run() {
   local limits; if type _osrc_hub_limits_cached >/dev/null 2>&1; then limits="$(_osrc_hub_limits_cached)"; else limits="$(_osrc_hub_limits 2>/dev/null)"; fi
   jq -e 'type == "array"' >/dev/null 2>&1 <<<"$limits" || limits='[]'; ! type _osrc_hub_limits_fresh >/dev/null 2>&1 || limits="$(_osrc_hub_limits_fresh <<<"$limits")"   # renews from renews_at, now
   type _osrc_hub_prof >/dev/null 2>&1 && _osrc_hub_prof "limits.done"
-  # Re-read the queued stale screens in ONE detached worker: off the export's clock and off its
-  # tmux queue. Fork now, while the memoised raw reader still exists.
+  # Refresh stale screens while the memoised reader still exists.
   type _osrc_hub_scr_flush_wanted >/dev/null 2>&1 && _osrc_hub_scr_flush_wanted
   type _osrc_hub_memo_end >/dev/null 2>&1 && _osrc_hub_memo_end
   local also='[]'; [ -n "$proj" ] || ! type _osrc_hub_also >/dev/null 2>&1 || also="$(_osrc_hub_also)"   # other sessions
   jq -e 'arrays' >/dev/null 2>&1 <<<"$also" || also='[]'
   type _osrc_hub_prof >/dev/null 2>&1 && _osrc_hub_prof "also.done"
-  doc="$(printf '%s\n' "$projects" "$limits" "$also" | jq -cn --argjson now "$now" 'input as $ps | input as $ls | input as $also | {generated_at:$now, projects:$ps, limits:$ls, also:$also}' | _osrc_hub_name_finish)"
+  local disk; disk="$(_osrc_inventory status 2>/dev/null)" || disk="Disk status unavailable"
+  doc="$(printf '%s\n' "$projects" "$limits" "$also" | jq -cn --argjson now "$now" --arg disk "$disk" 'input as $ps | input as $ls | input as $also | {generated_at:$now, projects:$ps, limits:$ls, also:$also, disk:$disk}' | _osrc_hub_name_finish)"
   # An empty answer is a failed export, never "nothing is running": the server then keeps its last good one.
   case "$doc" in '{'*) printf '%s\n' "$doc" ;; *) echo "hub export: could not assemble the export" >&2; return 1 ;; esac
 }
