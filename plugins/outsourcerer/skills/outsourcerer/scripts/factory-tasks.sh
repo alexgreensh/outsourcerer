@@ -311,8 +311,7 @@ _task_ready() {
   _task_list "$1" | _ft_jq -r "$_FACTORY_JQ_VIEW view | map(select(.derived == \"ready\")) | sort_by([.depth, idn]) | .[].id"
 }
 
-# _task_update_locked <plan> <tid> <filter> [jq args...] -> the write half of _task_update. Caller
-# holds the plan lock. Sets _FACTORY_LAST_FROM/_FACTORY_LAST_TO for the caller's wake decision.
+# Caller holds the plan lock. Capture the transition for the wake after unlock.
 _FACTORY_LAST_FROM=""; _FACTORY_LAST_TO=""
 _task_update_locked() {
   local plan="$1" tid="$2" filter="$3" cur new from to now f
@@ -330,7 +329,7 @@ _task_update_locked() {
   if [ -n "$receipt" ]; then
     _rules_record_receipt "$plan" "$tid" "$new"
   elif [ "$from" = held ] && [ "$to" != held ] && printf '%s' "$new" | _ft_jq -e '.hold.answered_by=="person"' >/dev/null; then
-    printf '%s' "$new" | _rules learn || echo "Answer saved, but learning failed." >&2
+    _rules_learn "$new" || echo "Answer saved. Decisions are unavailable." >&2
   fi
   if [ "$from" != "$to" ]; then
     _rules_state_event "$plan" "$tid" "$from" "$to" "$FACTORY_EVENT_NOTE" "$new" || echo "Could not log the task change." >&2
@@ -987,11 +986,11 @@ _plan_cli_show() {
   if [ "$json" = 1 ]; then
     _ft_jq -n --argjson p "$pj" --argjson t "$view" '{plan:$p,tasks:$t}'; return 0
   fi
-  printf '%s' "$view" | _ft_jq -r --argjson p "$pj" '
+  _rules_view "$view" "$plan" | _ft_jq -rs --argjson p "$pj" '
     def line(s): "  - \(.id) [\(s)] \(.title)";
     def first(s): (s // "" | tostring | split("\n")[0] | if length > 100 then .[0:100] + "..." else . end);
     def bucket(name; rows): [name] + (if (rows | length) == 0 then ["  (nothing)"] else rows end);
-    . as $all
+    .[1] as $past | .[0] as $all
     | (reduce $all[] as $t ({}; .[$t.id] = $t)) as $by
     | ["Plan \($p.name // "?"): \($p.goal // "")"]
       + (if ($p.repo // "") != "" then ["Repo: \($p.repo)\(if ($p.base_branch // "") != "" then " (base \($p.base_branch))" else "" end)"] else [] end)
@@ -999,6 +998,7 @@ _plan_cli_show() {
       + bucket("Captain'"'"'s Call";
           [ $all[] | select(.state == "held")
             | line("held") + " - needs a decision: \(first(.hold.reason))" + (if (.hold.until // "") != "" then " (by \(.hold.until))" else "" end) + (if .hold.person_only then "; needs a person" elif (.hold.default // "") != "" then "; default if no answer: \(.hold.default)" else "" end)
+              + (($past[.id] // $past.unavailable // []) | map("\n      " + .) | join(""))
               + "\n      answer with: outsourcerer task release \(.id) --plan \($p.name) --answer \"...\"" ]
           + [ $all[] | select(.state == "failed")
             | line("failed") + (if (.result // "") != "" then " - \(first(.result))" else "" end)
@@ -1175,7 +1175,7 @@ _task_cli_show() {
   local t; t="$(_task_get "$_TASK_PLAN" "$_TASK_TID")" || exit 1
   [ "$json" = 1 ] && { printf '%s\n' "$t" | _ft_jq .; return 0; }
   local derived; derived="$(_task_view "$_TASK_PLAN" | _ft_jq -r --arg id "$_TASK_TID" '.[] | select(.id == $id) | .derived + (if (.blocked_by|length) > 0 then " (waiting on " + (.blocked_by | map(.id + " " + .state) | join(", ")) + ")" else "" end)')"
-  printf '%s' "$t" | _ft_jq -r --arg d "$derived" --arg bd "$(_task_dir "$_TASK_PLAN" "$_TASK_TID")" "$_RULES_SHOW"'
+  _rules_view "$t" "$_TASK_PLAN" | _ft_jq -rs --arg d "$derived" --arg bd "$(_task_dir "$_TASK_PLAN" "$_TASK_TID")" "$_RULES_SHOW"'.[1] as $past | .[0] |
     "\(.plan)/\(.id): \(.title)",
     "  state:    \($d)",
     "  shape:    \(.shape)   verb: \(.verb)\(if .model != "" then "   model: " + .model else "" end)\(if .provider != "" then "   provider: " + .provider else "" end)",
@@ -1188,7 +1188,7 @@ _task_cli_show() {
     (if .hold.reason != "" then "  question: \(.hold.reason)\(if .hold.until != "" then " (by " + .hold.until + ")" else "" end)" else empty end),
     (if .state=="held" and .hold.person_only then "  person required (no automatic answer)" elif (.hold.default // "") != "" and .state == "held" then "  default:  \(.hold.default) (used if nobody answers by \(.hold.until))" else empty end),
     (if .hold.answer != "" then "  answer:   \(.hold.answer) [\(.hold.answered_by // "unknown")]\(if .hold.receipt and .state=="todo" and .hold.applied_at_attempt==.attempts then " rule \(.hold.rule_id), undo before start: outsourcerer rules undo \(.plan) \(.id) \(.hold.receipt)" elif .hold.rule_id then " rule \(.hold.rule_id)" elif (.hold.defaulted // false) then " (the default; nobody answered in time)" else "" end)" else empty end),
-    (.hold | show_relay),
+    (.hold | show_relay), (if .state=="held" then ($past[.id] // $past.unavailable // [])[] | "  " + . else empty end),
     (if .result != "" then "  result:   \(.result)" else empty end),
     (if .evidence != "" then "  evidence: \(.evidence)" else empty end),
     (if .landed == true then "  landed:   yes\(if (.landed_into // "") != "" then " into " + .landed_into else "" end)\(if (.landed_sha // "") != "" then " at " + (.landed_sha | tostring | .[0:12]) else "" end)" else empty end),
@@ -1277,7 +1277,7 @@ _task_cli_hold() {
   local saved; saved="$(_task_get "$_TASK_PLAN" "$tid")" || return 1
   [ "$(printf '%s' "$saved" | _ft_jq -r .state)" = held ] || return 0
   if printf '%s' "$saved" | _ft_jq -e '.hold.person_only' >/dev/null; then risk="person only"; fi
-  echo "$tid is held for a decision ($reason). Answer with: outsourcerer task release $tid --plan $_TASK_PLAN --answer \"...\""
+  printf '%s\n' "$tid is held for a decision ($reason).$(_rules_hints "$saved" "$_TASK_PLAN" | _ft_jq -r '.[][] | " " + .') Answer with: outsourcerer task release $tid --plan $_TASK_PLAN --answer \"...\""
   if [ -n "$def" ]; then
     case "$risk" in
       ''|reversible|safe) echo "With no answer by $until, plan run goes ahead with the default: $def" ;;

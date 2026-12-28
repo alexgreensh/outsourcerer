@@ -6,6 +6,16 @@ _RULES_SHOW='def show_relay:
   elif .undo_receipt then .undo_receipt | via("undo")
   else empty end;'
 
+# Check the whole reply before the relay clips it. Never honor a cloud override here.
+_rules_scan() {
+  (
+    local OSRC_SECRET_ALLOW_VALUE=0 OSRC_SECRET_HIT_COUNT=0
+    declare -F _secret_scan_text >/dev/null || . "${_RULES_PY%/*}/cloudgate.sh" || exit 1
+    die() { exit 1; }
+    _secret_scan_text "$1" && [ "$OSRC_SECRET_HIT_COUNT" = 0 ]
+  ) || { echo "Possible secret. Decision not saved." >&2; return 1; }
+}
+
 _rules_relay_help() {
   cat <<'EOF'
 Registered orchestrators can relay a chat reply with --said "exact words".
@@ -17,6 +27,7 @@ EOF
 # CLAUDE_CODE_CHILD_SESSION proves nothing here: Claude Code sets it in every shell, the orchestrator's included.
 _rules_relay() {
   local _OL_SELF="" _OL_SELF_KIND="" quote
+  _rules_scan "${1:-}" || return 1
   quote="$(printf '%s' "${1:-}" | _ft_jq -Rsec '.[0:500] | select(test("\\S"))')" || {
     echo "--said needs the user's exact words about this question." >&2
     return 2
@@ -28,13 +39,17 @@ _rules_relay() {
     echo "Only a registered orchestrator outside a lane, job or CI can relay --said." >&2
     return 1
   fi
-  _ft_jq -cn --arg session "$_OL_SELF" --argjson words "$quote" \
-    '{answered_by:"person",relayed_by:$session,said:$words}'
+  _ft_jq -cn --arg session "$_OL_SELF" --argjson words "$quote" --arg full "$1" \
+    '{answered_by:"person",relayed_by:$session,said:$words}
+      + (if ($full|length)>500 then {said_truncated:true} else {} end)'
 }
 
 _rules_help() {
   cat <<'EOF'
 outsourcerer rules list
+outsourcerer rules decide "QUESTION" --said "exact words"
+outsourcerer rules find "QUESTION" [--json]
+outsourcerer rules forget ID [--said "exact words"]
 outsourcerer rules accept|pause|delete|enforce|observe ID [--said "exact words"]
 outsourcerer rules literal ID TEXT [--said "exact words"]
 outsourcerer rules undo PLAN TASK RECEIPT [--said "exact words"]

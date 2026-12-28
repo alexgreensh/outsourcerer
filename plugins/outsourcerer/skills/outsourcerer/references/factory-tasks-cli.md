@@ -74,6 +74,43 @@ or an explicit `--force` override.
 
 ### Answer rules
 
+**Look up an earlier answer.** Select the plan with `outsourcerer plan use notes`.
+Plans in the same repository share decisions. A plan without a repository keeps its own.
+
+```sh
+outsourcerer rules find "Which format for notes?"
+outsourcerer rules find "Notes format?" --json
+outsourcerer rules decide "Which format for notes?" --said "Use Markdown."
+outsourcerer rules forget ID
+```
+
+`find` lists exact matches first, then questions with words in common. It works locally,
+without a model or network. Each result includes the original question, words, date,
+source and ID. JSON also includes the scope, known options and relay session. No matches
+prints `Nothing found.` or `[]`. A new answer to the same question says which ID it
+replaces. Older answers remain marked superseded.
+
+**Save a decision.** A personal task release saves the first **500 characters** of the
+person's words, using the quote from `--said` for a relay. Agent answers and deadline
+defaults stay out. For a decision without a task, use `rules decide` and type `decide`
+to confirm in a terminal. A registered orchestrator can relay the exact words instead.
+This command cannot create or accept a rule. A conflicting answer retires the old rule.
+
+**Read a reminder.** The question in `task hold`, `task show`, the Captain's Call in
+`plan show` and the lead held question in a local `supervise` event show up to **two**
+current matches. “You decided before” gives context only. It never supplies a default,
+releases a task or goes in a worker brief. Only an accepted exact rule can answer on
+its own. Tentative choices such as “maybe” or “for now”, one-time approvals and
+risky answers say “asks every time” with a reason. They cannot train a rule.
+
+**Forget an answer.** Use its decision ID from `find`. Confirm the ID in a terminal
+or relay the request with `rules forget ID --said "exact words"`. This clears that
+entry's words and any rule trained from it in `rules.sqlite`. It never restores an
+older answer. Original task records, event receipts and past work remain unchanged.
+The secret scan refuses suspected secrets before saving an answer. If the database is
+busy or damaged, the task can still be held or released. A missed answer can be
+recorded later with `rules decide`.
+
 **Answer in chat.** A registered orchestrator can pass along the user's reply without a separate
 terminal. Pass only words the user really wrote about this question. Silence, or an earlier answer
 to something else, is not an answer.

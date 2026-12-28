@@ -31,6 +31,7 @@ WRITES = {
     "verdict": r"printf '?(passed|failed|blocked)\b",
     "task": JSON_STATE,
     "rules": r'\["state"\] = "' + WORD + r'"',
+    "decision_memory": r'\bstate = "' + WORD + r'"',
     "review": JSON_STATE,
     "sent": JSON_STATE,
     "hosted": JSON_STATE,

@@ -9,7 +9,7 @@ _RULES_READ='def explicit_risk:
   then .hold.person_only = false else . end;'
 
 _rules_terminal() {
-  [ -t 0 ] && [ -t 2 ] && [ -z "${OSRC_JOB_DIR:-}${OSRC_JOB_TOKEN:-}${CLAUDECODE:-}${CODEX_THREAD_ID:-}${CI:-}" ]
+  [ -t 0 ] && [ -t 2 ] && [ -z "${OSRC_JOB_DIR:-}${OSRC_JOB_TOKEN:-}${OSRC_LANE:-}${CLAUDECODE:-}${CODEX_THREAD_ID:-}${CI:-}" ]
 }
 
 _rules_confirm() {
@@ -36,11 +36,29 @@ _rules_undo() {
   printf '%s/%s is held again. Its deadline default is off.\n' "$plan" "$tid"
 }
 
+_rules_history() {
+  local action="$1" text="${2:-}" value="${4:-}" relay='{}' plan
+  case "$action:$#:${3:-}" in
+    find:2:|find:3:--json) value="${3:-}" ;;
+    decide:4:--said)
+      _rules_scan "$text" || return 1
+      if _rules_terminal; then _rules_scan "$value" || return 1
+      else relay="$(_rules_relay "$value")" || return $?; fi ;;
+    forget:2:) ;;
+    forget:4:--said) relay="$(_rules_relay "$value")" || return $? ;;
+    *) _rules_help >&2; return 2 ;;
+  esac
+  [ -n "${text//[[:space:]]/}" ] || { _rules_help >&2; return 2; }
+  plan="$(_plan_resolve)" || return 1
+  _rules "$action" "$plan" "$text" "$value" "$relay"
+}
+
 cmd_rules() {
   local action="${1:-list}" rid="${2:-}" literal="" tid="" receipt="" relay='{}'
   shift || true
   case "$action" in
     -h|--help|help) _rules_help; return 0 ;;
+    decide|find|forget) _rules_history "$action" "$@"; return ;;
     list|ls) [ "$#" = 0 ] || { _rules_help >&2; return 2; }; _rules list; return ;;
     literal) literal="${2:-}"; shift 2 || { _rules_help >&2; return 2; } ;;
     accept|delete|enforce|observe|pause) shift || { _rules_help >&2; return 2; } ;;
@@ -58,6 +76,36 @@ cmd_rules() {
   else
     _rules "$action" "$rid" "$literal" "$relay"
   fi
+}
+
+_rules_learn() {
+  local fields
+  fields="$(printf '%s' "$1" | _ft_jq -r '[.title, .hold.reason, .hold.answer, .hold.said,
+    .hold.options, .hold.choices, .options, .choices] | .. | strings')" || return 1
+  _rules_scan "$fields" || return 1
+  printf '%s' "$1" | _rules learn
+}
+
+_rules_hints() {
+  if [ ! -e "$OSRC_HOME/rules.sqlite" ]; then printf '{}'
+  else printf '%s' "$1" | _rules hints view "$2" || printf '{"unavailable":["Decisions are unavailable."]}'; fi
+}
+
+# Send the view and its private display lines through stdin, even for a large plan.
+_rules_view() {
+  printf '%s\n' "$1"
+  _rules_hints "$1" "$2"
+}
+
+# Resolve the lead held task at delivery, keeping private history out of replay logs.
+_rules_event() {
+  local plan="${1#plan.}" tid task
+  _plan_name_ok "$plan" || return 0
+  case "$2" in *" task release "*" --plan $plan --answer '<your answer>'") ;; *) return 0 ;; esac
+  tid="${2##* task release }"; tid="${tid%% *}"
+  _task_id_ok "$tid" || return 0
+  task="$(_task_get "$plan" "$tid" 2>/dev/null)" || return 0
+  printf '%s' "$task" | _rules hints event "$plan" "$3" || printf ' | Decisions are unavailable.'
 }
 
 # Uses the old/new task and state locals of _task_update_locked.
@@ -120,6 +168,7 @@ _task_cli_release() {
   who="$by"
   case "$by" in
     person)
+      _rules_scan "$answer" || return 1
       if [ "$relay" != '{}' ]; then
         who="person (relayed by $(printf '%s' "$relay" | _ft_jq -r .relayed_by))"
       else
