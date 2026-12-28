@@ -165,6 +165,7 @@ _ALL_SUITES="$_ALL_SUITES test_devin_free_ratelimit"
 _ALL_SUITES="$_ALL_SUITES test_outcome_map"
 _ALL_SUITES="$_ALL_SUITES test_verdict"   # a check result teaches advise, about the model that ran (lib/verdict.sh)
 _ALL_SUITES="$_ALL_SUITES test_state_map"   # docs/STATE-MACHINES.md and the code name the same states, each with a way out
+_ALL_SUITES="$_ALL_SUITES test_machine"   # a job sent to another computer runs once or not at all (lib/machine.sh, machine-host.sh)
 _ALL_SUITES="$_ALL_SUITES test_lane_plan_limit"
 _ALL_SUITES="$_ALL_SUITES test_limit_park"   # a session at its plan limit parks its lane and moves the work (lib/limit-park.sh)
 _ALL_SUITES="$_ALL_SUITES test_limit_hop_owner"   # one stopped session, one owner: one hop per stop, never hop + watcher continue (torture H4/H5)

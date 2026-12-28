@@ -15,6 +15,8 @@ WRITES = {
     "verdict": r"printf '?(passed|failed|blocked)\b",
     "task": JSON_STATE,
     "review": JSON_STATE,
+    "sent": JSON_STATE,
+    "hosted": JSON_STATE,
     "lane": r"printf (live|ready|done|failed|gone)\b",
 }
 # Only these functions count, where the same words mean something else in the rest of the file.

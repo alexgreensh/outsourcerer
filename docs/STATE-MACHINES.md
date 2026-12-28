@@ -20,6 +20,9 @@ job:             launching -> running -> done   verdict: passed / failed / block
                                                  ^
 loop:            running -> check per attempt ---+
 remote lane:     live -> ready -> review item: queued -> inflight -> verdict -> lane done
+sent job:        offered -> accepted -> running -> done        (here; `unknown` while it cannot ask)
+                     |  one request, one answer     ^
+hosted job:      absent -> accepted -> running -> done         (on the other computer)
 ```
 
 ## Job
@@ -163,6 +166,56 @@ that record, without the network.
 | failed | a new push | live | `_osrc_remote_state_rec` |
 | ready | `lane rm` | gone | `osrc_remote_state` |
 
+## Sent job
+
+A job this computer sent to another one. Record: `$OSRC_HOME/machines/jobs/<id>.json`. `known` keeps the last
+state the other side confirmed; answers that arrive late never move it back. **Only `refused` or `canceled` means
+the work may run somewhere else.** The protocol is not connected to a command yet.
+
+<!-- machine: sent; files: lib/machine.sh; start: offered; final: refused done failed blocked canceled -->
+
+| From | Event | To | Code |
+|---|---|---|---|
+| offered | the other computer saved the job | accepted | `_machine_apply` |
+| offered | no answer, or an answer that makes no sense | unknown | `_machine_unsure` |
+| offered | withdrawn before it arrived: the id is reserved there, so a late offer is refused | refused | `_machine_reclaim` |
+| accepted | a worker started | running | `_machine_apply` |
+| accepted | no answer | unknown | `_machine_unsure` |
+| accepted | `cancel` before a worker started | canceled | `_machine_cancel` |
+| running | no answer | unknown | `_machine_unsure` |
+| running | finished | done | `_machine_apply` |
+| running | the worker failed | failed | `_machine_apply` |
+| running | the worker needs a person | blocked | `_machine_apply` |
+| running | `cancel` | canceling | `_machine_cancel` |
+| canceling | the worker stopped | canceled | `_machine_apply` |
+| canceling | the worker finished first | done | `_machine_apply` |
+| canceling | no answer | unknown | `_machine_unsure` |
+| unknown | asked again: an unconfirmed offer or cancel is sent again | accepted | `_machine_sync` |
+| unknown | asked again: it runs | running | `_machine_sync` |
+| unknown | asked again: it ended | done | `_machine_sync` |
+| unknown | withdrawn, and it never arrived | refused | `_machine_reclaim` |
+
+## Hosted job
+
+The same job on the computer that runs it. Record: `$OSRC_HOME/machine-host/jobs/<id>.json`, created in one step,
+so two offers, or an offer and a withdrawal, cannot both win. An unreadable record is an error, never `absent`.
+
+<!-- machine: hosted; files: lib/machine-host.sh; start: absent; final: refused done failed blocked canceled; derived: absent -->
+
+| From | Event | To | Code |
+|---|---|---|---|
+| absent | offer | accepted | `_mhost_offer` |
+| absent | withdrawal: reserves the id | refused | `_mhost_withdraw` |
+| absent | cancel: reserves the id | canceled | `_mhost_cancel` |
+| accepted | one worker takes it | running | `_mhost_start` |
+| accepted | cancel | canceled | `_mhost_cancel` |
+| running | finished | done | `_mhost_end` |
+| running | failed | failed | `_mhost_end` |
+| running | needs a person | blocked | `_mhost_end` |
+| running | cancel | canceling | `_mhost_cancel` |
+| canceling | the worker stopped | canceled | `_mhost_end` |
+| canceling | the worker finished first | done | `_mhost_end` |
+
 ## Not tabulated yet
 
 Listed so nobody takes this map for complete. Tabulate one when you change it.
@@ -180,3 +233,5 @@ Listed so nobody takes this map for complete. Tabulate one when you change it.
 |---|---|---|
 | A killed loop can leave its delegate running for a while | a quick resume may share the checkout with it; `--worktree` does not help, it is the same worktree | open |
 | `loop escalate` cannot be resumed | a killed or blocked ladder starts over | open, by design so far |
+| A hosted worker that dies leaves its job `running` or `canceling` there | the sender waits for an ending that never comes | open: the worker must tie the record to its bg job before `--on` ships |
+| A job the other computer accepted and then lost the record of | stays `unknown`; `cancel` closes it, but cannot prove nothing still runs there | open |
