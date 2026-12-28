@@ -6,6 +6,7 @@
 #   doctor                         Preflight: platform, state-home writability, lanes, auth, consent.
 #   brief                          Session-start handshake: ready lanes, live limits, conserve rec, mode.
 #   accounts [add NAME [DIR]|check NAME|rm NAME]  Manage Claude accounts; --account NAME selects one.
+#   heavy run|status|quiet|resume  Queue local commands by core and memory needs. See heavy --help.
 #   mode [status|autopilot|ask-first|hybrid|reset]   Driving mode (persisted; auto|manual still accepted).
 #   consent status|grant|revoke    Cloud-disclosure consent, remembered ONCE in ~/.outsourcerer
 #                                  (the secret-scan still runs on every delegation regardless).
@@ -10183,6 +10184,7 @@ _bg_capture_provider() {
 cmd_bg() {
   # flag-placement tolerance: global flags are legal between `bg` and the verb.
   while :; do case "${1:-}" in
+    --force)     local -x OSRC_JOBS_FORCE=1; shift ;;   # bypass live pressure, still take a slot
     --worktree)  export OSRC_WORKTREE=1; shift ;;
     --account)   [ -n "${2:-}" ] || die "--account needs a name"; OSRC_ACCOUNT="$2"; shift 2 ;;
     --cloud-ack) export OSRC_CLOUD_ACK=1; shift ;;
@@ -17289,7 +17291,7 @@ _loop_check() {
   fi
   [ "$_hm" = "done" ] && return "${OSRC_HEAVY_RC:-1}"
   if [ "$_hm" = "nice" ]; then
-    if _osrc_heavy_lock "${OSRC_HEAVY_LOCK_WAIT:-120}"; then _hl=1
+    if _osrc_admit_loop_lock "${OSRC_HEAVY_LOCK_WAIT:-120}"; then _hl=1
     else _osrc_heavy_stall "$check" "$PWD" "$outfile" "heavy-locked"; return "${OSRC_HEAVY_RC:-125}"; fi
     nice -n "${OSRC_HEAVY_NICE:-19}" bash -c "$check" > "$outfile" 2>&1 &
   else
@@ -17301,14 +17303,14 @@ _loop_check() {
     now=$(date +%s)
     if [ $(( now - started )) -ge "$secs" ]; then
       _kill_tree "$pid"
-      [ "$_hl" = "1" ] && _osrc_heavy_unlock
+      [ "$_hl" = "1" ] && _osrc_admit_loop_unlock
       printf '\n[outsourcerer] acceptance check TIMED OUT after %ss.\n' "$secs" >> "$outfile"
       wait "$pid" 2>/dev/null || true
       return 124
     fi
     sleep 1
   done
-  [ "$_hl" = "1" ] && _osrc_heavy_unlock
+  [ "$_hl" = "1" ] && _osrc_admit_loop_unlock
   wait "$pid" 2>/dev/null || rc=$?
   return "$rc"
 }
@@ -17934,10 +17936,8 @@ main() {
       *) break ;;
     esac
   done
-  # Snapshot THIS process's user command — internal sentinels stripped, global
-  # flags and verb+args in original order — so a refusing spend/cap gate can print NEXT
-  # = the exact refused command + --spend-ok after the verb (never a rebuilt approximation
-  # that drops --provider/--cloud-ack or misplaces consent after the task text). A main()
+  # Preserve argv without internal sentinels so a spend refusal can print the exact command
+  # with --spend-ok after the verb, including global flags and quoted task text. A main()
   # local: callees (cmd_bg, run_job, the spend gate) see it by dynamic scope; each process
   # (preflight child, detached job child) snapshots its own argv.
   local -a _OSRC_USER_ARGV=("$@"); ! declare -F _osrc_cashcap_argv >/dev/null || ! _osrc_cashcap_argv "$@" || set -- ${_OSRC_CC_ARGV[@]+"${_OSRC_CC_ARGV[@]}"}   # --cash-cap N anywhere -> OSRC_CASH_CAP (lib/cashcap.sh)
@@ -17977,10 +17977,8 @@ main() {
       session) [ "${1:-}" = "start" ] && _osrc_spend_next_build start ;;
     esac
   fi
-  # Fail fast + self-explaining if the state home is unwritable (sandboxed shell). Skipped for
-  # help/version/doctor: those must still run so they can DIAGNOSE the problem.
-  # Read-only handshake/status commands must still run in a sandbox (they only READ); mode setters
-  # enforce their own write inside _mode_persist.
+  # Skip the writable-home check for help/version/doctor so they can diagnose the problem.
+  # Read-only commands work in a sandbox. Mode setters check writes in _mode_persist.
   # tap is exempt too: `tap run` fires on EVERY statusline render and MUST reach its guaranteed
   # passthrough even when OSRC_HOME is unwritable (a preflight die would silently kill the user's
   # real statusline). Its write paths self-guard. brief/mode are read-only/self-guarding likewise.
@@ -18000,6 +17998,7 @@ main() {
     doctor)   doctor "$@" ;;                               # health probe; `doctor --fix` also repairs dead parity links
     brief)    cmd_brief ;;                                 # session-start handshake: lanes + limits + conserve + mode
     accounts) cmd_accounts "$@" ;;
+    heavy)    cmd_heavy "$@" ;;
     mode)     cmd_mode "$@" ;;                             # persisted copilot mode: status|auto|manual|hybrid|reset
     tap)      cmd_tap "$@" ;;                              # statusline limits tap: install|uninstall|status (universal limit-awareness)
     consent)  cmd_consent "$@" ;;                          # cloud-consent: status|grant|revoke (remembered ack)

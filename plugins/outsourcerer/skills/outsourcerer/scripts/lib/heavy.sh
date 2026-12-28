@@ -266,41 +266,34 @@ _OSRC_HEAVY_SEGS
 
 # ---- Mac load ----------------------------------------------------------------------------------
 # osrc_mac_load -> "load_per_core=<f> swap_pct=<n> (load1=<x> cores=<n> swap=<u>M/<t>M)".
-# Uses only sysctl + uptime (both stubbed in tests). "?" fields when unmeasurable -> the gate
+# Includes available memory from fanout. "?" fields when unmeasurable -> the gate
 # treats unknown load as NOT overloaded (fail-open; documented in the L10 report).
 osrc_mac_load() {
-  local cores load1 up swapline tot used pct lpc
+  local cores load1 up swapline tot used pct lpc mem="" LC_ALL=C
   cores="$(sysctl -n hw.ncpu 2>/dev/null)"
   case "$cores" in ''|*[!0-9]*|0) cores="$(sysctl -n hw.logicalcpu 2>/dev/null)" ;; esac
-  case "$cores" in ''|*[!0-9]*|0) cores=1 ;; esac
+  case "$cores" in ''|*[!0-9]*|0) cores="$(_osrc_fp_ncpu 2>/dev/null)" ;; esac
   up="$(uptime 2>/dev/null)"
   load1="$(printf '%s' "$up" | grep -oE 'load averages?:[^0-9]*[0-9]+(\.[0-9]+)?' | grep -oE '[0-9]+(\.[0-9]+)?$' | head -1)"
   swapline="$(sysctl -n vm.swapusage 2>/dev/null)"
   tot="$(printf '%s' "$swapline" | sed -n 's/.*total = \([0-9.]*\)[MG].*/\1/p' | head -1)"
   used="$(printf '%s' "$swapline" | sed -n 's/.*used = \([0-9.]*\)[MG].*/\1/p' | head -1)"
   lpc="?"; pct="?"
-  [ -n "$load1" ] && lpc="$(awk -v l="$load1" -v c="$cores" 'BEGIN{printf "%.2f", l/c}')"
+  [ -n "$load1" ] && [ -n "$cores" ] && lpc="$(awk -v l="$load1" -v c="$cores" 'BEGIN{printf "%.2f", l/c}')"
   if [ -n "$tot" ] && [ -n "$used" ]; then
     pct="$(awk -v u="$used" -v t="$tot" 'BEGIN{if (t+0>0) printf "%d", int(u*100/t+0.5); else print "?"}')"
   fi
-  printf 'load_per_core=%s swap_pct=%s (load1=%s cores=%s swap=%sM/%sM)\n' \
-    "$lpc" "$pct" "${load1:-?}" "$cores" "${used:-?}" "${tot:-?}"
+  mem="$(_osrc_fo_mem_mb 2>/dev/null)"
+  printf 'load_per_core=%s swap_pct=%s (load1=%s cores=%s swap=%sM/%sM) available_mb=%s\n' \
+    "$lpc" "$pct" "${load1:-?}" "${cores:-?}" "${used:-?}" "${tot:-?}" "${mem:-?}"
 }
 
 # _osrc_mac_overloaded -> rc 0 when 1-min load per core exceeds OSRC_MAC_LOAD_MAX_PC (default 2)
 # or swap use exceeds OSRC_MAC_SWAP_MAX_PCT (default 80). Unknown readings never overload.
 _osrc_mac_overloaded() {
-  local load lpc spct
-  load="$(osrc_mac_load 2>/dev/null)"
-  lpc="$(printf '%s' "$load" | sed -n 's/.*load_per_core=\([^ ]*\).*/\1/p')"
-  spct="$(printf '%s' "$load" | sed -n 's/.*swap_pct=\([^ ]*\).*/\1/p')"
-  case "$lpc" in ''|?|*[!0-9.]*) ;; *)
-    awk -v a="$lpc" -v b="${OSRC_MAC_LOAD_MAX_PC:-2}" 'BEGIN{exit !(a+0>b+0)}' && return 0 ;;
-  esac
-  case "$spct" in ''|?|*[!0-9.]*) ;; *)
-    awk -v a="$spct" -v b="${OSRC_MAC_SWAP_MAX_PCT:-80}" 'BEGIN{exit !(a+0>b+0)}' && return 0 ;;
-  esac
-  return 1
+  local reason
+  reason="$(_osrc_admit_pressure "$(osrc_mac_load)" 0)"
+  [ -n "$reason" ]
 }
 
 # ---- events: L1's lanes/events.jsonl contract + stderr mirror -------------------------------

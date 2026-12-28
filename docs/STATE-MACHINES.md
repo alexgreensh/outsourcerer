@@ -54,6 +54,25 @@ One delegated run. State: `$OSRC_JOBS/<id>/status`. Words and readers: `lib/job_
 
 An ended job never changes. Trying again is a new job.
 
+## Heavy admission
+
+Each `heavy run` holds its place by process ID and start time. The command takes over that
+process. The next queue read reclaims finished or abandoned places. A quiet reservation
+has a deadline and survives the session that asked for it.
+
+<!-- machine: admission; files: lib/admit.sh; start: absent; final: absent; derived: absent -->
+
+| From | Event | To | Code |
+|---|---|---|---|
+| absent | join in arrival order | waiting | `_osrc_admit_step` |
+| waiting | earlier request, quiet time or insufficient room, retry | waiting | `_osrc_admit_step` |
+| waiting | at the front with room | running | `_osrc_admit_step` |
+| waiting | canceled, loop lock timeout or waiter died | absent | `_osrc_admit_step` |
+| running | exit, failed launch, signal or dead holder | absent | `_osrc_admit_step` |
+| absent | reserve quiet time | quiet | `_osrc_admit_step` |
+| quiet | extend deadline | quiet | `_osrc_admit_step` |
+| quiet | deadline expires or resume, waiters retry | absent | `_osrc_admit_step` |
+
 ## Loop
 
 A bounded delegate, check, retry cycle. State: `$OSRC_HOME/loops/<id>/state`; every reader asks `_loop_state`.
