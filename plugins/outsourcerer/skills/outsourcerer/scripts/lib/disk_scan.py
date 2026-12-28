@@ -12,8 +12,12 @@ import time
 # -I excludes the script directory. Load only siblings of this installed file.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import disk_discovery as discovery
+import disk_remove as tree
 import disk_space as space
 import disk_sweep as claims
+
+SCAN_ENTRIES = 10_000
+SCAN_SECONDS = 0.2
 
 
 class Review(ValueError):
@@ -23,12 +27,30 @@ class Review(ValueError):
 def tree_age(path, device, problems=None, files=None, observed=None):
     pending = [path]
     newest = path.lstat().st_mtime
-    stop = time.monotonic() + min(0.2, claims.remaining())
+    stop = time.monotonic() + SCAN_SECONDS
     count = 0
+    steps = 0
+    linked = False
+    offset = len(str(path)) + 1
+
+    def budget():
+        nonlocal steps
+        large = count > SCAN_ENTRIES or time.monotonic() >= stop
+        if observed is None:
+            if large:
+                raise Review("large, the sweep checks it in full")
+        else:
+            observed.large |= large
+            if count > tree.MAX_ENTRIES:
+                raise Review(f"over {tree.MAX_ENTRIES:,} entries, keeping folder")
+            if steps % 256 == 0:
+                observed.poll()
+            steps += 1
+        claims.remaining()
+
     while pending:
         current = pending.pop()
-        if time.monotonic() >= stop:
-            raise Review("too large to verify inactivity within the scan budget")
+        budget()
         if claims.folder(current)[0] != device:
             raise ValueError("nested mount point or link")
         if problems and current != path:
@@ -40,23 +62,24 @@ def tree_age(path, device, problems=None, files=None, observed=None):
         with os.scandir(current) as entries:
             for entry in entries:
                 count += 1
-                if count > 10000 or time.monotonic() >= stop:
-                    raise Review("too large to verify inactivity within the scan budget")
+                budget()
                 if discovery.protected(entry.name):
                     raise ValueError("contains a protected path: " + entry.name)
                 info = entry.stat(follow_symlinks=False)
-                if observed is not None:
-                    observed[os.path.relpath(entry.path, path)] = info
                 if info.st_dev != device:
                     raise ValueError("crosses a volume boundary")
                 newest = max(newest, info.st_mtime)
                 if stat.S_ISDIR(info.st_mode):
                     pending.append(Path(entry.path))
-                elif not stat.S_ISREG(info.st_mode) or info.st_nlink > 1:
-                    raise Review("contains a link or special file")
-                elif files is not None:
-                    files.append(entry.path)
-    return max(0, int(time.time() - newest))
+                elif stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode):
+                    linked |= stat.S_ISREG(info.st_mode) and info.st_nlink > 1
+                    if files is not None:
+                        files.append(entry.path)
+                else:
+                    raise Review("contains a special file")
+                if observed is not None:
+                    observed.entries[entry.path[offset:]] = tree.stamp(info, device)
+    return max(0, int(time.time() - newest)), linked
 
 
 def ignored_output(repo, path, files):
@@ -83,6 +106,42 @@ def no_open_files(path):
     if result.stderr or result.returncode not in (0, 1):
         raise ValueError("could not verify open files")
     if result.stdout:
+        raise ValueError("files open under this folder")
+
+
+def check_open_files(path, identity, observed):
+    if observed is None or not observed.large:
+        return no_open_files(path)
+    # +D walks every entry again. Match the open descriptors to our lstat
+    # identities instead, including directories and names outside the tree.
+    result = subprocess.run(["lsof", "-nP", "-F0pftDi"], timeout=min(1, claims.remaining()),
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if result.stderr or result.returncode or not result.stdout.endswith(b"\0\n"):
+        raise ValueError("could not verify open files")
+    opened = set()
+    pid = None
+    saw_self = False
+    for line in result.stdout.splitlines():
+        if not line.endswith(b"\0"):
+            raise ValueError("incomplete open file listing")
+        fields = {part[:1]: part[1:] for part in line[:-1].split(b"\0")}
+        if b"p" in fields:
+            pid = int(fields[b"p"])
+            continue
+        if not pid or not fields.get(b"f") or fields.get(b"t") in (None, b"", b"unknown"):
+            raise ValueError("incomplete open file listing")
+        if b"D" in fields and b"i" in fields:
+            device, inode = int(fields[b"D"], 16), int(fields[b"i"])
+            if pid == os.getpid() and fields[b"f"] == b"cwd":
+                cwd = os.stat(".")
+                saw_self = (device, inode) == (cwd.st_dev, cwd.st_ino)
+            if device == identity[0]:
+                opened.add(inode)
+        elif fields[b"t"] in (b"REG", b"DIR", b"LINK", b"VREG", b"VDIR", b"VLNK"):
+            raise ValueError("incomplete open file identity")
+    if not saw_self:
+        raise ValueError("could not verify open file listing")
+    if identity[1] in opened or any(item[0] in opened for item in observed.entries.values()):
         raise ValueError("files open under this folder")
 
 
@@ -157,7 +216,9 @@ def inspect_folder(home, path, source, keep, problems, cache, *, held=None, obse
             if record:
                 repo = next((p for p in path.parents if discovery.metadata(p / ".git")), None)
             files = [] if repo else None
-            row["age_s"] = tree_age(path, identity[0], problems, files, observed)
+            row["age_s"], linked = tree_age(path, identity[0], problems, files, observed)
+            if linked:
+                marker += ", hard links may make the gain smaller than the size"
         row["measure"] = True
         if not record:
             row["group"] = "unclaimed"
@@ -171,7 +232,7 @@ def inspect_folder(home, path, source, keep, problems, cache, *, held=None, obse
             raise ValueError("protected application data")
         # A sweep already owns the journal. Reopening it would deadlock.
         result = (claims.current(home, path, "check") if held is None
-                  else claims.check(home, path, record.copy()))
+                  else claims.check(home, path, record.copy(), idle_age_s=row["age_s"]))
         row["claim"].update(state=result["state"], reason=result["reason"])
         if result["claim_id"] != record["claim_id"]:
             raise ValueError("claim changed during scan, retry")
@@ -181,9 +242,13 @@ def inspect_folder(home, path, source, keep, problems, cache, *, held=None, obse
             raise ValueError(result["reason"])
         if row["age_s"] < 3600:
             raise ValueError("changed within the last hour")
+        if observed is not None:
+            observed.poll()
         if repo:
             marker += ", " + ignored_output(repo, path, files)
-        no_open_files(path)
+            if observed is not None:
+                observed.poll()
+        check_open_files(path, identity, observed)
         with (nullcontext(held) if held is not None else claims.journal(home, path, False)) as stream:
             stream.seek(0)
             claims.verify(record, path)

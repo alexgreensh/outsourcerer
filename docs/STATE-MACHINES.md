@@ -345,11 +345,11 @@ path. Claims and the keep list remain in force.
 | found | No claim, list only | unclaimed | `inspect_folder` |
 | found | Replaced watch, matching damaged record, unreadable keep list, active use or failed check | kept | `inspect_folder` |
 | found | Checkout output with tracked files, incomplete ignore evidence or a nested repository | kept | `inspect_folder` |
-| found | Links or too much to check for inactivity | review | `inspect_folder` |
+| found | Special files or over 10,000 entries or 0.2 seconds to verify inactivity | review | `inspect_folder` |
 | found | Marked output, own ended claim, quiet for at least 1 hour, no open files, Git checks pass where applicable | candidate | `inspect_folder` |
 | unclaimed | Adopt under a watched root and rescan | found | `adopt` |
 | kept | Retry after failure, timeout or renewal | found | `inspect_folder` |
-| review | Resume after manual review | found | `inspect_folder` |
+| review | Retry on scan or check a large claimed folder in full during sweep | found | `inspect_folder` |
 | candidate | Recheck on the next scan | found | `inspect_folder` |
 
 ## Disk sweep
@@ -358,6 +358,9 @@ The switch belongs to one state home. Only an explicit interactive opt-in
 enables heartbeat passes. Preview never advances the cursor or resumes an intent.
 Off stops admission immediately. A crash before intent leaves nothing to recover.
 After intent, the next enabled pass checks both names under the claim lock.
+The detached worker budgets 25 seconds and 3 slots. It stops after the
+first large folder. Hard links share data across names. Symlinks are
+checked and unlinked by their own identity. Neither blocks recovery.
 
 <!-- machine: sweep; files: lib/disk_pass.py; start: off; final: off removed kept interrupted -->
 
@@ -367,9 +370,10 @@ After intent, the next enabled pass checks both names under the claim lock.
 | off | Person enables this home | on | `configure` |
 | on | Off or invalid switch | off | `switch` |
 | on | Busy, another pass, renewal or crash before selection, retry next beat | on | `run_pass` |
-| on | Select next claim | checking | `inspect_claim` |
+| on | No intent and original gone (report once, retain journal) or active job, session or date, skip without a slot | on | `run_pass` |
+| on | Select next claim, up to 300,000 entries | checking | `inspect_claim` |
 | on | Unfinished intent found | interrupted | `recover` |
-| checking | Off, busy, timeout, renewal or failed check | kept | `inspect_claim` |
+| checking | Off, busy, timeout, waiting renewal, special file or incomplete open-file check | kept | `inspect_claim` |
 | checking | Crash before intent, retry from cursor | on | `run_pass` |
 | checking | Candidate verified under lock and intent saved | moving | `move` |
 | moving | Off, busy, renewal or mismatch, restore only to a vacant name | kept | `restore` |

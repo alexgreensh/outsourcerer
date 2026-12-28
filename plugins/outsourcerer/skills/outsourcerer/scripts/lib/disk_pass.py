@@ -19,8 +19,9 @@ import disk_scan as scan
 import disk_space as space
 import disk_sweep as claims
 
-BUDGET = 4
+BUDGET = 25
 LIMIT = 3
+INTENT_LIMIT = 256 << 20
 
 
 def sync_dir(root):
@@ -99,13 +100,32 @@ def ready(root, preview):
         raise ValueError("machine busy or load unknown")
 
 
+class Observation:
+    def __init__(self, root, path, preview):
+        self.root = root
+        self.preview = preview
+        self.renew = root / (claims.journal_name(path) + ".renew")
+        self.entries = {}
+        self.large = False
+
+    def poll(self):
+        ready(self.root, self.preview)
+        # A renewal holds this lock while waiting for our journal. Never wait
+        # in the opposite direction, or create a lock during preview.
+        if self.renew and discovery.metadata(self.renew):
+            with claims.locked(self.renew, create=False, wait=0):
+                pass
+
+
 def write_intent(file, data):
-    payload = json.dumps(data, sort_keys=True).encode()
+    payload = json.dumps(data, separators=(",", ":")).encode()
+    if len(payload) + 65 > INTENT_LIMIT:
+        raise ValueError("intent too large to recover")
     save(file, hashlib.sha256(payload).hexdigest().encode() + b"\n" + payload)
 
 
 def read_intent(file, path):
-    digest, _, payload = space.read_bytes(file, 64 << 20).partition(b"\n")
+    digest, _, payload = space.read_bytes(file, INTENT_LIMIT).partition(b"\n")
     if digest != hashlib.sha256(payload).hexdigest().encode():
         raise ValueError("damaged intent")
     data = json.loads(payload)
@@ -185,7 +205,8 @@ def verify_journal(stream, record):
         raise ValueError("claim renewed")
 
 
-def finish(parent, file, data, log, preview):
+def finish(parent, file, data, log, observed):
+    preview = observed.preview
     root = file.parent
     path = private_path(data)
     expected = data["identity"]
@@ -196,11 +217,12 @@ def finish(parent, file, data, log, preview):
         raise ValueError("keep list protects this folder")
     if discovery.metadata(root / claims.journal_name(path)):
         raise ValueError("private folder claimed")
-    entries = tree.snapshot(parent, path, expected, resume=True)
+    entries = tree.snapshot(parent, path, expected, observed.poll, prior=data["entries"])
     if (data["phase"] == "moving" and entries != data["entries"]
             or any(data["entries"].get(k) != v for k, v in entries.items())):
         raise ValueError("contents changed since intent")
-    scan.no_open_files(path)
+    observed.entries = entries
+    scan.check_open_files(path, expected, observed)
     ready(root, preview)
     if data["phase"] == "moving" and tree.lookup(parent, Path(data["path"]).name):
         raise ValueError("original name occupied, keeping both names")
@@ -227,6 +249,7 @@ def finish(parent, file, data, log, preview):
     guard()
     tree.remove_contents(parent, path, expected, entries, guard)
     data["phase"] = "empty"
+    data["entries"] = {}
     write_intent(file, data)
     ready(root, False)
     verify_log(root, log)
@@ -246,14 +269,15 @@ def restore(parent, file, data):
     forget(file)
 
 
-def move(parent, file, data, stream, record, log):
+def move(parent, file, data, stream, record, log, observed):
     root = file.parent
     path = Path(data["path"])
     private = private_path(data)
     state = "moving"
     data["phase"] = state
     write_intent(file, data)
-    with claims.locked(root / (claims.journal_name(path) + ".renew"), wait=0):
+    with claims.locked(observed.renew, wait=0):
+        observed.renew = None
         verify_journal(stream, record)
         ready(root, False)
         if not tree.match(tree.lookup(parent, path.name), data["identity"]):
@@ -267,16 +291,18 @@ def move(parent, file, data, stream, record, log):
                 forget(file)
                 raise ValueError("moved identity mismatch, restored")
             verify_journal(stream, record)
-            return finish(parent, file, data, log, False)
+            return finish(parent, file, data, log, observed)
         except space.ERRORS:
             if data["phase"] == "moving" and discovery.metadata(file):
                 restore(parent, file, data)
             raise
 
 
-def recover(parent, file, record, preview):
+def recover(parent, file, record, observed):
+    preview = observed.preview
     state = "interrupted"
     data = read_intent(file, record["path"])
+    observed.large = data.get("large", False) or len(data["entries"]) > scan.SCAN_ENTRIES
     original = Path(data["path"])
     private = private_path(data)
     old = tree.lookup(parent, original.name)
@@ -298,39 +324,39 @@ def recover(parent, file, record, preview):
         return state, f"restore conflict, keeping both names including {private}"
     with log_stream(file.parent.parent, preview) as log:
         try:
-            return finish(parent, file, data, log, preview)
+            return finish(parent, file, data, log, observed)
         except space.ERRORS:
             if not preview and data["phase"] == "moving":
                 restore(parent, file, data)
             raise
 
 
-def inspect_claim(home, path, source, problems, cache, stream, file, preview):
+def inspect_claim(home, path, source, problems, cache, stream, file, observed):
+    preview = observed.preview
     state = "checking"
     record = source["claim"]
     keep, _ = discovery.keep_list()
-    observed = {}
     row = scan.inspect_folder(home, path, source, keep, problems, cache, held=stream, observed=observed)
     if row["group"] != "candidate":
         state = "kept"
         return state, row["reason"]
     with tree.open_parent(path) as parent, log_stream(home, preview) as log:
-        entries = {name: tree.stamp(info, row["identity"][0]) for name, info in observed.items()}
-        if tree.snapshot(parent, path, row["identity"]) != entries:
+        entries = observed.entries
+        if tree.snapshot(parent, path, row["identity"], observed.poll) != entries:
             raise ValueError("contents changed during eligibility check")
         before = space.free_kb(path.parent)
         if before is None:
             raise ValueError("cannot measure free space before removal")
-        ready(file.parent, preview)
+        observed.poll()
         if preview:
             return state, "would remove " + row["reason"] + ", size " + space.amount(row["size_kb"])
         data = dict(path=str(path), identity=row["identity"], claim_id=record["claim_id"],
                     rule=row["reason"], before_kb=before, entries=entries, id=uuid.uuid4().hex,
-                    size_kb=row["size_kb"])
-        return move(parent, file, data, stream, record, log)
+                    size_kb=row["size_kb"], large=observed.large)
+        return move(parent, file, data, stream, record, log, observed)
 
 
-def inspect_one(home, path, preview):
+def inspect_one(home, path, observed):
     root = home / "disk-claims"
     file = root / (claims.journal_name(path) + ".intent")
     found, problems = {}, discovery.Problems()
@@ -350,9 +376,9 @@ def inspect_one(home, path, preview):
             if "manifest" in source or "nested" in source:
                 raise ValueError("new manifest or nested claim")
             with tree.open_parent(path) as parent:
-                return recover(parent, file, record, preview)
+                return recover(parent, file, record, observed)
         return inspect_claim(home, path, source, problems, space.load(root / "sizes.json"),
-                             stream, file, preview)
+                             stream, file, observed)
 
 
 def run_pass(home, preview=False):
@@ -368,7 +394,15 @@ def run_pass(home, preview=False):
         with (nullcontext() if preview and not discovery.metadata(lock)
               else claims.locked(lock, create=not preview, wait=0)):
             cursor = root / "sweep-last.json"
-            last = space.load(cursor).get("cursor", "")
+            previous = space.load(cursor)
+            last = previous.get("cursor", "")
+            gone = previous.get("gone", {})
+
+            def checkpoint(defer=None):
+                if not preview:
+                    progress = dict(cursor=last, reports=reports, gone=gone, defer=defer)
+                    save(cursor, json.dumps(progress).encode())
+
             found, problems = {}, discovery.Problems()
             discovery.recorded(home, found, problems)
             paths = {claims.journal_name(p): str(p) for p, source in found.items() if "claim" in source}
@@ -382,22 +416,43 @@ def run_pass(home, preview=False):
             ordered = sorted(paths.values(), key=lambda n: (n <= last, n))
             # Prioritize recovery without letting an ambiguous intent starve new claims.
             next_recovery = next((name for name in ordered if name in pending), None)
-            if next_recovery:
+            if next_recovery and next_recovery != previous.get("defer"):
                 ordered.remove(next_recovery)
                 ordered.insert(0, next_recovery)
-            for name in ordered[:LIMIT]:
+            slots = 0
+            for name in ordered:
                 ready(root, preview)
-                if not preview:
-                    save(cursor, json.dumps(dict(cursor=name, reports=reports)).encode())
+                path = Path(name)
+                last = name
+                record = found[path]["claim"]
+                observed = Observation(root, path, preview)
                 try:
-                    state, reason = inspect_one(home, Path(name), preview)
+                    # A missing original is normal during recovery. Never
+                    # short-circuit an intent, even for a now active claim.
+                    if name not in pending:
+                        if discovery.metadata(path) is None:
+                            if gone.get(name) != record["claim_id"]:
+                                reports.append(f"gone {ascii(name)}: claim journal retained")
+                                gone[name] = record["claim_id"]
+                            continue
+                        gone.pop(name, None)
+                        if (record["state"] == "claimed"
+                                and record["until"].startswith(("job:", "session:", "date:"))
+                                and claims.check(home, path, record.copy())["state"] == "claimed"):
+                            continue
+                    checkpoint()
+                    state, reason = inspect_one(home, path, observed)
                 except space.ERRORS as exc:
-                    intent = root / (claims.journal_name(Path(name)) + ".intent")
+                    intent = root / (claims.journal_name(path) + ".intent")
                     state = "interrupted" if discovery.metadata(intent) else "kept"
                     reason = str(exc)
                 reports.append(f"{state} {ascii(name)}: {ascii(reason)}")
-                if not preview:
-                    save(cursor, json.dumps(dict(cursor=name, reports=reports)).encode())
+                slots += 1
+                checkpoint(name if observed.large and state == "interrupted" else None)
+                if observed.large or slots >= LIMIT:
+                    break
+            else:
+                checkpoint()
             if problems.warnings:
                 reports.extend(problems.warnings)
     except space.ERRORS as exc:
@@ -424,7 +479,7 @@ def main(home, action):
             raise ValueError("linked state directory")
         for report in space.load(root / "sweep-last.json").get("reports", []):
             print("Last pass:", ascii(report))
-        for report in run_pass(home, preview=True) or ["No claims."]:
+        for report in run_pass(home, preview=True) or ["No claims to inspect this pass."]:
             print(report)
     else:
         raise ValueError("expected disk sweep [on|off]")

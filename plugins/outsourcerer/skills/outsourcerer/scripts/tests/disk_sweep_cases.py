@@ -29,8 +29,7 @@ def check_home(scratch):
 def age(folder):
     old = time.time() - 7200
     for path in [*folder.rglob("*"), folder]:
-        if not path.is_symlink():
-            os.utime(path, (old, old))
+        os.utime(path, (old, old), follow_symlinks=False)
 
 
 def stop():
@@ -190,19 +189,115 @@ class Cases(unittest.TestCase):
         self.assertIn("leftovers-keep", report)
         self.assertTrue(nested.is_dir() and kept.is_dir())
 
-    def test_cargo_and_link_review(self):
+    def test_cargo_links(self):
         path = self.folder("cargo", marker=False)
         (path / ".rustc_info.json").write_text("{}")
         (path / "debug").mkdir()
         (path / "debug/output").touch()
+        outside = self.base / "outside"
+        outside.mkdir()
+        os.link(path / "data", outside / "saved")
+        os.link(path / "data", path / "debug/alias")
+        (path / "link").symlink_to(outside)
+        (path / "dangling").symlink_to(outside / "missing")
         age(path)
-        other = self.folder("link")
-        (other / "alias").symlink_to(other / "data")
-        age(other)
         report = self.tick()
         self.assertIn("Cargo marker", report)
+        self.assertIn("hard links", report)
         self.assertFalse(path.exists())
-        self.assertTrue((other / "data").exists())
+        self.assertEqual((outside / "saved").read_bytes(), b"fixture")
+
+    def test_skip_live_and_report_gone_once(self):
+        live = [self.folder("a" + str(i), released=False) for i in range(4)]
+        job = self.home / "jobs" / "active"
+        job.mkdir(parents=True)
+        (job / "status").write_text("running\n")
+        claims.claim(self.home, live[0], "running", "job:active")
+        gone = self.folder("missing")
+        gone.rename(self.base / "elsewhere")
+        ended = [self.folder("z" + str(i)) for i in range(3)]
+        self.assertIn("gone " + ascii(str(gone)), self.tick(True))
+        self.assertIn("gone " + ascii(str(gone)), self.tick())
+        self.assertTrue(all(p.is_dir() for p in live))
+        self.assertFalse(any(p.exists() for p in ended))
+        self.assertNotIn(str(gone), self.tick())
+        self.assertTrue((self.root / claims.journal_name(gone)).is_file())
+
+    def test_resume_last_hard_link(self):
+        path = self.folder()
+        os.link(path / "data", path / "alias")
+        age(path)
+        unlink = os.unlink
+
+        def interrupt(name, **kwargs):
+            unlink(name, **kwargs)
+            if name in ("data", "alias"):
+                stop()
+
+        self.crash(patch.object(os, "unlink", interrupt))
+        self.assertIn("removed", self.tick())
+        self.assertEqual(len(self.receipts()), 1)
+
+    def test_special_file_still_protected(self):
+        path = self.folder()
+        os.mkfifo(path / "pipe")
+        age(path)
+        self.assertIn("special file", self.tick())
+        self.assertTrue((path / "pipe").is_fifo())
+
+    def listing(self, extra=b""):
+        cwd = os.stat(".")
+        output = (f"p{os.getpid()}\0\nfcwd\0tDIR\0D{cwd.st_dev:#x}\0i{cwd.st_ino}\0\n").encode()
+        return subprocess.CompletedProcess(["lsof"], 0, output + extra, b"")
+
+    def test_large_sweep_and_resume(self):
+        path = self.folder("big")
+        for i in range(10_000):
+            (path / str(i)).touch()
+        age(path)
+        with self.assertRaisesRegex(scan.Review, "large, the sweep checks it in full"):
+            scan.tree_age(path, path.stat().st_dev)
+        later = self.folder("later")
+        with patch.object(scan.subprocess, "run", side_effect=lambda *a, **kw: self.listing()) as lsof:
+            self.assertIn("would remove", self.tick(True))
+            self.assertEqual(lsof.call_count, 1)
+            self.assertNotIn("+D", lsof.call_args.args[0])
+            self.crash(patch.object(tree, "remove_contents", lambda *args: stop()))
+            self.assertIn("removed", self.tick())
+            self.assertEqual(lsof.call_count, 2)
+        self.assertFalse(path.exists())
+        self.assertTrue(later.is_dir())
+        self.assertEqual(len(self.receipts()), 1)
+
+    def test_large_open_or_incomplete(self):
+        path = self.folder()
+        info = (path / "data").stat()
+        busy = self.listing(f"f7\0tREG\0D{info.st_dev:#x}\0i{info.st_ino}\0\n".encode())
+        with patch.object(scan, "SCAN_ENTRIES", 1):
+            with patch.object(scan.subprocess, "run", return_value=self.listing(b"f7\0tREG")):
+                self.assertIn("could not verify", self.tick())
+            with patch.object(scan.subprocess, "run", side_effect=[self.listing(), busy]):
+                self.assertIn("files open", self.tick())
+        self.assertTrue((path / "data").is_file())
+
+    def test_renewal_during_walk(self):
+        path = self.folder()
+        for i in range(300):
+            (path / str(i)).touch()
+        age(path)
+        with patch.object(scan, "check_open_files", side_effect=AssertionError("did not yield")):
+            self.renew_during(path, tree, "stamp")
+
+    def test_idle_uses_full_walk(self):
+        path = self.folder(claimed=False)
+        (path / "link").symlink_to(self.base / "missing")
+        claims.claim(self.home, path, "idle", "idle:1")
+        age(path)
+        with patch.object(claims, "idle_end", side_effect=AssertionError("second walk")):
+            self.assertIn("recent file", self.tick())
+            for entry in [*path.iterdir(), path]:
+                os.utime(entry, (100, 100), follow_symlinks=False)
+            self.assertIn("removed", self.tick())
 
     def test_protection(self):
         paths = []
@@ -279,7 +374,13 @@ class Cases(unittest.TestCase):
 
     def test_renewal_wins(self):
         path = self.folder()
-        original = sweep.write_intent
+        self.renew_during(path, sweep, "write_intent")
+        self.tick()
+        self.assertTrue(path.is_dir())
+        self.assertFalse(list(self.root.glob("*.intent")))
+
+    def renew_during(self, path, module, name):
+        original = getattr(module, name)
         announced = threading.Event()
         publish = claims.publish
 
@@ -290,19 +391,18 @@ class Cases(unittest.TestCase):
         worker = threading.Thread(target=claims.claim,
                                   args=(self.home, path, "renewed", "date:2099-01-01"))
 
-        def renew(file, data):
-            original(file, data)
-            worker.start()
-            self.assertTrue(announced.wait(2))
+        def renew(*args):
+            result = original(*args)
+            if worker.ident is None:
+                worker.start()
+                self.assertTrue(announced.wait(2))
+            return result
 
-        with patch.object(sweep, "write_intent", renew), patch.object(claims, "publish", signal):
-            self.tick()
+        with patch.object(module, name, renew), patch.object(claims, "publish", signal):
+            self.assertIn("another check", self.tick())
             worker.join(5)
         self.assertFalse(worker.is_alive())
         self.assertEqual(claims.current(self.home, path, "check")["why"], "renewed")
-        self.tick()
-        self.assertTrue(path.is_dir())
-        self.assertFalse(list(self.root.glob("*.intent")))
 
     def test_two_sweepers(self):
         path = self.folder()

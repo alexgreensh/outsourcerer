@@ -139,8 +139,8 @@ assert {p for p in rows if rows[p]["group"] == "candidate"} == {cache}
 assert rows[outside]["group"] == "kept" and rows[outside]["owner"] == "builder"
 assert rows[created]["owner"] == "lane" and rows[work]["kind"] == "worktree"
 assert rows[cargo]["group"] == "unclaimed" and rows[cargo]["size_kb"] is None
-assert rows[root / "linked"]["group"] == rows[root / "large"]["group"] == "review"
-for name in ("busy", "uncertain", "new", "nested", "private", "held here"):
+assert rows[root / "large"]["group"] == "review"
+for name in ("busy", "uncertain", "new", "linked", "nested", "private", "held here"):
     assert rows[root / name]["group"] == "kept", rows[root / name]
 assert root / "target" not in rows and Path.home() / "outside" not in rows
 assert not any(p.name == "data" for p in rows)

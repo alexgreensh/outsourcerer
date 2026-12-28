@@ -462,8 +462,8 @@ def idle_end(path, days):
                     return False, "recent file change"
                 if stat.S_ISDIR(item.st_mode):
                     pending.append(Path(entry.path))
-                elif not stat.S_ISREG(item.st_mode):
-                    raise ValueError("cannot verify link or special file")
+                elif not (stat.S_ISREG(item.st_mode) or stat.S_ISLNK(item.st_mode)):
+                    raise ValueError("cannot verify special file")
     if time.monotonic() > deadline:
         raise TimeoutError("idle check timed out")
     return True, "idle for at least " + days + " days"
@@ -482,14 +482,21 @@ def evaluate(home, path, record):
     return idle_end(path, value)
 
 
-def check(home, path, record):
+def check(home, path, record, *, idle_age_s=None):
     try:
         verify(record, path)
         if record["state"] == "ended" and record["reason"] == "released":
             return record
         if record["state"] != "claimed":
             raise ValueError("unknown claim state")
-        ended, reason = evaluate(home, path, record)
+        if idle_age_s is not None and record["until"].startswith("idle:"):
+            # Reuse the sweep's full walk under the journal lock. A second
+            # walk would block renewals and impose the standalone 4s cap.
+            _, days = condition(record["until"])
+            ended = idle_age_s >= int(days) * 86400
+            reason = "idle for at least " + days + " days" if ended else "recent file or directory change"
+        else:
+            ended, reason = evaluate(home, path, record)
         verify(record, path)
         record["reason"] = reason
         if ended:

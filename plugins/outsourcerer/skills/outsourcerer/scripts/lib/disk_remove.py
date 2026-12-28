@@ -12,6 +12,8 @@ import time
 import disk_discovery as discovery
 import disk_sweep as claims
 
+MAX_ENTRIES = 300_000
+
 
 def primitive():
     # os.rename can silently replace an empty directory, even on rollback.
@@ -93,19 +95,26 @@ def check_mounts(path):
                     raise ValueError("contains a mount point")
 
 
-def stamp(info, device):
+def stamp(info, device, prior=None):
     if info.st_dev != device:
         raise ValueError("volume boundary")
     if stat.S_ISDIR(info.st_mode):
         if not info.st_mode & 0o222:
             raise PermissionError("read-only directory")
         return [info.st_ino]
-    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-        raise ValueError("link or special file")
-    return [info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns]
+    if not (stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode)):
+        raise ValueError("special file")
+    # Keep the original ctime check for single-name files and old intents.
+    single = stat.S_ISREG(info.st_mode) and info.st_nlink == 1
+    if (prior is None and single) or (prior is not None and len(prior) == 4):
+        if not single:
+            raise ValueError("single-link entry changed")
+        return [info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns]
+    # Unlinking a sibling changes ctime and may leave just one name on resume.
+    return [info.st_ino, info.st_size, info.st_mtime_ns, info.st_mode, info.st_uid]
 
 
-def snapshot(parent, path, expected, *, resume=False):
+def snapshot(parent, path, expected, poll, *, prior=None):
     """Bind the decision to these entries. A resumed pass may see a subset."""
     check_mounts(path)
     entries = {}
@@ -114,18 +123,20 @@ def snapshot(parent, path, expected, *, resume=False):
     def visit(fd, prefix):
         info = os.fstat(fd)
         stamp(info, expected[0])
-        if not resume and info.st_mtime > cutoff:
+        if prior is None and info.st_mtime > cutoff:
             raise ValueError("directory changed during check")
         with os.scandir(fd) as children:
             for child in children:
                 claims.remaining()
-                if len(entries) >= 10000 or discovery.protected(child.name):
+                if len(entries) % 256 == 0:
+                    poll()
+                if len(entries) >= MAX_ENTRIES or discovery.protected(child.name):
                     raise ValueError("unexpected or protected entry")
                 key = prefix + child.name
                 item = child.stat(follow_symlinks=False)
-                if not resume and item.st_mtime > cutoff:
+                if prior is None and item.st_mtime > cutoff:
                     raise ValueError("entry changed during check")
-                entries[key] = stamp(item, expected[0])
+                entries[key] = stamp(item, expected[0], prior.get(key) if prior is not None else None)
                 if stat.S_ISDIR(item.st_mode):
                     with directory(fd, child.name, identity(item)) as sub:
                         visit(sub, key + "/")
@@ -144,7 +155,8 @@ def remove_contents(parent, path, expected, entries, guard):
                 guard()
                 key = prefix + child.name
                 item = lookup(fd, child.name)
-                if item is None or stamp(item, expected[0]) != entries.get(key):
+                saved = entries.get(key)
+                if item is None or not saved or stamp(item, expected[0], saved) != saved:
                     raise ValueError("entry changed before removal")
                 if stat.S_ISDIR(item.st_mode):
                     with directory(fd, child.name, identity(item)) as sub:

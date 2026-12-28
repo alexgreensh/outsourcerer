@@ -167,7 +167,8 @@ Claims reject an ended job or session, an existing tag, a past deadline or
 a tree already idle for the requested period. A failed renewal preserves the
 previous claim. A missing owner without an archived end, changed folder
 identity, Git failure or timeout gives `kept`. Each Git command and each
-idle scan gets 4 seconds. Idle scans never follow directory links.
+standalone idle scan gets 4 seconds. Idle scans check a symlink's own
+modification time and never follow it.
 
 Job gc and session compaction save ends under `$OSRC_HOME/disk-claims/`.
 Live records take precedence. Above 128 ends, trimming keeps the latest 64
@@ -210,7 +211,7 @@ The scan groups each result by what you can do next.
 | JSON `group` | Meaning |
 |---|---|
 | `candidate` | A valid CACHEDIR.TAG signature or Cargo marker beside a profile directory, an ended claim, at least one quiet hour and no open files found. Check again before acting. |
-| `review` | Links, special files or too much data to prove inactivity. Decide by hand. |
+| `review` | Special files or too much data to prove inactivity. The sweep can check larger claimed folders. |
 | `unclaimed` | Listed only. Adopt it to give it an end condition. |
 | `kept` | See `reason` for protection, active use, missing evidence or a failed check. |
 
@@ -267,12 +268,22 @@ claims outside watched roots. Watching alone grants no permission. Use
 `outsourcerer disk sweep off` to stop before the next folder. A missing,
 unreadable or damaged switch also stops the sweep.
 
-Supervise and plan heartbeats start a low-priority worker. Only one pass runs
-per state home, with up to 3 claims and a 4-second work budget. It pauses on
-unknown load or above the launch limit (default 2 per core). An in-flight
-filesystem operation or final free-space reading may finish later. The worker
-checks the same `candidate` rules as scan under the claim lock. Worktrees,
-unclaimed output, review and kept rows stay in place. Scan limits still apply.
+Supervise and plan heartbeats start a low-priority worker without waiting.
+One pass per state home checks up to **3 folders in 25 seconds**. Missing
+folders and active job, session or date claims skip the queue without using
+a slot. A missing folder with no pending intent appears once as `gone`.
+Its journal stays in place. Preview leaves that notice pending.
+
+The first folder beyond the scan's 10,000 entries or 0.2 seconds ends the
+pass after its check. The sweep allows **300,000 entries** and still requires
+a fresh `candidate` decision under the claim lock. It yields to waiting
+renewals before moving. It pauses on unknown load or above the launch limit
+(default 2 per core). An in-flight operation may finish later. A large check
+matches open files by device and inode. An incomplete check keeps the folder.
+
+The sweep unlinks symlinks without following them. Hard links elsewhere
+keep their data and may reduce the gain. Pipes, sockets, devices, worktrees
+and unclaimed output stay in place.
 
 Before removal the worker records an intent under `$OSRC_HOME/disk-claims/`,
 renames the folder to a private sibling and checks its identity, contents and
