@@ -10,6 +10,7 @@ WORD = r"([a-z][a-z_-]*\??)"
 JSON_STATE = r'(?<!check)\.state *= *\\?"' + WORD + r'\\?"'
 # How each machine writes its state in the code.
 WRITES = {
+    "folder": r'(?:record|newer)\["state"\] = "' + WORD + r'"',
     "waitfor": r'record\["state"\] = "' + WORD + r'"',
     "observation": r'verdict = "' + WORD + '"',
     "admission": r'_osrc_admit_record ' + WORD + r'\b',
@@ -71,7 +72,12 @@ def check(doc, scripts):
         end = text.find("\n## ", head.end())
         table = list(rows(text[head.end(): end if end > 0 else len(text)]))
         states = {start} | final | {row[0] for row in table} | {row[2] for row in table}
-        code = written(name, [scripts / f for f in head[2].split()])
+        files = [scripts / f for f in head[2].split()]
+        code = written(name, files)
+        owners = functions.copy()
+        for path in files:
+            if path.suffix == ".py":
+                owners.update(re.findall(r"^def (\w+)\(", path.read_text(encoding="utf-8"), re.M))
         problems += [f"{name}: the code writes '{s}', the map does not have it" for s in sorted(code - states)]
         problems += [f"{name}: the map has '{s}', nothing writes it" for s in sorted(states - code - derived)]
         reached, left = {start}, True
@@ -84,7 +90,7 @@ def check(doc, scripts):
             problems += [f"{name}: '{s}' has no way out and is not final" for s in sorted(states - exits - final)]
         for row in table:
             owner = row[3].strip("`")
-            if owner not in functions:
+            if owner not in owners:
                 problems.append(f"{name}: {row[0]} -> {row[2]} names '{owner}', which is not a function")
     for path in sources:
         relative = path.relative_to(scripts).as_posix()

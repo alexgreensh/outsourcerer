@@ -286,11 +286,35 @@ so two offers, or an offer and a withdrawal, cannot both win. An unreadable reco
 | canceling | linked job failed before cancellation | failed | `_mhost_end` |
 | canceling | linked job blocked before cancellation | blocked | `_mhost_end` |
 
+## Folder claim
+
+A claim records why a folder is needed and when that need ends. Each check
+reads the evidence again. Only an explicit release ends the claim permanently
+until renewal. All transitions leave the folder in place.
+
+<!-- machine: folder; files: lib/disk_sweep.py; start: claimed; final: ended -->
+
+| From | Event | To | Code |
+|---|---|---|---|
+| claimed | Record the first claim or renew it | claimed | `claim` |
+| claimed | Condition still pending | claimed | `check` |
+| claimed | Condition met, including a canceled job | ended | `check` |
+| claimed | Check fails, times out or folder changes identity | kept | `check` |
+| claimed | A newer claim arrives during the check | kept | `current` |
+| kept | Retry after interruption, evidence still missing | kept | `check` |
+| kept | Resume with a pending condition | claimed | `check` |
+| kept | Retry confirms the condition | ended | `check` |
+| claimed | Release by hand | ended | `release` |
+| kept | Release the original folder by hand | ended | `release` |
+| ended | Renew with a new reason and condition | claimed | `claim` |
+| ended | Activity resumes or the condition no longer holds | claimed | `check` |
+| ended | Lost evidence or changed folder | kept | `check` |
+
 ## Not tabulated yet
 
 Listed so nobody takes this map for complete. Tabulate one when you change it.
 
-- `lib/disk_policy.sh`, `lib/cleanup.sh`: disk claims and what cleanup may delete.
+- `lib/disk_policy.sh`, `lib/cleanup.sh`: pause records and what cleanup may delete.
 - `lib/limits.sh`: plan limits and parked lanes.
 - `lib/screen.sh`: what a live screen shows (idle, working, approval, question).
 - `lib/send.sh`: delivery of a message to a session.

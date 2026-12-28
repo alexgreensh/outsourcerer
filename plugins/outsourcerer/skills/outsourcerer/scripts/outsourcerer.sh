@@ -65,9 +65,9 @@
 #                                  shas minus a token-cost penalty. `fleet status` prints it.
 #   hub export|limits|serve        Mission Control: project docs or plan limits as JSON, or the page on 127.0.0.1 (serve [--port N]). references/hub.md
 #   boost "<prompt>" | -           Expert words that fit a vague prompt, for you or an agent to rewrite it with. Local, no model. references/prompt-boost.md
-#   cleanup [<id> [--force]]       Manifest dry run over $OSRC_HOME/created.jsonl (SAFE/ASK verdicts);
-#                                  --apply deletes SAFE only, --ack acknowledges ASK; <id> removes a
-#                                  job/fanout git worktree (conservative, unchanged).
+#   disk claim|check|release       Set or check a folder's end condition. See disk --help.
+#   cleanup [<id> [--force]]       Manifest dry run. An id targets a job/fanout worktree.
+#                                  --apply deletes SAFE only, --ack acknowledges ASK.
 #
 # GEMINI / ANTIGRAVITY LANE (model-alias-selected, like sol/terra/fable, no --provider needed):
 #   gemini-pro / gemini-flash / gemini-flash-lite  -> Gemini text/agentic lane. Gemini models are
@@ -9997,8 +9997,7 @@ _bg_launch() {
   _mkdir_private "$OSRC_JOBS" || true
   _osrc_disk_gate job || die "disk gate not loaded; refusing launch"   # before the job-dir claim
   local id jd tries=0 _arm_rc=0 _bpid
-  # Claim the job dir ATOMICALLY -- `mkdir` (no -p) fails if the dir already exists, so two
-  # concurrent launches that mint the same id can never share one directory; regenerate on collision.
+  # Atomic mkdir prevents concurrent launches from sharing a job id.
   while :; do
     id="$(_new_job_id)"; jd="$OSRC_JOBS/$id"
     _mkdir_claim "$jd" && break
@@ -10024,10 +10023,7 @@ _bg_launch() {
   # Link a factory job early so a replacement scheduler can adopt it.
   case "${OSRC_TASK_REF:-}" in ?*/?*) printf '%s\n' "$OSRC_TASK_REF" > "$jd/task_ref" 2>/dev/null || true ;; esac
   [ -z "${OSRC_TASK_ATTEMPT:-}" ] || printf '%s\n' "$OSRC_TASK_ATTEMPT" > "$jd/task_attempt" 2>/dev/null || true
-  # Keep job history bounded even when nobody remembers to run `gc`.  This is
-  # intentionally best-effort and capped: launch latency must never depend on
-  # sweeping a large historical directory.  STDERR preserves this function's
-  # stdout-only job-id contract for command substitutions.
+  # Keep automatic gc bounded and preserve the stdout-only job id.
   cmd_gc --auto >&2 || true
   # If we cannot even record the initial status, the job never really started -- clean up and
   # fail loudly rather than emitting an id for a phantom job (which makes fanout's waiter hang forever).
@@ -10047,6 +10043,7 @@ _bg_launch() {
   fi
   _owner_record "$id" || { echo "bg: cannot register owner for $id" >&2; rm -rf "$jd"; return 1; }
   [ -z "${_mhost_claim:-}" ] || _mhost_link "$_mhost_claim" "$id" || { _osrc_job_mark_canceled "$jd"; return 1; }
+  _osrc_build_env "job:$id" || { _osrc_job_mark_canceled "$jd"; echo "bg: cannot claim build folder for $id" >&2; return 1; }
   _osrc_pin_internal_args
   OSRC_PROVIDER_EXPLICIT="${PROVIDER_EXPLICIT:-0}" OSRC_PROVIDER_ARG="${OSRC_PROVIDER_ARG:-0}" OSRC_SPEND_NEXT="${OSRC_SPEND_NEXT:-}" OSRC_JOB_TOKEN="$OSRC_JOB_TOKEN" nohup "$SCRIPT_PATH" ${_OSRC_PIN_ARGS[@]+"${_OSRC_PIN_ARGS[@]}"} __runjob "$id" "$PROVIDER" "$@" >/dev/null 2>&1 &
   # Verified supervision arm (SPEC heartbeat-liveness A+B): nothing claims "armed" over a dead
@@ -10448,16 +10445,14 @@ _autodetach_run() {
   # re-entry runs foreground (no re-detach / fork-bomb — same role OSRC_STREAM=1 plays in the bg
   # child). Quote every arg with printf %q so the user's task text can't break out of the send-keys
   # shell string (injection-safe; the codebase uses the same pattern at the model-token guard).
-  # Pass OUTSOURCERER_DEPTH so the pane's route_delegate guard sees the same delegation chain the
-  # parent is part of (the call site decremented it back to the pre-increment value, matching the
-  # bg child's inherited depth). Pass cloud ack so the pane's _cloud_disclose / _bg_cloud_preack
-  # return early (the parent already acquired consent).
+  # Preserve delegation depth and the parent's cloud consent across tmux.
   _ad_full="export PATH=\"\$HOME/.local/bin:\$PATH\"; clear; OSRC_NO_AUTODETACH=1 OSRC_CLOUD_ACK=1 OSRC_CLOUD_ACKED=1 OUTSOURCERER_DEPTH=$(printf '%q' "${OUTSOURCERER_DEPTH:-0}") OSRC_PROVIDER_ARG=$(printf '%q' "${OSRC_PROVIDER_ARG:-0}")"
   [ -n "${OUTSOURCERER_MAX_DEPTH:-}" ] && _ad_full="$_ad_full OUTSOURCERER_MAX_DEPTH=$(printf '%q' "$OUTSOURCERER_MAX_DEPTH")"
   # When --provider is re-injected below it is machine-derived, not a user pin: mark it so the
   # pane's argv parse cannot set OSRC_PROVIDER_ARG (the env value above already carries provenance).
   [ "${PROVIDER_EXPLICIT:-0}" = "1" ] && _ad_full="$_ad_full OSRC_PROVIDER_INJECTED=1"
-  _ad_full="$_ad_full $(printf '%q' "$SCRIPT_PATH")"
+  local _ad_build; _ad_build="$(_osrc_build_prefix "$_ad_sess")" || die "cannot claim build folder for $_ad_sess"
+  _ad_full="$_ad_full OSRC_BUILD_PANE=1 $_ad_build$(printf '%q' "$SCRIPT_PATH")"
   # Spend/cap add-on: carry THIS command's spend consent into the pane as argv (env consent is
   # sanitized; the pane is a fresh process). --spend-ok sits in main()'s global-flag zone.
   [ "${OSRC_SPEND_OK:-0}" = "1" ] && _ad_full="$_ad_full --spend-ok"
@@ -15199,8 +15194,8 @@ route_delegate() {
     return $?
   fi
 
-  # The actual dispatch, wrapped so the FOREGROUND path is watchdog-guarded. Defined as a nested
-  # fn so it still sees $disp/$tier/$ORIG (bash dynamic scope) when _fg_guard calls it.
+  _osrc_build_foreground || die "cannot claim foreground build folder"
+  # _fg_guard calls this with the route's dynamic scope.
   __osrc_fg_dispatch() {
     # Descriptor-first: dispatch_by_disp pairs first (or's ccor/codexor split), then the
     # lane's dispatch fn. The case below is the unported-lane fallback. The uniform
@@ -15399,6 +15394,7 @@ _session_control_relaunch() { # <pane> <provider> <model> <effort>
   esac
   tmux has-session -t "$pane" 2>/dev/null || return 1
   pid_before="$(tmux display-message -p -t "$pane" '#{pane_pid}' 2>/dev/null)" || return 1
+  launch="$(_osrc_build_prefix "$pane")$launch" || return 1
   tmux respawn-pane -k -t "$pane" "$launch" || return 1
   pid_after=""
   i=0
@@ -16157,6 +16153,7 @@ _winpty_session() {
       rm -rf "$sdir"
       _mkdir_private "$sdir" || die "cannot create session dir $sdir"
 
+      _osrc_build_env "session:$SESSION_NAME" || die "cannot claim build folder for $SESSION_NAME"
       declare -p LAUNCH > "$sdir/launch.bash"
       chmod 600 "$sdir/launch.bash" 2>/dev/null || true
       _cloud_disclose "$PROVIDER" "$MODEL" "interactive session in $PWD" session
@@ -16369,6 +16366,7 @@ session() {
         echo "Session '$SESSION_NAME' already exists (name derives from \$PWD, so one session per directory). Use '$0 session stop' first, reattach with 'tmux attach -t $SESSION_NAME', or set OUTSOURCERER_TMUX=<name> to run a second isolated session here." >&2
         return 4
       fi
+      launch="$(_osrc_build_prefix "$SESSION_NAME")$launch" || die "cannot claim build folder for $SESSION_NAME"
       local pane_command="$launch"
       # Create the pane atomically before sending anything to its shell.
       if ! _session_create_pane 2>/dev/null; then
@@ -18036,7 +18034,7 @@ main() {
     logs)        cmd_logs "$@" ;;                          # tail a job's raw log (forensics only)
     cancel)      if _machine_exists "${1:-}"; then _machine_show cancel "$1"; else cmd_cancel "$@"; fi ;;
     cleanup)     cmd_cleanup "$@" ;;                       # manifest dry run; <id> [--force] removes a worktree; --apply/--ack
-    disk)        _osrc_disk_cmd "$@" ;;                    # disk status | resume (lib/disk_policy.sh)
+    disk)        _osrc_disk_dispatch "$@" ;;
     gc)          cmd_gc "$@" ;;                            # remove old completed job dirs (gc --older-than DAYS)
     hub)         cmd_hub "$@" ;;
     mc|mission-control) cmd_hub_mc "$@" ;;                             # mission control: export (SCHEMA json) | serve (local page, 127.0.0.1+token)

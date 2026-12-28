@@ -128,6 +128,59 @@ distinct handling:
   records an actionable reason; re-run in the foreground (`--wait`) or a shell that allows background
   processes. A stillborn/meta-less job still appears in `status --json` (never silently dropped).
 
+## Give a folder an end date
+
+Claim an existing folder to record why you need it. Check it on demand.
+Release it when you finish early. All three commands leave its contents alone.
+
+```bash
+outsourcerer disk claim ./build --for "keep until review lands" --until merged:review
+outsourcerer disk check ./build
+outsourcerer disk release ./build
+```
+
+Each command prints a JSON record. Read `state` and `reason`. A successful
+check can report `claimed` (still needed), `ended` (condition met or released)
+or `kept` (insufficient evidence). A command error gives no permission to
+act. Repeat `claim` to renew or change the condition. A check that overlaps
+a renewal asks for a retry. Only a manual release persists across changes
+to the evidence.
+
+| Condition | What ends the claim |
+|---|---|
+| `job:ID` | The recorded job status is terminal, including failure or cancellation. |
+| `session:ID` | The latest registry event for that exact session records its end. |
+| `date:2027-04-30` | Midnight UTC at the start of that day. For a particular time use `date:2027-04-30T18:00:00+02:00` or a timestamp ending in `Z`. |
+| `idle:3` | All files and directories under the folder, including the folder itself, have gone 3 full days without a modification. Use a positive whole number. |
+| `merged:review` | The local branch tip is an ancestor of the recorded repository's `origin/HEAD`, falling back to local `main` then `master` if that remote default is unset. |
+| `tag:build/v1` | That exact local tag exists. |
+
+For Git conditions, run `claim` in the owning checkout. Later checks use that
+repository from any directory, without fetching. A merge answers only the
+ancestry question. It says nothing about uncommitted work, ignored files or
+whether the branch was pushed.
+
+Checks keep a changed device or inode, a missing job or compacted session
+record, a failed Git probe or a timed-out read. Each Git command gets 4
+seconds. Idle checks stop after 4 seconds and never follow directory links.
+Claim history lives in `$OSRC_HOME/disk-claims/`, apart from the cleanup
+manifest. A folder claim does not change the existing cleanup rules.
+
+### Build folders at launch
+
+Each local background job, including each fanout member and plan attempt,
+gets a unique `$OSRC_HOME/builds/` folder claimed until that job ends.
+Interactive and auto-detached panes use their session ID. A foreground
+run without a job or session uses `idle:1`. Failure to register the folder
+stops the launch. Remote lane registration starts no local build.
+
+The delegate receives `OSRC_BUILD_DIR`. Cargo defaults to that directory
+and Go to its `go` subdirectory. Explicit `CARGO_TARGET_DIR`,
+`CARGO_BUILD_TARGET_DIR` and `GOCACHE` settings take precedence. Nested
+launches replace inherited defaults. The launcher grants no extra sandbox
+access. If the delegate can only write inside its checkout, supply a
+writable, job-specific output path.
+
 ## Disk pressure policy
 
 Three floors, derived from the volume holding `$OSRC_HOME`: **launch** = max(10GB, 5% of the

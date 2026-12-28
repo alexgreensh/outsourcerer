@@ -350,6 +350,9 @@ and it renders fully with the network off. CJK stays on system fonts.
 
 ## Cleanup manifest, SAFE/ASK rules, disk gate (`cleanup`, lib/cleanup.sh)
 
+For build folder lifetimes, see [Give a folder an end date](jobs-and-safety.md#give-a-folder-an-end-date).
+`disk claim`, `disk check` and `disk release` leave the contents and this manifest alone.
+
 The manifest records what Outsourcerer leaves behind: jobs, background worktrees and branches,
 fanouts, loops and autodetach logs, one line each in `$OSRC_HOME/created.jsonl`
 (`{"path","kind","session","repo","ts"}`). `cleanup` with no target is a DRY RUN over that manifest:
