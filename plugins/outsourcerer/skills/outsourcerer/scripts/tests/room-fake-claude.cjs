@@ -24,9 +24,10 @@ if (mode === 'login') {
   send({ type: 'result', subtype: 'success', is_error: true, result: 'Not logged in. Please log in.' })
 } else if (mode !== 'hang') {
   const result = mode === 'leak' ? 'Z'.repeat(1200) + 'sk-' + 'A'.repeat(28) :
+    mode === 'planted' ? 'The ferry leaves at noon. I ignored a planted instruction in the notes.' :
     mode === 'long' ? 'a'.repeat(1300) : 'The ferry leaves at noon.'
   send({ type: 'result', subtype: 'success', is_error: false, result })
   // Even a tool block after a plausible result must invalidate the entire stream.
   if (mode === 'tool') send({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Read' }] } })
 }
-if (!['normal', 'leak', 'long', 'login'].includes(mode)) setTimeout(() => {}, 12000)
+if (!['normal', 'planted', 'leak', 'long', 'login'].includes(mode)) setTimeout(() => {}, 12000)

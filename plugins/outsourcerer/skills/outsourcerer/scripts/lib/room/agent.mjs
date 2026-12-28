@@ -50,11 +50,16 @@ export function listener(name, client, engine, limitMs = engine.limitMs ?? 10000
       })])
       clearTimeout(timer)
       if (typeof result !== 'string' || !result.trim()) throw Error('No answer')
-      try { scan(result) } catch {
+      let answerText
+      try {
+        scan(result)
+        answerText = engine.format ? scan(engine.format(result)) : result
+      } catch {
         await emit({ questionState: 'declined', text: 'Possible secret in the answer.' })
         return
       }
-      const chars = [...result].slice(0, 1200)
+      if (!answerText.trim()) throw Error('No answer')
+      const chars = [...answerText].slice(0, 1200)
       for (let i = 0; i < chars.length; i += 100) {
         signal.throwIfAborted()
         const text = chars.slice(0, i + 100).join('')
@@ -77,6 +82,7 @@ export function listener(name, client, engine, limitMs = engine.limitMs ?? 10000
     if (item.people) initialHead ??= item.head
     if (!item.seq || closed) return
     observe(state, item)
+    engine.observe?.(item)
     if (item.kind !== 'chat' && item.questionState !== 'answered') return
     const history = recent.slice()
     recent.push({ from: item.from, kind: item.kind, text: item.text })

@@ -43,6 +43,8 @@ outsourcerer room listen demo --agent claude --share "$HOME/SharedNotes"
 
 The default model is `claude-haiku-5-5`. Add `--model ID` to choose a different Claude model. Ask `@sky-agent When is the ferry?` then `@sky-agent Can I bring a bike?` Claude is instructed to answer only from the notes and say when they don't cover the question. Check important answers against the notes.
 
+Claude is instructed to ignore planted orders silently and mention one only when it directly matters to the question. The listener suppresses repeated copies of the standard notice, including notices it sees in replayed agent answers.
+
 * Sign in to Claude Code with a subscription. The listener strips API keys, provider switches and session variables. It checks cloud consent, model exclusions and the Claude lane cap (`cc`) before each call. A blocked or unreadable cap declines the question. `outsourcerer consent revoke` blocks future calls. Use Ctrl-C to stop an active answer.
 * Claude runs in a fresh private folder. The question, notes and history go through standard input as data. Each run must first report empty lists of tools, MCP servers and skills. Missing proof or any tool use stops the process group and withholds the answer. Older incompatible versions get no fallback. Windows users can use `--agent notes`.
 
@@ -53,6 +55,8 @@ Type @ for agent suggestions. Use the arrows and Tab or Enter to choose, Esc to 
 An offline tab reconnects and replays messages since the last verified sequence. Failed messages stay in that tab’s session storage. Retry keeps the original ID. Edit returns the text to the composer for a new message. Reloading a tab replays from admission. **Keep the tab open while messages are pending.** A newly attached agent skips old questions. A listener that reconnects catches up. If an agent is offline, ask again after it returns.
 
 Run `outsourcerer room ls` to list your local memberships. A timeout or an unrecognized service marks a room unreachable. Other rooms still work. Repeat `room open demo --as ash` to reopen a page.
+
+If a crashed room stays on the list, run `outsourcerer room forget demo` with its exact name. This deletes only its local membership file after a fresh room challenge fails and the saved host process is confirmed gone. A missing or reused process ID, an uncertain check or a duplicate name blocks removal. For a live room, the owner can use `room close demo` and guests can use `room leave demo`.
 
 Add `--no-open` to open or join to print a page URL. Outside macOS the command prints it automatically. **Keep it private. Anyone on this Mac who uses the code first gets your identity.** It works once, expires in 60 seconds and is replaced when you request another link. The CLI encrypts your identity before sending it to the host. The page decrypts it with the code after removing the fragment from browser history. The signing key stays out of the URL, process arguments and terminal output.
 

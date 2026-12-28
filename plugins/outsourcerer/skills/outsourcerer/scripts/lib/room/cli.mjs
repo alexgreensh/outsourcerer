@@ -1,6 +1,6 @@
 import { fork, spawn } from 'node:child_process'
-import { mkdirSync, readFileSync, readdirSync, writeFileSync, rmSync } from 'node:fs'
-import { join as path } from 'node:path'
+import { mkdirSync } from 'node:fs'
+import { root, save, forget, forgetRoom, active } from './records.mjs'
 import { identity, proof, random, checkName } from './wire.mjs'
 import { pageLink, invite, inviteParts, join, client } from './client.mjs'
 import { post } from './transport.mjs'
@@ -8,57 +8,15 @@ import { listener, hourlyLimit } from './agent.mjs'
 import { engine } from './notes.mjs'
 import { defaultModel } from './claude.mjs'
 
-const root = path(process.env.OSRC_HOME, 'rooms')
 const usage = [
   'room open NAME --as MEMBER [--no-open]',
   'room invite [NAME] [--ttl SECONDS]',
   'room join LINK --as MEMBER [--no-open]',
   'room listen [NAME] --agent notes --share FOLDER [--share FOLDER ...]',
   'room listen [NAME] --agent claude --share FOLDER [--model ID]',
-  'room withdraw LINK | remove MEMBER [NAME] | leave [NAME] | close [NAME] | ls'
+  'room withdraw LINK | remove MEMBER [NAME] | leave [NAME] | close [NAME] | forget NAME | ls'
 ].join('\n')
 
-function records() {
-  let files
-  try { files = readdirSync(root) } catch (err) {
-    if (err.code === 'ENOENT') return []
-    throw err
-  }
-  const configs = []
-  for (const file of files.filter(f => /^[\w-]{43}\.json$/.test(f))) {
-    try {
-      const c = JSON.parse(readFileSync(path(root, file), 'utf8'))
-      if (file !== c.room + '.json') throw Error()
-      checkName(c.name)
-      checkName(c.me.name)
-      configs.push(c)
-    } catch (err) {
-      if (err.code !== 'ENOENT') console.error('room: Skipped unreadable record ' + file)
-    }
-  }
-  return configs
-}
-function save(config) {
-  mkdirSync(root, { recursive: true, mode: 0o700 })
-  writeFileSync(path(root, config.room + '.json'), JSON.stringify(config), { flag: 'wx', mode: 0o600 })
-}
-function forget(config) {
-  rmSync(path(root, config.room + '.json'), { force: true })
-}
-async function active() {
-  const list = await Promise.all(records().map(async config => {
-    try {
-      await client(config).sync()
-      return config
-    } catch (err) {
-      if ([403,410].includes(err.status) || err.cause?.code === 'ECONNREFUSED') {
-        try { forget(config); return } catch { console.error('room: Could not remove record for ' + config.name) }
-      }
-      return { ...config, unreachable: true }
-    }
-  }))
-  return list.filter(Boolean)
-}
 async function show(config, noOpen) {
   const link = await pageLink(config)
   if (noOpen || process.platform !== 'darwin') return console.log(link)
@@ -89,7 +47,7 @@ async function create(name, member) {
   })
   child.unref()
   try {
-    const config = { me, admin, name, origin, room }
+    const config = { me, admin, name, origin, room, hostPid: child.pid }
     save(config)
     return config
   } catch (err) {
@@ -140,10 +98,15 @@ async function main([verb, ...args]) {
     }
     return show(config, options.noOpen)
   }
+  if (verb === 'forget') {
+    if (pos.length !== 1) throw Error(usage)
+    await forgetRoom(checkName(pos[0]))
+    return console.log('Forgot ' + pos[0] + ' on this device.')
+  }
   const all = await active()
   if (verb === 'ls') {
     for (const c of all) console.log(c.name + ' as ' + c.me.name + (c.admin ? ' (owner)' : '') +
-      (c.unreachable ? ' (unreachable)' : ''))
+      (c.recordState === 'unreachable' ? ' (unreachable)  outsourcerer room forget ' + c.name : ''))
     if (!all.length) console.log('No live rooms.')
     return
   }
@@ -152,7 +115,7 @@ async function main([verb, ...args]) {
   const link = verb === 'withdraw' ? inviteParts(target) : null
   const matching = all.filter(c => (!pos[0] || c.name === pos[0]) &&
     (!link || c.origin === link.origin && c.room === link.room))
-  const choices = matching.filter(c => !c.unreachable)
+  const choices = matching.filter(c => c.recordState === 'live')
   if (!choices.length && matching.length && (pos[0] || link)) throw Error('Room unreachable. Try again later.')
   if (verb === 'open') {
     if (!pos[0] || !options.as) throw Error(usage)

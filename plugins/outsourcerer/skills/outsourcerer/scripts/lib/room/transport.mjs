@@ -6,12 +6,14 @@ export function endpoint(origin) {
     throw Error('Expected a local room link.')
   return origin
 }
-async function request({ origin, room }, path, token, options) {
+const headers = { 'Content-Type': 'application/json' }
+function requestOptions(signal) {
+  return { cache: 'no-store', redirect: 'error', credentials: 'omit', signal }
+}
+export async function checkService({ origin, room }, signal = AbortSignal.timeout(5000)) {
   endpoint(origin)
   const nonce = random()
-  const base = { cache: 'no-store', redirect: 'error', credentials: 'omit', signal: options.signal }
-  const headers = { 'Content-Type': 'application/json' }
-  const response = await fetch(origin + '/challenge', { ...base, method: 'POST', headers, body: JSON.stringify({ nonce }) })
+  const response = await fetch(origin + '/challenge', { ...requestOptions(signal), method: 'POST', headers, body: JSON.stringify({ nonce }) })
   // A reused port can serve an arbitrary file or an unbounded stream.
   const size = Number(response.headers.get('content-length'))
   if (response.status !== 200 || response.headers.get('content-type') !== 'application/json' ||
@@ -22,7 +24,10 @@ async function request({ origin, room }, path, token, options) {
   const { verify, signature } = await response.json()
   if (await proof(verify) !== room || !await valid(verify, ['service', origin, nonce], signature))
     throw Error('Wrong room service.')
-  return fetch(origin + path, { ...base, ...options, headers: { ...headers, 'X-Room': token } })
+}
+async function request({ origin, room }, path, token, options) {
+  await checkService({ origin, room }, options.signal)
+  return fetch(origin + path, { ...requestOptions(options.signal), ...options, headers: { ...headers, 'X-Room': token } })
 }
 export async function post(service, path, token, value = {}) {
   const response = await request(service, path, token, { method: 'POST', body: JSON.stringify(value),

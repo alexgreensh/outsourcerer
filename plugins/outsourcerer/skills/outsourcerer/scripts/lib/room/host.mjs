@@ -71,7 +71,7 @@ export async function host({ name, owner, admin, idleMs }, relayFactory = startR
       ['join', origin, token, data.name, data.auth], data.signature)) fail(403, 'Invalid proof.')
     await register(data)
     invite.inviteState = 'used'
-    return { name, room }
+    return { name, room, hostPid: process.pid }
   }
   async function handle(path, token, data) {
     if (closed) fail(410, 'Room closed.')
