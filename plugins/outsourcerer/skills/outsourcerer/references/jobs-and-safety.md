@@ -155,31 +155,30 @@ to the evidence.
 | `merged:review` | The local branch tip is an ancestor of the recorded repository's `origin/HEAD`, falling back to local `main` then `master` if that remote default is unset. |
 | `tag:build/v1` | That exact local tag exists. |
 
-For Git conditions, run `claim` in the owning checkout. Later checks use that
-repository from any directory, without fetching. A merge answers only the
-ancestry question. It says nothing about uncommitted work, ignored files or
-whether the branch was pushed.
+Run Git claims in the owning checkout. Checks use that repository without
+fetching. A branch already in the base must gain a commit before it can
+qualify. Deleted or rewritten branches and possible squash merges stay
+`kept`. Renew older merge claims that lack a starting tip. Ancestry says
+nothing about uncommitted work, ignored files or whether a branch was pushed.
 
-Checks keep a changed device or inode, a missing job or compacted session
-record, a failed Git probe or a timed-out read. Each Git command gets 4
-seconds. Idle checks stop after 4 seconds and never follow directory links.
-Claim history lives in `$OSRC_HOME/disk-claims/`, apart from the cleanup
-manifest. A folder claim does not change the existing cleanup rules.
+Claims reject an ended job or session, an existing tag, a past deadline or
+a tree already idle for the requested period. A failed renewal preserves the
+previous claim. A missing owner without an archived end, changed folder
+identity, Git failure or timeout gives `kept`. Each Git command and each
+idle scan gets 4 seconds. Idle scans never follow directory links.
 
-### Build folders at launch
+Job gc and session compaction save ends under `$OSRC_HOME/disk-claims/`.
+Live records take precedence. Above 128 ends, trimming keeps the latest 64
+plus every ID still named by an unreleased claim. Claims leave the cleanup
+manifest and its rules unchanged.
 
-Each local background job, including each fanout member and plan attempt,
-gets a unique `$OSRC_HOME/builds/` folder claimed until that job ends.
-Interactive and auto-detached panes use their session ID. A foreground
-run without a job or session uses `idle:1`. Failure to register the folder
-stops the launch. Remote lane registration starts no local build.
+### Request a separate build folder
 
-The delegate receives `OSRC_BUILD_DIR`. Cargo defaults to that directory
-and Go to its `go` subdirectory. Explicit `CARGO_TARGET_DIR`,
-`CARGO_BUILD_TARGET_DIR` and `GOCACHE` settings take precedence. Nested
-launches replace inherited defaults. The launcher grants no extra sandbox
-access. If the delegate can only write inside its checkout, supply a
-writable, job-specific output path.
+Launches leave Cargo and Go settings alone. `outsourcerer disk build-dir`
+prints one new claimed path under `$OSRC_HOME/builds/` for the current job
+or session. Outside a recognized job or session, supply a condition, for
+example `outsourcerer disk build-dir --until idle:2`. If the state home
+is unwritable, use the checkout's own build folder.
 
 ## Disk pressure policy
 

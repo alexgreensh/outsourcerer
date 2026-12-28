@@ -31,7 +31,6 @@ def private(root):
     return root
 
 
-@contextmanager
 def journal(home, path, create):
     # One append-only log per physical path. Keep a renewal and a release
     # serialized even if two clients opened the same file before either wrote.
@@ -41,7 +40,11 @@ def journal(home, path, create):
         private(root)
     elif root.is_symlink():
         raise ValueError("linked state directory")
-    file = root / (key + ".jsonl")
+    return locked(root / (key + ".jsonl"), create)
+
+
+@contextmanager
+def locked(file, create=True):
     flags = os.O_RDWR | os.O_APPEND | (os.O_CREAT if create else 0)
     if file.is_symlink():
         raise ValueError("linked claim file")
@@ -119,23 +122,56 @@ def condition(until):
     return kind, value
 
 
-def claim(home, path, why, until, auto=False):
+def claim(home, path, why, until, create=False):
+    if until.startswith(("job:", "session:")):
+        # Publish the claim before a concurrent archive trim can miss its owner.
+        with locked(private(home / "disk-claims") / "ends.lock"):
+            return register(home, path, why, until, create)
+    return register(home, path, why, until, create)
+
+
+def register(home, path, why, until, create):
     if not why.strip():
         raise ValueError("--for needs a reason")
     for protected in (Path.home().resolve(), home):
         if path == protected or path in protected.parents:
             raise ValueError("cannot claim home, state root or an ancestor")
-    kind, _ = condition(until)
-    record = dict(path=str(path), identity=folder(path), why=why, until=until,
-                  automatic=auto, created=time.time(), claim_id=uuid.uuid4().hex)
+    kind, value = condition(until)
+    record = dict(path=str(path), why=why, until=until, automatic=False,
+                  created=time.time(), claim_id=uuid.uuid4().hex)
+    if not create:
+        record["identity"] = folder(path)
     if kind in ("merged", "tag"):
         repo = git(".", "rev-parse", "--show-toplevel")
         if not os.path.isabs(repo):
             raise ValueError("claim from the repository that owns the ref")
         record.update(repo=repo, repo_identity=folder(Path(repo)))
+    if kind == "merged":
+        base, tip, target = branch_tips(repo, value)
+        record.update(base=base, tip=tip, base_tip=target, already_merged=ancestor(repo, tip, target))
+    elif kind == "date" and timestamp(value) <= time.time():
+        raise ValueError("choose a future date")
+    elif kind == "tag" and git_end(record, kind, value)[0]:
+        raise ValueError("tag already exists")
+    elif kind == "idle" and not create and idle_end(path, value)[0]:
+        raise ValueError("folder already idle for that long")
+    elif kind in ("job", "session"):
+        try:
+            ended, reason = evaluate(home, path, record)
+        except FileNotFoundError:
+            pass  # An explicit claim can precede the owner's first record.
+        else:
+            if ended:
+                raise ValueError(until + " already ended (" + reason + ")")
+        prior = read_ends(home / "disk-claims").get(until)
+        if prior is not None:
+            record["prior_end"] = prior
     record["state"] = "claimed"
     record["reason"] = "registered"
     with journal(home, path, True) as stream:
+        if create:
+            path.mkdir(mode=0o700)
+            record["identity"] = folder(path)
         verify(record, path)
         append(stream, record)
     return record
@@ -155,12 +191,93 @@ def release(stream, record, path):
     return record
 
 
-def job_end(home, owner):
+def read_ends(root):
+    file = root / "ends.json"
+    if root.is_symlink() or file.is_symlink():
+        raise ValueError("linked end archive")
+    try:
+        if not stat.S_ISREG(file.lstat().st_mode):
+            raise ValueError("unsafe end archive")
+        data = json.loads(file.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    if not isinstance(data, dict):
+        raise ValueError("invalid end archive")
+    return data
+
+
+def archived_end(home, record):
+    end = read_ends(home / "disk-claims").get(record["until"])
+    if end is None:
+        raise FileNotFoundError("no end record for " + record["until"])
+    if end == record.get("prior_end"):
+        raise ValueError("archived end belongs to a previous run")
+    if not isinstance(end, list) or len(end) != 2:
+        raise ValueError("invalid end record")
+    return end
+
+
+def preserve(home, updates):
+    if not updates:
+        return
+    root = private(home / "disk-claims")
+    with locked(root / "ends.lock"):
+        ends = read_ends(root)
+        for owner, end in updates.items():
+            ends.pop(owner, None)
+            ends[owner] = end
+        # Bound unrelated history. A check is reversible, so only release or
+        # renewal can unpin an owner, even if the folder is currently missing.
+        if len(ends) > 128:
+            # Trim in batches so gc need not scan the journals for every job.
+            keep = set(list(ends)[-64:])
+            for file in root.iterdir():
+                if file.suffix == ".jsonl" and file.lstat().st_size:
+                    with locked(file, False) as stream:
+                        row = latest(stream)
+                    if row["state"] == "claimed":
+                        keep.add(row["until"])
+            ends = {k: v for k, v in ends.items() if k in keep}
+        tmp = root / ("ends-" + uuid.uuid4().hex + ".tmp")
+        with tmp.open("x", encoding="utf-8") as stream:
+            json.dump(ends, stream)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(tmp, root / "ends.json")
+        if os.name != "nt":
+            fd = os.open(root, os.O_RDONLY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+
+
+def compact_sessions(home):
+    # Input is exactly the last row per id selected under the registry lock.
+    ends = {}
+    for line in sys.stdin:
+        row = json.loads(line)
+        if row["event"] != "end":
+            print(line, end="")
+        elif row["state"] == "ended":
+            ends["session:" + row["session_id"]] = ["ended", row.get("ts")]
+        else:
+            raise ValueError("unrecognized session end")
+    preserve(home, ends)
+
+
+def job_end(home, owner, record=None, *, archive=False):
     job = home / "jobs" / owner
     status = job / "status"
-    if job.parent.is_symlink() or job.is_symlink() or not stat.S_ISREG(status.lstat().st_mode):
+    if job.parent.is_symlink() or job.is_symlink():
         raise ValueError("untrusted job status")
-    word = status.read_text(encoding="utf-8").rstrip("\n")
+    if not archive and not job.exists():
+        word, _ = archived_end(home, record)
+    else:
+        info = status.lstat()
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError("untrusted job status")
+        word = status.read_text(encoding="utf-8").rstrip("\n")
     if word in ("launching", "running", "stalled?", "exploring?", "no-progress-writes"):
         return False, "job " + word
     # Keep terminal words in job_state.sh, including done? and permission-blocked.
@@ -171,12 +288,17 @@ def job_end(home, owner):
                             timeout=LIMIT)
     if result.returncode:
         raise ValueError("unrecognized job status")
+    if archive:
+        preserve(home, {"job:" + owner: [word, info.st_mtime]})
     return True, "job " + word
 
 
-def session_end(home, owner, record):
-    registry = home / "sessions" / "registry.jsonl"
-    if registry.parent.is_symlink() or not stat.S_ISREG(registry.lstat().st_mode):
+def session_row(registry, owner):
+    if registry.parent.is_symlink() or registry.is_symlink():
+        raise ValueError("untrusted session registry")
+    if not registry.exists():
+        return None
+    if not stat.S_ISREG(registry.lstat().st_mode):
         raise ValueError("untrusted session registry")
     last = None
     deadline = time.monotonic() + LIMIT
@@ -185,12 +307,18 @@ def session_end(home, owner, record):
             if time.monotonic() > deadline:
                 raise TimeoutError("session check timed out")
             row = json.loads(line)
-            if row["session_id"] == owner:
+            if row["session_id"] == owner and (last is None or row.get("ts", "") >= last.get("ts", "")):
                 last = row
     if time.monotonic() > deadline:
         raise TimeoutError("session check timed out")
+    return last
+
+
+def session_end(home, owner, record):
+    last = session_row(home / "sessions" / "registry.jsonl", owner)
     if last is None:
-        raise ValueError("no session record")
+        state, ts = archived_end(home, record)
+        last = dict(event="end", state=state, ts=ts)
     if last["event"] in ("start", "effort"):
         return False, "session active"
     if last["event"] != "end" or last["state"] != "ended":
@@ -201,14 +329,14 @@ def session_end(home, owner, record):
     return True, "session ended"
 
 
-def git_end(record, kind, value):
-    repo = Path(record["repo"])
-    if folder(repo) != record["repo_identity"] or Path(git(repo, "rev-parse", "--show-toplevel")) != repo:
-        raise ValueError("repository changed")
-    if kind == "tag":
-        exists = git(repo, "show-ref", "--verify", "--quiet", "refs/tags/" + value, missing=True)
-        return (False, "waiting for tag") if exists is None else (True, "tag exists")
+def ancestor(repo, tip, target):
+    return git(repo, "merge-base", "--is-ancestor", tip, target, missing=True) is not None
+
+
+def branch_tips(repo, value):
     branch = "refs/heads/" + value
+    if git(repo, "show-ref", "--verify", "--quiet", branch, missing=True) is None:
+        raise ValueError("branch deleted or missing")
     base = git(repo, "symbolic-ref", "-q", "refs/remotes/origin/HEAD", missing=True)
     if base is not None and not base.startswith("refs/remotes/origin/"):
         raise ValueError("unexpected origin default branch")
@@ -220,8 +348,30 @@ def git_end(record, kind, value):
         raise ValueError("cannot merge a branch into itself")
     tip = git(repo, "rev-parse", "--verify", branch + "^{commit}")
     target = git(repo, "rev-parse", "--verify", base + "^{commit}")
-    merged = git(repo, "merge-base", "--is-ancestor", tip, target, missing=True)
-    return (False, "waiting for merge into " + base) if merged is None else (True, "merged into " + base)
+    return base, tip, target
+
+
+def git_end(record, kind, value):
+    repo = Path(record["repo"])
+    if folder(repo) != record["repo_identity"] or Path(git(repo, "rev-parse", "--show-toplevel")) != repo:
+        raise ValueError("repository changed")
+    if kind == "tag":
+        exists = git(repo, "show-ref", "--verify", "--quiet", "refs/tags/" + value, missing=True)
+        return (False, "waiting for tag") if exists is None else (True, "tag exists")
+    if "tip" not in record:
+        raise ValueError("renew this claim to record the initial branch tip")
+    base, tip, target = branch_tips(repo, value)
+    if base != record["base"] or not ancestor(repo, record["base_tip"], target):
+        raise ValueError("merge base changed or was rewritten")
+    if not ancestor(repo, record["tip"], tip):
+        raise ValueError("branch history was rewritten")
+    if record["already_merged"] and tip == record["tip"]:
+        return False, "waiting for a new branch commit"
+    if ancestor(repo, tip, target):
+        return True, "merged into " + base
+    if target != record["base_tip"]:
+        raise ValueError("base advanced without the branch tip, possibly a squash merge")
+    return False, "waiting for merge into " + base
 
 
 def idle_end(path, days):
@@ -257,7 +407,7 @@ def idle_end(path, days):
 def evaluate(home, path, record):
     kind, value = condition(record["until"])
     if kind == "job":
-        return job_end(home, value)
+        return job_end(home, value, record)
     if kind == "session":
         return session_end(home, value, record)
     if kind in ("merged", "tag"):
@@ -316,13 +466,11 @@ def current(home, path, action):
     return result
 
 
-def allocate(home, owner):
-    condition(owner)
+def build_dir(home, until):
     private(home / "disk-claims")
     root = private(home / "builds")
     path = root / uuid.uuid4().hex
-    path.mkdir(mode=0o700)
-    claim(home, path, "build output for " + owner, owner, auto=True)
+    claim(home, path, "build output for " + until, until, create=True)
     return path
 
 
@@ -330,7 +478,10 @@ def main():
     parser = argparse.ArgumentParser(prog="outsourcerer disk")
     parser.add_argument("home", type=Path)
     commands = parser.add_subparsers(dest="action", required=True)
-    for verb in ("claim", "release", "check", "allocate"):
+    commands.add_parser("compact-sessions")
+    commands.add_parser("preserve-job").add_argument("owner")
+    commands.add_parser("build-dir", allow_abbrev=False).add_argument("--until", required=True, help=HELP)
+    for verb in ("claim", "release", "check"):
         cmd = commands.add_parser(verb, allow_abbrev=False)
         cmd.add_argument("target")
         if verb == "claim":
@@ -338,8 +489,19 @@ def main():
             cmd.add_argument("--until", required=True, help=HELP)
     args = parser.parse_args()
     home = args.home.resolve()
-    if args.action == "allocate":
-        print(allocate(home, args.target))
+    if args.action == "compact-sessions":
+        compact_sessions(home)
+        return
+    if args.action == "preserve-job":
+        condition("job:" + args.owner)
+        if not job_end(home, args.owner, archive=True)[0]:
+            raise ValueError("job is still running")
+        return
+    if args.action == "build-dir":
+        try:
+            print(build_dir(home, args.until))
+        except OSError as exc:
+            raise ValueError(f"{exc}. Use the checkout's own build folder.") from exc
         return
     raw = Path(args.target)
     if not args.target or raw.name == "..":

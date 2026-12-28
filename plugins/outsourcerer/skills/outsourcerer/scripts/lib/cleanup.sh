@@ -980,6 +980,8 @@ cmd_gc() {
       skipped=$((skipped+1)); continue
     fi
     if [ "$mtime" -lt "$cutoff" ]; then
+      local owner="${d%/}"
+      _osrc_folder preserve-job "${owner##*/}" || { skipped=$((skipped+1)); continue; }
       rm -rf "$d"
       removed=$((removed+1))
     else

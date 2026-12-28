@@ -288,15 +288,23 @@ so two offers, or an offer and a withdrawal, cannot both win. An unreadable reco
 
 ## Folder claim
 
-A claim records why a folder is needed and when that need ends. Each check
-reads the evidence again. Only an explicit release ends the claim permanently
-until renewal. All transitions leave the folder in place.
+Claims and requested build folders start with a pending condition. An already
+ended owner, existing tag, elapsed deadline or already idle tree is refused
+without replacing a claim. A branch already in the base must gain a commit
+before its tip can count as merged. All transitions leave the folder in place.
+
+Checks read live records first. Before job gc or registry compaction drops
+an end, it archives the result. A failed archive write stops that removal.
+Only manual release persists across changes to the evidence.
 
 <!-- machine: folder; files: lib/disk_sweep.py; start: claimed; final: ended -->
 
 | From | Event | To | Code |
 |---|---|---|---|
-| claimed | Record the first claim or renew it | claimed | `claim` |
+| claimed | Record the first claim or renew it | claimed | `register` |
+| claimed | Allocate a build folder on request | claimed | `build_dir` |
+| claimed | Branch still at its already merged starting tip | claimed | `git_end` |
+| claimed | Branch deleted, rewritten or possibly squash merged | kept | `check` |
 | claimed | Condition still pending | claimed | `check` |
 | claimed | Condition met, including a canceled job | ended | `check` |
 | claimed | Check fails, times out or folder changes identity | kept | `check` |
@@ -307,6 +315,7 @@ until renewal. All transitions leave the folder in place.
 | claimed | Release by hand | ended | `release` |
 | kept | Release the original folder by hand | ended | `release` |
 | ended | Renew with a new reason and condition | claimed | `claim` |
+| ended | Archived job or session end still applies | ended | `archived_end` |
 | ended | Activity resumes or the condition no longer holds | claimed | `check` |
 | ended | Lost evidence or changed folder | kept | `check` |
 

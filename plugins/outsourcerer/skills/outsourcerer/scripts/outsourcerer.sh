@@ -65,7 +65,7 @@
 #                                  shas minus a token-cost penalty. `fleet status` prints it.
 #   hub export|limits|serve        Mission Control: project docs or plan limits as JSON, or the page on 127.0.0.1 (serve [--port N]). references/hub.md
 #   boost "<prompt>" | -           Expert words that fit a vague prompt, for you or an agent to rewrite it with. Local, no model. references/prompt-boost.md
-#   disk claim|check|release       Set or check a folder's end condition. See disk --help.
+#   disk claim|check|release|build-dir   Manage folder end conditions. See disk --help.
 #   cleanup [<id> [--force]]       Manifest dry run. An id targets a job/fanout worktree.
 #                                  --apply deletes SAFE only, --ack acknowledges ASK.
 #
@@ -380,10 +380,10 @@ _osrc_exit_chain() {  # <action>
 # denied write must be an INSTANT actionable error, never a silent half-run.
 _state_home_preflight() {
   mkdir -p "$OSRC_HOME" 2>/dev/null
-  # Lock down to 0700: cloud-consent / mode / ledger / rate-limits live here and must not be
-  # world-readable on a shared host (a permissive default umask would leave them 0755).
+  # Keep consent and ledger files private even with a permissive umask.
   chmod 700 "$OSRC_HOME" 2>/dev/null || true
   if ( : > "$OSRC_HOME/.wtest" ) 2>/dev/null; then rm -f "$OSRC_HOME/.wtest" 2>/dev/null; return 0; fi
+  [ "${1:-}" != disk ] || [ "${2:-}" != build-dir ] || die "Cannot write $OSRC_HOME. Use the checkout's own build folder."
   die "state home $OSRC_HOME is NOT WRITABLE (sandboxed shell?). Jobs/ledger/model-cache live there, so nothing can run.
   Fix ONE of:
     1) allow writes to ~/.outsourcerer in your harness sandbox (Claude Code: settings.json -> sandbox allowWrite; or run this one command with the sandbox disabled),
@@ -4883,9 +4883,7 @@ _emit_empty_mcp_cfg() {
 }
 
 # _build_prompt <model-id> <raw-task> [table-tier] -> final prompt (preamble + tier wrapper).
-# BUILD DISCIPLINE: injected for mutating verbs (edit/research/yolo) so a delegate PRODUCES early
-# instead of spiralling into repo exploration. Counters model exploration-spiral behavior at the
-# prompt level.
+# Mutating verbs get this reminder to produce an artifact early.
 _build_discipline() {
   [ "${OSRC_BUILD_DISCIPLINE:-0}" = "1" ] || return 0
   cat <<'OSRCEOF'
@@ -4893,6 +4891,7 @@ BUILD DISCIPLINE (you have file-write tools): produce the requested artifact(s) 
 minimum needed to start, then WRITE the file(s) with the Write/Edit tool within your first few steps.
 Do NOT explore the whole repo or read unrelated files. If you already have the spec, start writing NOW
 and refine after. A run that only reads/greps and never writes a file has FAILED — writing is the job.
+For a separate build folder use `outsourcerer disk build-dir`, never an unclaimed folder.
 
 OSRCEOF
 }
@@ -9997,7 +9996,8 @@ _bg_launch() {
   _mkdir_private "$OSRC_JOBS" || true
   _osrc_disk_gate job || die "disk gate not loaded; refusing launch"   # before the job-dir claim
   local id jd tries=0 _arm_rc=0 _bpid
-  # Atomic mkdir prevents concurrent launches from sharing a job id.
+  # Claim the job dir ATOMICALLY -- `mkdir` (no -p) fails if the dir already exists, so two
+  # concurrent launches that mint the same id can never share one directory; regenerate on collision.
   while :; do
     id="$(_new_job_id)"; jd="$OSRC_JOBS/$id"
     _mkdir_claim "$jd" && break
@@ -10023,7 +10023,10 @@ _bg_launch() {
   # Link a factory job early so a replacement scheduler can adopt it.
   case "${OSRC_TASK_REF:-}" in ?*/?*) printf '%s\n' "$OSRC_TASK_REF" > "$jd/task_ref" 2>/dev/null || true ;; esac
   [ -z "${OSRC_TASK_ATTEMPT:-}" ] || printf '%s\n' "$OSRC_TASK_ATTEMPT" > "$jd/task_attempt" 2>/dev/null || true
-  # Keep automatic gc bounded and preserve the stdout-only job id.
+  # Keep job history bounded even when nobody remembers to run `gc`.  This is
+  # intentionally best-effort and capped: launch latency must never depend on
+  # sweeping a large historical directory.  STDERR preserves this function's
+  # stdout-only job-id contract for command substitutions.
   cmd_gc --auto >&2 || true
   # If we cannot even record the initial status, the job never really started -- clean up and
   # fail loudly rather than emitting an id for a phantom job (which makes fanout's waiter hang forever).
@@ -10043,7 +10046,6 @@ _bg_launch() {
   fi
   _owner_record "$id" || { echo "bg: cannot register owner for $id" >&2; rm -rf "$jd"; return 1; }
   [ -z "${_mhost_claim:-}" ] || _mhost_link "$_mhost_claim" "$id" || { _osrc_job_mark_canceled "$jd"; return 1; }
-  _osrc_build_env "job:$id" || { _osrc_job_mark_canceled "$jd"; echo "bg: cannot claim build folder for $id" >&2; return 1; }
   _osrc_pin_internal_args
   OSRC_PROVIDER_EXPLICIT="${PROVIDER_EXPLICIT:-0}" OSRC_PROVIDER_ARG="${OSRC_PROVIDER_ARG:-0}" OSRC_SPEND_NEXT="${OSRC_SPEND_NEXT:-}" OSRC_JOB_TOKEN="$OSRC_JOB_TOKEN" nohup "$SCRIPT_PATH" ${_OSRC_PIN_ARGS[@]+"${_OSRC_PIN_ARGS[@]}"} __runjob "$id" "$PROVIDER" "$@" >/dev/null 2>&1 &
   # Verified supervision arm (SPEC heartbeat-liveness A+B): nothing claims "armed" over a dead
@@ -10445,14 +10447,16 @@ _autodetach_run() {
   # re-entry runs foreground (no re-detach / fork-bomb — same role OSRC_STREAM=1 plays in the bg
   # child). Quote every arg with printf %q so the user's task text can't break out of the send-keys
   # shell string (injection-safe; the codebase uses the same pattern at the model-token guard).
-  # Preserve delegation depth and the parent's cloud consent across tmux.
+  # Pass OUTSOURCERER_DEPTH so the pane's route_delegate guard sees the same delegation chain the
+  # parent is part of (the call site decremented it back to the pre-increment value, matching the
+  # bg child's inherited depth). Pass cloud ack so the pane's _cloud_disclose / _bg_cloud_preack
+  # return early (the parent already acquired consent).
   _ad_full="export PATH=\"\$HOME/.local/bin:\$PATH\"; clear; OSRC_NO_AUTODETACH=1 OSRC_CLOUD_ACK=1 OSRC_CLOUD_ACKED=1 OUTSOURCERER_DEPTH=$(printf '%q' "${OUTSOURCERER_DEPTH:-0}") OSRC_PROVIDER_ARG=$(printf '%q' "${OSRC_PROVIDER_ARG:-0}")"
   [ -n "${OUTSOURCERER_MAX_DEPTH:-}" ] && _ad_full="$_ad_full OUTSOURCERER_MAX_DEPTH=$(printf '%q' "$OUTSOURCERER_MAX_DEPTH")"
   # When --provider is re-injected below it is machine-derived, not a user pin: mark it so the
   # pane's argv parse cannot set OSRC_PROVIDER_ARG (the env value above already carries provenance).
   [ "${PROVIDER_EXPLICIT:-0}" = "1" ] && _ad_full="$_ad_full OSRC_PROVIDER_INJECTED=1"
-  local _ad_build; _ad_build="$(_osrc_build_prefix "$_ad_sess")" || die "cannot claim build folder for $_ad_sess"
-  _ad_full="$_ad_full OSRC_BUILD_PANE=1 $_ad_build$(printf '%q' "$SCRIPT_PATH")"
+  _ad_full="$_ad_full $(printf '%q' "$SCRIPT_PATH")"
   # Spend/cap add-on: carry THIS command's spend consent into the pane as argv (env consent is
   # sanitized; the pane is a fresh process). --spend-ok sits in main()'s global-flag zone.
   [ "${OSRC_SPEND_OK:-0}" = "1" ] && _ad_full="$_ad_full --spend-ok"
@@ -15194,8 +15198,8 @@ route_delegate() {
     return $?
   fi
 
-  _osrc_build_foreground || die "cannot claim foreground build folder"
-  # _fg_guard calls this with the route's dynamic scope.
+  # The actual dispatch, wrapped so the FOREGROUND path is watchdog-guarded. Defined as a nested
+  # fn so it still sees $disp/$tier/$ORIG (bash dynamic scope) when _fg_guard calls it.
   __osrc_fg_dispatch() {
     # Descriptor-first: dispatch_by_disp pairs first (or's ccor/codexor split), then the
     # lane's dispatch fn. The case below is the unported-lane fallback. The uniform
@@ -15394,7 +15398,6 @@ _session_control_relaunch() { # <pane> <provider> <model> <effort>
   esac
   tmux has-session -t "$pane" 2>/dev/null || return 1
   pid_before="$(tmux display-message -p -t "$pane" '#{pane_pid}' 2>/dev/null)" || return 1
-  launch="$(_osrc_build_prefix "$pane")$launch" || return 1
   tmux respawn-pane -k -t "$pane" "$launch" || return 1
   pid_after=""
   i=0
@@ -15807,10 +15810,7 @@ _state_file_rewrite_locked() { # <path> <content>
   _state_sync "$path" 2>/dev/null || true
 }
 
-# Compact registry.jsonl: keep only the LAST event per session_id, and drop sessions whose last
-# event is `end` (they are ended — there is nothing live to preserve). A live session's last event
-# is start/effort and is always kept, so compaction can never lose a live session's record. No-op
-# below the line threshold so a small registry is not rewritten every tick.
+# Keep the latest live event per session and archive ends before rewriting.
 _session_registry_compact() {
   have jq || return 1
   [ -f "$OSRC_SESSION_REGISTRY" ] || return 0
@@ -15824,7 +15824,7 @@ _session_registry_compact() {
   local compacted rc=0
   compacted="$(_state_jsonl_read "$OSRC_SESSION_REGISTRY" 2>/dev/null | jq -cs '
     sort_by(.session_id, (.ts // "")) | group_by(.session_id)
-    | map(sort_by(.ts // "") | last) | map(select(.event != "end")) | .[]' 2>/dev/null)" || rc=1
+    | map(sort_by(.ts // "") | last) | .[]' 2>/dev/null | _osrc_folder compact-sessions)" || rc=1
   [ "$rc" -eq 0 ] || { _state_lock_release "$OSRC_SESSION_REGISTRY"; return 1; }
   _state_file_rewrite_locked "$OSRC_SESSION_REGISTRY" "$compacted" || rc=1
   _state_lock_release "$OSRC_SESSION_REGISTRY"
@@ -16153,7 +16153,6 @@ _winpty_session() {
       rm -rf "$sdir"
       _mkdir_private "$sdir" || die "cannot create session dir $sdir"
 
-      _osrc_build_env "session:$SESSION_NAME" || die "cannot claim build folder for $SESSION_NAME"
       declare -p LAUNCH > "$sdir/launch.bash"
       chmod 600 "$sdir/launch.bash" 2>/dev/null || true
       _cloud_disclose "$PROVIDER" "$MODEL" "interactive session in $PWD" session
@@ -16366,7 +16365,6 @@ session() {
         echo "Session '$SESSION_NAME' already exists (name derives from \$PWD, so one session per directory). Use '$0 session stop' first, reattach with 'tmux attach -t $SESSION_NAME', or set OUTSOURCERER_TMUX=<name> to run a second isolated session here." >&2
         return 4
       fi
-      launch="$(_osrc_build_prefix "$SESSION_NAME")$launch" || die "cannot claim build folder for $SESSION_NAME"
       local pane_command="$launch"
       # Create the pane atomically before sending anything to its shell.
       if ! _session_create_pane 2>/dev/null; then
@@ -17975,7 +17973,7 @@ main() {
   # tap is exempt too: `tap run` fires on EVERY statusline render and MUST reach its guaranteed
   # passthrough even when OSRC_HOME is unwritable (a preflight die would silently kill the user's
   # real statusline). Its write paths self-guard. brief/mode are read-only/self-guarding likewise.
-  case "$cmd" in ""|-h|--help|help|--version|-V|doctor|brief|mode|tap|exclude|parity|parity-*) ;; *) _state_home_preflight ;; esac
+  case "$cmd" in ""|-h|--help|help|--version|-V|doctor|brief|mode|tap|exclude|parity|parity-*) ;; *) _state_home_preflight "$cmd" "${1:-}" ;; esac
   type osrc_hub_beat_cmd >/dev/null 2>&1 && osrc_hub_beat_cmd "$cmd" "$@"   # Mission Control heartbeat + watcher/auto-open hook (lib/hub-report.sh)
   case "$cmd" in
     --version|-V) echo "outsourcerer $OSRC_VERSION"; exit 0 ;;

@@ -10,7 +10,7 @@ WORD = r"([a-z][a-z_-]*\??)"
 JSON_STATE = r'(?<!check)\.state *= *\\?"' + WORD + r'\\?"'
 # How each machine writes its state in the code.
 WRITES = {
-    "folder": r'(?:record|newer)\["state"\] = "' + WORD + r'"',
+    "folder": r'\b\w+\["state"\]\s*=\s*"' + WORD + r'"',
     "waitfor": r'record\["state"\] = "' + WORD + r'"',
     "observation": r'verdict = "' + WORD + '"',
     "admission": r'_osrc_admit_record ' + WORD + r'\b',
