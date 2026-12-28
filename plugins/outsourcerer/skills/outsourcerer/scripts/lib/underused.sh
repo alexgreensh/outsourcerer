@@ -8,6 +8,7 @@
 #      NEXT is the exact launch command. Rate-capped (OSRC_SUPERVISE_UNDERUSED_SECS, 120s between
 #      checks) and deduped (the same ready set is repeated only after OSRC_SUPERVISE_UNDERUSED_REMIND,
 #      1800s). A resource gate that says "not now" (load, disk, swap) is not underuse: no event.
+#      Neither is a plan its owner paused (`plan auto off`): the nudge would relaunch what they stopped.
 # Sourced by outsourcerer.sh's lib/*.sh glob; only CALLS other functions at run time. bash 3.2 safe.
 
 # _osrc_fo_items <brief> -> one top-level list item per line ("1. x", "2) x", "- x", "* x" at column 0),
@@ -104,7 +105,7 @@ _sv_underused() {
   # Plan work: ready tasks of this orchestrator's current plan, fewer active than the cap.
   # Only the orchestrator's OWN current plan: the machine-wide one may belong to someone else.
   if type _plan_owner_file >/dev/null 2>&1 && plan="$(_plan_current_line "$(_plan_owner_file "$sid")" 2>/dev/null)" \
-     && [ -f "$(_plan_dir "$plan")/plan.json" ] && view="$(_task_view "$plan" 2>/dev/null)" && [ -n "$view" ]; then
+     && [ -f "$(_plan_dir "$plan")/plan.json" ] && [ "$(_pa_get "$plan" mode 2>/dev/null)" != off ] && view="$(_task_view "$plan" 2>/dev/null)" && [ -n "$view" ]; then
     ready="$(printf '%s' "$view" | jq -r '[.[] | select(.derived == "ready") | .id] | join(" ")' 2>/dev/null)"
     nready="$(printf '%s' "$ready" | wc -w | tr -d ' ')"
     active="$(printf '%s' "$view" | jq -r '[.[] | select(.state == "running" or .state == "verifying")] | length' 2>/dev/null)"

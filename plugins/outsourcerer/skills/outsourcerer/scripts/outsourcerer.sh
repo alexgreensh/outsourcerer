@@ -29,6 +29,7 @@
 #                                  it.) On a sandbox scope denial, fall back to 'yolo' (no sandbox).
 #   edit    [-m MODEL] "<task>"    One-shot delegation that may modify the workspace (accept-edits)
 #   yolo    [-m MODEL] "<task>"    One-shot, auto-approve ALL tools (dangerous), use sparingly
+#   bg      [verb] [flags] "<task>"  Same verbs as a supervised background job; prints its id.
 #   fanout  [flags] <source>       PARALLEL N-way multi-subagent across any provider (builds on bg).
 #                                  source: --agents DIR [--sub K=V] [--preamble FILE] | --tasks FILE |
 #                                  -- "t1" "t2" ...  · knobs: -m --effort --tier --with --verb --max.
@@ -17956,6 +17957,7 @@ main() {
     esac
   done
   ! declare -F _osrc_name_resolve >/dev/null || { _osrc_name_resolve "$@"; set -- ${_OSRC_NAMED[@]+"${_OSRC_NAMED[@]}"}; }; local cmd="${1:-}"; shift || true   # aliases -> canonical verb first (lib/naming.sh)
+  ! declare -F _osrc_help_only >/dev/null || ! _osrc_help_only "$cmd" "$@" || exit 0   # asking for help never launches
   # Spend/cap add-on: the runnable NEXT a refusing spend/cap gate prints must be the refused
   # command verbatim + --spend-ok directly after the verb — _osrc_spend_next_build reads
   # the _OSRC_USER_ARGV snapshot so global flags (--cloud-ack, leading --provider/--cap)
@@ -18054,7 +18056,7 @@ main() {
       [ "$PROVIDER" = "devin" ] || die "continue is Devin-only for now (provider=$PROVIDER). For OR interactive follow-ups use the sibling tmux harness: scripts/run-or-{model,codex}.sh"
       continue_turn "$@" ;;
     session)
-      [ "${1:-}" != start ] || case " $* " in *" -h "*|*" --help "*) awk 'NR > 1 && !/^#/ { exit } NR > 1' "$0" | sed 's/^# \{0,1\}//' | grep -i 'session'; exit 0 ;; esac; [ "${1:-}" != start ] || _osrc_hub_daily_hint; session "$@" ;;   # help never launches; provider-aware: devin | codex | cc
+      [ "${1:-}" != start ] || _osrc_hub_daily_hint; session "$@" ;;   # provider-aware: devin | codex | cc
     parity)
       [ "$PROVIDER" = "devin" ] || die "parity syncs into Devin only. cc inherits your Claude skills/MCP natively; codex uses its own AGENTS.md + MCP."
       parity ;;
