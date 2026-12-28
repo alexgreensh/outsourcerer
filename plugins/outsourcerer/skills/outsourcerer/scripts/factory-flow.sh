@@ -427,10 +427,10 @@ _ff_hold() {   # <plan> <tid> <reason> [guard-jq]   (the task store sends the wa
   local plan="$1" tid="$2" reason="$3" guard="${4:-true}"
   FACTORY_EVENT_NOTE="$reason" _task_update "$plan" "$tid" \
     "if ($guard) | not then error(\"moved\") else . end
-     | .state = \"held\" | .hold_after_deps = false | del(.verifying_at) | del(.verifying_pid, .verifying_start, .verifying_token)
-     | .hold = ((.hold // {}) + {reason: \$r, answer: \"\", until: \"\", until_epoch: 0, default: \"\", defaulted: false})" \
-    --arg r "$reason" >/dev/null 2>&1 || return 1
-  printf '  %s: held for the captain: %s\n' "$tid" "$reason"
+     | (.state == \"todo\" and (.hold_after_deps or .gate)) as \$question | .state = \"held\" | .hold_after_deps = false | del(.verifying_at, .verifying_pid, .verifying_start, .verifying_token)
+     | .hold = ((.hold // {}) + {generated:true, learn:\$question, reason: \$r, answer: \"\", until: \"\", until_epoch: 0, default: \"\", defaulted: false})" \
+    --arg r "$reason" >/dev/null || return 1
+  [ "$_FACTORY_LAST_TO" != held ] || printf '  %s: held for the captain: %s\n' "$tid" "$reason"
 }
 
 _ff_is_land_target() {   # <tasks-json> <tid> -> 0 when some flow land stage owns landing this task
@@ -669,8 +669,7 @@ _ff_land_stage_recover() {
 
 # ---------------------------------------------------------------- scheduler: reconcile
 
-# _ff_next_default / _ff_apply_defaults moved to lib/factory-parallel.sh (size ratchet). The moved
-# versions add the .hold.risk guard: irreversible, paid or publishing decisions never auto-apply.
+# Deadline decisions live in lib/factory-parallel.sh.
 
 _ff_reconcile() {   # <plan>
   local plan="$1" tasks tid t st job grace age now vstale vpid j tok guard me ident vtoken old target head reviewed receipt w br base rc

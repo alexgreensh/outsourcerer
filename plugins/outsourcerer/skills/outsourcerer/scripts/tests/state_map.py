@@ -14,6 +14,7 @@ WRITES = {
     "loop": r"(?:\bstate=\"" + WORD + r"\"|printf '" + WORD + r"\\n' > \"\$(?:d|ldir)/state\")",
     "verdict": r"printf '?(passed|failed|blocked)\b",
     "task": JSON_STATE,
+    "rules": r'\["state"\] = "' + WORD + r'"',
     "review": JSON_STATE,
     "sent": JSON_STATE,
     "hosted": JSON_STATE,

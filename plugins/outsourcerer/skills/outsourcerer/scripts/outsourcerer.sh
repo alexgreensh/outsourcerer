@@ -7,14 +7,14 @@
 #   brief                          Session-start handshake: ready lanes, live limits, conserve rec, mode.
 #   accounts [add NAME [DIR]|check NAME|rm NAME]  Manage Claude accounts; --account NAME selects one.
 #   mode [status|autopilot|ask-first|hybrid|reset]   Driving mode (persisted; auto|manual still accepted).
-#   consent status|grant|revoke    Cloud-disclosure consent, remembered ONCE in ~/.outsourcerer
-#                                  (the secret-scan still runs on every delegation regardless).
+#   consent status|grant|revoke    Remember cloud consent in ~/.outsourcerer. Every delegation still scans for secrets.
 #   cloud start|where|ls           Hosted-session (cloud) delegation: claude|devin|codex cloud VMs.
 #                                  start <id> --repo R --base B --brief F [--vehicle V] [--where W];
 #                                  where <brief> prints the cloud|local routing call; ls lists lanes.
 #   exclude add|rm|ls|clear MODEL  Never use a model (or a whole family, e.g. fable): -m refused, never auto-picked.
 #   plan new|ls|show|use|rm|run    Software factory: a task graph on disk that outlives the session (references/factory.md)
 #   task add|start|done|hold|...   Plan steps: deps, spec, check; workers get a brief with earlier results
+#   rules list|accept|undo|...     Review repeated answers and findings before enabling them.
 #   land <tid> [--pr|--dry-run]    Merge gate: verify, merge one at a time, re-check, never clobber
 #   flow ls|show|run NAME          Ready-made plans: council-build, spec-build, best-of-n
 #   models                         Print the LIVE list of selectable Devin models (+ plan-cost heuristic)
@@ -17977,10 +17977,8 @@ main() {
       session) [ "${1:-}" = "start" ] && _osrc_spend_next_build start ;;
     esac
   fi
-  # Fail fast + self-explaining if the state home is unwritable (sandboxed shell). Skipped for
-  # help/version/doctor: those must still run so they can DIAGNOSE the problem.
-  # Read-only handshake/status commands must still run in a sandbox (they only READ); mode setters
-  # enforce their own write inside _mode_persist.
+  # Help, version and doctor must work even if the state home is unwritable.
+  # Read-only commands still work in a sandbox. Mode setters check writes in _mode_persist.
   # tap is exempt too: `tap run` fires on EVERY statusline render and MUST reach its guaranteed
   # passthrough even when OSRC_HOME is unwritable (a preflight die would silently kill the user's
   # real statusline). Its write paths self-guard. brief/mode are read-only/self-guarding likewise.
@@ -18008,6 +18006,7 @@ main() {
     limits)   cmd_limits "$@" ;;                            # per-model daily caps: set <lane> <model> N/day | status | clear
     exclude)  cmd_exclude "$@" ;;                           # never-use model list: add|rm|ls|clear|check (issue #45)
     models)   models "$@" ;;
+    rules)    cmd_rules "$@" ;;
     run|explore) route_delegate "auto" "$cmd" "$@" ;;
     research)    route_delegate "autonomous" "$cmd" "$@" ;;      # exec tools inside a sandbox (devin/codex), see header
     edit)        route_delegate "accept-edits" "$cmd" "$@" ;;

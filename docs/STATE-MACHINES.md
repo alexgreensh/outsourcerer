@@ -102,7 +102,7 @@ last one per job in `$OSRC_JOBS/<id>/verdict`. `advise` reads the newest verdict
 
 State: `$OSRC_HOME/plans/<plan>/tasks/<tid>.json`. Every change goes through `_task_update` under the plan lock.
 
-<!-- machine: task; files: factory-tasks.sh factory-flow.sh factory-land.sh lib/factory-parallel.sh; start: todo; final: done -->
+<!-- machine: task; files: factory-tasks.sh factory-flow.sh factory-land.sh lib/factory-parallel.sh lib/rules.sh; start: todo; final: done -->
 
 | From | Event | To | Code |
 |---|---|---|---|
@@ -110,6 +110,8 @@ State: `$OSRC_HOME/plans/<plan>/tasks/<tid>.json`. Every change goes through `_t
 | todo | needs a person first, or `task hold` | held | `_task_claim_locked` |
 | todo | a question answered by its default | done | `_ff_dispatch` |
 | held | `task release --answer`, or the default at its deadline | todo | `_ff_apply_defaults` |
+| todo | approved rule answers a new hold | todo | `_rules_transition` |
+| todo | undo receipt before dispatch | held | `_rules_undo` |
 | held | the answer is the result | done | `_task_cli_release` |
 | running | the job finished | verifying | `_ff_reconcile` |
 | running | the job asks something, or two jobs match one attempt | held | `_ff_hold` |
@@ -123,6 +125,8 @@ State: `$OSRC_HOME/plans/<plan>/tasks/<tid>.json`. Every change goes through `_t
 | failed | `task done` runs the check again | verifying | `_task_cli_done` |
 | running | `task cancel` (any state but done) | canceled | `_task_cli_cancel` |
 | canceled | `task retry` | todo | `_task_cli_retry` |
+| canceled | retry with unanswered risky hold | held | `_task_cli_retry` |
+| failed | retry with unanswered risky hold | held | `_task_cli_retry` |
 
 - A dead checker: `verifying` keeps its owner's pid and start time; `_ff_reconcile` takes it over once that
   process is gone or the claim is stale.
@@ -226,6 +230,30 @@ Listed so nobody takes this map for complete. Tabulate one when you change it.
 - `lib/send.sh`: delivery of a message to a session.
 - Landing steps in `factory-land.sh`, proof rounds in `lib/proof.sh`, sessions and their obligations and wake
   queue in `outsourcerer.sh`, cloud starts in `lib/cloudrun.sh`, leases in `lib/lease.sh`.
+
+## Settled answers and review guards
+
+<!-- machine: rules; files: lib/rules.py; start: learning; final:  -->
+
+| From | Event | To | Function |
+|---|---|---|---|
+| learning | Two matching personal answers | draft | `_rules` |
+| learning | Two distinct reviews report the same finding | observe | `_rules` |
+| draft | Different personal answer, start over | learning | `_rules` |
+| draft | Person accepts | active | `cmd_rules` |
+| draft | Cancel by deleting | deleted | `cmd_rules` |
+| active | Matching safe hold, save receipt | active | `_rules` |
+| active | Different personal answer, start over | learning | `_rules` |
+| active | Pause or undo, restore hold on undo before work starts | draft | `cmd_rules` |
+| active | Delete | deleted | `cmd_rules` |
+| observe | Person refines the literal | observe | `cmd_rules` |
+| observe | Person enables enforcement | enforce | `cmd_rules` |
+| enforce | Person pauses enforcement | observe | `cmd_rules` |
+| observe | Delete | deleted | `cmd_rules` |
+| enforce | Delete | deleted | `cmd_rules` |
+| deleted | Ignore matches for 30 days | deleted | `_rules` |
+| deleted | Resume learning on fresh evidence after 30 days | learning | `_rules` |
+| learning | Failure or lock timeout, retry on next answer or review | learning | `_rules` |
 
 ## Open gaps
 

@@ -299,6 +299,10 @@ _osrc_review_ingest() {
           '.state="verdict" | .verdict=$v | .verdict_raw=$raw | .verdict_ts=$now | .sha_reviewed=.head | .findings=$vf | .invalid_first_line=""
            | .counts={must_fix:$mf, nit:$nit, pre_existing:$pre}
            | .notes=(if ($v == "MERGE" and ($nit + $pre) > 0) or $pre > 0 then $vf else "" end)'
+        if [ "$raw" = CHANGES ] && type _rules >/dev/null 2>&1; then
+          { _osrc_sev_findings "$vf" must-fix; _osrc_sev_findings "$vf" nit; } |
+            _rules review "$p" || echo "Review saved, but rule learning failed." >&2
+        fi
         [ "$pre" -eq 0 ] || _osrc_review_note_pre "$(jq -r .lane "$p")" "$id" "$vf" "$pre"
     else
         age=$(( $(date +%s) - $(stat -c %Y "$vf" 2>/dev/null || stat -f %m "$vf" 2>/dev/null || date +%s) ))   # real file mtime vs real clock

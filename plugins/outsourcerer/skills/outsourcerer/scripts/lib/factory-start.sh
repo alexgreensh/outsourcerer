@@ -190,6 +190,8 @@ EOF
     while [ -n "$extra" ]; do args+=("${extra%%"$us"*}"); extra="${extra#*"$us"}"; done
     case " ${args[*]+${args[*]}} " in *" --check "*) ;; *)
       [ -z "$(_osrc_fp_check)" ] || args+=(--check "$(_osrc_fp_check)") ;; esac
+    local _rules_add_now=true
+    [ -z "$hold" ] || _rules_add_now=false
     out="$(_task_cli_add "$key" --prompt "$prompt" --plan "$plan" ${deps:+--deps "${deps#,}"} ${files:+--files "$files"} \
       ${args[@]+"${args[@]}"} 2>&1)" || die "plan start: could not add '$key': $(printf '%s' "$out" | tail -1). Rerun the same list to finish the plan."
     tid="$(printf '%s\n' "$out" | grep -E '^t[0-9]+$' | head -1)"
@@ -198,10 +200,12 @@ EOF
     map="$map$key=$tid "
     # The task is already held (--hold); this adds its default, deadline and risk. On failure it stays
     # held for the captain, which is the safe side.
+    printf '%s\n' "$out" | sed -n '/^Rule /p'
     [ -n "$hold" ] || continue
     args=(); while [ -n "$hold" ]; do args+=("${hold%%"$us"*}"); hold="${hold#*"$us"}"; done
     out="$(_task_cli_hold "$tid" --plan "$plan" "${args[@]}" 2>&1)" \
       || die "plan start: '$key' is held, but its default could not be set: $(printf '%s' "$out" | tail -1)"
+    printf '%s\n' "$out" | sed -n '/^Rule /p'
   done <<EOF
 $rows
 EOF
