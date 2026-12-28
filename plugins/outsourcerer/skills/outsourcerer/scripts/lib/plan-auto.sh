@@ -257,6 +257,7 @@ cmd_plan_keep() { # <plan>: internal, the detached driver
   while own="$(cat "$pd/keeper.lock/owner" 2>/dev/null)" && [ "$own" = "$_FF_LOCK_OWNER" ]; do
     mode="$(_pa_get "$plan" mode)"; [ "$(_pa_get "$plan" finished)" != true ] || break
     case "$mode" in on|check|capped) ;; *) break ;; esac
+    _osrc_sweep_tick >/dev/null 2>&1 || true
     _pa_eval "$plan"
     if [ "$PA_MOVE" = 1 ]; then
       [ "$(_ff_num "$(wc -c 2>/dev/null < "$pd/auto.log" | tr -d ' ')" 0)" -le 262144 ] || { tail -c 65536 "$pd/auto.log" > "$pd/auto.log.1" && mv -f "$pd/auto.log.1" "$pd/auto.log"; }

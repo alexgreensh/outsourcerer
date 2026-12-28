@@ -7,8 +7,30 @@ _osrc_inventory() {
   python3 -I "$_OSRC_FACTORY_DIR/lib/disk_scan.py" "$OSRC_HOME" "$@"
 }
 
+_osrc_sweep_tick() {
+  [ -f "$OSRC_HOME/disk-claims/sweep.on" ] || return 0
+  ( nohup python3 -I "$_OSRC_FACTORY_DIR/lib/disk_pass.py" "$OSRC_HOME" _tick \
+      </dev/null >/dev/null 2>&1 7>&- 8>&- 9>&- & ) || true
+}
+
+_osrc_sweep() {
+  local _OL_SELF="" _OL_SELF_KIND=""
+  case "$#:${1:-}" in
+    0:|1:off) ;;
+    1:on)
+      if [ ! -t 0 ] || [ ! -t 1 ] || [ "${OUTSOURCERER_DEPTH:-0}" != 0 ] ||
+         [ -n "${_PA_KEEPER:-}${OSRC_JOB_DIR:-}${OSRC_TASK_REF:-}" ] || _osrc_lane_self; then
+        echo "disk sweep on requires a person's terminal outside a lane or plan." >&2
+        return 2
+      fi ;;
+    *) echo "usage: disk sweep [on|off]" >&2; return 2 ;;
+  esac
+  python3 -I "$_OSRC_FACTORY_DIR/lib/disk_pass.py" "$OSRC_HOME" "$@"
+}
+
 _osrc_disk_dispatch() {
   case "${1:-status}" in
+    sweep) shift; _osrc_sweep "$@" ;;
     claim|release|check) _osrc_folder "$@" ;;
     watch|unwatch|scan|adopt) _osrc_inventory "$@" ;;
     build-dir) shift; _osrc_disk_build_dir "$@" ;;
@@ -26,13 +48,15 @@ disk build-dir [--until COND]   Print a new claimed path. Defaults to the curren
 disk watch ROOT     Include this project folder in future scans.
 disk unwatch ROOT   Stop watching this exact path, even if it is gone.
 disk scan           List build output and worktrees. Nothing is removed.
+disk sweep          Preview the next pass, including reasons and known sizes.
+disk sweep on|off   Enable or stop removal of eligible claimed build output. Default off.
 disk adopt PATH --until COND   Claim a watched folder with an end condition.
 disk status         Show free space, measured gains, decisions and growth.
 disk resume         Resume paused lanes.
 Add --json to watch, unwatch, scan, adopt or status for machine-readable output.
 EOF
       ;;
-    *) echo "disk: claim | check | release | build-dir | watch | unwatch | scan | adopt | status | resume" >&2; return 2 ;;
+    *) echo "disk: claim | check | release | build-dir | watch | unwatch | scan | sweep | adopt | status | resume" >&2; return 2 ;;
   esac
 }
 

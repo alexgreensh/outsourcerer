@@ -352,6 +352,41 @@ path. Claims and the keep list remain in force.
 | review | Resume after manual review | found | `inspect_folder` |
 | candidate | Recheck on the next scan | found | `inspect_folder` |
 
+## Disk sweep
+
+The switch belongs to one state home. Only an explicit interactive opt-in
+enables heartbeat passes. Preview never advances the cursor or resumes an intent.
+Off stops admission immediately. A crash before intent leaves nothing to recover.
+After intent, the next enabled pass checks both names under the claim lock.
+
+<!-- machine: sweep; files: lib/disk_pass.py; start: off; final: off removed kept interrupted -->
+
+| From | Event | To | Code |
+|---|---|---|---|
+| off | Missing or damaged switch, off, renewal, crash or busy machine | off | `switch` |
+| off | Person enables this home | on | `configure` |
+| on | Off or invalid switch | off | `switch` |
+| on | Busy, another pass, renewal or crash before selection, retry next beat | on | `run_pass` |
+| on | Select next claim | checking | `inspect_claim` |
+| on | Unfinished intent found | interrupted | `recover` |
+| checking | Off, busy, timeout, renewal or failed check | kept | `inspect_claim` |
+| checking | Crash before intent, retry from cursor | on | `run_pass` |
+| checking | Candidate verified under lock and intent saved | moving | `move` |
+| moving | Off, busy, renewal or mismatch, restore only to a vacant name | kept | `restore` |
+| moving | Crash, timeout or restore conflict | interrupted | `recover` |
+| moving | Moved identity and open files checked again | removing | `finish` |
+| removing | Off, crash, renewal, busy, permission error or timeout, save remainder | interrupted | `finish` |
+| removing | Directory gone and receipt logged | removed | `receipt` |
+| interrupted | Off, crash, busy or timeout, leave intent alone | interrupted | `recover` |
+| interrupted | Original intact, forget intent and retry later | on | `recover` |
+| interrupted | Renewal or ambiguous identity, keep and report | kept | `recover` |
+| interrupted | Verified private directory and unchanged claim, resume | removing | `finish` |
+| interrupted | Removal complete, reconcile receipt once | removed | `receipt` |
+| kept | Off or damaged switch | off | `switch` |
+| kept | Renewal, crash, busy or next pass, recheck from scratch | on | `run_pass` |
+| removed | Off or damaged switch | off | `switch` |
+| removed | Renewal, crash, busy or next pass, never reuse a verdict | on | `run_pass` |
+
 ## Not tabulated yet
 
 Listed so nobody takes this map for complete. Tabulate one when you change it.

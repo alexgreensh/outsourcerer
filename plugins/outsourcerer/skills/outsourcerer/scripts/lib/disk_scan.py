@@ -1,5 +1,6 @@
 """Read-only disk inventory and explicit adoption into the folder claim journal."""
 import argparse
+from contextlib import nullcontext
 import json
 import os
 from pathlib import Path
@@ -19,7 +20,7 @@ class Review(ValueError):
     pass
 
 
-def tree_age(path, device, problems=None, files=None):
+def tree_age(path, device, problems=None, files=None, observed=None):
     pending = [path]
     newest = path.lstat().st_mtime
     stop = time.monotonic() + min(0.2, claims.remaining())
@@ -44,6 +45,8 @@ def tree_age(path, device, problems=None, files=None):
                 if discovery.protected(entry.name):
                     raise ValueError("contains a protected path: " + entry.name)
                 info = entry.stat(follow_symlinks=False)
+                if observed is not None:
+                    observed[os.path.relpath(entry.path, path)] = info
                 if info.st_dev != device:
                     raise ValueError("crosses a volume boundary")
                 newest = max(newest, info.st_mtime)
@@ -101,7 +104,7 @@ def adopt(home, path, until):
     return claims.claim(home, path, "adopted " + marker, until, adopt_identity=identity)
 
 
-def inspect_folder(home, path, source, keep, problems, cache):
+def inspect_folder(home, path, source, keep, problems, cache, *, held=None, observed=None):
     row = dict(path=str(path), kind=source.get("manifest", "folder"),
                owner=source.get("owner", "unknown"), age_s=None, size_kb=None,
                size_age_s=None, claim=None, measure=False,
@@ -154,7 +157,7 @@ def inspect_folder(home, path, source, keep, problems, cache):
             if record:
                 repo = next((p for p in path.parents if discovery.metadata(p / ".git")), None)
             files = [] if repo else None
-            row["age_s"] = tree_age(path, identity[0], problems, files)
+            row["age_s"] = tree_age(path, identity[0], problems, files, observed)
         row["measure"] = True
         if not record:
             row["group"] = "unclaimed"
@@ -166,7 +169,9 @@ def inspect_folder(home, path, source, keep, problems, cache):
             raise ValueError("requires cleanup SAFE checks for owner and saved work")
         if home in path.parents and path.parent != home / "builds":
             raise ValueError("protected application data")
-        result = claims.current(home, path, "check")
+        # A sweep already owns the journal. Reopening it would deadlock.
+        result = (claims.current(home, path, "check") if held is None
+                  else claims.check(home, path, record.copy()))
         row["claim"].update(state=result["state"], reason=result["reason"])
         if result["claim_id"] != record["claim_id"]:
             raise ValueError("claim changed during scan, retry")
@@ -179,7 +184,8 @@ def inspect_folder(home, path, source, keep, problems, cache):
         if repo:
             marker += ", " + ignored_output(repo, path, files)
         no_open_files(path)
-        with claims.journal(home, path, False) as stream:
+        with (nullcontext(held) if held is not None else claims.journal(home, path, False)) as stream:
+            stream.seek(0)
             claims.verify(record, path)
             if claims.latest(stream) != record:
                 raise ValueError("claim changed during scan, retry")

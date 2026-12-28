@@ -58,8 +58,8 @@ def journal(home, path, create):
 
 
 @contextmanager
-def locked(file, create=True):
-    flags = os.O_RDWR | os.O_APPEND | (os.O_CREAT if create else 0)
+def locked(file, create=True, *, wait=0.5):
+    flags = os.O_RDWR | os.O_APPEND | (os.O_CREAT if create else 0) | getattr(os, "O_NONBLOCK", 0)
     if file.is_symlink():
         raise ValueError("linked claim file")
     fd = os.open(file, flags | getattr(os, "O_NOFOLLOW", 0), 0o600)
@@ -68,7 +68,7 @@ def locked(file, create=True):
         if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
             raise ValueError("unsafe claim file")
         stream.seek(0)
-        deadline = time.monotonic() + min(0.5, remaining())
+        deadline = time.monotonic() + min(wait, remaining())
         while True:
             try:
                 if os.name == "nt":
@@ -150,6 +150,16 @@ def condition(until):
 
 
 def claim(home, path, why, until, create=False, *, adopt_identity=None):
+    # Announce a renewal before waiting for a checking sweeper's journal lock.
+    # The sweeper never waits for this lock while it holds the journal.
+    root = home / "disk-claims"
+    if not create and (root / journal_name(path)).exists():
+        with locked(private(root) / (journal_name(path) + ".renew")):
+            return publish(home, path, why, until, create, adopt_identity)
+    return publish(home, path, why, until, create, adopt_identity)
+
+
+def publish(home, path, why, until, create, adopt_identity):
     if until.startswith(("job:", "session:")):
         # Publish the claim before a concurrent archive trim can miss its owner.
         with locked(private(home / "disk-claims") / "ends.lock"):
@@ -197,7 +207,7 @@ def register(home, path, why, until, create, adopt_identity=None):
             record["prior_end"] = prior
     record["state"] = "claimed"
     record["reason"] = "registered"
-    with journal(home, path, True) as stream:
+    with locked(private(home / "disk-claims") / journal_name(path), wait=LIMIT) as stream:
         if adopt_identity is not None:
             if stream.seek(0, os.SEEK_END):
                 raise ValueError("already claimed, use disk claim to renew")

@@ -132,6 +132,8 @@ distinct handling:
 
 Claim an existing folder to record why you need it. Check it on demand.
 Release it when you finish early. All three commands leave its contents alone.
+If you enable the [disk sweep](#preview-and-enable-the-disk-sweep), release
+can make marked output eligible for removal on the next heartbeat.
 
 ```bash
 outsourcerer disk claim ./build --for "keep until review lands" --until merged:review
@@ -246,10 +248,44 @@ Fastest growth compares two measurements of the same folder, normalized per day.
 Weekly gain is the net change in paired free-space readings since Monday
 00:00 UTC on this volume. Other activity can affect that difference.
 Without readings, or with unmeasured removals this week, the result is unknown.
-Existing cleanup logs record paths alone. This feature records no removals.
+Legacy cleanup entries record paths alone. The optional sweep logs measurements.
 For measured removals the reader accepts JSON lines in `$OSRC_HOME/cleanup.log`
 with `event` set to `removed`, ISO timestamp `ts`, numeric filesystem `device`
 and integer `before_kb` and `after_kb` readings.
+
+## Preview and enable the disk sweep
+
+**Off by default in every state home.** Review `outsourcerer disk scan` first.
+Run `outsourcerer disk sweep` to preview the next pass even while off. It shows
+the previous pass, reasons and known sizes. It never moves folders, resumes a
+removal or advances the cursor.
+
+To opt in, run `outsourcerer disk sweep on` in your own foreground terminal
+and type `disk sweep on` at the prompt. This authorizes permanent removal of
+eligible build output across **all claims in this state home**, including
+claims outside watched roots. Watching alone grants no permission. Use
+`outsourcerer disk sweep off` to stop before the next folder. A missing,
+unreadable or damaged switch also stops the sweep.
+
+Supervise and plan heartbeats start a low-priority worker. Only one pass runs
+per state home, with up to 3 claims and a 4-second work budget. It pauses on
+unknown load or above the launch limit (default 2 per core). An in-flight
+filesystem operation or final free-space reading may finish later. The worker
+checks the same `candidate` rules as scan under the claim lock. Worktrees,
+unclaimed output, review and kept rows stay in place. Scan limits still apply.
+
+Before removal the worker records an intent under `$OSRC_HOME/disk-claims/`,
+renames the folder to a private sibling and checks its identity, contents and
+open files again. A failed check restores the original name only if vacant.
+If both names are occupied, inspect both before intervening. A new folder at
+the original path during deletion survives. A later enabled pass can finish
+a verified remainder after interruption. Permission errors leave the remainder
+in place. Run `outsourcerer disk sweep` to see the reason. Only systems with
+safe descriptor operations and exclusive rename support can enable removal.
+
+Each removal adds one JSON line to `$OSRC_HOME/cleanup.log` with the path,
+rule, claim ID and free space on that volume before and after. Missing readings
+mean unknown gain. The sweep works independently of the disk pressure policy.
 
 ## Disk pressure policy
 
@@ -323,8 +359,9 @@ nothing new) that blocks new pauses until space recovers or falls under the crit
 `disk-paused-secs`, and the watchdog shifts its no-init, stall and hard-timeout clocks past it.
 
 **Automatic reclaim** runs only while free space is under the pause floor (once per pressure
-episode, up to `OSRC_DISK_RECLAIM_MAX` lanes); with normal free space nothing is deleted on its own,
-and `cleanup --apply` removes SAFE items. It removes only artifacts of a lane proven merged (a remote
+episode, up to `OSRC_DISK_RECLAIM_MAX` lanes). With normal free space the pressure
+monitor removes nothing. Manual `cleanup --apply` removes SAFE items. Automatic
+reclaim removes only artifacts of a lane proven merged (a remote
 or a tip-matched merged PR holds the branch tip): the lane's worktree (its live
 branch must match the receipt, its HEAD be the proven commit, and `git status --ignored` be empty,
 so every file in it is tracked at a preserved commit) and its recorded branch (deleted only if the
