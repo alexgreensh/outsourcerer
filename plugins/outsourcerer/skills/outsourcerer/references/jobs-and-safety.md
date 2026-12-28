@@ -51,6 +51,41 @@ started from inside another job never waits. A job over the cap stays `launching
 starts by itself, oldest first. Do not relaunch it; `cancel` works while it waits. This is separate from the
 caps of one `fanout` (`OSRC_FANOUT_MAX`) or one plan (`--max-parallel`).
 
+**Background jobs also wait for room.** A free slot waits if one-minute load per core exceeds
+`OSRC_MAC_LOAD_MAX_PC` (2), swap exceeds `OSRC_MAC_SWAP_MAX_PCT` (80%), or available memory
+falls below `OSRC_FACTORY_LANE_MB` (768 MB). Progress shows the reading. Use
+`outsourcerer bg --force run "task"` to skip the pressure check and pass earlier waiters.
+The job still takes a slot. `OSRC_JOBS_MAX=0` disables both checks. Nested jobs still skip both.
+
+### Queue a local heavy command
+
+Use the same `OSRC_HOME` in each session (the default is shared across projects).
+
+```bash
+outsourcerer heavy run --cores 4 --mem 8 -- make -j4
+outsourcerer heavy status
+outsourcerer heavy quiet 15m
+outsourcerer heavy resume
+```
+
+Declare positive whole cores and GB (1024 MB each). These are reservations, not enforced
+limits. Set the command's own parallelism accordingly. Commands start in arrival order when
+their combined reservations fit the machine, live memory covers the new request, and load
+and swap meet the same thresholds as background jobs. Missing live readings are ignored.
+Unknown total RAM allows one run at a time. An impossible request exits 2.
+
+`heavy status` shows the session, executable name, PID, claims and wait reason.
+Set `OSRC_HEAVY_SESSION` to give your session a short label. Command arguments stay out
+of the queue. The command replaces the waiter and keeps its exit code. Ctrl-C cancels a
+wait. The next poll (default 2 seconds, `OSRC_HEAVY_POLL`) or status read frees dead places.
+
+Quiet time delays new local heavy runs, including local heavy loop checks. It leaves running
+work and ordinary background jobs alone. Use minutes (`15` or `15m`) or seconds (`30s`).
+The reservation survives the caller, can be extended and expires automatically. Any session
+can end it early with `heavy resume`. Local heavy loop checks keep their exclusive lock and
+bounded wait (`OSRC_HEAVY_LOCK_WAIT`, default 120 seconds), so a longer wait can return
+125 without running a check. Commands launched outside these paths do not join the queue.
+
 **Job states** you'll see in `status`/`watch`: `launching` (detached, worker coming up) → `running` →
 a terminal state. Non-terminal flags while alive: `stalled?` (output silence past the stall warn),
 `exploring?` (mutating verb, zero writes past `OSRC_NOWRITE_WARN`, default 180s), and
