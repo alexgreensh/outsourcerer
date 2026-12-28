@@ -61,8 +61,8 @@
 #                                  adopt + wait commands) the NEXT session runs to pick up the fleet.
 #   lane msg|inbox                 Lane-to-lane messages: msg [<to|all|orchestrator>] "<text>" (no <to> = all), inbox [--peek] [--wait [--timeout N]].
 #   lease claim|release|list <path>  File leases between lanes. Both are DATA, never permission. references/lanes.md.
-#   team score|record|budget       One team score per plan/fleet: tests passed on handed-in
-#                                  shas minus a token-cost penalty. `fleet status` prints it.
+#   team score|record|budget       One team score per plan/fleet from tests on handed-in shas, less a token-cost penalty. `fleet status` prints it.
+#   room open NAME --as MEMBER     Local encrypted chat and read-only agents. references/rooms.md
 #   hub export|limits|serve        Mission Control: project docs or plan limits as JSON, or the page on 127.0.0.1 (serve [--port N]). references/hub.md
 #   boost "<prompt>" | -           Expert words that fit a vague prompt, for you or an agent to rewrite it with. Local, no model. references/prompt-boost.md
 #   cleanup [<id> [--force]]       Manifest dry run over $OSRC_HOME/created.jsonl (SAFE/ASK verdicts);
@@ -296,7 +296,6 @@ case "$SCRIPT_PATH" in
   *)  SCRIPT_PATH="$PWD/$SCRIPT_PATH" ;;
 esac
 SCRIPT_DIR="$(dirname "$SCRIPT_PATH")"
-
 # ---- durable state home (jobs, model cache, ledger). NEVER /tmp. ----
 OSRC_HOME="${OSRC_HOME:-$HOME/.outsourcerer}"
 OSRC_JOBS="$OSRC_HOME/jobs"
@@ -17912,6 +17911,7 @@ main() {
   # inspection below so the sentinel is consumed and the real subcommand lands in $1.
   unset OSRC_PREFLIGHT _OSRC_PREFLIGHT_FD _OSRC_PIN_DISP _OSRC_PIN_MODEL OSRC_ACCOUNT OSRC_ACCOUNT_DIR
   if [ "${1:-}" = machine ]; then shift; cmd_machine "$@"; return; fi
+  if [ "${1:-}" = room ]; then shift; cmd_room "$@"; return; fi
   # Only a private argv sentinel exempts a supervised child from the blind-turn guard.
   # OSRC_JOB_DIR is inherited by delegates that may invoke this script themselves.
   local _job_child=0

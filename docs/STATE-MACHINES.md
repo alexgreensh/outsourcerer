@@ -393,6 +393,95 @@ Refused relays leave the rule unchanged. A successful relay records the session 
 | deleted | Resume learning on fresh evidence after 30 days | learning | `_rules` |
 | learning | Failure or lock timeout, retry on next answer or review | learning | `_rules` |
 
+## Room lifetime
+
+<!-- machine: room_lifetime; files: lib/room/relay.mjs; start: idle; final: closed -->
+
+| From | Event | To | Function |
+|---|---|---|---|
+| idle | First page or agent stream connects | connected | `presence` |
+| connected | Last stream disconnects, restart timer | idle | `presence` |
+| idle | No streams for 12 hours by default | closed | `expire` |
+| idle | Owner closes | closed | `command` |
+| connected | Owner closes | closed | `command` |
+
+## Room member
+
+<!-- machine: room_member; files: lib/room/relay.mjs; start: invited; final: left removed; derived: invited -->
+
+| From | Event | To | Function |
+|---|---|---|---|
+| invited | Owner admits a signed identity | joined | `admit` |
+| invited | Admission fails, retry | invited | `admit` |
+| joined | Connect | online | `presence` |
+| online | Last stream closes or times out | away | `presence` |
+| away | Resume and catch up | online | `presence` |
+| joined | Leave before connecting | left | `retire` |
+| online | Leave | left | `retire` |
+| away | Leave | left | `retire` |
+| joined | Owner removes | removed | `retire` |
+| online | Owner removes | removed | `retire` |
+| away | Owner removes | removed | `retire` |
+
+## Room invite
+
+<!-- machine: room_invite; files: lib/room/host.mjs; start: open; final: used expired withdrawn -->
+
+| From | Event | To | Function |
+|---|---|---|---|
+| open | Redeem once | used | `redeem` |
+| open | Timeout | expired | `redeem` |
+| open | Owner cancels or changes key | withdrawn | `withdraw` |
+| open | Bad proof, retry | open | `redeem` |
+
+## Room message
+
+<!-- machine: room_message; files: lib/room/page.mjs; start: typed; final: delivered; derived: typed -->
+
+| From | Event | To | Function |
+|---|---|---|---|
+| typed | Save to outbox | sending | `send` |
+| sending | Offline, timeout or rejected | failed | `send` |
+| failed | Retry or resume with same id | sending | `send` |
+| sending | Signed echo or receipt | delivered | `receipt` |
+| failed | Late echo | delivered | `receipt` |
+| failed | Cancel and edit draft | typed | `editDraft` |
+
+## Room question
+
+<!-- machine: room_question; files: lib/room/agent.mjs lib/room/page.mjs; start: asked; final: answered declined no-answer cancelled; derived: asked -->
+
+| From | Event | To | Function |
+|---|---|---|---|
+| asked | Mention reaches listener | accepted | `answer` |
+| asked | Busy, quiet or hourly limit | declined | `answer` |
+| asked | Owner offline or timeout | no-answer | `question` |
+| accepted | First chunk ready | answering | `answer` |
+| accepted | Possible secret in answer | declined | `answer` |
+| accepted | Consent revoked, excluded model, lane cap or missing subscription login | declined | `answer` |
+| accepted | Missing or unsafe init, tool use, engine failure or deadline | no-answer | `answer` |
+| accepted | Stop, leave or close cancels the engine | cancelled | `answer` |
+| answering | Next chunk or retry with the same id | answering | `answer` |
+| answering | Last chunk | answered | `answer` |
+| answering | Failure or timeout | no-answer | `answer` |
+| answering | Listener stops | cancelled | `answer` |
+
+## Room agent
+
+<!-- machine: room_agent; files: lib/room/agent.mjs; start: active; final: stopped -->
+
+| From | Event | To | Function |
+|---|---|---|---|
+| active | Agent streak hits limit | quiet | `observe` |
+| active | Answer, refusal, failure or timeout, ready for another mention | active | `answer` |
+| quiet | Person speaks | active | `observe` |
+| quiet | Agent speaks or listener resumes | quiet | `observe` |
+| active | Stop, leave or close | stopped | `stop` |
+| quiet | Stop, leave or close | stopped | `stop` |
+
+Claude requires consent before attachment. A refused start creates no listener.
+Restarting creates a fresh listener. Replay restores the loop brake and skips old questions.
+
 ## Open gaps
 
 | Gap | Effect | Status |
