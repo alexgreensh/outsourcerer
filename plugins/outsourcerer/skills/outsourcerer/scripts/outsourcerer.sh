@@ -30,7 +30,7 @@
 #   edit    [-m MODEL] "<task>"    One-shot delegation that may modify the workspace (accept-edits)
 #   yolo    [-m MODEL] "<task>"    One-shot, auto-approve ALL tools (dangerous), use sparingly
 #   bg      [verb] [flags] "<task>"  Same verbs as a supervised background job; prints its id.
-#   fanout  [flags] <source>       PARALLEL N-way multi-subagent across any provider (builds on bg).
+#   fanout  [flags] <source>       Parallel jobs. One question: --differ[=KIND] [--n N] [--seed-file FILE] [--dry-run] -- "question"
 #                                  source: --agents DIR [--sub K=V] [--preamble FILE] | --tasks FILE |
 #                                  -- "t1" "t2" ...  · knobs: -m --effort --tier --with --verb --max.
 #                                  Then: fanout status|wait|collect|list <gid>. See parallel-and-fanout.md.
@@ -10006,6 +10006,7 @@ _bg_launch() {
     [ "$tries" -ge 8 ] && { echo "bg: could not allocate a unique job dir under $OSRC_JOBS" >&2; return 1; }
   done
   chmod 700 "$jd" 2>/dev/null
+  [ -z "${_dc_body:-}${OSRC_CASHCAP_RESUME_FROM:-}" ] || _difference_save_job "$jd" || die "cannot save difference card"
   type _osrc_created_record >/dev/null 2>&1 && _osrc_created_record "$jd" job "$id" "$(git rev-parse --show-toplevel 2>/dev/null)" || true
   # Spend/cap add-on: spend consent scoped to THIS job only, BOUND to the lane|model pairs the
   # detached child will resolve (lib/spend.sh _osrc_spend_marker_pairs). A --spend-ok on
@@ -11767,26 +11768,24 @@ _fanout_wait() {
 _fanout_collect() {
   local gid="${1:-}"; [ -n "$gid" ] || die "fanout collect needs a group id"
   local gd; gd="$(_fanout_dir "$gid")"; [ -d "$gd" ] || die "no fanout group: $gid"
-  local out="$gd/COLLECTED.md"; : > "$out"
-  printf '# Fanout %s — collected findings\n\n' "$gid" >> "$out"
+  local out="$gd/COLLECTED.md" _fail=0; local -a states=()
+  printf '# Fanout %s — collected findings\n\n' "$gid" > "$out"
   local jid label jd st dst n=0
   while IFS="$(printf '\t')" read -r jid label; do
     [ -n "$jid" ] || continue
     n=$((n+1)); jd="$OSRC_JOBS/$jid"; st="$(_reconcile_status "$jid" 2>/dev/null || echo '?')"
+    case "$st" in failed|blocked|timeout|wedged|permission-blocked|interrupted|canceled) _fail=$((_fail+1)) ;; esac
+    if [ -s "$jd/last.txt" ]; then states+=("$st"); else states+=("$st/no final answer"); fi
     dst="$gd/findings/$(printf '%02d' "$n")-$label.md"
     if [ -s "$jd/last.txt" ]; then cp "$jd/last.txt" "$dst" 2>/dev/null
     else tail -n 80 "$jd/out.log" 2>/dev/null > "$dst"; fi
     printf '\n\n===== %s  (%s)  [%s] =====\n\n' "$label" "$jid" "$st" >> "$out"
     cat "$dst" >> "$out" 2>/dev/null || true
   done < "$gd/members.tsv"
+  if [ -s "$gd/difference.json" ]; then
+    _difference_summary "$gd" "$out" ${states[@]+"${states[@]}"} || return 1
+  fi
   echo "$out"
-  # Return nonzero if any member failed.
-  local _fail=0
-  while IFS="$(printf '\t')" read -r jid label; do
-    [ -n "$jid" ] || continue
-    st="$(_reconcile_status "$jid" 2>/dev/null || echo '?')"
-    case "$st" in failed|blocked|timeout|wedged|permission-blocked|interrupted|canceled) _fail=$((_fail+1)) ;; esac
-  done < "$gd/members.tsv"
   echo "[outsourcerer] collected $n agent outputs -> $out  ($_fail failed)  (per-agent: $gd/findings/)" >&2
   [ "$_fail" -eq 0 ] || return 1
 }
@@ -11848,11 +11847,16 @@ cmd_fanout() {
     list)    shift; _fanout_list "$@"; return ;;
   esac
   local verb=run maxpar="${OSRC_FANOUT_MAX:-6}" preamble="" tasksfile="" agentsdir="" label_prefix="task"
-  local maxpar_explicit=0
+  local maxpar_explicit=0 PROVIDER_EXPLICIT="${PROVIDER_EXPLICIT:-0}"
   local g_model="" g_effort="" g_tier="" g_prov="" taskstr="" route_spec=""   # global knobs OVERRIDE per-agent frontmatter
   local -a subs=() fwd=() inline=()
+  local differ="" copies="" seed="" same=0 preview=0 batch="" _dc_body="" _dc_group=""; local -a cards=()
   while [ $# -gt 0 ]; do
     case "$1" in
+      --differ) differ=auto; shift ;; --differ=?*) differ="${1#*=}"; shift ;;
+      --same) same=1; shift ;; --dry-run) preview=1; shift ;;
+      --n) [ -n "${2:-}" ] || die "--n needs 1 to 8"; copies="$2"; shift 2 ;;
+      --seed-file) [ -n "${2:-}" ] || die "--seed-file needs a file"; seed="$2"; shift 2 ;;
       --verb)         [ -n "${2:-}" ] || die "--verb needs run|research|edit|yolo"; verb="$2"; shift 2 ;;
       --max)          [ -n "${2:-}" ] || die "--max needs a number"; maxpar="$2"; maxpar_explicit=1; shift 2 ;;
       -m|--model)     [ -n "${2:-}" ] || die "-m needs a model"; _exclude_refuse "$2" fanout; g_model="$2"; shift 2 ;;
@@ -11878,13 +11882,8 @@ cmd_fanout() {
     esac
   done
   _is_verb "$verb" || die "fanout --verb must be one of: $_OSRC_VERBS (got '$verb')"
-  # DEVIN CONCURRENCY CEILING. Measured, not guessed: a 4-way fanout on this lane reliably loses
-  # members to `exit=141` with an EMPTY log (SIGPIPE before the delegate emits a byte) — 2 of 4 died
-  # in the reference run, and the surviving 2 completed normally. Trivial/instant prompts can slip
-  # past it, which is why a casual 6-way smoke test looks clean and a real 4-way workload does not.
-  # The generic default of 6 therefore silently burns a third to a half of any Devin crew. Cap the
-  # lane at 2 unless the caller asked for a specific number; an explicit --max is still honoured so
-  # this is a safer default, not a new hard limit. OSRC_FANOUT_MAX also still wins.
+  _difference_inline || return 1
+  # Devin lost members to SIGPIPE above two concurrent jobs. Explicit caps still win.
   if [ "$maxpar_explicit" = "0" ] && [ -z "${OSRC_FANOUT_MAX:-}" ]; then
     case "${g_prov:-${PROVIDER:-devin}}" in
       devin|dv)
@@ -11944,6 +11943,11 @@ $body"
     die "fanout needs a source: --agents DIR | --tasks FILE | -- \"task1\" \"task2\" ..."
   fi
   [ "${#labels[@]}" -gt 0 ] || die "fanout: no tasks found in the given source."
+  if [ -n "$differ" ]; then
+    [ -z "$g_prov" ] || PROVIDER_EXPLICIT=1
+    _difference_fanout || return 1
+  fi
+  if [ "$preview" = 1 ]; then printf '%s\n\n' "${prompts[@]}"; return 0; fi
   # Exclude list (#45): resolve every job's model with the launch loop's precedence and refuse the
   # whole batch up front if any job names an excluded model (--route / agent frontmatter included).
   if _exclude_active; then
@@ -11966,17 +11970,13 @@ $body"
   fi
 
   local gid gd; gid="fanout-$(_new_job_id)"; gd="$(_fanout_dir "$gid")"; mkdir -p "$gd/findings"; : > "$gd/members.tsv"
+  if [ -n "$batch" ]; then _dc_group="$gid"; (umask 077; printf '%s\n' "$batch" > "$gd/difference.json") || return 1; fi
   type _osrc_created_record >/dev/null 2>&1 && _osrc_created_record "$gd" fanout "$gid" "$PWD" || true
   printf 'provider=%s verb=%s max=%s model=%s effort=%s tier=%s with=[%s] count=%s cwd=%s\n' \
     "${g_prov:-$PROVIDER}" "$verb" "$maxpar" "${g_model:-<per-agent|default>}" "${g_effort:-<per-agent|lane>}" "${g_tier:-<auto>}" "${fwd[*]-}" "${#labels[@]}" "$PWD" > "$gd/manifest.txt"
   echo "[outsourcerer] fanout $gid: ${#labels[@]} agents, provider=${g_prov:-$PROVIDER} verb=$verb max-parallel=$maxpar" >&2
 
-  # Acquire the cloud ack ONCE in the PARENT before the launch loop (each _bg_launch
-  # below runs in a command substitution where a `die` cannot abort the batch). The gate must consider each
-  # job's EFFECTIVE lane, not just the batch-global knob: per-agent frontmatter or --route can select a
-  # cloud lane even when the global provider is local (and vice versa). Resolve every job's effective
-  # provider/model with the SAME precedence the launch loop uses; if ANY routes to a cloud lane, preack once
-  # in the parent (dies here if refused, before a single job dir is minted). All-local batches stay exempt.
+  # Preack the first effective cloud route here. A die inside _bg_launch cannot abort the batch.
   local _pi _pem _pep _pjprov _cloud_prov="" _cloud_model=""
   for _pi in "${!labels[@]}"; do
     _pem="$g_model"
@@ -11992,10 +11992,7 @@ $body"
     PROVIDER="$_cloud_prov" _bg_cloud_preack "${_pk[@]}"
   fi
 
-  # Arm supervision ONCE in the parent turn, mirroring the _bg_cloud_preack pattern above: the
-  # per-member _bg_launch calls each run inside a command substitution, where a failed arm could
-  # hide. On rc 1 the helper's loud NOT-ARMED stands and members still launch (each _bg_launch
-  # retries the arm); rc 2 (opted out) is silent by contract.
+  # Arm once in the parent so a failure is visible. Each launch retries.
   _heartbeat_arm_verify || true
 
   # DISPATCHABILITY PREFLIGHT for engine lanes (droid/cursor/hermes/warp/cline): these lanes
@@ -12067,6 +12064,7 @@ $body"
     ee="${g_effort:-${a_effort[$i]}}"; et="${g_tier:-${a_tier[$i]}}"; ep="${g_prov:-${a_prov[$i]}}"
     jfwd=(); [ -n "$em" ] && jfwd+=(-m "$em"); [ -n "$ee" ] && jfwd+=(--effort "$ee"); [ -n "$et" ] && jfwd+=(--tier "$et")
     jprov="${ep:-$PROVIDER}"
+    _dc_body="${cards[$i]-}"
     jid="$(PROVIDER="$jprov" _bg_launch "$verb" ${jfwd[@]+"${jfwd[@]}"} ${fwd[@]+"${fwd[@]}"} "${prompts[$i]}")"
     if [ -z "$jid" ]; then echo "  ! launch FAILED for ${labels[$i]} (no job id minted); skipping" >&2; _fail=$((_fail+1)); continue; fi
     printf '%s\t%s\n' "$jid" "${labels[$i]}" >> "$gd/members.tsv"; _ok=$((_ok+1))

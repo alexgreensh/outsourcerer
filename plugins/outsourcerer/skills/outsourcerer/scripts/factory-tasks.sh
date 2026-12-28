@@ -745,8 +745,7 @@ _task_dispatch() {
   case "$brief" in /*) ;; *) brief="$(cd "$(dirname "$brief")" 2>/dev/null && pwd -P)/$(basename "$brief")" ;; esac
   prompt="$(_task_worker_prompt "$plan" "$tid" "$brief")"
 
-  # Persist the base before the child starts worktree setup. Recovery can reconstruct
-  # its deterministic path/branch even before run_job publishes meta.json.
+  # Save the base for crash recovery before the child creates its worktree.
   _task_update "$plan" "$tid" \
     'if .state != "running" or (.job // "") != "" or (.attempt_token // "") != $tok then error("claim lost")
      else .base_sha = $s end' --arg tok "$tok" --arg s "$base_sha" >/dev/null 2>&1 || return 1
@@ -766,6 +765,7 @@ _task_dispatch() {
 
   errf="$(_task_dir "$plan" "$tid")/launch.log"
   out="$( export OSRC_WORKTREE="$wt" OSRC_TASK_REF="$plan/$tid" OSRC_TASK_ATTEMPT="$tok" OSRC_TASK_SHAPE="$shape"
+          case "$t" in *'"difference_card"'*) _dc_body="$(printf '%s' "$t" | _ft_jq -r '.difference_card.body // ""')" || exit 1 ;; esac
           if [ "$wt" = 1 ]; then export OSRC_WORKTREE_BASE="$(_att_task_start "$plan" "$tid" "$repo" "$base_sha")" OSRC_WORKTREE_REQUIRED=1; else unset OSRC_WORKTREE_BASE OSRC_WORKTREE_REQUIRED; fi
           _task_bg_launch "$wd" "${args[@]}" 2>"$errf" )" || rc=$?
   jid="$(printf '%s\n' "$out" | grep -E '^[0-9]{8}-[0-9]{6}-[0-9A-Za-z]+$' | tail -n 1)"
@@ -1111,14 +1111,12 @@ _task_cli_add() {
     esac
   done
   [ -n "$title" ] || die "task add needs a title, e.g. outsourcerer task add \"map the auth flow\" --shape scout"
-  # A global --provider (before or after the subcommand) is the lane for a task that names none.
   [ -z "$provider" ] && [ "${PROVIDER_EXPLICIT:-0}" = "1" ] && provider="${PROVIDER:-}"
   case "$verb" in ''|run|research|edit|yolo) ;; *) die "task add: --verb must be run, research, edit or yolo." ;; esac
   if [ -z "$shape" ]; then case "$verb" in edit|yolo) shape=ship ;; *) shape=scout ;; esac; fi
   case "$shape" in ship|scout) ;; *) die "task add: --shape must be ship (changes code) or scout (investigates)." ;; esac; ! declare -F _osrc_task_check_rung_warn >/dev/null || _osrc_task_check_rung_warn "$provider" "$shape"
   case "$deliver" in local|branch|pr) ;; *) die "task add: --deliver must be local, branch or pr." ;; esac
   case "$retries" in ''|*[!0-9]*) die "task add: --retries must be a whole number." ;; esac
-  # Normalize: "007" -> 7 (a leading zero is not valid JSON), and keep it sane.
   retries="$(printf '%s' "$retries" | sed 's/^0*//')"; retries="${retries:-0}"
   [ "${#retries}" -le 3 ] || die "task add: --retries must be 999 or less."
   if [ -n "$spec" ]; then
@@ -1131,11 +1129,12 @@ _task_cli_add() {
   # The prompt (possibly a large --prompt-file) goes through stdin, not jq's argv.
   fields="$(printf '%s' "$prompt" | _ft_jq -Rsc --arg title "$title" --arg shape "$shape" --arg deps "$deps" --arg spec "$spec" \
     --arg check "$check" --arg verb "$verb" --arg model "$model" --arg provider "$provider" --arg deliver "$deliver" \
-    --argjson retries "$retries" --arg hold "$hold" --argjson learn "${_rules_add_now:-true}" --arg flow "$flow" --arg stage "$stage" --arg files "$files" '
+    --argjson retries "$retries" --arg hold "$hold" --argjson learn "${_rules_add_now:-true}" --arg flow "$flow" --arg stage "$stage" --arg files "$files" --argjson card "${_dc_plan_card:-null}" '
     . as $prompt | {title:$title,prompt:$prompt,shape:$shape,
      deps:($deps | split("\n") | map(select(. != "")) | reduce .[] as $d ([]; if any(.[]; . == $d) then . else . + [$d] end)),
      spec:$spec,check:$check,verb:$verb,model:$model,provider:$provider,deliver:$deliver,retries:$retries,
      flow:{name:$flow,stage:$stage}}
+    + (if $card then {independent:true,difference_card:$card} else {} end)
     + (if $hold != "" then {state:"held",hold:{reason:$hold,until:"",answer:"",learn:$learn,pending_risk:($learn|not)}} else {} end)
     + (if $files != "" then {files:($files | split("\n") | map(gsub("^\\s+|\\s+$";"") | sub("^\\./+";"") | sub("/+$";"") | select(. != "")) | unique)} else {} end)')"
   tid="$(_task_new "$plan" "$fields")" || exit 1

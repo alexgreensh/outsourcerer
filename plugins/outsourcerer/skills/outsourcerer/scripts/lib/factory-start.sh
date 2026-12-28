@@ -19,7 +19,7 @@
 # that changed since its task was added is refused (the plan would silently run the old spec).
 
 _osrc_fs_usage() {
-  echo 'usage: plan start <plan> <tasks-file|-> [--goal "..."] [--max-parallel N] [--run] [--dry-run]'
+  echo 'usage: plan start <plan> <tasks-file|-> [--goal "..."] [--max-parallel N] [--run] [--differ[=KIND]] [--dry-run]'
   echo '  each line: <key> | <what to do> [| after=k1,k2] [| files=a,b] [| shape=ship|scout] [| hold=question] ...'
 }
 
@@ -135,8 +135,10 @@ EOF
 cmd_plan_start() {
   local plan="" file="" goal="" max="" run=0 dry=0 rows key prompt after files extra hold tid deps a map=" " us out reuse=0 lh
   local -a args
+  local differ="" batch="" _dc_plan_card=null
   while [ $# -gt 0 ]; do
     case "$1" in
+      --differ) differ=auto; shift ;; --differ=?*) differ="${1#*=}"; shift ;;
       --goal) _factory_optval "$1" $# || return 1; goal="$2"; shift 2 ;;
       --max-parallel) _factory_optval "$1" $# || return 1; max="$2"; shift 2 ;;
       --run) run=1; shift ;;
@@ -152,6 +154,10 @@ cmd_plan_start() {
   elif [ -n "$(_osrc_fp_get factory parallel)" ]; then max_set="the repo profile's parallel"; fi
   if [ "$file" = - ]; then rows="$(_osrc_fs_parse /dev/stdin)" || return 1
   else [ -f "$file" ] || die "plan start: no such tasks file: $file"; rows="$(_osrc_fs_parse "$file")" || return 1; fi
+  if [ -n "$differ" ]; then
+    batch="$(_difference_plan "$differ")" || return 1
+    if [ "$dry" = 1 ]; then printf '%s' "$batch" | _osrc_fp_jq -r '.cards[] | .label + "\n" + .body + "\n"'; fi
+  fi
   local ntask capline; ntask="$(printf '%s\n' "$rows" | awk -F "$(printf '\036')" '$1 != "" { c++ } END { print c + 0 }')"
   max="$(_osrc_fp_max_parallel "$max" "$ntask")" || return 1
   if [ -z "$max_set" ]; then capline="$(_osrc_fo_auto_cap "$ntask")"; echo "Launch cap $max, from this machine: ${capline#*	}"
@@ -195,6 +201,9 @@ EOF
     case " ${args[*]+${args[*]}} " in *" --check "*) ;; *)
       [ -z "$(_osrc_fp_check)" ] || args+=(--check "$(_osrc_fp_check)") ;; esac
     local _rules_add_now=true
+    if [ -n "$batch" ]; then
+      _dc_plan_card="$(printf '%s' "$batch" | _osrc_fp_jq -ce --arg k "$key" '.cards[] | select(.label==$k)')" || return 1
+    fi
     [ -z "$hold" ] || _rules_add_now=false
     out="$(_task_cli_add "$key" --prompt "$prompt" --plan "$plan" ${deps:+--deps "${deps#,}"} ${files:+--files "$files"} \
       ${args[@]+"${args[@]}"} 2>&1)" || die "plan start: could not add '$key': $(printf '%s' "$out" | tail -1). Rerun the same list to finish the plan."

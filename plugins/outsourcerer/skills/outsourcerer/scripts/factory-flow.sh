@@ -1171,9 +1171,7 @@ _ff_jq_with() {
 # value stay plain text. Unknown placeholders are left in place (caught earlier by validation).
 _FF_SUBST_JQ='def sub($v): if type == "string" then gsub("\\{\\{(?<k>[A-Za-z_][A-Za-z0-9_]*)\\}\\}"; ($v[.k] // ("{{" + .k + "}}"))) else . end;'
 
-# _ff_flow_expand <flow-json> <vars-json> -> JSON array of concrete stages (repeat expanded, vars
-# substituted, models chosen against the exclude list). Each item keeps "sid" (stage id), "copy_of"
-# (base stage id for repeated stages), the original deps (stage ids) and "cands" (model candidates).
+# Expand repeats and variables before choosing allowed models and assigning cards.
 _ff_flow_expand() {
   local flow="$1" vars="$2" n i k cnt base stage out="[]" model models free=""
   n="$(printf '%s' "$flow" | _ff_jq '.stages | length')"
@@ -1195,7 +1193,7 @@ _ff_flow_expand() {
            prompt: (($s.prompt // "") | sub($vv)), check: (($s.check // "") | sub($vv)), setup: (($s.setup // "") | sub($vv)),
            deps: ($s.deps // []), hold: ($s.hold // false), land: ($s.land // ""), verdict: ($s.verdict // false),
            retries: ($s.retries // 1), deliver: ($s.deliver // "local"),
-           provider: ($s.provider // ""), independent: ($s.independent // false), judge: ($s.judge // false),
+           provider: ($s.provider // ""), independent: ($s.independent // false), judge: ($s.judge // false), difference: $s.difference,
            cands: ((if ($s.models // []) | length > 0
                     then ($s.models | length) as $L | [range(0; $L)] | map($s.models[(. + ($i | tonumber) - 1) % $L])
                     else [($s.model // "")] + ($s.fallback // []) end) | map(sub($vv) | if . == "devin-free" then $free else . end) | map(select(. != "")))}')" \
@@ -1217,9 +1215,7 @@ _ff_flow_expand() {
   printf '%s\n' "$out"
 }
 
-# _ff_parse_vars <flow-json> <JSON array of "k=v" strings> -> merged vars JSON (defaults applied);
-# dies on a missing required var or an unknown one. Values stay data end to end (_ff_jq --arg / stdin),
-# never eval'd, and never passed as one giant argument.
+# Merge defaults with known variables. Use stdin so even large values stay literal.
 _ff_parse_vars() {
   local flow="$1" kvs="$2" vars="{}" kv k v missing unknown used cnt i
   cnt="$(printf '%s' "$kvs" | _ff_jq 'length')"; i=0
@@ -1382,7 +1378,7 @@ _ff_flow_rollback() {
 
 _ff_flow_run() (
   local name="" plan="" repo="" dry=0 a flow vars stages goal needrepo n i st sid tid map="" deps_json json model title rows="" copy land
-  local kvs="[]" auto=0 base k rc made="" ltid bad pd token committed=0
+  local kvs="[]" auto=0 base k rc made="" ltid bad pd token committed=0 same=0
   while [ "$#" -gt 0 ]; do
     a="$1"
     case "$a" in
@@ -1392,7 +1388,7 @@ _ff_flow_run() (
       --repo=*) repo="${a#*=}"; shift ;;
       --var) [ "$#" -ge 2 ] || die "--var needs name=value"; kvs="$(_ff_jq_with "$kvs" "$(printf '%s' "$2" | _ff_jq -Rs .)" 'input as $c | input as $v | $c + [$v]')"; shift 2 ;;
       --var=*) kvs="$(_ff_jq_with "$kvs" "$(printf '%s' "${a#--var=}" | _ff_jq -Rs .)" 'input as $c | input as $v | $c + [$v]')"; shift ;;
-      --dry-run) dry=1; shift ;;
+      --dry-run) dry=1; shift ;; --same) same=1; shift ;;
       -*) die "flow run: unknown option '$a'" ;;
       *) [ -z "$name" ] || die "flow run takes one flow name (got '$name' and '$a')"; name="$a"; shift ;;
     esac
@@ -1404,6 +1400,7 @@ _ff_flow_run() (
   vars="$(_ff_parse_vars "$flow" "$kvs")" || return 1
   [ -n "$vars" ] || return 1
   stages="$(_ff_flow_expand "$flow" "$vars")" || return 1
+  if [ "$same" = 0 ]; then _difference_flow_apply || return 1; fi
   [ -n "$stages" ] || return 1
   bad="$(printf '%s' "$stages" | _ff_jq -r '. as $all | [.[] | select(.land != "") | .land as $l | select(([$all[] | select(.sid == $l or .copy_of == $l)] | length) != 1) | .sid] | first // ""')"
   [ -z "$bad" ] || die "stage $bad must land exactly one task"
@@ -1415,6 +1412,7 @@ _ff_flow_run() (
 
   if [ "$dry" = 1 ]; then
     echo "flow $name would add to plan $plan:"
+    printf '%s' "$stages" | _ff_jq -r '.[] | select(.difference_card) | .sid + "\n" + .difference_card.body + "\n"'
     printf '%s' "$stages" | _ff_jq -r '.[] | "  " + .sid + "  " + (if .land != "" then "lands " + .land else .shape + "/" + .verb + (if .model != "" then " on " + .model else "" end) end) + (if (.deps | length) > 0 then "  after " + (.deps | join(",")) else "" end) + (if .hold then "  [captain decides]" else "" end) + "  - " + .title'
     return 0
   fi
@@ -1434,8 +1432,7 @@ _ff_flow_run() (
 
   pd="$(_plan_dir "$plan")"
   _plan_lock "$plan" || return 1
-  # Ordinary errors/signals roll back our tasks. SIGKILL leaves the marker and held tasks;
-  # scheduling refuses them, and the next flow run rolls back under this same lock.
+  # After SIGKILL the marker keeps tasks held for rollback under the next flow lock.
   trap '[ "$committed" = 1 ] || _ff_flow_rollback "$plan"; _plan_unlock "$plan"' EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM
@@ -1472,6 +1469,7 @@ _ff_flow_run() (
        flow:{name:$flow, stage:.sid}, created:$now, updated:$now,
        hold_after_deps:.hold, gate:(.hold and .prompt == "" and .land == ""), land_target:$ltid, require_verdict:.verdict,
        fallback:(if .land != "" then [] else .cands end), independent:(.independent and .land == ""), judge:.judge}
+      + (if .difference_card then {difference_card: .difference_card} else {} end)
       + (if .setup != "" then {setup: .setup} else {} end)')" || { _ff_flow_rollback "$plan" $made; die "could not build stage $sid; nothing was added"; }
     tid="$(_task_new "$plan" "$json")" || {
       # shellcheck disable=SC2086

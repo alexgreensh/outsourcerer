@@ -289,6 +289,27 @@ def review(item):
             learn(db, "guard", project, text, quoted[1] if quoted else text, item["head"])
 
 
+def card_findings(projects):
+    path = HOME / "rules.sqlite"
+    if not path.is_file():
+        return
+    db = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=1)
+    try:
+        count = 0
+        for row in db.execute("SELECT data FROM rules ORDER BY rowid DESC"):
+            rule = json.loads(row[0])
+            if (rule["kind"] == "guard" and rule["scope"] in projects
+                    and rule["state"] in ("learning", "draft", "observe", "enforce")):
+                text = clean(rule["text"])
+                print("clue: " + text)
+                print("known: " + text)
+                count += 1
+                if count == 8:
+                    break
+    finally:
+        db.close()
+
+
 def guard(projects):
     with database() as db:
         rules = [json.loads(row[0]) for row in db.execute("SELECT data FROM rules")]
@@ -330,6 +351,8 @@ def main(action, *args):
         task = json.loads(Path(args[0]).read_text(encoding="utf-8"))
         source = "{plan}/{id}/{attempts}".format(**task)
         review(dict(state="verdict", url=scope(task), head=source))
+    elif action == "card-findings":
+        card_findings({review_scope(p) for p in args if p})
     elif action == "guard":
         return guard({review_scope(p) for p in args if p})
     elif action == "list":
