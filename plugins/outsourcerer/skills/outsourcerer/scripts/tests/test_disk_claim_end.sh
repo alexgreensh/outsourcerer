@@ -59,6 +59,21 @@ touch -t 200101010000 "$OSRC_JOBS/j"
 cmd_gc --older-than 1 >/dev/null && [ ! -d "$OSRC_JOBS/j" ] && ok "job collected" || bad "job gc"
 expect "end survives job gc" ended check "$out"
 reject "archived job already ended" claim "$out" --for old --until job:j
+(
+  export OSRC_HOME="$scratch/damaged" OSRC_JOBS="$scratch/damaged/jobs"
+  claims="$OSRC_HOME/disk-claims"
+  mkdir -p "$claims" "$OSRC_JOBS/first" "$OSRC_JOBS/second" || exit 1
+  jq -n 'reduce range(128) as $i ({}; .["job:old-\($i)"]=["done",0])' > "$claims/ends.json" || exit 1
+  echo '{' > "$claims/damaged.jsonl"
+  for id in first second; do
+    echo done > "$OSRC_JOBS/$id/status"
+    touch -t 200101010000 "$OSRC_JOBS/$id"
+  done
+  cmd_gc --older-than 1 >/dev/null 2>gc.err &&
+    [ ! -d "$OSRC_JOBS/first" ] && [ ! -d "$OSRC_JOBS/second" ] &&
+    [ "$(grep -Fc "$claims/damaged.jsonl" gc.err)" = 1 ] &&
+    jq -e 'length == 130 and .["job:first"][0]=="done" and .["job:second"][0]=="done"' "$claims/ends.json" >/dev/null
+) && ok "gc warns once and archives both jobs without trimming" || bad "damaged claim blocked gc or lost ends"
 expect "renew for a different owner" claimed claim "$out" --for lane --until session:lane
 registry="$OSRC_SESSION_REGISTRY"
 echo '{"session_id":"lane","event":"start"}' > "$registry"
@@ -106,10 +121,31 @@ git config user.name Tester && git config user.email test@example.invalid || exi
 git commit -q --allow-empty -m base && git checkout -qb topic || exit 1
 expect "claim new branch" claimed claim "$out" --for merge --until merged:topic
 expect "no work yet" claimed check "$out"
+git checkout -q main && git commit -q --allow-empty -m upstream &&
+  git checkout -q topic && git merge -q --ff-only main || exit 1
+kept_for "disk release"
 git commit -q --allow-empty -m work || exit 1
 expect "new commit still outside main" claimed check "$out"
 git checkout -q main && git merge -q --ff-only topic || exit 1
 expect "new commit merged" ended check "$out"
+git checkout -qb unseen || exit 1
+expect "claim before unseen fast-forward" claimed claim "$out" --for merge --until merged:unseen
+git commit -q --allow-empty -m unseen && git checkout -q main && git merge -q --ff-only unseen || exit 1
+kept_for "disk release"
+git commit -q --allow-empty -m later || exit 1
+kept_for "disk release"
+git checkout -qb side || exit 1
+expect "claim before unseen merge commit" claimed claim "$out" --for merge --until merged:side
+git commit -q --allow-empty -m side && git checkout -q main && git merge -q --no-ff -m merge side || exit 1
+expect "second parent proves work" ended check "$out"
+git checkout -qb discarded || exit 1
+expect "claim before discarded work" claimed claim "$out" --for merge --until merged:discarded
+git commit -q --allow-empty -m discarded && git checkout -q main && git commit -q --allow-empty -m unrelated || exit 1
+disk check "$out" | jq -e '.state=="claimed" and .reason=="waiting for merge into refs/heads/main (if it was squash merged, release it by hand)"' >/dev/null &&
+  ok "unrelated main commit leaves branch open" || bad "ordinary merge wait"
+git branch -f discarded main || exit 1
+expect "reset did not merge the recorded work" kept check "$out"
+git branch -f topic main || exit 1
 git checkout -q topic && git commit -q --allow-empty -m more || exit 1
 expect "claim outside checkout" claimed claim "$out" --for merge --until merged:topic
 expect "topic checked out cannot prove merge" claimed check "$out"
@@ -133,28 +169,43 @@ reject "existing tag" claim "$out" --for old --until tag:build/v1
 git checkout -qb feature && echo feature > change && git add change && git commit -qm feature || exit 1
 expect "claim pending work" claimed claim "$out" --for merge --until merged:feature
 git checkout -q main && git merge -q --squash feature && git commit -qm squashed || exit 1
-kept_for "squash"
+expect "squash still waits for manual release" claimed check "$out"
 git branch -f feature main || exit 1
 kept_for "rewritten"
 git branch -d feature || exit 1
 kept_for "deleted"
-cd "$scratch" || exit 1
+git checkout -qb overlap || exit 1
+expect "claim before overlapping checks" claimed claim "$out" --for merge --until merged:overlap
+git commit -q --allow-empty -m first || exit 1
 
-# Renew between the evidence read and the final journal read, without sleeps.
-python3 -I - "$scripts/lib/disk_sweep.py" "$OSRC_HOME" "$out" <<'PY' && ok "renewal wins" || bad "renewal race"
+# Interleave a second check, then a renewal, before the final journal read.
+python3 -I - "$scripts/lib/disk_sweep.py" "$OSRC_HOME" "$out" <<'PY' && ok "newer journal entries win" || bad "stale check"
 import importlib.util
 from pathlib import Path
 import sys
 spec = importlib.util.spec_from_file_location("claims", sys.argv[1])
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
+home, path = (Path(arg).resolve() for arg in sys.argv[2:])
+evaluate = module.evaluate
+def overlap(home, path, record):
+    result = evaluate(home, path, record)
+    module.evaluate = evaluate
+    module.git(".", "commit", "-q", "--allow-empty", "-m", "second")
+    assert module.current(home, path, "check")["state"] == "claimed"
+    return result
+module.evaluate = overlap
+assert module.current(home, path, "check")["state"] == "kept"
+with module.journal(home, path, False) as stream:
+    assert module.latest(stream)["ahead_tip"] == module.git(".", "rev-parse", "HEAD")
 def renew(home, path, record):
     module.claim(home, path, "renewed", "idle:2")
     return True, "stale evidence"
 module.evaluate = renew
-result = module.current(Path(sys.argv[2]).resolve(), Path(sys.argv[3]).resolve(), "check")
+result = module.current(home, path, "check")
 assert result["state"] == "kept" and result["why"] == "renewed", result
 PY
+cd "$scratch" || exit 1
 expect "renewal persisted" claimed check "$out"
 
 mv "$out" "$out.old" && mkdir "$out" || exit 1
@@ -214,6 +265,14 @@ echo '{"session_id":"lane","event":"end","state":"ended","ts":"2999-01-01T00:00:
 OSRC_REGISTRY_COMPACT_LINES=1 _session_registry_compact && [ ! -s "$registry" ] || exit 1
 expect "end survives compaction" ended check "$c"
 reject "archived session already ended" build-dir --until session:lane
+echo '{"session_id":"unknown","event":"end","state":"mystery"}' > "$registry"
+echo '{"session_id":"known","event":"end","state":"ended"}' >> "$registry"
+echo '{"event":"end"}' >> "$registry"
+OSRC_REGISTRY_COMPACT_LINES=1 _session_registry_compact &&
+  jq -se 'length == 2 and any(.session_id=="unknown" and .state=="mystery") and any(.session_id==null)' "$registry" >/dev/null &&
+  jq -e 'has("session:known") and (has("session:unknown")|not)' "$OSRC_HOME/disk-claims/ends.json" >/dev/null &&
+  ok "only recognized ends are compacted" || bad "mixed session ends"
+expect "unidentified row leaves other owners readable" ended check "$c"
 # More unrelated ends than the history limit must not evict an unreleased claim.
 jq -cn 'range(140) | {session_id:("other-"+tostring),event:"end",state:"ended"}' > "$registry"
 OSRC_REGISTRY_COMPACT_LINES=1 _session_registry_compact || exit 1

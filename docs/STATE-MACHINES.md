@@ -290,12 +290,18 @@ so two offers, or an offer and a withdrawal, cannot both win. An unreadable reco
 
 Claims and requested build folders start with a pending condition. An already
 ended owner, existing tag, elapsed deadline or already idle tree is refused
-without replacing a claim. A branch already in the base must gain a commit
-before its tip can count as merged. All transitions leave the folder in place.
+without replacing a claim. All transitions leave the folder in place.
+
+A merge requires the branch tip in the base. The claim remembers the latest
+tip seen outside the base, at registration or during a check. Later tips must
+descend from it. Without that observation, only a new tip off the base's
+first-parent chain proves a merge. A fast-forward between checks looks like
+an update from the base. Use `disk release` for that case or a squash merge.
 
 Checks read live records first. Before job gc or registry compaction drops
 an end, it archives the result. A failed archive write stops that removal.
-Only manual release persists across changes to the evidence.
+An unreadable journal skips trimming for the pass. Unknown session ends stay
+in the registry. Only manual release persists across changes to the evidence.
 
 <!-- machine: folder; files: lib/disk_sweep.py; start: claimed; final: ended -->
 
@@ -304,11 +310,13 @@ Only manual release persists across changes to the evidence.
 | claimed | Record the first claim or renew it | claimed | `register` |
 | claimed | Allocate a build folder on request | claimed | `build_dir` |
 | claimed | Branch still at its already merged starting tip | claimed | `git_end` |
-| claimed | Branch deleted, rewritten or possibly squash merged | kept | `check` |
+| claimed | Save a new tip outside the base, including after unrelated base commits | claimed | `current` |
+| claimed | Branch deleted, rewritten or indistinguishable from a base update | kept | `check` |
+| claimed | Observed work reached the base or a side branch merge proves it | ended | `git_end` |
 | claimed | Condition still pending | claimed | `check` |
 | claimed | Condition met, including a canceled job | ended | `check` |
 | claimed | Check fails, times out or folder changes identity | kept | `check` |
-| claimed | A newer claim arrives during the check | kept | `current` |
+| claimed | A renewal, release or another check changed the journal | kept | `current` |
 | kept | Retry after interruption, evidence still missing | kept | `check` |
 | kept | Resume with a pending condition | claimed | `check` |
 | kept | Retry confirms the condition | ended | `check` |

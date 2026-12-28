@@ -149,6 +149,8 @@ def register(home, path, why, until, create):
     if kind == "merged":
         base, tip, target = branch_tips(repo, value)
         record.update(base=base, tip=tip, base_tip=target, already_merged=ancestor(repo, tip, target))
+        if not record["already_merged"]:
+            record["ahead_tip"] = tip
     elif kind == "date" and timestamp(value) <= time.time():
         raise ValueError("choose a future date")
     elif kind == "tag" and git_end(record, kind, value)[0]:
@@ -217,7 +219,28 @@ def archived_end(home, record):
     return end
 
 
-def preserve(home, updates):
+def trim_ends(root, ends):
+    # A check is reversible. Only release or renewal can unpin an owner,
+    # even if the folder is currently missing.
+    keep = set(list(ends)[-64:])
+    file = root
+    try:
+        for file in root.iterdir():
+            if file.suffix != ".jsonl":
+                continue
+            with locked(file, False) as stream:
+                row = latest(stream)
+            if row["state"] == "claimed" and isinstance(row.get("until"), str):
+                keep.add(row["until"])
+            elif row["state"] != "ended" or row.get("reason") != "released":
+                raise ValueError("invalid claim")
+    except (OSError, ValueError, KeyError, RecursionError):
+        print(f"disk: cannot read {file}, keeping all archived ends", file=sys.stderr)
+        return ends
+    return {k: v for k, v in ends.items() if k in keep}
+
+
+def preserve(home, updates, *, skip_trim=False):
     if not updates:
         return
     root = private(home / "disk-claims")
@@ -226,18 +249,8 @@ def preserve(home, updates):
         for owner, end in updates.items():
             ends.pop(owner, None)
             ends[owner] = end
-        # Bound unrelated history. A check is reversible, so only release or
-        # renewal can unpin an owner, even if the folder is currently missing.
-        if len(ends) > 128:
-            # Trim in batches so gc need not scan the journals for every job.
-            keep = set(list(ends)[-64:])
-            for file in root.iterdir():
-                if file.suffix == ".jsonl" and file.lstat().st_size:
-                    with locked(file, False) as stream:
-                        row = latest(stream)
-                    if row["state"] == "claimed":
-                        keep.add(row["until"])
-            ends = {k: v for k, v in ends.items() if k in keep}
+        if len(ends) > 128 and not skip_trim:
+            ends = trim_ends(root, ends)
         tmp = root / ("ends-" + uuid.uuid4().hex + ".tmp")
         with tmp.open("x", encoding="utf-8") as stream:
             json.dump(ends, stream)
@@ -257,16 +270,15 @@ def compact_sessions(home):
     ends = {}
     for line in sys.stdin:
         row = json.loads(line)
-        if row["event"] != "end":
-            print(line, end="")
-        elif row["state"] == "ended":
+        if (isinstance(row, dict) and row.get("event") == "end" and row.get("state") == "ended"
+                and isinstance(row.get("session_id"), str) and row["session_id"]):
             ends["session:" + row["session_id"]] = ["ended", row.get("ts")]
         else:
-            raise ValueError("unrecognized session end")
+            print(line, end="")
     preserve(home, ends)
 
 
-def job_end(home, owner, record=None, *, archive=False):
+def job_end(home, owner, record=None, *, archive=False, skip_trim=False):
     job = home / "jobs" / owner
     status = job / "status"
     if job.parent.is_symlink() or job.is_symlink():
@@ -289,7 +301,7 @@ def job_end(home, owner, record=None, *, archive=False):
     if result.returncode:
         raise ValueError("unrecognized job status")
     if archive:
-        preserve(home, {"job:" + owner: [word, info.st_mtime]})
+        preserve(home, {"job:" + owner: [word, info.st_mtime]}, skip_trim=skip_trim)
     return True, "job " + word
 
 
@@ -307,7 +319,9 @@ def session_row(registry, owner):
             if time.monotonic() > deadline:
                 raise TimeoutError("session check timed out")
             row = json.loads(line)
-            if row["session_id"] == owner and (last is None or row.get("ts", "") >= last.get("ts", "")):
+            if not isinstance(row, dict) or row.get("session_id") != owner:
+                continue
+            if last is None or row.get("ts", "") >= last.get("ts", ""):
                 last = row
     if time.monotonic() > deadline:
         raise TimeoutError("session check timed out")
@@ -363,15 +377,24 @@ def git_end(record, kind, value):
     base, tip, target = branch_tips(repo, value)
     if base != record["base"] or not ancestor(repo, record["base_tip"], target):
         raise ValueError("merge base changed or was rewritten")
-    if not ancestor(repo, record["tip"], tip):
+    # Older claims already recorded whether the initial tip was outside the base.
+    ahead = record.get("ahead_tip", None if record["already_merged"] else record["tip"])
+    # Each observation must descend from the previous one. A reset to main
+    # cannot turn discarded work into a merge, even if the new tip is in main.
+    if not ancestor(repo, ahead or record["tip"], tip):
         raise ValueError("branch history was rewritten")
-    if record["already_merged"] and tip == record["tip"]:
+    if not ancestor(repo, tip, target):
+        record["ahead_tip"] = tip
+        return False, f"waiting for merge into {base} (if it was squash merged, release it by hand)"
+    if not ahead and tip == record["tip"]:
         return False, "waiting for a new branch commit"
-    if ancestor(repo, tip, target):
-        return True, "merged into " + base
-    if target != record["base_tip"]:
-        raise ValueError("base advanced without the branch tip, possibly a squash merge")
-    return False, "waiting for merge into " + base
+    if not ahead:
+        # The initial tip is a strict ancestor, so excluding it cannot hide
+        # the current tip. Shallow history can hide first parents.
+        if (tip == target or git(repo, "rev-parse", "--is-shallow-repository") != "false"
+                or tip in git(repo, "rev-list", "--first-parent", record["tip"] + ".." + target).splitlines()):
+            raise ValueError("cannot distinguish a fast-forward merge from a base update, use disk release")
+    return True, "merged into " + base
 
 
 def idle_end(path, days):
@@ -463,6 +486,8 @@ def current(home, path, action):
             newer["state"] = "kept"
             newer["reason"] = "claim changed during check, retry"
             return newer
+        if result["state"] == "claimed" and result.get("ahead_tip") != record.get("ahead_tip"):
+            append(stream, result)
     return result
 
 
@@ -479,7 +504,9 @@ def main():
     parser.add_argument("home", type=Path)
     commands = parser.add_subparsers(dest="action", required=True)
     commands.add_parser("compact-sessions")
-    commands.add_parser("preserve-job").add_argument("owner")
+    archive = commands.add_parser("preserve-job")
+    archive.add_argument("owner")
+    archive.add_argument("--skip-trim", action="store_true")
     commands.add_parser("build-dir", allow_abbrev=False).add_argument("--until", required=True, help=HELP)
     for verb in ("claim", "release", "check"):
         cmd = commands.add_parser(verb, allow_abbrev=False)
@@ -494,7 +521,7 @@ def main():
         return
     if args.action == "preserve-job":
         condition("job:" + args.owner)
-        if not job_end(home, args.owner, archive=True)[0]:
+        if not job_end(home, args.owner, archive=True, skip_trim=args.skip_trim)[0]:
             raise ValueError("job is still running")
         return
     if args.action == "build-dir":

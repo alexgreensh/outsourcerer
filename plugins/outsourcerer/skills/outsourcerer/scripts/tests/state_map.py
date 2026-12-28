@@ -77,7 +77,15 @@ def check(doc, scripts):
         owners = functions.copy()
         for path in files:
             if path.suffix == ".py":
-                owners.update(re.findall(r"^def (\w+)\(", path.read_text(encoding="utf-8"), re.M))
+                source = path.read_text(encoding="utf-8")
+                owners.update(re.findall(r"^def (\w+)\(", source, re.M))
+                if name == "folder":
+                    # Saving new merge evidence appends a claim without changing its state.
+                    documented = {row[3].strip("`") for row in table}
+                    for body in re.split(r"(?m)^def ", source)[1:]:
+                        writer = body.partition("(")[0]
+                        if re.search(r"(?m)^ +append\(stream,", body) and writer not in documented:
+                            problems.append(f"folder: journal writer '{writer}' missing from the map")
         problems += [f"{name}: the code writes '{s}', the map does not have it" for s in sorted(code - states)]
         problems += [f"{name}: the map has '{s}', nothing writes it" for s in sorted(states - code - derived)]
         reached, left = {start}, True
