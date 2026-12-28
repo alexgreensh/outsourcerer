@@ -277,6 +277,12 @@ $(cat "$tok" 2>/dev/null)"
 $(_with_specs)
 _OSRC_GATE_SPECS
   fi
+  _secret_scan_text "$scan"
+}
+
+# Also used before quoting seed material. No workspace or lane checks for a text preview.
+_secret_scan_text() {
+  local scan="$1"
   # Count distinct high-signal matches; do NOT retain the matched secret text (only a count is
   # surfaced downstream, so the raw credential fragments never live in a variable or reach stderr/logs).
   OSRC_SECRET_HIT_COUNT="$(printf '%s\n' "$scan" | grep -Eoi '(^|[^A-Za-z0-9])(OPENROUTER_API_KEY|sk-[A-Za-z0-9._-]{10,}|ghp_[A-Za-z0-9]{20,}|github_pat_[0-9A-Za-z_]{20,}|AIza[0-9A-Za-z_-]{35}|AWS_SECRET[_A-Z]*|-----BEGIN [A-Z ]*PRIVATE KEY-----)' 2>/dev/null | sort -u | grep -c . )"

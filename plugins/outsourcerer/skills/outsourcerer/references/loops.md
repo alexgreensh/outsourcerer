@@ -114,6 +114,12 @@ any replacement task text: start a new loop for a different task.
 Keep delegating rounds until **K consecutive rounds add nothing new** (default K=2) or a round cap.
 Dedup findings against a file on disk, not in context.
 
+For a parallel round, keep prior results one per line prefixed with `known:` in `seen.txt`.
+Run `outsourcerer fanout --differ=bugs --seed-file seen.txt -- "Find import bugs"`,
+then `fanout wait GROUP` and `fanout collect GROUP`. Check the evidence before adding new
+items to the file. Inspect missed angles before counting a round as dry. For independent
+code reviews use `--differ=review`. The single-reviewer queue still handles one item at a time.
+
 ```
 seen=findings.md; dry=0
 while [ "$dry" -lt 2 ]; do
@@ -129,7 +135,7 @@ bounded, so it is the safest shape. The factory's `best-of-n` flow does the same
 held pick (`references/factory.md`).
 
 ```
-outsourcerer fanout --max 4 -m glm -- "impl approach A" "impl approach B" "impl approach C"
+outsourcerer fanout --differ=build --n 3 --verb edit --worktree -m glm -- "Implement the agreed spec and run its checks"
 # then: read each result, judge, keep the best.
 ```
 

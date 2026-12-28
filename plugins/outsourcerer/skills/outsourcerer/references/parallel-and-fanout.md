@@ -6,6 +6,7 @@ fan out. This is a baseline expectation: every provider supports it, and `fanout
 ## Contents
 
 - Headless tool capability
+- [Different angles on one question](#different-angles-on-one-question)
 - Usage (sources, knobs, per-agent routing, worktrees, lifecycle)
 - Picking the lane
 - Recipe: run a multi-agent skill through the Outsourcerer
@@ -28,6 +29,49 @@ carry a nontrivial bootstrap cost, which doesn't scale. For a wide fan-out of in
 jobs, use headless `fanout` (one fast bootstrap per job, true OS parallelism). That is the exception
 `SKILL.md` names to the session-first rule; a delegation you will need to steer still goes in a
 `session`.
+
+## Different angles on one question
+
+Preview the assignments first. Remove `--dry-run` to launch and get a group ID.
+
+```sh
+outsourcerer fanout --differ --dry-run -- "Find bugs in the import path"
+outsourcerer fanout --differ=review --n 3 --seed-file notes.txt -- "Review the import changes"
+outsourcerer fanout wait GROUP
+outsourcerer fanout collect GROUP
+```
+
+`--differ` chooses and prints a kind locally. Use `--differ=research`, `bugs`, `review`, `debug`,
+`plan`, `build` or `ideas` to choose it yourself. `--n` sets the number of jobs (default 4, range
+1 to 8). `--max` still limits concurrency. `--differ --dry-run` without a question previews the
+research deck. No model writes the cards. Use `--verb edit --worktree` for competing builds.
+
+Repeating an identical inline question also assigns cards. `--same --n 4` runs four unchanged
+copies. Different tasks, `--tasks` and `--agents` keep their original instructions. Passing
+`--differ` with mixed tasks or a file of tasks is an error. The default labels are `task-01`,
+`task-02` and so on, so `--route 'task-01=sol,task-02=opus'` still works. `-m` wins over `--route`.
+When you select Devin with no model, tier, route or spend override, a fresh local catalog can
+supply distinct free model families on that lane. Other lanes and implicit routes keep their
+defaults. All normal launch gates still apply.
+
+**Seeds are optional.** Use UTF-8 text up to 64 KiB. Each plain line or `clue:` line is a starting
+point. Prefix prior results with `known:` or `tried:`. Clues rotate, and the known list is shared.
+The secret check sees the full input before the quoted clue and known list are clipped to 175 and
+195 characters. A match stops the whole batch. Without a file, bugs and review can use up to eight
+recent findings from this repository's local review rules. A missing clue is stated on the card.
+
+The group stores `difference.json` and each job stores `difference.md`. Resume replays the original
+prompt. Factory retries read the card from the task. To add an angle, append a pair of strings
+`["Angle", "Method"]` under the kind in `scripts/lib/difference_cards.json`. Duplicate angle names
+are skipped. Too few distinct angles or a card longer than 1,200 characters stops the batch.
+
+**Read the coverage section in `COLLECTED.md`.** Each agent reports `Finding:`, `Evidence:`, `New:`
+and `Could be wrong:` on separate lines. Only findings with an evidence line count. Research also
+needs a URL there. Matching claims count once per agent, ignoring whitespace and a final period.
+Different wording, conflicting claims and the original answers stay visible. A unique finding
+means only one agent reported it. Agreement does not verify it. Canceled, failed, unfinished
+and missing answers show their angles as `not covered`. Collection still returns a nonzero exit
+code for failed members, so read the printed path even then.
 
 ## Usage
 

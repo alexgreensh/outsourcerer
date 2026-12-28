@@ -87,6 +87,23 @@ One delegated run. State: `$OSRC_JOBS/<id>/status`. Words and readers: `lib/job_
 
 An ended job never changes. Trying again is a new job.
 
+## Difference cards
+
+The assignment stays in the saved prompt or plan task. Coverage is derived per attempt.
+An ended attempt keeps its own result even when a retry starts.
+
+<!-- machine: difference; files: lib/difference_cards.py; start: requested; final: refused preview covered uncovered; derived: requested refused preview covered uncovered -->
+
+| From | Event | To | Code |
+|---|---|---|---|
+| requested | invalid input, unsafe seed or too few distinct angles | refused | `_difference_cards` |
+| requested | dry run prints the cards | preview | `cmd_fanout` |
+| requested | all cards prepared before dispatch | fixed | `_difference_cards` |
+| fixed | task retry reuses the saved assignment | fixed | `_swarm_brief_note` |
+| fixed | cash-cap resume copies the card and replays the saved prompt | fixed | `_difference_save_job` |
+| fixed | collect a completed answer | covered | `_fanout_collect` |
+| fixed | launch failure, timeout, cancellation or missing answer | uncovered | `_fanout_collect` |
+
 ## Heavy admission
 
 Each `heavy run` holds its place by process ID and start time. Its supervisor hands

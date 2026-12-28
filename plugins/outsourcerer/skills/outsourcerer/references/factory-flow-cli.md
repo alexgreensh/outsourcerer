@@ -2,7 +2,7 @@
 
 Source: `scripts/factory-flow.sh`. Tests: `scripts/tests/test_factory_flow.sh` and `test_factory_flow_l5.sh`.
 
-## `plan start <plan> <tasks-file|-> [--goal "..."] [--max-parallel N] [--run] [--dry-run]`
+## `plan start <plan> <tasks-file|-> [--goal "..."] [--max-parallel N] [--run] [--differ[=KIND]] [--dry-run]`
 
 The one entry from a list of tasks to a running plan. One task per line; blank lines and `#` lines are skipped:
 
@@ -11,6 +11,10 @@ The one entry from a list of tasks to a running plan. One task per line; blank l
       [| provider=...] [| check="cmd"] [| retries=N] [| hold=question [| default=answer | until=+2h] [| risk=paid]]
 ```
 
+- For independent opinions, `plan start opinions questions.txt --differ=plan --dry-run` previews
+  [difference cards](parallel-and-fanout.md#different-angles-on-one-question). Give 2 to 8 rows
+  distinct keys and the same question. Only `shape=scout`, `model` and `provider` are optional
+  on those rows. Drop `--dry-run` to start. Leave off `--differ` when dividing work.
 - `after` names keys of earlier lines only, so a list cannot form a cycle. A bad list creates nothing.
 - `files` declares the paths a task changes; a task with `files` defaults to `shape=ship`. Files never order tasks:
   each build branches from the plan base, so a wait would not give the later task the earlier work. `plan start`
@@ -168,7 +172,7 @@ has the exact `NEXT` command and repeats on the usual reminder clock until it is
   reports a finished job nobody checked. The passes log to `plans/<plan>/auto.log`.
 - The process ends with the plan, or once the plan cannot move and nothing changed for `OSRC_PLAN_KEEP_HOURS` (24).
 
-## `flow ls | show <name> | run <name> [--plan p] [--var k=v ...] [--repo path] [--dry-run]`
+## `flow ls | show <name> | run <name> [--plan p] [--var k=v ...] [--repo path] [--dry-run] [--same]`
 
 A flow is a reusable recipe of tasks. `flow run` turns it into tasks in a plan, then you run `plan run <plan>`.
 
@@ -182,7 +186,11 @@ A flow is a reusable recipe of tasks. `flow run` turns it into tasks in a plan, 
 - `--var k=v`: fill a flow variable. Missing required vars and unknown names (typos) are refused before anything is written.
   Values are inserted as plain text: quotes, `$( )` and backticks are never run. (The `check` var IS a shell
   command by design: the done check runs it in the task's worktree.)
-- `--dry-run`: show the tasks it would add, write nothing.
+- `--dry-run` shows the tasks and their cards before creating the plan.
+- `best-of-n` gives independent candidates different build methods and the same check.
+  `council-build` gives the two advisors different planning constraints. `--same` skips cards
+  and keeps sibling isolation. The judge, shared build and later stages keep their usual briefs.
+  Each task keeps its first card through retries, even if the model changes.
 
 Built-in flows (`references/flows/`); your own in `$OSRC_HOME/flows/<name>.json` override them by name:
 

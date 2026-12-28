@@ -125,6 +125,9 @@ _swarm_indep_map() {
 # _swarm_group_of <lane-id> [map] -> the active independence group of a lane, or nothing.
 _swarm_group_of() {
   local map="${2-}"
+  case "$1" in ''|*[!A-Za-z0-9._-]*) ;; *)
+    if [ -s "$OSRC_JOBS/$1/difference-group" ]; then cat "$OSRC_JOBS/$1/difference-group"; return; fi ;;
+  esac
   [ "$#" -ge 2 ] || map="$(_swarm_indep_map)"
   printf '%s\n' "$map" | awk -v l="$1" '$1 == l { print $2; exit }'
 }
@@ -153,4 +156,5 @@ _swarm_brief_note() {
   printf 'You are one of several candidates working on this in parallel, on purpose without contact. '
   printf 'Do not read the other candidates'"'"' branches, worktrees or reports, and do not message them: '
   printf 'outsourcerer holds back lane messages between you until the judge starts. Messages to `orchestrator` still go through.\n\n'
+  printf '%s' "$2" | _osrc_jq_text -r 'select(.difference_card) | .difference_card.body + "\n"'
 }
