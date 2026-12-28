@@ -10,6 +10,11 @@ WORD = r"([a-z][a-z_-]*\??)"
 JSON_STATE = r'(?<!check)\.state *= *\\?"' + WORD + r'\\?"'
 # How each machine writes its state in the code.
 WRITES = {
+    "room_member": r"\.memberState = '" + WORD + "'",
+    "room_invite": r"\.inviteState = '" + WORD + "'",
+    "room_message": r"\.messageState = '" + WORD + "'",
+    "room_question": r"questionState: '" + WORD + "'",
+    "room_agent": r"\.agentState = '" + WORD + "'",
     "waitfor": r'record\["state"\] = "' + WORD + r'"',
     "observation": r'verdict = "' + WORD + '"',
     "admission": r'_osrc_admit_record ' + WORD + r'\b',
@@ -62,6 +67,8 @@ def check(doc, scripts):
     sources = [p for p in scripts.glob("*.sh")] + [p for p in (scripts / "lib").glob("*.sh")]
     functions = set(re.findall(r"^(\w+)\(\)", "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in sources), re.M))
     heads = list(HEAD.finditer(text))
+    for path in (scripts / "lib/room").glob("*.mjs"):
+        functions.update(re.findall(r"^\s*(?:export )?(?:async )?function (\w+)\(", path.read_text(encoding="utf-8"), re.M))
     problems = [f"{name}: machine missing from the map" for name in WRITES if name not in {h[1] for h in heads}]
     for index, head in enumerate(heads):
         name, start, final, derived = head[1], head[3], set(head[4].split()), set((head[5] or "").split())

@@ -1,0 +1,160 @@
+import { fork, spawn } from 'node:child_process'
+import { mkdirSync, readFileSync, readdirSync, writeFileSync, renameSync } from 'node:fs'
+import { join as path } from 'node:path'
+import { identity, proof, random, checkName } from './wire.mjs'
+import { pageLink, invite, inviteParts, join, client } from './client.mjs'
+import { post } from './transport.mjs'
+import { listener } from './agent.mjs'
+import { engine } from './notes.mjs'
+
+const root = path(process.env.OSRC_HOME, 'rooms')
+const usage = [
+  'room open NAME --as MEMBER [--no-open]',
+  'room invite [NAME] [--ttl SECONDS]',
+  'room join LINK --as MEMBER [--no-open]',
+  'room listen [NAME] --agent notes --share FOLDER [--share FOLDER ...]',
+  'room withdraw LINK | remove MEMBER [NAME] | leave [NAME] | close [NAME] | ls'
+].join('\n')
+
+function records() {
+  let files
+  try { files = readdirSync(root) } catch (err) {
+    if (err.code === 'ENOENT') return []
+    throw err
+  }
+  return files.filter(f => /^[\w-]{43}\.json$/.test(f)).map(f => JSON.parse(readFileSync(path(root, f), 'utf8')))
+}
+function save(config) {
+  mkdirSync(root, { recursive: true, mode: 0o700 })
+  writeFileSync(path(root, config.room + '.json'), JSON.stringify(config), { flag: 'wx', mode: 0o600 })
+}
+function archive(config) {
+  const file = path(root, config.room + '.json')
+  renameSync(file, file + '.ended')
+}
+async function active() {
+  const list = []
+  for (const config of records()) {
+    try {
+      await client(config).sync()
+      list.push(config)
+    } catch (err) {
+      if ([403,410].includes(err.status) || err.cause?.code === 'ECONNREFUSED') archive(config)
+      else throw err
+    }
+  }
+  return list
+}
+function show(config, noOpen) {
+  const link = pageLink(config)
+  if (noOpen || process.platform !== 'darwin') return console.log(link)
+  const child = spawn('/usr/bin/open', [link], { stdio: 'ignore' })
+  child.once('error', () => console.log(link))
+  child.once('exit', code => {
+    if (code) console.log(link)
+    else console.log('Opened ' + config.name + ' as ' + config.me.name + '.')
+  })
+}
+async function create(name, member) {
+  checkName(name)
+  const me = await identity(member)
+  const admin = random()
+  const owner = { name: member, verify: me.verify, auth: await proof(me.secret) }
+  const child = fork(new URL('./host.mjs', import.meta.url), ['--host'], {
+    env: {}, execArgv: [], detached: true, stdio: ['ignore','ignore','ignore','ipc']
+  })
+  const { origin, room } = await new Promise((resolve, reject) => {
+    const fail = () => reject(Error('Could not start local room.'))
+    child.once('error', fail)
+    child.once('exit', fail)
+    child.once('message', resolve)
+    child.send({ name, owner, admin })
+  })
+  child.unref()
+  try {
+    const config = { me, admin, name, origin, room }
+    save(config)
+    return config
+  } catch (err) {
+    await post(origin, '/close', admin).catch(() => {})
+    throw err
+  }
+}
+async function attach(config, type, folders) {
+  const agent = client(config, 'agent')
+  const bot = listener(config.me.name, agent, engine(type, folders))
+  const stop = () => { void bot.stop() }
+  process.once('SIGINT', stop)
+  process.once('SIGTERM', stop)
+  let online = false
+  await agent.run(bot.receive, status => {
+    if (status === 'online' && !online) console.log('Listening as @' + config.me.name + '-agent. Ctrl-C stops sharing.')
+    else if (status !== 'online') console.log('Agent ' + status + '.')
+    online = status === 'online'
+    if (status === 'already listening') process.exitCode = 1
+    if (!online && status !== 'offline') stop()
+  })
+}
+async function main([verb, ...args]) {
+  if (!verb || ['help','-h','--help'].includes(verb)) return console.log(usage)
+  const options = { share: [] }, pos = []
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]
+    if (!arg.startsWith('-')) pos.push(arg)
+    else if (arg === '--no-open' && ['open','join'].includes(verb)) options.noOpen = true
+    else {
+      const key = arg.slice(2), value = args[++i]
+      if (!value || !arg.startsWith('--') || !({ open:['as'], join:['as'], invite:['ttl'], listen:['agent','share'] })[verb]?.includes(key))
+        throw Error(usage)
+      if (key === 'share') options.share.push(value)
+      else options[key] = value
+    }
+  }
+  if (verb === 'join') {
+    if (pos.length !== 1 || !options.as) throw Error(usage)
+    mkdirSync(root, { recursive: true, mode: 0o700 })
+    const config = await join(pos[0], options.as)
+    try { save(config) } catch (err) {
+      await post(config.origin, '/leave', await proof(config.me.secret)).catch(() => {})
+      throw err
+    }
+    return show(config, options.noOpen)
+  }
+  const all = await active()
+  if (verb === 'ls') {
+    for (const c of all) console.log(c.name + ' as ' + c.me.name + (c.admin ? ' (owner)' : ''))
+    if (!all.length) console.log('No live rooms.')
+    return
+  }
+  const target = ['remove', 'withdraw'].includes(verb) ? pos.shift() : null
+  if (pos.length > 1) throw Error(usage)
+  const link = verb === 'withdraw' ? inviteParts(target) : null
+  const choices = all.filter(c => (!pos[0] || c.name === pos[0]) && (!link || c.origin === link.origin))
+  if (verb === 'open') {
+    if (!pos[0] || !options.as) throw Error(usage)
+    if (!choices.length) return show(await create(pos[0], options.as), options.noOpen)
+    if (choices.length !== 1 || choices[0].me.name !== options.as) throw Error('Room already open under another identity.')
+    return show(choices[0], options.noOpen)
+  }
+  if (choices.length !== 1) throw Error(choices.length ? 'Choose a room by name.' : 'No matching live room.')
+  const [c] = choices
+  if (verb === 'listen') return attach(c, options.agent, options.share)
+  if (verb === 'leave') {
+    await post(c.origin, '/leave', await proof(c.me.secret))
+    archive(c)
+    return console.log('Left ' + c.name + '.')
+  }
+  if (!c.admin) throw Error('Only the owner can do that.')
+  if (verb === 'invite') return console.log(await invite(c, Number(options.ttl ?? 600)))
+  if (verb === 'withdraw') await post(c.origin, '/withdraw', c.admin, { hash: await proof(link.key) })
+  else if (verb === 'remove') await post(c.origin, '/remove', c.admin, { name: checkName(target) })
+  else if (verb === 'close') {
+    await post(c.origin, '/close', c.admin)
+    archive(c)
+  } else throw Error(usage)
+  console.log('Done.')
+}
+main(process.argv.slice(2)).catch(err => {
+  console.error('room: ' + (err instanceof TypeError ? 'Check the link and room connection.' : err.message))
+  process.exitCode = 1
+})

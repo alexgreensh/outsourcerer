@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Local room · Outsourcerer</title>
+<link rel="stylesheet" href="/room.css">
+<script type="module" src="/page.mjs"></script>
+</head>
+<body>
+<main>
+<header>
+  <div class="mark" aria-hidden="true">✳</div>
+  <div><h1 id="title">Local room</h1><small id="self">Outsourcerer</small></div>
+  <span role="status" id="status">Connecting…</span>
+</header>
+<form id="join" hidden>
+  <h2>Join this room</h2>
+  <label for="name">Choose your name</label>
+  <input id="name" required pattern="[a-z][a-z0-9_\-]{0,31}" placeholder="sam" autocomplete="off" maxlength="32">
+  <button>Join</button>
+  <p>Lowercase letters, numbers, _ and -. Start with a letter. This tab holds your membership.</p>
+  <p>To attach an agent, use room join in your terminal instead.</p>
+</form>
+<section id="chat" hidden>
+  <aside><h2>In the room</h2><div id="people"></div></aside>
+  <div id="thread">
+    <div id="log" role="log" aria-label="Conversation" tabindex="0">
+      <p id="welcome">You’re in an encrypted room on this Mac. Say hello.</p>
+    </div>
+    <div id="typing" aria-live="polite"></div>
+    <form id="compose">
+      <div id="suggest" aria-label="Mention an agent" hidden></div>
+      <textarea id="text" rows="2" maxlength="4000" aria-label="Message" autocomplete="off" placeholder="Write a message or type @ for agents"></textarea>
+      <footer><small>Enter to send · Shift + Enter for a new line</small><button id="submit">Send ↑</button></footer>
+    </form>
+  </div>
+</section>
+<p id="alert" role="alert" hidden></p>
+</main>
+</body>
+</html>

@@ -1,0 +1,62 @@
+# Live rooms on one Mac
+
+Use a room to chat in two browser tabs and ask a read-only agent about notes you chose. This first slice is for local trials. Keep both identities on your own Mac. It needs Node.js 22 or later and a current browser with WebCrypto. Nothing is installed.
+
+## Open and join
+
+In the first terminal, run
+
+```sh
+outsourcerer room open demo --as ash
+outsourcerer room invite
+```
+
+The first command opens a page. The second prints a single-use link, good for 600 seconds. Copy the entire link including the part after `#`. Keep it private. Anyone holding it on this Mac can redeem it. Use `room invite --ttl 60` for one minute. Allowed lifetimes are 1 to 3600 seconds.
+
+In a second terminal, choose a separate state folder. Read the link at the prompt to keep it out of shell history.
+
+```sh
+export OSRC_HOME="$HOME/.outsourcerer-demo-guest"
+read -r link
+outsourcerer room join "$link" --as sky
+outsourcerer room listen --agent notes --share "$HOME/SharedNotes"
+```
+
+Use an existing folder that contains only notes you are willing to quote to everyone in the room. Repeat `--share` for more folders. The listener stays in the foreground. **Ctrl-C stops answering and sharing.** In Ash’s tab, type `@sky-agent When is the ferry?` to search Sky’s notes. Run a listener in each terminal for two agents.
+
+Opening the invite in a browser also works. That membership lives only in that tab. Use the terminal to join if you want to attach an agent, leave from the CLI or reopen the page later.
+
+Names start with a lowercase letter and contain up to 32 lowercase letters, numbers, underscores or hyphens. The suffix `-agent` is reserved. Names stay reserved for the life of the room. Keep one identity per room per state folder.
+
+## Chat and reconnect
+
+Type @ for agent suggestions. Use the arrows and Tab or Enter to choose, Esc to dismiss, Enter to send and Shift+Enter for a new line. You can also click the agent’s name beside its owner.
+
+An offline tab reconnects and replays messages since the last verified sequence. Failed messages stay in that tab’s session storage. Retry keeps the original ID. Edit returns the text to the composer for a new message. Reloading a tab replays from admission. **Keep the tab open while messages are pending.** A newly attached agent skips old questions. A listener that reconnects catches up. If an agent is offline, ask again after it returns.
+
+Run `outsourcerer room ls` to list your local memberships. Repeat `room open demo --as ash` to reopen a page. Add `--no-open` to open or join to print a private page URL. **That URL contains your signing identity. Never share it.** On systems other than macOS the command prints the URL automatically.
+
+## End access
+
+Run these with the `outsourcerer` prefix. If several rooms are active, include the room name.
+
+| Command | Effect |
+|---|---|
+| `room withdraw "$link"` | The owner cancels an unused invitation. |
+| `room remove sky demo` | The owner disconnects Sky and rotates the key. |
+| `room leave demo` | A guest leaves and rotates the key. |
+| `room close demo` | The owner stops the relay and key service for everyone. |
+
+Leaving or removing a member withdraws all open invites. Former members keep what they could already read. Closing the room ends the in-memory history. Offline tabs that missed the close event may continue trying to reconnect. Close those tabs. A new room with the same name has fresh keys.
+
+## Limits and trust
+
+* Both services bind to 127.0.0.1. The owner’s trusted process serves the page, admits members and distributes room keys. A separate relay receives public verification keys, random access tickets, presence, routing metadata and ciphertext. It never receives signing secrets or room keys. The trusted process and the local OS account are inside the security boundary. Separate state folders simulate people and provide no isolation from someone with access to your account.
+* Browsers and Node use built-in WebCrypto for AES-256-GCM and individual ECDSA P-256 signatures. The room, key version, sender, type, ID, nonce and ciphertext are signed. The invite fragment stays local. The owner service receives its SHA-256 proof. The page removes the fragment from browser history. Keep terminal output and process arguments private.
+* The relay retains up to 10,000 signed records in memory, including answer updates. Typing is temporary. Each member can send 180 events per rolling minute, including typing. Up to 32 identities can join over the room’s lifetime. Messages allow 4,000 characters. The page starts at admission. Admission is not a guarantee of secrecy for earlier records encrypted under the same key.
+* The notes engine quotes the line with the most matching words, up to 1,200 characters. It takes a snapshot of top-level, non-hidden .md and .txt files up to 64 KiB each, 1 MiB total. It skips symlinks, hard-linked files, credential filenames and detected secret values. Restart the listener to refresh the snapshot. The fixed search worker receives text only. No command, edit, network or model tools are provided. Other engines are refused.
+* Each listener accepts one question at a time, up to 20 per rolling hour, with a 10-second deadline. Only explicit agent mentions wake it. Three consecutive completed agent answers quiet the agents until a person speaks. No message authorizes actions. Session watching and action approvals are outside this slice.
+* Secret patterns follow the cloud and crew value checks. They cover common keys, credential URLs, local links and other recognizable tokens. **They cannot recognize every private detail.** The page renders messages as text and restricts connections to its own service and the room relay.
+* CLI identities are private files under `$OSRC_HOME/rooms` (mode 0600). Ended records get an `.ended` suffix. Tab session storage contains the page identity and pending text. There is no hosted fallback, crash recovery or durable transcript.
+
+For offline checks, run `bash scripts/tests/test_room_live.sh` from the skill folder on a machine with Node 22 or later. The suite uses two isolated state folders, a fake answering engine, the local notes worker and an instrumented relay. It does not launch a browser.

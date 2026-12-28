@@ -1,0 +1,64 @@
+* { box-sizing:border-box }
+:root {
+  color-scheme:light dark;
+  --bg:light-dark(#f2f4f1,#151917);
+  --panel:light-dark(#fff,#1d2321);
+  --fg:light-dark(#182722,#eef4f0);
+  --muted:light-dark(#576862,#a9bab3);
+  --rule:light-dark(#d7e0da,#35433d);
+  --accent:light-dark(#08644b,#83e5bd);
+  --tint:light-dark(#e3f5eb,#183b30);
+  --warn:light-dark(#a12f13,#ffa895);
+}
+body { margin:0; font:16px/1.5 system-ui,sans-serif; background:var(--bg); color:var(--fg) }
+main { max-width:1060px; margin:auto; display:flex; flex-direction:column; height:100dvh; background:var(--panel) }
+[hidden] { display:none!important }
+header,footer { display:flex; gap:14px; align-items:center; justify-content:space-between }
+header { padding:18px 24px; border-bottom:1px solid var(--rule) }
+.mark { background:var(--accent); color:var(--panel); padding:0 10px; font-size:30px; border-radius:12px }
+h1,h2 { margin:0; font-size:1.25rem; letter-spacing:-.03em; overflow-wrap:anywhere }
+h2 { font-size:1rem; margin-bottom:14px }
+small,#typing,#people,#status,.note { font-size:.84rem; color:var(--muted) }
+#status { margin-left:auto; color:var(--warn); font-weight:600; text-align:right }
+#status.live,.online,strong { color:var(--accent) }
+#join { width:min(380px,92%); margin:12vh auto }
+#join p { color:var(--muted) }
+#chat { display:flex; flex:1; min-height:0 }
+aside { width:230px; padding:22px; border-right:1px solid var(--rule); overflow:auto }
+.person { margin-bottom:16px; overflow-wrap:anywhere }
+.person b { display:block; font-size:1rem }
+#thread { display:flex; flex-direction:column; flex:1; padding:0 24px 20px; min-width:0; min-height:0 }
+#log { flex:1; overflow-y:auto; padding:20px 4px }
+#welcome { color:var(--muted); text-align:center; margin:20vh auto 0; max-width:300px }
+article { margin:0 0 18px; overflow-wrap:anywhere; padding:0 12px; border-left:3px solid transparent }
+article.mine { border-color:var(--rule) }
+article.agent { border-color:var(--accent); background:var(--tint); padding:10px 12px; border-radius:0 10px 10px 0 }
+article p { white-space:pre-wrap; margin:3px 0 }
+article button,.person button { font-size:.86rem; padding:5px 8px; margin:4px 4px 0 0; color:var(--accent); background:var(--tint) }
+#typing { min-height:26px }
+#compose,input { border:1px solid var(--rule); border-radius:14px; padding:12px; position:relative }
+input { display:block; width:100%; margin:8px 0 }
+#compose:focus-within { border-color:var(--accent) }
+textarea,button,input { font:inherit; color:inherit }
+textarea { width:100%; background:none; resize:none; border:0; outline:none }
+button { border:0; border-radius:10px; background:var(--accent); color:var(--panel); font-weight:600; padding:8px 15px; cursor:pointer }
+button:disabled { opacity:.5; cursor:default }
+button:focus-visible,input:focus-visible { outline:3px solid var(--muted); outline-offset:2px }
+#suggest { position:absolute; bottom:100%; left:0; max-width:100%; max-height:200px; overflow:auto; background:var(--panel); border:1px solid var(--rule); border-radius:12px; padding:5px }
+#suggest button { display:block; text-align:left; width:100%; overflow-wrap:anywhere }
+#suggest button:not(.selected) { color:var(--fg); background:transparent }
+#alert,.failed { color:var(--warn) }
+#alert { padding:4px 16px; margin:0 }
+@media(max-width:680px) {
+  header { padding:10px 14px; gap:9px }
+  .mark,aside h2 { display:none }
+  #chat { flex-direction:column }
+  aside { width:auto; padding:6px 14px; border:0; border-bottom:1px solid var(--rule); max-height:25vh }
+  #people { display:flex; gap:16px; white-space:nowrap }
+  .person { margin:0 }
+  .person b { display:inline; font-size:.86rem }
+  #thread { padding:0 10px max(10px,env(safe-area-inset-bottom)) }
+  #log { padding:12px 0 }
+  footer small { font-size:.72rem }
+  article { padding-left:7px }
+}
