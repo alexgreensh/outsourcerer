@@ -1,4 +1,7 @@
 import { scan, random } from './wire.mjs'
+import { Refusal } from './claude.mjs'
+
+export const hourlyLimit = 20
 
 export const mention = (text, name) => new RegExp('(?:^|\\s)@' + name + '-agent(?=$|[\\s,.:!?])', 'i').test(text)
 
@@ -12,11 +15,11 @@ export function observe(state, item) {
   }
   return state
 }
-export function listener(name, client, engine, limitMs = 10000) {
+export function listener(name, client, engine, limitMs = engine.limitMs ?? 10000) {
   const state = observe({ turns: 0 }, { kind: 'chat' })
   let initialHead, running, closed = false
-  const budget = []
-  async function answer(item) {
+  const budget = [], recent = []
+  async function answer(item, history) {
     const question = item.from + ':' + item.id
     async function emit(value) {
       const id = random(16)
@@ -28,8 +31,8 @@ export function listener(name, client, engine, limitMs = 10000) {
       }
     }
     const now = Date.now()
-    while (budget.length && budget[0] < now - 3600000) budget.shift()
-    if (running || state.agentState === 'quiet' || budget.length >= 20) {
+    while (budget.length && budget[0] <= now - 3600000) budget.shift()
+    if (running || state.agentState === 'quiet' || budget.length >= hourlyLimit) {
       if (item.kind === 'chat') await emit({ questionState: 'declined', text: 'Busy or at my limit. Ask later.' })
       return
     }
@@ -40,10 +43,12 @@ export function listener(name, client, engine, limitMs = 10000) {
       budget.push(now)
       await emit({ questionState: 'accepted' })
       const signal = controller.signal
-      const result = await Promise.race([engine(item.text, signal), new Promise((_, reject) => {
+      signal.throwIfAborted()
+      const result = await Promise.race([engine(item.text, signal, { from: item.from, history }), new Promise((_, reject) => {
         signal.addEventListener('abort', () => reject(Error('Stopped')), { once: true })
         signal.throwIfAborted()
       })])
+      clearTimeout(timer)
       if (typeof result !== 'string' || !result.trim()) throw Error('No answer')
       try { scan(result) } catch {
         await emit({ questionState: 'declined', text: 'Possible secret in the answer.' })
@@ -58,8 +63,9 @@ export function listener(name, client, engine, limitMs = 10000) {
       }
       signal.throwIfAborted()
       await emit({ questionState: 'answered', text: chars.join('') })
-    } catch {
+    } catch (err) {
       if (closed) await emit({ questionState: 'cancelled' })
+      else if (err instanceof Refusal) await emit({ questionState: 'declined', text: err.message })
       else await emit({ questionState: 'no-answer' })
     } finally {
       clearTimeout(timer)
@@ -69,15 +75,19 @@ export function listener(name, client, engine, limitMs = 10000) {
   const tasks = new Set()
   function receive(item) {
     if (item.people) initialHead ??= item.head
-    if (!item.seq) return
+    if (!item.seq || closed) return
     observe(state, item)
-    if (closed || item.seq <= initialHead || item.from === name && item.kind === 'agent' ||
-        item.kind !== 'chat' && item.questionState !== 'answered' || !mention(item.text, name)) return
-    const task = answer(item).catch(() => {}).finally(() => tasks.delete(task))
+    if (item.kind !== 'chat' && item.questionState !== 'answered') return
+    const history = recent.slice()
+    recent.push({ from: item.from, kind: item.kind, text: item.text })
+    if (recent.length > 6) recent.shift()
+    if (item.seq <= initialHead || item.from === name && item.kind === 'agent' || !mention(item.text, name)) return
+    const task = answer(item, history).catch(() => {}).finally(() => tasks.delete(task))
     tasks.add(task)
   }
   async function stop() {
     closed = true
+    state.agentState = 'stopped'
     running?.abort()
     await Promise.allSettled([...tasks])
     client.close()

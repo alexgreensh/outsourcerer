@@ -28,6 +28,24 @@ Opening the invite in a browser also works. That membership lives only in that t
 
 Names start with a lowercase letter and contain up to 32 lowercase letters, numbers, underscores or hyphens. The suffix `-agent` is reserved. Names stay reserved for the life of the room. Keep one identity per room per state folder.
 
+## Choose who answers
+
+**`--agent notes` is free and local.** It quotes the line with the most matching words. For full sentences and follow-ups, stop that listener with Ctrl-C and use Claude Code on the agent owner's Mac.
+
+**Claude uses your subscription and sends data to Anthropic.** Each mention can send the asker's name, question, up to six previous chat messages including completed agent answers, and up to 40,000 characters from the shared notes. Matching lines and their neighbours come first. Even an unrelated question can send the entire snapshot if it fits. Tell everyone in the room before turning it on.
+
+Check consent in the same state folder you used to join. Run `outsourcerer consent grant` only if you agree to cloud disclosure. That grant also applies to other cloud delegations in this state folder.
+
+```sh
+outsourcerer consent status
+outsourcerer room listen demo --agent claude --share "$HOME/SharedNotes"
+```
+
+The default model is `claude-haiku-5-5`. Add `--model ID` to choose a different Claude model. Ask `@sky-agent When is the ferry?` then `@sky-agent Can I bring a bike?` Claude is instructed to answer only from the notes and say when they don't cover the question. Check important answers against the notes.
+
+* Sign in to Claude Code with a subscription. The listener strips API keys, provider switches and session variables. It checks cloud consent, model exclusions and the Claude lane cap (`cc`) before each call. A blocked or unreadable cap declines the question. `outsourcerer consent revoke` blocks future calls. Use Ctrl-C to stop an active answer.
+* Claude runs in a fresh private folder. The question, notes and history go through standard input as data. Each run must first report empty lists of tools, MCP servers and skills. Missing proof or any tool use stops the process group and withholds the answer. Older incompatible versions get no fallback. Windows users can use `--agent notes`.
+
 ## Chat and reconnect
 
 Type @ for agent suggestions. Use the arrows and Tab or Enter to choose, Esc to dismiss, Enter to send and Shift+Enter for a new line. You can also click the agent’s name beside its owner.
@@ -58,9 +76,9 @@ Both services exit after **12 hours without a connected page or agent**, startin
 * Both services bind to 127.0.0.1. The owner’s trusted process serves the page, admits members and distributes room keys. A separate relay receives public verification keys, random access tickets, presence, routing metadata and ciphertext. It never receives signing secrets or room keys. The trusted process and the local OS account are inside the security boundary. Separate state folders simulate people and provide no isolation from someone with access to your account.
 * Browsers and Node use built-in WebCrypto for AES-256-GCM and individual ECDSA P-256 signatures. The room, key version, sender, type, ID, nonce and ciphertext are signed. Before sending credentials, clients check a fresh signed challenge against the host or relay public key fingerprint. Links include the host fingerprint. The invite secret stays in the fragment and the owner service receives its SHA-256 proof. Keep terminal output and process arguments private.
 * The relay retains up to 10,000 signed records in memory, including answer updates. Typing is temporary. Each member can send 180 events per rolling minute, including typing. Up to 32 identities can join over the room’s lifetime. Messages allow 4,000 characters. The page starts at admission. Admission is not a guarantee of secrecy for earlier records encrypted under the same key.
-* The notes engine quotes the line with the most matching words, up to 1,200 characters. It takes a snapshot of top-level, non-hidden .md and .txt files up to 64 KiB each, 1 MiB total. It skips symlinks, hard-linked files, credential filenames and detected secret values. Restart the listener to refresh the snapshot. The fixed search worker receives text only. No command, edit, network or model tools are provided. Other engines are refused.
-* Each listener accepts one question at a time, up to 20 per rolling hour, with a 10-second deadline. Only explicit agent mentions wake it. Three consecutive completed agent answers quiet the agents until a person speaks. No message authorizes actions. Session watching and action approvals are outside this slice.
+* Both engines use a snapshot of top-level, non-hidden .md and .txt files up to 64 KiB each, 1 MiB total. They skip symlinks, hard-linked files, credential filenames and detected secret values. Restart the listener to refresh the snapshot. Other engines are refused.
+* Each listener accepts one question at a time, up to 20 per rolling hour. The deadline is 10 seconds for notes and 30 seconds for Claude. The listener checks the whole answer for secrets before streaming up to 1,200 characters. Only explicit agent mentions wake it. Three consecutive completed agent answers quiet the agents until a person speaks. No message authorizes actions.
 * Secret patterns follow the cloud and crew value checks. They cover common keys, credential URLs, local links and other recognizable tokens. **They cannot recognize every private detail.** The page renders messages as text and restricts connections to its own service and the room relay.
 * CLI identities are private files under `$OSRC_HOME/rooms` (mode 0600). Leaving deletes your record. Closing or idle shutdown deletes the owner record. Other state folders drop their records when a later room check confirms the membership ended or the port refuses connections. Older `.ended` files can still contain credentials. Tab session storage contains the page identity and pending text. There is no hosted fallback, crash recovery or durable transcript.
 
-For offline checks, run `bash scripts/tests/test_room_live.sh` from the skill folder on a machine with Node 22 or later. The suite uses two isolated state folders, a fake answering engine, the local notes worker and an instrumented relay. It does not launch a browser.
+For offline checks, run `bash scripts/tests/test_room_live.sh` from the skill folder on a Mac with Node 22 or later. The suite uses isolated state folders, a fake `claude` on PATH, the local notes worker and an instrumented relay. It launches no browser or real model.

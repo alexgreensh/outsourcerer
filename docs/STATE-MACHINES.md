@@ -401,26 +401,33 @@ Refused relays leave the rule unchanged. A successful relay records the session 
 | From | Event | To | Function |
 |---|---|---|---|
 | asked | Mention reaches listener | accepted | `answer` |
-| asked | Busy, quiet or over budget | declined | `answer` |
+| asked | Busy, quiet or hourly limit | declined | `answer` |
 | asked | Owner offline or timeout | no-answer | `question` |
 | accepted | First chunk ready | answering | `answer` |
 | accepted | Possible secret in answer | declined | `answer` |
-| accepted | Engine failed or timed out | no-answer | `answer` |
-| accepted | Listener stops | cancelled | `answer` |
-| answering | Next chunk or resume | answering | `answer` |
+| accepted | Consent revoked, excluded model, lane cap or missing subscription login | declined | `answer` |
+| accepted | Missing or unsafe init, tool use, engine failure or deadline | no-answer | `answer` |
+| accepted | Stop, leave or close cancels the engine | cancelled | `answer` |
+| answering | Next chunk or retry with the same id | answering | `answer` |
 | answering | Last chunk | answered | `answer` |
 | answering | Failure or timeout | no-answer | `answer` |
 | answering | Listener stops | cancelled | `answer` |
 
 ## Room agent
 
-<!-- machine: room_agent; files: lib/room/agent.mjs; start: active; final:  -->
+<!-- machine: room_agent; files: lib/room/agent.mjs; start: active; final: stopped -->
 
 | From | Event | To | Function |
 |---|---|---|---|
 | active | Agent streak hits limit | quiet | `observe` |
+| active | Answer, refusal, failure or timeout, ready for another mention | active | `answer` |
 | quiet | Person speaks | active | `observe` |
 | quiet | Agent speaks or listener resumes | quiet | `observe` |
+| active | Stop, leave or close | stopped | `stop` |
+| quiet | Stop, leave or close | stopped | `stop` |
+
+Claude requires consent before attachment. A refused start creates no listener.
+Restarting creates a fresh listener. Replay restores the loop brake and skips old questions.
 
 ## Open gaps
 

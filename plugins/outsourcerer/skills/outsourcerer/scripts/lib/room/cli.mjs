@@ -4,8 +4,9 @@ import { join as path } from 'node:path'
 import { identity, proof, random, checkName } from './wire.mjs'
 import { pageLink, invite, inviteParts, join, client } from './client.mjs'
 import { post } from './transport.mjs'
-import { listener } from './agent.mjs'
+import { listener, hourlyLimit } from './agent.mjs'
 import { engine } from './notes.mjs'
+import { defaultModel } from './claude.mjs'
 
 const root = path(process.env.OSRC_HOME, 'rooms')
 const usage = [
@@ -13,6 +14,7 @@ const usage = [
   'room invite [NAME] [--ttl SECONDS]',
   'room join LINK --as MEMBER [--no-open]',
   'room listen [NAME] --agent notes --share FOLDER [--share FOLDER ...]',
+  'room listen [NAME] --agent claude --share FOLDER [--model ID]',
   'room withdraw LINK | remove MEMBER [NAME] | leave [NAME] | close [NAME] | ls'
 ].join('\n')
 
@@ -95,12 +97,15 @@ async function create(name, member) {
     throw err
   }
 }
-async function attach(config, type, folders) {
+async function attach(config, type, folders, model) {
   const agent = client(config, 'agent')
-  const bot = listener(config.me.name, agent, engine(type, folders))
+  const bot = listener(config.me.name, agent, engine(type, folders, model))
+  if (type === 'claude') console.log('Using your Claude plan (' + (model ?? defaultModel) + ', ' +
+    hourlyLimit + ' questions/hour). Shared notes, questions and recent chat go to Anthropic.')
   const stop = () => { void bot.stop() }
   process.once('SIGINT', stop)
   process.once('SIGTERM', stop)
+  process.once('SIGHUP', stop)
   let online = false
   await agent.run(bot.receive, status => {
     if (status === 'online' && !online) console.log('Listening as @' + config.me.name + '-agent. Ctrl-C stops sharing.')
@@ -119,7 +124,7 @@ async function main([verb, ...args]) {
     else if (arg === '--no-open' && ['open','join'].includes(verb)) options.noOpen = true
     else {
       const key = arg.slice(2), value = args[++i]
-      if (!value || !arg.startsWith('--') || !({ open:['as'], join:['as'], invite:['ttl'], listen:['agent','share'] })[verb]?.includes(key))
+      if (!value || !arg.startsWith('--') || !({ open:['as'], join:['as'], invite:['ttl'], listen:['agent','share','model'] })[verb]?.includes(key))
         throw Error(usage)
       if (key === 'share') options.share.push(value)
       else options[key] = value
@@ -157,7 +162,7 @@ async function main([verb, ...args]) {
   }
   if (choices.length !== 1) throw Error(choices.length ? 'Choose a room by name.' : 'No matching live room.')
   const [c] = choices
-  if (verb === 'listen') return attach(c, options.agent, options.share)
+  if (verb === 'listen') return attach(c, options.agent, options.share, options.model)
   if (verb === 'leave') {
     await post(c, '/leave', await proof(c.me.secret))
     forget(c)

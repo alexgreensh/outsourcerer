@@ -2,6 +2,7 @@ import { constants, openSync, closeSync, readFileSync, fstatSync, readdirSync, r
 import { join } from 'node:path'
 import { Worker } from 'node:worker_threads'
 import { scan } from './wire.mjs'
+import { claudeEngine } from './claude.mjs'
 
 // Only the owner's startup code touches files. Never turn a question into a path.
 export function snapshot(folders) {
@@ -30,8 +31,10 @@ export function snapshot(folders) {
   if (!notes.length) throw Error('No safe .md or .txt notes found in the named folders.')
   return notes
 }
-export function engine(type, folders) {
-  if (type !== 'notes') throw Error('Only --agent notes is supported. Other engines cannot be safely confined.')
+export function engine(type, folders, model) {
+  if (type === 'claude') return claudeEngine(snapshot(folders), model)
+  if (type !== 'notes') throw Error('Choose --agent notes or --agent claude. Other engines cannot be safely confined.')
+  if (model !== undefined) throw Error('--model requires --agent claude.')
   const notes = snapshot(folders)
   return (question, signal) => new Promise((resolve, reject) => {
     signal.throwIfAborted()

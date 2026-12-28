@@ -132,7 +132,8 @@ function display(config) {
       answered: 'Answered', declined: 'Declined', cancelled: 'Cancelled', 'no-answer': 'No answer' })[state]
     line.body.textContent = text || ''
     if (['asked','accepted','answering'].includes(state)) {
-      answers.set(id, setTimeout(() => question(key, name, 'no-answer'), 15000))
+      // Leave time for the 30-second Claude deadline and delivery of the final state.
+      answers.set(id, setTimeout(() => question(key, name, 'no-answer'), 35000))
     } else answers.delete(id)
   }
   function receive(item) {
