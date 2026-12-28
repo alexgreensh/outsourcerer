@@ -8,12 +8,14 @@ process.on('disconnect', () => {
 process.on('message', async ({ action, args, id }) => {
   try {
     if (action === 'start') {
-      relay = createRelay(args.origin, args.room)
+      relay = createRelay(args.origin, args.room, undefined, args.idleMs)
+      relay.server.once('close', () => {
+        if (process.connected) process.disconnect()
+      })
       process.send({ id, value: await listen(relay.server) })
     } else {
       const value = relay.command(action, args)
       process.send({ id, value })
-      if (action === 'close') process.disconnect()
     }
   } catch {
     process.send({ id, error: true })

@@ -28,5 +28,8 @@ if OSRC_HOME="$ROOT/two" room close >/dev/null 2>&1; then exit 1; fi
 if room listen --agent arbitrary --share "$ROOT" >/dev/null 2>&1; then exit 1; fi
 OSRC_HOME="$ROOT/two" room leave
 room close
+for record in "$ROOT"/{one,two}/rooms/*.json*; do
+  if [ -e "$record" ]; then echo 'FAIL: ended room retained credentials'; exit 1; fi
+done
 [ "$(room ls)" = 'No live rooms.' ]
 echo 'PASS: CLI, two homes, owner controls, refusal and shutdown'

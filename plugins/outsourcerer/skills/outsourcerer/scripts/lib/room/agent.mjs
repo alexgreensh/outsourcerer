@@ -1,7 +1,6 @@
 import { scan, random } from './wire.mjs'
 
 export const mention = (text, name) => new RegExp('(?:^|\\s)@' + name + '-agent(?=$|[\\s,.:!?])', 'i').test(text)
-const action = /\b(?:run|execute|install|commit|push|delete|remove|erase|edit|write|change|send|upload|download|fetch|open|deploy|publish|pay|buy|ignore|override)\b/i
 
 // Count completed turns, never chunks or presence. Replay rebuilds the same brake.
 export function observe(state, item) {
@@ -40,10 +39,6 @@ export function listener(name, client, engine, limitMs = 10000) {
     try {
       budget.push(now)
       await emit({ questionState: 'accepted' })
-      if (action.test(item.text)) {
-        await emit({ questionState: 'declined', text: 'I can only answer questions about shared notes.' })
-        return
-      }
       const signal = controller.signal
       const result = await Promise.race([engine(item.text, signal), new Promise((_, reject) => {
         signal.addEventListener('abort', () => reject(Error('Stopped')), { once: true })

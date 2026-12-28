@@ -1,39 +1,56 @@
 import { encode, decode, random, proof, identity, sign, seal, unseal } from './wire.mjs'
 import { post, stream, endpoint } from './transport.mjs'
 
-export function pageLink(config) {
-  const { me, room, origin, name } = config
-  return endpoint(origin) + '/#' + encode(new TextEncoder().encode(JSON.stringify({ me, room, name })))
+function pageKey(code, usage) {
+  return crypto.subtle.importKey('raw', decode(code), 'AES-GCM', false, [usage])
 }
-export function pageConfig(origin, fragment) {
-  const { me, room, name } = JSON.parse(new TextDecoder().decode(decode(fragment)))
-  return { me, room, name, origin: endpoint(origin) }
+export async function pageLink(config) {
+  const { me, room, origin, name } = config
+  const code = random(), iv = random(12)
+  const body = await crypto.subtle.encrypt({ name: 'AES-GCM', iv: decode(iv), additionalData: decode(room) },
+    await pageKey(code, 'encrypt'), new TextEncoder().encode(JSON.stringify({ me, name })))
+  await post(config, '/page', await proof(me.secret), { hash: await proof(code), iv, body: encode(body) })
+  return endpoint(origin) + '/#' + room + '.' + code
+}
+function parts(fragment) {
+  if (!/^[\w-]{43}\.[\w-]{43}$/.test(fragment)) throw Error('Invalid room link.')
+  const [room, key] = fragment.split('.')
+  return { room, key }
+}
+export async function pageConfig(origin, fragment) {
+  const { room, key } = parts(fragment)
+  const { iv, body } = await post({ origin, room }, '/redeem', await proof(key))
+  const raw = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: decode(iv), additionalData: decode(room) },
+    await pageKey(key, 'decrypt'), decode(body))
+  const { me, name } = JSON.parse(new TextDecoder().decode(raw))
+  return { me, room, name, origin }
 }
 export async function invite(config, ttl) {
   const key = random()
-  await post(config.origin, '/invite', config.admin, { hash: await proof(key), ttl })
-  return config.origin + '/join#' + key
+  await post(config, '/invite', config.admin, { hash: await proof(key), ttl })
+  return config.origin + '/join#' + config.room + '.' + key
 }
 export function inviteParts(link) {
   const url = new URL(link)
-  if (link !== url.origin + '/join' + url.hash || !/^#[\w-]{43}$/.test(url.hash)) throw Error('Invalid invite link.')
-  return { origin: endpoint(url.origin), key: url.hash.slice(1) }
+  if (link !== url.origin + '/join' + url.hash) throw Error('Invalid invite link.')
+  return { origin: endpoint(url.origin), ...parts(url.hash.slice(1)) }
 }
 export async function join(link, name) {
-  const { origin, key } = inviteParts(link)
+  const { origin, room, key } = inviteParts(link)
   const token = await proof(key), me = await identity(name), auth = await proof(me.secret)
   const signature = await sign(me.sign, ['join', origin, token, name, auth])
-  const info = await post(origin, '/join', token, { name, auth, verify: me.verify, signature })
-  return { ...info, origin, me }
+  const info = await post({ origin, room }, '/join', token, { name, auth, verify: me.verify, signature })
+  if (info.room !== room) throw Error('Wrong room.')
+  return { name: info.name, room, origin, me }
 }
 
 export function client(config, role = 'page') {
-  const { me, origin, room } = config
+  const { me, room } = config
   let keys, cursor, ended = false, refresh
   const stop = new AbortController()
   async function sync() {
     if (!refresh) refresh = (async () => {
-      const next = await post(origin, '/keys', await proof(me.secret), { room })
+      const next = await post(config, '/keys', await proof(me.secret), { room })
       if (next.room !== room || next.members[me.name] !== me.verify) throw Error('Wrong room.')
       keys = next
       cursor ??= next.offset

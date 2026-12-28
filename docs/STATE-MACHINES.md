@@ -340,6 +340,18 @@ Refused relays leave the rule unchanged. A successful relay records the session 
 | deleted | Resume learning on fresh evidence after 30 days | learning | `_rules` |
 | learning | Failure or lock timeout, retry on next answer or review | learning | `_rules` |
 
+## Room lifetime
+
+<!-- machine: room_lifetime; files: lib/room/relay.mjs; start: idle; final: closed -->
+
+| From | Event | To | Function |
+|---|---|---|---|
+| idle | First page or agent stream connects | connected | `presence` |
+| connected | Last stream disconnects, restart timer | idle | `presence` |
+| idle | No streams for 12 hours by default | closed | `expire` |
+| idle | Owner closes | closed | `command` |
+| connected | Owner closes | closed | `command` |
+
 ## Room member
 
 <!-- machine: room_member; files: lib/room/relay.mjs; start: invited; final: left removed; derived: invited -->
@@ -389,10 +401,10 @@ Refused relays leave the rule unchanged. A successful relay records the session 
 | From | Event | To | Function |
 |---|---|---|---|
 | asked | Mention reaches listener | accepted | `answer` |
-| asked | Busy, quiet, unsafe or over budget | declined | `answer` |
+| asked | Busy, quiet or over budget | declined | `answer` |
 | asked | Owner offline or timeout | no-answer | `question` |
 | accepted | First chunk ready | answering | `answer` |
-| accepted | Secret or action request | declined | `answer` |
+| accepted | Possible secret in answer | declined | `answer` |
 | accepted | Engine failed or timed out | no-answer | `answer` |
 | accepted | Listener stops | cancelled | `answer` |
 | answering | Next chunk or resume | answering | `answer` |

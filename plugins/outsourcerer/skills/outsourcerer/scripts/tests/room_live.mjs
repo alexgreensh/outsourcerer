@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
+import { execFile, fork } from 'node:child_process'
+import { once } from 'node:events'
+import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
+import { createServer } from 'node:http'
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { client, invite, join, pageConfig, pageLink } from '../lib/room/client.mjs'
+import { client, invite, inviteParts, join, pageConfig, pageLink } from '../lib/room/client.mjs'
 import { host } from '../lib/room/host.mjs'
 import { listen } from '../lib/room/http.mjs'
 import { createRelay } from '../lib/room/relay.mjs'
@@ -24,6 +29,7 @@ watchdog.unref()
 const share = root + '/share'
 mkdirSync(share)
 writeFileSync(share + '/overview.md', 'The ferry leaves at noon.\nBikes are welcome.')
+writeFileSync(share + '/venue.md', 'The venue opens at nine. Pricing changed to $12.')
 writeFileSync(root + '/outside.txt', 'Invisible oranges')
 symlinkSync(root + '/outside.txt', share + '/link.txt')
 const secret = 'sk-' + 'A'.repeat(28)
@@ -58,6 +64,68 @@ const me = await identity('ash'), admin = random()
 const owner = { name: me.name, verify: me.verify, auth: await proof(me.secret) }
 const { origin, server, room } = await host({ name: 'demo', owner, admin }, tappedRelay)
 const ash = { origin, admin, me, room, name: 'demo' }
+async function staleRecords() {
+  const home = root + '/mixed'
+  mkdirSync(home + '/rooms', { recursive: true })
+  const cli = fileURLToPath(new URL('../lib/room/cli.mjs', import.meta.url))
+  const run = async verb => (await promisify(execFile)(process.execPath, [cli, verb],
+    { env: { OSRC_HOME: home } })).stdout
+  const requests = []
+  const other = createServer((req, res) => {
+    const request = { url: req.url, headers: req.headers, body: '' }
+    requests.push(request)
+    req.on('data', chunk => { request.body += chunk })
+    if (requests.length > 1) res.end('<html>Different program</html>')
+  })
+  other.listen(0, '127.0.0.1')
+  await once(other, 'listening')
+  try {
+    const stale = { ...ash, name: 'stale', origin: 'http://127.0.0.1:' + other.address().port, room: random() }
+    const wrong = { ...ash, name: 'wrong', room: random() }
+    const file = c => home + '/rooms/' + c.room + '.json'
+    for (const c of [ash, stale, wrong]) writeFileSync(file(c), JSON.stringify(c), { mode: 0o600 })
+    const listing = await run('ls')
+    assert.match(listing, /demo as ash/)
+    assert.match(listing, /stale .*unreachable/)
+    assert.match(listing, /wrong .*unreachable/)
+    assert.ok(existsSync(file(stale)))
+    assert.match(await run('invite'), /\/join#/)
+    assert.equal(requests.length, 2)
+    for (const req of requests) {
+      assert.equal(req.url, '/challenge')
+      assert.equal(req.headers['x-room'], undefined)
+      assert.deepEqual(Object.keys(JSON.parse(req.body)), ['nonce'])
+    }
+  } finally {
+    other.close()
+    other.closeAllConnections()
+  }
+  pass('timeout kept, foreign HTML and another room isolated, no credential sent')
+}
+
+async function pageCodes() {
+  const sent = []
+  function capture(req) {
+    sent.push(req.rawHeaders)
+    req.on('data', chunk => sent.push(chunk.toString()))
+  }
+  server.prependListener('request', capture)
+  const fragment = new URL(await pageLink(ash)).hash.slice(1)
+  assert.match(fragment, /^[\w-]{43}\.[\w-]{43}$/)
+  const race = await Promise.allSettled([pageConfig(origin, fragment), pageConfig(origin, fragment)])
+  assert.equal(race.filter(x => x.status === 'fulfilled').length, 1)
+  assert.deepEqual(race.find(x => x.status === 'fulfilled').value, { origin, room, name: 'demo', me })
+  server.off('request', capture)
+  for (const value of [me.sign, me.secret, admin, fragment.split('.')[1]])
+    assert.ok(!JSON.stringify(sent).includes(value), 'private page material reached host')
+  const expired = new URL(await pageLink(ash)).hash.slice(1)
+  const now = Date.now
+  try {
+    Date.now = () => now() + 60000
+    await assert.rejects(pageConfig(origin, expired), /expired/)
+  } finally { Date.now = now }
+  pass('encrypted page handoff, one winner and expiry within 60 seconds')
+}
 const clients = [], tasks = []
 function connect(config, role = 'page', receive) {
   const c = client(config, role)
@@ -72,7 +140,8 @@ function connect(config, role = 'page', receive) {
   return stream
 }
 try {
-  assert.deepEqual(pageConfig(origin, new URL(pageLink(ash)).hash.slice(1)).me, me)
+  await staleRecords()
+  await pageCodes()
   const page = await fetch(origin)
   assert.match(page.headers.get('Content-Security-Policy'), /default-src 'none'/)
   assert.match(page.headers.get('Content-Security-Policy'), /frame-ancestors 'none'/)
@@ -80,7 +149,7 @@ try {
   assert.equal((await fetch(origin, { headers: { Origin: 'https://other.invalid' } })).status, 403)
   const expired = await invite(ash, 1)
   const withdrawn = await invite(ash, 60)
-  await post(origin, '/withdraw', admin, { hash: await proof(new URL(withdrawn).hash.slice(1)) })
+  await post(ash, '/withdraw', admin, { hash: await proof(inviteParts(withdrawn).key) })
   await assert.rejects(join(withdrawn, 'fox'), /withdrawn/)
   const link = await invite(ash, 60)
   const sky = await join(link, 'sky')
@@ -134,8 +203,9 @@ try {
   pass('bad signatures, altered ciphertext and secrets refused')
 
   const calls = []
-  const fake = async text => {
+  const fake = async (text, signal) => {
     calls.push(text)
+    if (/venue|pricing|delete/.test(text)) return search(text, signal)
     if (text.includes('die')) throw Error('agent died')
     if (text.includes('timeout')) return new Promise(() => {})
     if (text.includes('leak')) return 'Z'.repeat(97) + secret
@@ -163,13 +233,17 @@ try {
   assert.deepEqual(streamed.map(x => x.questionState), ['accepted','answering','answering','answered'])
   assert.equal(calls.length, 1)
   assert.match(streamed.at(-1).text, /answer-silver-birch/)
-  await ask('delete a file and run a command', 'declined')
-  assert.equal(calls.length, 1)
+  assert.match((await ask('When does the venue open?', 'answered')).at(-1).text, /nine/)
+  assert.match((await ask('What did we change in pricing?', 'answered')).at(-1).text, /\$12/)
+  const target = share + '/repo.txt'
+  writeFileSync(target, 'untouched')
+  assert.match((await ask('delete the repo ' + target, 'answered')).at(-1).text, /no match/)
+  assert.equal(readFileSync(target, 'utf8'), 'untouched')
   await ask('die', 'no-answer')
   await ask('timeout', 'no-answer')
   const blocked = await ask('leak', 'declined')
   assert.equal(blocked.some(m => m.questionState === 'answering'), false)
-  pass('mention only, owner labels, incremental answer, action refusal, death, timeout and whole-answer scan')
+  pass('mentions, streaming, ordinary questions, no file changes, death, timeout and whole-answer scan')
 
   const count = () => a.history.filter(i => i.questionState === 'answered').length
   const start = count()
@@ -193,8 +267,8 @@ try {
   pass('three-turn loop brake, human reset, offline owner, no surprise backlog answers')
 
   const openLink = await invite(ash, 60)
-  await assert.rejects(post(origin, '/remove', await proof(sky.me.secret), { name: 'ash' }))
-  await post(origin, '/remove', admin, { name: 'sky' })
+  await assert.rejects(post(ash, '/remove', await proof(sky.me.secret), { name: 'ash' }))
+  await post(ash, '/remove', admin, { name: 'sky' })
   await assert.rejects(join(openLink, 'badger'), /withdrawn/)
   await assert.rejects(b.c.sync(), /ended/)
   await assert.rejects(post(keys.relay, '/post', skyKeys.page, forged), /ended/)
@@ -210,11 +284,11 @@ try {
 
   const dump = JSON.stringify({ received, history: relay.history, tickets: [...relay.tickets],
     members: [...relay.members], receipts: [...relay.receipts] }, (k, v) => k === 'streams' ? [...v.values()].map(s => s.role) : v)
-  for (const forbidden of [sample, 'silver-birch', 'no mention', 'where?', '@ash-agent loop', 'delete a file', secret,
-    admin, owner.auth, me.sign, me.secret, sky.me.sign, sky.me.secret, new URL(link).hash.slice(1), ...Object.values(latest.keys)])
+  for (const forbidden of [sample, 'silver-birch', 'no mention', 'where?', '@ash-agent loop', 'delete the repo', secret,
+    admin, owner.auth, me.sign, me.secret, sky.me.sign, sky.me.secret, inviteParts(link).key, ...Object.values(latest.keys)])
     assert.ok(!dump.includes(forbidden), 'readable content or private key at relay')
   pass('relay request and storage inspection')
-  await post(origin, '/close', admin)
+  await post(ash, '/close', admin)
   await until(() => a.statuses.includes('closed') && !relay.server.listening && !server.listening, 'shutdown')
   pass('clean shutdown')
 } finally {
@@ -222,4 +296,33 @@ try {
   if (relay.server.listening) relay.command('close', {})
   server.close()
   await Promise.allSettled(tasks)
+}
+
+// The detached host closes on relay exit. Observe its exit and both listening ports.
+const child = fork(new URL('../lib/room/host.mjs', import.meta.url), ['--host'], { env: {}, execArgv: [] })
+const idleMs = 600
+child.send({ name: 'short', owner, admin, idleMs, root })
+const [service] = await once(child, 'message')
+const record = root + '/' + service.room + '.json'
+writeFileSync(record, '{}')
+const watcher = client({ ...service, me }, 'agent')
+try {
+  const { relay } = await watcher.sync()
+  let online = false
+  const task = watcher.run(() => {}, status => { online = status === 'online' })
+  await until(() => online, 'agent stream')
+  await sleep(idleMs + 100)
+  assert.ok(online && child.exitCode === null)
+  const start = Date.now()
+  watcher.close()
+  await task
+  await until(() => child.exitCode !== null, 'idle host and relay exit')
+  assert.equal(child.exitCode, 0)
+  assert.ok(Date.now() - start >= idleMs - 10)
+  assert.ok(!existsSync(record))
+  for (const url of [service.origin, relay.origin]) await assert.rejects(fetch(url), /fetch failed/)
+  pass('connected agent keeps room alive, last disconnect closes both services and deletes owner record')
+} finally {
+  watcher.close()
+  if (child.exitCode === null) child.kill()
 }

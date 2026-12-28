@@ -1,5 +1,5 @@
 import { fork, spawn } from 'node:child_process'
-import { mkdirSync, readFileSync, readdirSync, writeFileSync, renameSync } from 'node:fs'
+import { mkdirSync, readFileSync, readdirSync, writeFileSync, rmSync } from 'node:fs'
 import { join as path } from 'node:path'
 import { identity, proof, random, checkName } from './wire.mjs'
 import { pageLink, invite, inviteParts, join, client } from './client.mjs'
@@ -22,31 +22,43 @@ function records() {
     if (err.code === 'ENOENT') return []
     throw err
   }
-  return files.filter(f => /^[\w-]{43}\.json$/.test(f)).map(f => JSON.parse(readFileSync(path(root, f), 'utf8')))
+  const configs = []
+  for (const file of files.filter(f => /^[\w-]{43}\.json$/.test(f))) {
+    try {
+      const c = JSON.parse(readFileSync(path(root, file), 'utf8'))
+      if (file !== c.room + '.json') throw Error()
+      checkName(c.name)
+      checkName(c.me.name)
+      configs.push(c)
+    } catch (err) {
+      if (err.code !== 'ENOENT') console.error('room: Skipped unreadable record ' + file)
+    }
+  }
+  return configs
 }
 function save(config) {
   mkdirSync(root, { recursive: true, mode: 0o700 })
   writeFileSync(path(root, config.room + '.json'), JSON.stringify(config), { flag: 'wx', mode: 0o600 })
 }
-function archive(config) {
-  const file = path(root, config.room + '.json')
-  renameSync(file, file + '.ended')
+function forget(config) {
+  rmSync(path(root, config.room + '.json'), { force: true })
 }
 async function active() {
-  const list = []
-  for (const config of records()) {
+  const list = await Promise.all(records().map(async config => {
     try {
       await client(config).sync()
-      list.push(config)
+      return config
     } catch (err) {
-      if ([403,410].includes(err.status) || err.cause?.code === 'ECONNREFUSED') archive(config)
-      else throw err
+      if ([403,410].includes(err.status) || err.cause?.code === 'ECONNREFUSED') {
+        try { forget(config); return } catch { console.error('room: Could not remove record for ' + config.name) }
+      }
+      return { ...config, unreachable: true }
     }
-  }
-  return list
+  }))
+  return list.filter(Boolean)
 }
-function show(config, noOpen) {
-  const link = pageLink(config)
+async function show(config, noOpen) {
+  const link = await pageLink(config)
   if (noOpen || process.platform !== 'darwin') return console.log(link)
   const child = spawn('/usr/bin/open', [link], { stdio: 'ignore' })
   child.once('error', () => console.log(link))
@@ -57,6 +69,9 @@ function show(config, noOpen) {
 }
 async function create(name, member) {
   checkName(name)
+  const idleMs = Number(process.env.OSRC_ROOM_IDLE_MS ?? 12 * 60 * 60 * 1000)
+  if (!Number.isInteger(idleMs) || idleMs < 1 || idleMs > 2147483647)
+    throw Error('OSRC_ROOM_IDLE_MS must be 1 to 2147483647 milliseconds.')
   const me = await identity(member)
   const admin = random()
   const owner = { name: member, verify: me.verify, auth: await proof(me.secret) }
@@ -68,7 +83,7 @@ async function create(name, member) {
     child.once('error', fail)
     child.once('exit', fail)
     child.once('message', resolve)
-    child.send({ name, owner, admin })
+    child.send({ name, owner, admin, idleMs, root })
   })
   child.unref()
   try {
@@ -76,7 +91,7 @@ async function create(name, member) {
     save(config)
     return config
   } catch (err) {
-    await post(origin, '/close', admin).catch(() => {})
+    await post({ origin, room }, '/close', admin).catch(() => {})
     throw err
   }
 }
@@ -115,21 +130,25 @@ async function main([verb, ...args]) {
     mkdirSync(root, { recursive: true, mode: 0o700 })
     const config = await join(pos[0], options.as)
     try { save(config) } catch (err) {
-      await post(config.origin, '/leave', await proof(config.me.secret)).catch(() => {})
+      await post(config, '/leave', await proof(config.me.secret)).catch(() => {})
       throw err
     }
     return show(config, options.noOpen)
   }
   const all = await active()
   if (verb === 'ls') {
-    for (const c of all) console.log(c.name + ' as ' + c.me.name + (c.admin ? ' (owner)' : ''))
+    for (const c of all) console.log(c.name + ' as ' + c.me.name + (c.admin ? ' (owner)' : '') +
+      (c.unreachable ? ' (unreachable)' : ''))
     if (!all.length) console.log('No live rooms.')
     return
   }
   const target = ['remove', 'withdraw'].includes(verb) ? pos.shift() : null
   if (pos.length > 1) throw Error(usage)
   const link = verb === 'withdraw' ? inviteParts(target) : null
-  const choices = all.filter(c => (!pos[0] || c.name === pos[0]) && (!link || c.origin === link.origin))
+  const matching = all.filter(c => (!pos[0] || c.name === pos[0]) &&
+    (!link || c.origin === link.origin && c.room === link.room))
+  const choices = matching.filter(c => !c.unreachable)
+  if (!choices.length && matching.length && (pos[0] || link)) throw Error('Room unreachable. Try again later.')
   if (verb === 'open') {
     if (!pos[0] || !options.as) throw Error(usage)
     if (!choices.length) return show(await create(pos[0], options.as), options.noOpen)
@@ -140,17 +159,17 @@ async function main([verb, ...args]) {
   const [c] = choices
   if (verb === 'listen') return attach(c, options.agent, options.share)
   if (verb === 'leave') {
-    await post(c.origin, '/leave', await proof(c.me.secret))
-    archive(c)
+    await post(c, '/leave', await proof(c.me.secret))
+    forget(c)
     return console.log('Left ' + c.name + '.')
   }
   if (!c.admin) throw Error('Only the owner can do that.')
   if (verb === 'invite') return console.log(await invite(c, Number(options.ttl ?? 600)))
-  if (verb === 'withdraw') await post(c.origin, '/withdraw', c.admin, { hash: await proof(link.key) })
-  else if (verb === 'remove') await post(c.origin, '/remove', c.admin, { name: checkName(target) })
+  if (verb === 'withdraw') await post(c, '/withdraw', c.admin, { hash: await proof(link.key) })
+  else if (verb === 'remove') await post(c, '/remove', c.admin, { name: checkName(target) })
   else if (verb === 'close') {
-    await post(c.origin, '/close', c.admin)
-    archive(c)
+    await post(c, '/close', c.admin)
+    forget(c)
   } else throw Error(usage)
   console.log('Done.')
 }

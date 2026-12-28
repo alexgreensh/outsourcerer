@@ -1,5 +1,7 @@
 import { fork } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
+import { rmSync } from 'node:fs'
+import { join } from 'node:path'
 import { local, listen, fail } from './http.mjs'
 import { checkName, random, valid } from './wire.mjs'
 
@@ -25,9 +27,9 @@ function startRelay(onExit) {
   })
 }
 
-export async function host({ name, owner, admin }, relayFactory = startRelay) {
+export async function host({ name, owner, admin, idleMs }, relayFactory = startRelay) {
   checkName(name)
-  const room = random(), invites = new Map(), members = new Map(), sessions = new Map()
+  const invites = new Map(), members = new Map(), sessions = new Map()
   const keys = { 1: random() }
   let epoch = 1, closed = false, serial = Promise.resolve(), relay
   const server = local((path, token, data, res) => {
@@ -37,9 +39,15 @@ export async function host({ name, owner, admin }, relayFactory = startRelay) {
     serial = work.catch(() => {})
     return work
   })
-  const origin = await listen(server)
-  const command = relayFactory(() => server.close())
-  relay = await command('start', { origin, room })
+  const { origin, room } = await listen(server)
+  const command = relayFactory(() => {
+    if (!closed) {
+      closed = true
+      server.close()
+      server.closeAllConnections()
+    }
+  })
+  relay = await command('start', { origin, room, idleMs })
   await register(owner)
 
   async function register({ name, verify, auth }) {
@@ -68,6 +76,22 @@ export async function host({ name, owner, admin }, relayFactory = startRelay) {
   async function handle(path, token, data) {
     if (closed) fail(410, 'Room closed.')
     if (path === '/join') return redeem(token, data)
+    if (path === '/page') {
+      const s = sessions.get(token)
+      if (!s) fail(403, 'Membership ended.')
+      // Only the fragment holds the decryption key. Keep one pending envelope per member.
+      const { hash, iv, body } = data
+      if (![hash, iv, body].every(v => typeof v === 'string' && /^[\w-]+$/.test(v))) fail(400, 'Invalid page code.')
+      s.pending = { hash, iv, body, expires: Date.now() + 60000 }
+      return {}
+    }
+    if (path === '/redeem') {
+      const s = [...sessions.values()].find(s => s.pending && s.pending.hash === token)
+      const pending = s?.pending
+      if (s) delete s.pending
+      if (!pending || Date.now() >= pending.expires) fail(403, 'Page link expired or used. Open the room again.')
+      return { iv: pending.iv, body: pending.body }
+    }
     if (path === '/keys') {
       const s = sessions.get(token)
       if (!s || data.room !== room) fail(403, 'Membership ended.')
@@ -118,7 +142,7 @@ export async function host({ name, owner, admin }, relayFactory = startRelay) {
     const body = await readFile(new URL(file, import.meta.url))
     const mime = file.endsWith('.mjs') ? 'text/javascript' : file.endsWith('.css') ? 'text/css' : 'text/html'
     res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self' " +
-      relay + "; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; object-src 'none'")
+      relay.origin + "; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; object-src 'none'")
     res.writeHead(200, { 'Content-Type': mime + '; charset=utf-8' }).end(body)
   }
   return { origin, server, room }
@@ -128,7 +152,8 @@ export async function host({ name, owner, admin }, relayFactory = startRelay) {
 if (process.send && process.argv[2] === '--host') {
   process.once('message', async config => {
     try {
-      const { origin, room } = await host(config)
+      const { origin, room, server } = await host(config)
+      if (config.root) server.once('close', () => rmSync(join(config.root, room + '.json'), { force: true }))
       process.send({ origin, room }, () => process.disconnect())
     } catch {
       process.exit(1)

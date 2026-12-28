@@ -2,9 +2,15 @@ import { local, events, fail } from './http.mjs'
 import { checkName, verify } from './wire.mjs'
 
 // This process has public verification keys and stream tickets only. No page, invite or key service.
-export function createRelay(origin, room, audit = () => {}) {
+export function createRelay(origin, room, audit = () => {}, idleMs = 12 * 60 * 60 * 1000) {
+  if (!Number.isInteger(idleMs) || idleMs < 1 || idleMs > 2147483647) throw Error('Invalid room idle time.')
   const members = new Map(), tickets = new Map(), history = [], receipts = new Map()
   let epoch = 1
+  let roomState = 'idle', timer = setTimeout(expire, idleMs)
+  function expire() {
+    command('close')
+    server.closeAllConnections()
+  }
   function admit({ name, verify, page, agent }) {
     checkName(name)
     if (members.has(name)) fail(409, 'Name taken.')
@@ -20,9 +26,18 @@ export function createRelay(origin, room, audit = () => {}) {
     for (const m of members.values()) for (const s of m.streams.values()) s.send(event)
   }
   function presence(changed) {
+    if (roomState === 'closed') return
     if (changed && !changed.retired) {
       if (changed.streams.size) changed.memberState = 'online'
       else changed.memberState = 'away'
+    }
+    const connected = [...members.values()].some(m => m.streams.size)
+    if (connected && roomState === 'idle') {
+      clearTimeout(timer)
+      roomState = 'connected'
+    } else if (!connected && roomState === 'connected') {
+      roomState = 'idle'
+      timer = setTimeout(expire, idleMs)
     }
     const people = [...members.values()].filter(m => !m.retired).map(m => ({
       name: m.name, state: m.memberState, agent: [...m.streams.values()].some(s => s.role === 'agent')
@@ -108,6 +123,8 @@ export function createRelay(origin, room, audit = () => {}) {
     if (action === 'admit') return admit(args)
     if (action === 'retire') return retire(args)
     if (action === 'close') {
+      roomState = 'closed'
+      clearTimeout(timer)
       broadcast({ end: 'closed' })
       for (const m of members.values()) for (const res of m.streams.keys()) res.end()
       server.close()

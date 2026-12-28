@@ -1,9 +1,12 @@
 import { createServer } from 'node:http'
+import { identity, proof, sign } from './wire.mjs'
 
 export function fail(status, message) {
   throw Object.assign(Error(message), { status })
 }
 export function local(handler, allowed) {
+  // Each bind gets its own service identity, independent of member signing keys.
+  const service = identity('service')
   const server = createServer(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store')
     res.setHeader('Referrer-Policy', 'no-referrer')
@@ -32,6 +35,13 @@ export function local(handler, allowed) {
         data = JSON.parse(Buffer.concat(chunks).toString())
         if (!data || typeof data !== 'object' || Array.isArray(data)) fail(400, 'Expected an object.')
       } else if (req.method !== 'GET') fail(405, 'Unsupported method.')
+      if (req.url === '/challenge' && data) {
+        if (typeof data.nonce !== 'string' || !/^[\w-]{43}$/.test(data.nonce)) fail(400, 'Invalid challenge.')
+        const key = await service
+        const signature = await sign(key.sign, ['service', 'http://' + host, data.nonce])
+        const body = JSON.stringify({ verify: key.verify, signature })
+        return res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Length': body.length }).end(body)
+      }
       const reply = await handler(req.url, req.headers['x-room'], data, res)
       if (reply !== undefined) res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(reply))
     } catch (err) {
@@ -40,12 +50,14 @@ export function local(handler, allowed) {
       res.end(JSON.stringify({ error: err.status ? err.message : 'Invalid request.' }))
     }
   })
+  server.pin = service.then(key => proof(key.verify))
   return server
 }
-export function listen(server) {
+export async function listen(server) {
+  const room = await server.pin
   return new Promise((resolve, reject) => {
     server.once('error', reject)
-    server.listen(0, '127.0.0.1', () => resolve('http://127.0.0.1:' + server.address().port))
+    server.listen(0, '127.0.0.1', () => resolve({ origin: 'http://127.0.0.1:' + server.address().port, room }))
   })
 }
 export function events(res) {

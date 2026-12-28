@@ -34,7 +34,9 @@ Type @ for agent suggestions. Use the arrows and Tab or Enter to choose, Esc to 
 
 An offline tab reconnects and replays messages since the last verified sequence. Failed messages stay in that tab’s session storage. Retry keeps the original ID. Edit returns the text to the composer for a new message. Reloading a tab replays from admission. **Keep the tab open while messages are pending.** A newly attached agent skips old questions. A listener that reconnects catches up. If an agent is offline, ask again after it returns.
 
-Run `outsourcerer room ls` to list your local memberships. Repeat `room open demo --as ash` to reopen a page. Add `--no-open` to open or join to print a private page URL. **That URL contains your signing identity. Never share it.** On systems other than macOS the command prints the URL automatically.
+Run `outsourcerer room ls` to list your local memberships. A timeout or an unrecognized service marks a room unreachable. Other rooms still work. Repeat `room open demo --as ash` to reopen a page.
+
+Add `--no-open` to open or join to print a page URL. Outside macOS the command prints it automatically. **Keep it private. Anyone on this Mac who uses the code first gets your identity.** It works once, expires in 60 seconds and is replaced when you request another link. The CLI encrypts your identity before sending it to the host. The page decrypts it with the code after removing the fragment from browser history. The signing key stays out of the URL, process arguments and terminal output.
 
 ## End access
 
@@ -49,14 +51,16 @@ Run these with the `outsourcerer` prefix. If several rooms are active, include t
 
 Leaving or removing a member withdraws all open invites. Former members keep what they could already read. Closing the room ends the in-memory history. Offline tabs that missed the close event may continue trying to reconnect. Close those tabs. A new room with the same name has fresh keys.
 
+Both services exit after **12 hours without a connected page or agent**, starting at creation or the last disconnect. Listing rooms and issuing invites leave the timer alone. Set `OSRC_ROOM_IDLE_MS` before creating a room to change the interval (1 to 2147483647 milliseconds).
+
 ## Limits and trust
 
 * Both services bind to 127.0.0.1. The owner’s trusted process serves the page, admits members and distributes room keys. A separate relay receives public verification keys, random access tickets, presence, routing metadata and ciphertext. It never receives signing secrets or room keys. The trusted process and the local OS account are inside the security boundary. Separate state folders simulate people and provide no isolation from someone with access to your account.
-* Browsers and Node use built-in WebCrypto for AES-256-GCM and individual ECDSA P-256 signatures. The room, key version, sender, type, ID, nonce and ciphertext are signed. The invite fragment stays local. The owner service receives its SHA-256 proof. The page removes the fragment from browser history. Keep terminal output and process arguments private.
+* Browsers and Node use built-in WebCrypto for AES-256-GCM and individual ECDSA P-256 signatures. The room, key version, sender, type, ID, nonce and ciphertext are signed. Before sending credentials, clients check a fresh signed challenge against the host or relay public key fingerprint. Links include the host fingerprint. The invite secret stays in the fragment and the owner service receives its SHA-256 proof. Keep terminal output and process arguments private.
 * The relay retains up to 10,000 signed records in memory, including answer updates. Typing is temporary. Each member can send 180 events per rolling minute, including typing. Up to 32 identities can join over the room’s lifetime. Messages allow 4,000 characters. The page starts at admission. Admission is not a guarantee of secrecy for earlier records encrypted under the same key.
 * The notes engine quotes the line with the most matching words, up to 1,200 characters. It takes a snapshot of top-level, non-hidden .md and .txt files up to 64 KiB each, 1 MiB total. It skips symlinks, hard-linked files, credential filenames and detected secret values. Restart the listener to refresh the snapshot. The fixed search worker receives text only. No command, edit, network or model tools are provided. Other engines are refused.
 * Each listener accepts one question at a time, up to 20 per rolling hour, with a 10-second deadline. Only explicit agent mentions wake it. Three consecutive completed agent answers quiet the agents until a person speaks. No message authorizes actions. Session watching and action approvals are outside this slice.
 * Secret patterns follow the cloud and crew value checks. They cover common keys, credential URLs, local links and other recognizable tokens. **They cannot recognize every private detail.** The page renders messages as text and restricts connections to its own service and the room relay.
-* CLI identities are private files under `$OSRC_HOME/rooms` (mode 0600). Ended records get an `.ended` suffix. Tab session storage contains the page identity and pending text. There is no hosted fallback, crash recovery or durable transcript.
+* CLI identities are private files under `$OSRC_HOME/rooms` (mode 0600). Leaving deletes your record. Closing or idle shutdown deletes the owner record. Other state folders drop their records when a later room check confirms the membership ended or the port refuses connections. Older `.ended` files can still contain credentials. Tab session storage contains the page identity and pending text. There is no hosted fallback, crash recovery or durable transcript.
 
 For offline checks, run `bash scripts/tests/test_room_live.sh` from the skill folder on a machine with Node 22 or later. The suite uses two isolated state folders, a fake answering engine, the local notes worker and an instrumented relay. It does not launch a browser.

@@ -203,7 +203,7 @@ function display(config) {
   window.addEventListener('pageshow', e => { if (e.persisted) location.reload() })
   void api.run(receive, status)
 }
-function boot() {
+async function boot() {
   const { origin, hash, pathname, href } = location
   history.replaceState(null, '', '/')
   function start(config) {
@@ -222,11 +222,11 @@ function boot() {
       try { warn(''); start(await join(href, $('name').value)) }
       catch (err) { warn(err.message); submit.disabled = false }
     }
-  } else if (hash) start(pageConfig(origin, hash.slice(1)))
+  } else if (hash) start(await pageConfig(origin, hash.slice(1)))
   else {
     const saved = JSON.parse(sessionStorage.getItem('member'))
     if (!saved || saved.origin !== origin) throw Error('Open your private room link again.')
     start(saved)
   }
 }
-try { boot() } catch (err) { warn(err.message) }
+boot().catch(err => warn(err.message))
