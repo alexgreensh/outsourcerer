@@ -83,7 +83,7 @@ echo "PASS: failed upgrade rolls back, next lookup upgrades the original rules i
 q="Which notes format?"
 t="$(add "$q")"
 _task_update p "$t" '.hold.options=["Markdown","HTML"]'
-words='  Markdown "only" $(touch RAN)  '
+words='  Markdown "only" `touch RAN`  '
 reply "$t" md "$words"
 find_json "$q" | jq -e --arg w "$words" --arg src "p/$t" '
   length==1 and (.[0] | .said==$w and .source==$src and .relayed_by=="captain" and .date!=null
@@ -126,7 +126,7 @@ find_json "$q" | jq -e --arg id "$old" '
   length==2 and .[0].said=="html" and .[0].replaces==$id and .[1].state=="superseded"'
 cmd_rules find "$q" > shown
 grep -Fq "replaces $old" shown
-grep -Fq '$(touch RAN)' shown
+grep -Fq '`touch RAN`' shown
 [ ! -e RAN ]
 deny terminal cmd_rules forget "$old"
 terminal cmd_rules forget "$old" <<<"$old"
@@ -163,7 +163,10 @@ cmd_rules decide 'Preferred notes style?' --said casual
 t="$(add 'Preferred notes format?')"
 _task_cli_show "$t" --plan p > shown
 [ "$(grep -c 'You decided before:' shown)" = 2 ]
-grep -q partial shown
+grep -q 'similar question' shown
+_task_cli_show "$(add 'Preferred notes style?')" --plan p > exact
+[ "$(grep -c 'You decided before: "Preferred notes style?" -> "casual" (20' exact)" = 1 ]
+[ "$(grep -c 'You decided before:' exact)" = 1 ]
 _plan_cli_show p > card
 grep -q 'You decided before:' card
 _task_get p "$t" | jq -e '.state=="held" and .hold.answer=="" and (.hold.default // "")=="" and (tostring|contains("You decided before:")|not)'

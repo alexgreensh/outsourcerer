@@ -98,7 +98,7 @@ This command cannot create or accept a rule. A conflicting answer retires the ol
 
 **Read a reminder.** The question in `task hold`, `task show`, the Captain's Call in
 `plan show` and the lead held question in a local `supervise` event show up to **two**
-current matches. “You decided before” gives context only. It never supplies a default,
+current matches, or only the exact one when there is one. “You decided before” gives context only. It never supplies a default,
 releases a task or goes in a worker brief. Only an accepted exact rule can answer on
 its own. Tentative choices such as “maybe” or “for now”, one-time approvals and
 risky answers say “asks every time” with a reason. They cannot train a rule.

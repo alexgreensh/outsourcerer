@@ -382,7 +382,7 @@ def hints(tasks, mode, plan, detail=""):
                     continue
             rows = memory.find(db, project, memory.original(task), current_only=True)
             warning = "risk or nonlocal action" if risky(task) else ""
-            result[task["id"]] = ["You decided before: " + memory.describe(r, warning) for r in rows[:2]]
+            result[task["id"]] = memory.remind(rows, warning)
     if mode == "event":
         for lines in result.values():
             for line in lines:

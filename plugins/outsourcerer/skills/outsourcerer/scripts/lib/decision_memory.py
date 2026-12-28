@@ -149,16 +149,29 @@ def find(db, project, query, current_only=False):
     return [row for _, row in sorted(found, key=lambda pair: pair[0], reverse=True)]
 
 
-def describe(row, warning=""):
-    def quote(s):
-        return json.dumps(s, ensure_ascii=False)
+def quote(s):
+    return json.dumps(s, ensure_ascii=False)
 
+
+def remind(rows, warning=""):
+    # An exact match makes the similar questions noise.
+    rows = [r for r in rows if r["match"] == "exact"] or rows[:2]
+    lines = []
+    for row in rows:
+        reason = row["reason"] or warning
+        lines.append("You decided before: {} -> {} ({}{}{}, id {})".format(
+            quote(row["question"]), quote(row["said"]), "" if row["match"] == "exact" else "similar question, ",
+            row["date"][:10], ", asks every time: " + reason if reason else "", row["id"]))
+    return lines
+
+
+def describe(row):
     text = "{} {} {} {} {} -> {}".format(row["id"], row["match"], row["date"], row["source"],
                                          quote(row["question"]), quote(row["said"]))
     if row["state"] == "superseded":
         text += " (superseded)"
     if row["replaces"]:
         text += " (replaces " + row["replaces"] + ")"
-    if row["reason"] or warning:
-        text += " (asks every time: " + (row["reason"] or warning) + ")"
+    if row["reason"]:
+        text += " (asks every time: " + row["reason"] + ")"
     return text
