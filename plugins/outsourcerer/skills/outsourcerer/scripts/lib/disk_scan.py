@@ -114,7 +114,7 @@ def check_open_files(path, identity, observed):
         return no_open_files(path)
     # +D walks every entry again. Match the open descriptors to our lstat
     # identities instead, including directories and names outside the tree.
-    result = subprocess.run(["lsof", "-nP", "-F0pftDi"], timeout=min(1, claims.remaining()),
+    result = subprocess.run(["lsof", "-nP", "-F0pftDin"], timeout=min(1, claims.remaining()),
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     if result.stderr or result.returncode or not result.stdout.endswith(b"\0\n"):
         raise ValueError("could not verify open files")
@@ -128,6 +128,8 @@ def check_open_files(path, identity, observed):
         if b"p" in fields:
             pid = int(fields[b"p"])
             continue
+        if pid and fields.get(b"f") and b"t" not in fields and fields.get(b"n") == b"(revoked)":
+            continue  # macOS keeps the number of a revoked descriptor. It reaches no file.
         if not pid or not fields.get(b"f") or fields.get(b"t") in (None, b"", b"unknown"):
             raise ValueError("incomplete open file listing")
         if b"D" in fields and b"i" in fields:

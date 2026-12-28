@@ -36,6 +36,9 @@ def stop():
     os._exit(73)
 
 
+RUN = subprocess.run  # setUp replaces the real one.
+
+
 class Cases(unittest.TestCase):
     def setUp(self):
         check_home(SCRATCH)
@@ -279,6 +282,25 @@ class Cases(unittest.TestCase):
             with patch.object(scan.subprocess, "run", side_effect=[self.listing(), busy]):
                 self.assertIn("files open", self.tick())
         self.assertTrue((path / "data").is_file())
+
+    def test_large_revoked_descriptor(self):
+        path = self.folder()
+        with patch.object(scan, "SCAN_ENTRIES", 1):
+            with patch.object(scan.subprocess, "run", return_value=self.listing(b"f10\0n(unknown)\0\n")):
+                self.assertIn("incomplete open file listing", self.tick())
+            with patch.object(scan.subprocess, "run", return_value=self.listing(b"f10\0n(revoked)\0\n")):
+                self.assertIn("removed", self.tick())
+        self.assertFalse(path.exists())
+
+    @unittest.skipUnless(shutil.which("lsof"), "needs lsof")
+    def test_large_with_the_real_listing(self):
+        # A made-up listing cannot show what this system's lsof really prints.
+        path = self.folder()
+        with patch.object(scan, "SCAN_ENTRIES", 1), patch.object(scan.subprocess, "run", RUN):
+            with (path / "data").open("rb"):
+                self.assertIn("files open", self.tick())
+            self.assertIn("removed", self.tick())
+        self.assertFalse(path.exists())
 
     def test_renewal_during_walk(self):
         path = self.folder()
