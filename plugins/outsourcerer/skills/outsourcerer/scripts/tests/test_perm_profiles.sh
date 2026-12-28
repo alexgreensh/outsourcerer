@@ -375,7 +375,7 @@ chmod +x "$TMP/tmuxbin/tmux"
 mkdir -p "$OSRC_HOME/disk-policy" && printf 'OSRC_DISK_MIN_GB=0\nOSRC_DISK_PAUSE_GB=0\n' > "$OSRC_HOME/disk-policy/settings"
 ( unset OSRC_SOURCED; cd "$WD" && \
   env -u OSRC_SOURCED OSRC_TMUX_LOG="$TMP/tmux.log" PATH="$TMP/tmuxbin:$PATH" \
-    OSRC_HOME="$OSRC_HOME" OSRC_SESSION_NAME="l5-symlink-probe" \
+    OSRC_HOME="$OSRC_HOME" OSRC_CLOUD_ACK=1 OSRC_SESSION_NAME="l5-symlink-probe" \
     "$TMP/linkdir/outsourcerer.sh" --provider cc session start --spend-ok --perm safe >/dev/null 2>"$TMP/symlink.err" )
 _rc=$?
 if [ -s "$TMP/tmux.log" ]; then

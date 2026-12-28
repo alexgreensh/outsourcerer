@@ -391,37 +391,7 @@ _state_home_preflight() {
   Then re-run the same command."
 }
 
-# ---- persistent cloud consent. The cloud-disclosure gate used to demand --cloud-ack / OSRC_CLOUD_ACK=1
-# on EVERY non-interactive run: audits showed 1-2 wasted attempts per session on a gate the user had
-# already accepted before. Consent is now remembered ONCE (any explicit ack persists it) in
-# $OSRC_HOME/cloud-consent. SECURITY: the per-run secret-scan hard-block is NEVER skipped -- persisted
-# consent only replaces the ack prompt/refusal, exactly like OSRC_CLOUD_ACK=1 does. Revoke anytime:
-# `consent revoke`, or force a one-run refusal with OSRC_CLOUD_ACK=0.
-OSRC_CONSENT_FILE="$OSRC_HOME/cloud-consent"
-_cloud_consent_ok() {
-  [ "${OSRC_CLOUD_ACK:-}" = "0" ] && return 1   # explicit per-run opt-out beats the stored grant
-  [ -L "$OSRC_CONSENT_FILE" ] && return 1        # refuse a symlinked consent file (defense-in-depth)
-  [ -f "$OSRC_CONSENT_FILE" ]
-}
-_cloud_consent_persist() {
-  _mkdir_private "$OSRC_HOME" || true
-  [ -L "$OSRC_CONSENT_FILE" ] && rm -f "$OSRC_CONSENT_FILE" 2>/dev/null   # never write through a planted symlink
-  # Atomic write: tmp-then-mv, mirroring _mode_persist. A plain `printf > file` on a
-  # shared host lets a concurrent reader see a half-written consent file (TOCTOU); the rename is atomic.
-  local tmp="$OSRC_HOME/.consent.$$"
-  { umask 077; printf 'granted-at: %s\nby: %s\nscope: cloud-disclosure ack (secret-scan still runs per delegation)\nrevoke: %s consent revoke\n' \
-      "$(date '+%Y-%m-%dT%H:%M:%S%z' 2>/dev/null)" "${USER:-unknown}" "$0" > "$tmp"; } 2>/dev/null \
-    && mv -f "$tmp" "$OSRC_CONSENT_FILE" 2>/dev/null || { rm -f "$tmp" 2>/dev/null; true; }
-}
-cmd_consent() {
-  case "${1:-status}" in
-    status) if [ -f "$OSRC_CONSENT_FILE" ]; then echo "cloud consent: GRANTED (remembered)"; sed 's/^/  /' "$OSRC_CONSENT_FILE" 2>/dev/null
-            else echo "cloud consent: not granted. First cloud delegation will ask once (or pass --cloud-ack) and be remembered."; fi ;;
-    grant)  _cloud_consent_persist; echo "cloud consent: granted + remembered in $OSRC_CONSENT_FILE (secret-scan still runs on every delegation). Revoke: $0 consent revoke" ;;
-    revoke) rm -f "$OSRC_CONSENT_FILE" 2>/dev/null; echo "cloud consent: revoked. The next cloud delegation will ask again (interactive) or need --cloud-ack (non-interactive)." ;;
-    *)      die "consent: unknown action '${1:-}' (use: status|grant|revoke)" ;;
-  esac
-}
+# Cloud disclosure consent and its CLI live in lib/cloud-consent.sh.
 
 # ---- LANE POSTURE CACHE (remember a lane's org-policy restrictions so we stop re-nagging) ----
 # A delegate lane can refuse a permission mode by ORG POLICY (e.g. Devin: "Mode 'autonomous' is
@@ -1069,7 +1039,8 @@ parse_model() {
       --no-advise)          OSRC_NO_ADVISE=1; shift ;;   # opt out of auto-advise (parity with _consume_flags)
       --wait|--foreground)  OSRC_NO_AUTODETACH=1; shift ;;   # parity with _consume_flags: honored there, never prompt text
       --provider=*)         PROVIDER="$(_osrc_provider_alias "${1#--provider=}")"; [ -n "$PROVIDER" ] || die "--provider requires a name"; [ "${_OSRC_PROVIDER_INJECTED:-0}" = "1" ] || OSRC_PROVIDER_ARG=1; PROVIDER_EXPLICIT=1; shift ;;
-      --cloud-ack)          OSRC_CLOUD_ACK=1; shift ;; --worktree) die "--worktree goes before the verb: outsourcerer bg --worktree <verb> \"task\"" ;; 
+      --cloud-ack)          _cloud_ack_flag; shift ;;
+      --worktree) die "--worktree goes before the verb: outsourcerer bg --worktree <verb> \"task\"" ;;
       --trust-lane)         [ -n "${2:-}" ] || die "--trust-lane needs a lane name (e.g. devin)"; OSRC_TRUST_LANE_ONCE="${OSRC_TRUST_LANE_ONCE:-} $2"; shift 2 ;;
       --provider)           [ -n "${2:-}" ] || die "--provider requires a name (devin|cc|codex|droid|cursor|hermes|warp|cline|pi|gemini|gm|claudex|local|tokenrouter|grokbot|opencode)"; PROVIDER="$(_osrc_provider_alias "$2")"; [ "${_OSRC_PROVIDER_INJECTED:-0}" = "1" ] || OSRC_PROVIDER_ARG=1; PROVIDER_EXPLICIT=1; shift 2 ;;
       --)                   shift; REST+=("$@"); break ;;
@@ -2670,6 +2641,7 @@ continue_turn() {
   MODEL="$(_osrc_dv_model_or_default "$MODEL")"   # no -m: the Free default the gate judges, never an empty --model
   _exclude_refuse_resolved "$_req" "$MODEL" continue
   _osrc_spend_gate dv "$MODEL" devin "continue"   # continue launches a model too: same consent rule
+  _cloud_disclose devin "$MODEL" "$prompt"
   _devin_guard_before_delegation "$MODEL"
   echo ">>> devin -c --model $MODEL -p (continue)" >&2
   # `continue` must NOT silently escalate a read-only conversation to accept-edits.
@@ -3106,11 +3078,7 @@ _lane_by_token() {
 
 # _lane_by_disp <disp-vehicle> -> canonical lane, rc1 otherwise. Disp context ONLY:
 # matches the `disp` field and `disp_by_provider` VALUES — never the canonical name
-# or a provider token. This distinction is load-bearing: _is_cloud_lane and
-# _route_resolution are keyed on dispatch vehicles, but the session path passes
-# raw provider names through them (`session start --provider cc` skips the cloud
-# gate today because `cc` hits the `*` arm). Resolving `cc` here would silently
-# START gating those sessions, so canonical codes deliberately do not match.
+# or a provider token. The session gate resolves the provider before calling it.
 _lane_by_disp() {
   local t="${1:-}" l pair
   [ -n "$t" ] || return 1
@@ -4954,7 +4922,7 @@ _consume_flags() {
       --cap)        [ -n "${2:-}" ] || die "--cap needs meter<=pct (e.g. --cap weekly<=40)"; OSRC_CAPS="${OSRC_CAPS:+$OSRC_CAPS }$2"; export OSRC_CAPS; shift 2 ;;
       --cap=*)      OSRC_CAPS="${OSRC_CAPS:+$OSRC_CAPS }${1#--cap=}"; export OSRC_CAPS; shift ;;
       --no-advise) OSRC_NO_ADVISE=1; shift ;;   # opt out of auto-advise model selection on a bare run
-      --cloud-ack) OSRC_CLOUD_ACK=1; shift ;; --worktree) die "--worktree goes before the verb: outsourcerer bg --worktree <verb> \"task\"" ;;   # consume as a LEADING flag: sets the cloud-gate ack and never leaks into REST/prompt
+      --cloud-ack) _cloud_ack_flag; shift ;; --worktree) die "--worktree goes before the verb: outsourcerer bg --worktree <verb> \"task\"" ;;   # consume as a LEADING flag: sets the cloud-gate ack and never leaks into REST/prompt
       # Per-invocation trust grant. Assigned WITHOUT export on purpose: it must not be inherited by a
       # bg/fanout child, which re-evaluates trust from config for whatever repo it actually runs in.
       --trust-lane) [ -n "${2:-}" ] || die "--trust-lane needs a lane name (e.g. devin)"; OSRC_TRUST_LANE_ONCE="${OSRC_TRUST_LANE_ONCE:-} $2"; shift 2 ;;
@@ -6940,7 +6908,7 @@ _fleet_name_model() { # <batch-prompt>; the Devin Free default first, then nativ
     chmod 600 "$out_file" 2>/dev/null || true
     monitor_was_on=0; case "$-" in *m*) monitor_was_on=1 ;; esac
     set -m
-    OSRC_NO_AUTODETACH=1 OSRC_STREAM=0 OSRC_LEDGER_QUIET=1 OSRC_CLOUD_ACK=1 OSRC_HEARTBEAT_DISABLED=1 \
+    OSRC_NO_AUTODETACH=1 OSRC_STREAM=0 OSRC_LEDGER_QUIET=1 OSRC_HEARTBEAT_DISABLED=1 \
       "$SCRIPT_PATH" run -m "$model" "$prompt" > "$out_file" 2>/dev/null &
     pid=$!
     pgid="$(ps -o pgid= -p "$pid" 2>/dev/null | tr -d ' ')"
@@ -9944,47 +9912,34 @@ _fg_guard() {
   return "$rc"
 }
 
-# Cloud gate for DETACHED jobs. A bg/fanout job runs via `nohup __runjob` with no TTY, so the
-# in-child cloud disclosure would hit the fail-closed non-interactive REFUSE and break the primary
-# parallel path by default (Devin, the default provider, is a cloud lane). Acquire the ack ONCE here
-# in the interactive PARENT and propagate it to children via OSRC_CLOUD_ACK -- the FLAG, not ACKED, so
-# each child STILL runs its own secret-scan hard-block on real credential files. Local lanes are exempt
-# (they never leave the machine). Idempotent across a fanout batch once OSRC_CLOUD_ACK is exported.
+# Acquire consent before detaching. Strip the flag here so the detached
+# command cannot mistake a replay for a new decision after a revoke.
 _bg_cloud_preack() {   # args: <verb> [flags] "task"
-  [ "${OSRC_CLOUD_ACK:-0}" = "1" ] && return 0
-  [ "${OSRC_CLOUD_ACKED:-0}" = "1" ] && return 0
-  # remembered consent: same weight as OSRC_CLOUD_ACK=1 (children still run their own secret-scan).
-  _cloud_consent_ok && { export OSRC_CLOUD_ACK=1; return 0; }
-  # honor an explicit --cloud-ack on the bg/fanout CLI: the documented non-interactive escape hatch.
-  # Scan leading flags only -- skip the verb ($1), skip each value-taking flag's argument,
-  # and STOP at `--` or the first positional task. A task whose text is literally "--cloud-ack" (passed
-  # after `--`) must NOT self-ack. Model token is captured in the same single pass.
-  local _a _prev="verb" _m="" _first=1
-  for _a in "$@"; do
-    if [ "$_first" = "1" ]; then _first=0; continue; fi          # skip the verb
-    case "$_prev" in
-      -m|--model) _m="$_a"; _prev="$_a"; continue ;;             # flag value: capture model, don't treat as task
-      -t|--tier|-e|--effort|--with|--label|--route|-p|--provider) _prev="$_a"; continue ;;
-    esac
-    case "$_a" in
-      --) break ;;                                                # end of flags -> everything after is task
-      --cloud-ack) _cloud_consent_persist; export OSRC_CLOUD_ACK=1; return 0 ;;
-      -*) _prev="$_a" ;;                                          # some other leading flag, keep scanning
-      *) break ;;                                                 # first positional task -> stop
+  local model=""
+  _CLOUD_CHILD_ARGV=("$1"); shift
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --cloud-ack) _cloud_ack_flag; shift ;;
+      -m|--model|-t|--tier|-e|--effort|--reasoning|--with|--label|--route|-p|--provider|--account|--perm|--cap|--trust-lane)
+        [ "$#" -ge 2 ] || die "CLOUD GATE: $1 needs a value"
+        case "$1" in -m|--model) model="$2" ;; esac
+        _CLOUD_CHILD_ARGV+=("$1" "$2"); shift 2 ;;
+      --perm=*|--cap=*|--provider=*|--allow-downgrade|--force-lane|--spend-ok|--no-advise|--wait|--foreground|--judge-anyway)
+        _CLOUD_CHILD_ARGV+=("$1"); shift ;;
+      *) break ;;
     esac
   done
-  # local lanes never touch the network -> no ack needed (mirrors route_delegate's local short-circuit).
-  case "$PROVIDER:$_m" in local:*|*:ollama:*|*:lmstudio:*|*:lms:*|*:local|*:local:*) return 0 ;; esac
+  _CLOUD_CHILD_ARGV+=("$@")
+  case "$PROVIDER:$model" in local:*|*:ollama:*|*:lmstudio:*|*:lms:*|*:local|*:local:*) return 0 ;; esac
+  _cloud_ack_check && return 0
   if [ -t 0 ] && [ -t 2 ]; then
     printf '>>> [outsourcerer] CLOUD bg/fanout: jobs delegate to a cloud lane (provider=%s) -- repo content in %s LEAVES this machine.\n' "$PROVIDER" "${PWD/#$HOME/~}" >&2
-    printf '>>>   Each job still runs a secret-scan hard-block on real credential files. Acknowledge for this batch? [y/N] ' >&2
+    printf '>>>   Each job still runs a secret scan. Remember consent for future runs? [y/N] ' >&2
     local ans=""; IFS= read -r ans </dev/tty 2>/dev/null || ans=""
-    case "$ans" in y|Y|yes|YES) _cloud_consent_persist; export OSRC_CLOUD_ACK=1; return 0 ;; esac
-    die "CLOUD GATE: bg/fanout cloud disclosure declined -- refusing. Re-run with --cloud-ack / OSRC_CLOUD_ACK=1, or use a local (ollama/lmstudio) lane."
+    case "$ans" in y|Y|yes|YES) _cloud_ack_save; return 0 ;; esac
+    die "CLOUD GATE: bg/fanout cloud disclosure declined."
   fi
-  die "CLOUD GATE: bg/fanout to a cloud lane needs a ONE-TIME consent in a non-interactive context. Fix once, never see this again:
-    $0 consent grant        # remember consent for all future runs
-  or pass --cloud-ack on this command (also remembered). Local ollama/lmstudio lanes are exempt."
+  die "CLOUD GATE: bg/fanout to a cloud lane needs consent. Use '$0 consent grant' or --cloud-ack to remember consent, or OSRC_CLOUD_ACK=1 for this run only."
 }
 
 # _bg_launch <verb> [flags] "task" -> mint a job id, detach a supervised __runjob, echo ONLY the id.
@@ -10188,7 +10143,7 @@ cmd_bg() {
     --force)     local -x OSRC_JOBS_FORCE=1; shift ;;   # bypass live pressure, still take a slot
     --worktree)  export OSRC_WORKTREE=1; shift ;;
     --account)   [ -n "${2:-}" ] || die "--account needs a name"; OSRC_ACCOUNT="$2"; shift 2 ;;
-    --cloud-ack) export OSRC_CLOUD_ACK=1; shift ;;
+    --cloud-ack) _cloud_ack_flag; shift ;;
     --spend-ok)  OSRC_SPEND_OK=1; shift ;;    # paid-lane consent for THIS bg command (lib/spend.sh)
     --cap)       [ -n "${2:-}" ] || die "--cap needs meter<=pct (e.g. --cap weekly<=40)"; OSRC_CAPS="${OSRC_CAPS:+$OSRC_CAPS }$2"; export OSRC_CAPS; shift 2 ;;
     --cap=*)     OSRC_CAPS="${OSRC_CAPS:+$OSRC_CAPS }${1#--cap=}"; export OSRC_CAPS; shift ;;
@@ -10302,8 +10257,8 @@ cmd_bg() {
   # real run into a dispatch-suppressing no-op that skips the cloud/secret gate and reports fake
   # success — the same inherited-env-defeats-a-gate class already closed for OSRC_CLOUD_ACKED. argv
   # does not leak through the environment, and main() drops any inherited OSRC_PREFLIGHT before honoring
-  # only this sentinel. OSRC_CLOUD_ACK stays env here (the child needs it and it is not a safety gate).
-  _pfroute="$(OSRC_CLOUD_ACK=1 OUTSOURCERER_DEPTH=0 OSRC_PROVIDER_ARG="${OSRC_PROVIDER_ARG:-0}" OSRC_PROVIDER_INJECTED="$_pf_inj" OSRC_SPEND_NEXT="$OSRC_SPEND_NEXT" _osrc_bg_preflight "$SCRIPT_PATH")" || _pfrc=$?
+  # only this sentinel. Route preflight returns before cloud dispatch.
+  _pfroute="$(OUTSOURCERER_DEPTH=0 OSRC_PROVIDER_ARG="${OSRC_PROVIDER_ARG:-0}" OSRC_PROVIDER_INJECTED="$_pf_inj" OSRC_SPEND_NEXT="$OSRC_SPEND_NEXT" _osrc_bg_preflight "$SCRIPT_PATH")" || _pfrc=$?
   # Fail CLOSED: a preflight whose result we cannot interpret must refuse to launch, never launch
   # anyway. The old code fail-opened on any error string it did not recognize (e.g. "recursion guard"
   # under nested delegation), which minted a phantom job for a lane that could not dispatch. The
@@ -10318,7 +10273,9 @@ cmd_bg() {
   [ "$_OSRC_PIN_AUTH" = 1 ] && OSRC_SPEND_OK=1
   PROVIDER="$_OSRC_PIN_PROVIDER"; PROVIDER_EXPLICIT=1
   _osrc_pin_argv "$@" || die "bg: incomplete flag in pinned arguments"; set -- "${_OSRC_PIN_ARGV[@]}"
-  _bg_cloud_preack "$@"   # ack in the PARENT so a refusal `die`s the whole command (not just a subshell)
+  local -a _CLOUD_CHILD_ARGV=("$@")
+  _bg_cloud_preack "$@"   # refuse in the parent before minting a job
+  set -- "${_CLOUD_CHILD_ARGV[@]}"
   if [ -n "$_bg_on" ]; then _machine_bg "$_bg_on" "$@"; return; fi
   [ -z "${_mhost_claim:-}" ] || _mhost_pin "$_mhost_claim" || die "machine: worker route differs from the approved route"
   local id; id="$(_bg_launch "$@")"
@@ -10379,9 +10336,7 @@ _autodetach_should() {
 # and the user steers via the session subcommand with OUTSOURCERER_TMUX=<name>.
 #
 # OSRC_REQUIRE_INTERACTIVE=0 opts out to the headless bg path (via _bg_launch, same watchdog/status/
-# result retrieval as `bg`). The cloud preack is already satisfied: _cloud_disclose ran BEFORE this
-# and set OSRC_CLOUD_ACKED=1 (route_delegate path), or _bg_cloud_preack acquires it here (second-
-# opinion path), so _bg_cloud_preack returns early and the ack propagates to the child/tmux pane.
+# result retrieval as `bg`). Recheck saved consent here, then forward its source to the pane.
 # Cloud consent comes FIRST, before ANY launch machinery below (the tmux probe included): a
 # non-interactive cloud run must fail at the CLOUD GATE, never at a missing-tmux error, so the
 # gate stays the first thing a cloud dispatch hits on every platform.
@@ -10400,7 +10355,9 @@ _autodetach_finished_output() {
 
 _autodetach_run() {
   local _ar_verb="$1"; shift
-  _bg_cloud_preack "$_ar_verb" "$@"   # ack in the PARENT so a refusal `die`s the whole command (not just a subshell)
+  local -a _CLOUD_CHILD_ARGV=("$_ar_verb" "$@")
+  _bg_cloud_preack "$_ar_verb" "$@"
+  set -- "${_CLOUD_CHILD_ARGV[@]}"; shift
   # PATH SELECTION. Interactive tmux is the DEFAULT (OSRC_REQUIRE_INTERACTIVE=1), but it needs tmux.
   # A host WITHOUT tmux (CI, sandboxes, most agent runners) used to hard-FAIL here — issue #35:
   # "the delegate did not run because this machine lacks tmux". Refusing to run at all is worse than
@@ -10450,9 +10407,8 @@ _autodetach_run() {
   # shell string (injection-safe; the codebase uses the same pattern at the model-token guard).
   # Pass OUTSOURCERER_DEPTH so the pane's route_delegate guard sees the same delegation chain the
   # parent is part of (the call site decremented it back to the pre-increment value, matching the
-  # bg child's inherited depth). Pass cloud ack so the pane's _cloud_disclose / _bg_cloud_preack
-  # return early (the parent already acquired consent).
-  _ad_full="export PATH=\"\$HOME/.local/bin:\$PATH\"; clear; OSRC_NO_AUTODETACH=1 OSRC_CLOUD_ACK=1 OSRC_CLOUD_ACKED=1 OUTSOURCERER_DEPTH=$(printf '%q' "${OUTSOURCERER_DEPTH:-0}") OSRC_PROVIDER_ARG=$(printf '%q' "${OSRC_PROVIDER_ARG:-0}")"
+  # bg child's inherited depth). Replace any stale acknowledgment in the pane.
+  _ad_full="export PATH=\"\$HOME/.local/bin:\$PATH\"; clear; OSRC_NO_AUTODETACH=1 $(_cloud_pane_env) OUTSOURCERER_DEPTH=$(printf '%q' "${OUTSOURCERER_DEPTH:-0}") OSRC_PROVIDER_ARG=$(printf '%q' "${OSRC_PROVIDER_ARG:-0}")"
   [ -n "${OUTSOURCERER_MAX_DEPTH:-}" ] && _ad_full="$_ad_full OUTSOURCERER_MAX_DEPTH=$(printf '%q' "$OUTSOURCERER_MAX_DEPTH")"
   # When --provider is re-injected below it is machine-derived, not a user pin: mark it so the
   # pane's argv parse cannot set OSRC_PROVIDER_ARG (the env value above already carries provenance).
@@ -10598,19 +10554,21 @@ _fg_run_cost() {
 }
 
 # _factory_global_flags <args...> -> _FGF_ARGS without the global flags, which the factory commands
-# accept anywhere like every other command: --cloud-ack (remembered for this run) and --provider X
+# accept before the argument separator: --cloud-ack and --provider X
 # (becomes the default lane for tasks created by this command when they don't name their own).
 _factory_global_flags() {
   _FGF_ARGS=()
   while [ $# -gt 0 ]; do
     case "$1" in
-      --cloud-ack) export OSRC_CLOUD_ACK=1; shift ;;
+      --) _FGF_ARGS+=("$@"); break ;;
+      --cloud-ack) _cloud_ack_flag; shift ;;
       --provider)
         [ -n "${2:-}" ] || die "--provider needs a value (a lane name, e.g. droid)"
         PROVIDER="$(_osrc_provider_alias "$2")"; [ "${_OSRC_PROVIDER_INJECTED:-0}" = "1" ] || OSRC_PROVIDER_ARG=1; PROVIDER_EXPLICIT=1; shift 2 ;;
       *) _FGF_ARGS+=("$1"); shift ;;
     esac
   done
+  case "${_FGF_ARGS[0]:-}" in run|start) _cloud_ack_commit_flag ;; esac
 }
 
 # _worktree_setup <job-id> -> "path<TAB>branch<TAB>base_sha" + rc 0 when OSRC_WORKTREE=1 and we're in a
@@ -11872,7 +11830,7 @@ cmd_fanout() {
       --agents)       [ -n "${2:-}" ] || die "--agents needs a dir"; agentsdir="$2"; shift 2 ;;
       --sub)          [ -n "${2:-}" ] || die "--sub needs KEY=VALUE"; subs+=("$2"); shift 2 ;;
       --label-prefix) [ -n "${2:-}" ] || die "--label-prefix needs a value"; label_prefix="$2"; shift 2 ;;
-      --cloud-ack)    export OSRC_CLOUD_ACK=1; shift ;;   # documented non-interactive cloud ack for fanout
+      --cloud-ack)    _cloud_ack_flag; shift ;;   # documented non-interactive cloud ack for fanout
       --)             shift; inline=("$@"); break ;;
       *) die "fanout: unknown flag '$1' (sources: --agents DIR | --tasks FILE | -- \"t1\" \"t2\"; knobs: -m --effort --tier --provider --with --verb --max --preamble --sub --task \"<t>\" --route 'pat=model,...' --worktree; routing precedence: -m > --route > agent frontmatter > default; --worktree isolates each job in its own git worktree, remove with 'cleanup <id|gid> [--force]')" ;;
     esac
@@ -12279,6 +12237,8 @@ second_opinion() {
     _autodetach_run second-opinion ${_so_orig[@]+"${_so_orig[@]}"}
     return $?
   fi
+  # Both answers run in subshells. Consume a typed flag once in the parent.
+  if _is_cloud_lane "$_l1" || _is_cloud_lane "$_l2"; then _cloud_ack_commit_flag; fi
   local a1 a2 n1 n2
   a1="$(_so_run "$m1" "$q")"; a2="$(_so_run "$m2" "$q")"
   n1="$(printf '%s' "$a1" | _so_norm)"; n2="$(printf '%s' "$a2" | _so_norm)"
@@ -13516,6 +13476,7 @@ delegate_cc() {
   local _fg_launch; _fg_launch="$(date +%s)"   # launch epoch for fg cost resolution
   _or_chain "$tier" >/dev/null   # in-process first: an all-excluded chain dies HERE, not inside $(...)
   for m in $(_or_chain "$tier"); do
+    _cloud_ack_recheck
     _osrc_or_member_gate "$m" || die "spend gate refused OpenRouter model $m"; ttier="$(resolve_tier "$m" "")"
     _with_preamble_render "bundle+mcp"   # in-process: an unhonorable --with grant dies HERE, not in a capture subshell
     wrapped="$(_build_prompt "$m" "$prompt" "" "bundle+mcp")"
@@ -13569,6 +13530,7 @@ delegate_cc() {
       local _i; for _i in "${!ORIGARGS[@]}"; do
         case "${ORIGARGS[$_i]}" in -m|--model) [ $((_i+1)) -lt ${#ORIGARGS[@]} ] && ORIGARGS[$((_i+1))]="$_dvm" ;; esac
       done
+      _cloud_ack_recheck
       PROVIDER=devin delegate "$tier" "" ${ORIGARGS[@]+"${ORIGARGS[@]}"}; return $?
     fi
   fi
@@ -14065,6 +14027,7 @@ delegate_codex() {
   _codex_win_sandbox_args; [ "${#_or_iso[@]}" -eq 0 ] || _or_iso+=(${_CODEX_WIN_ARGS[@]+"${_CODEX_WIN_ARGS[@]}"})
   _or_chain "$tier" >/dev/null   # in-process first: an all-excluded chain dies HERE, not inside $(...)
   for m in $(_or_chain "$tier"); do
+    _cloud_ack_recheck
     _osrc_or_member_gate "$m" || die "spend gate refused OpenRouter model $m"; ttier="$(resolve_tier "$m" "")"
     _with_preamble_render "bundle"   # in-process: an unhonorable --with grant dies HERE, not in a capture subshell
     wrapped="$(_build_prompt "$m" "$prompt" "" "bundle")"
@@ -15399,7 +15362,8 @@ _session_control_relaunch() { # <pane> <provider> <model> <effort>
   esac
   tmux has-session -t "$pane" 2>/dev/null || return 1
   pid_before="$(tmux display-message -p -t "$pane" '#{pane_pid}' 2>/dev/null)" || return 1
-  tmux respawn-pane -k -t "$pane" "$launch" || return 1
+  _cloud_disclose "$prov" "$model" "interactive session in $PWD" session
+  tmux respawn-pane -k -t "$pane" "$(_cloud_pane_env) $launch" || return 1
   pid_after=""
   i=0
   while [ "$i" -lt "${OSRC_CONTROL_VERIFY_POLLS:-20}" ]; do
@@ -16375,7 +16339,7 @@ session() {
         echo "Session '$SESSION_NAME' was created concurrently (name derives from \$PWD + Claude session; a parallel 'session start' in this same context won the race). Reattach with 'tmux attach -t $SESSION_NAME', or set OUTSOURCERER_TMUX=<name> to run a second isolated session here." >&2
         return 4
       fi
-      if ! tmux send-keys -t "$SESSION_NAME" "export PATH=\"\$HOME/.local/bin:\$PATH\"; clear; $pane_command" Enter; then
+      if ! tmux send-keys -t "$SESSION_NAME" "export PATH=\"\$HOME/.local/bin:\$PATH\"; clear; $(_cloud_pane_env) $pane_command" Enter; then
         _session_launch_cleanup "$SESSION_NAME" send-failed
         die "session start: tmux send-keys failed; the interactive command was not submitted."
       fi
@@ -16937,7 +16901,7 @@ doctor() {
       fi
     fi
   } 2>/dev/null
-  if [ -f "$OSRC_CONSENT_FILE" ]; then echo "  cloud consent: granted + remembered ($0 consent revoke to undo)"
+  if _cloud_consent_saved; then echo "  cloud consent: granted + remembered ($0 consent revoke to undo)"
   else echo "  cloud consent: not yet granted — first cloud delegation asks ONCE and remembers ($0 consent grant to pre-grant)"; fi
   if _exclude_active; then echo "  $(_exclude_notice_line)"; else echo "  excluded models: none ($0 exclude add <model> to never use one)"; fi
   local _dm; if _dm="$(_mode_read 2>/dev/null)"; then echo "  driving mode: $_dm ($0 mode status)"; else echo "  driving mode: NOT SET — the session-start menu will show (set: $0 mode auto|manual|hybrid)"; fi
@@ -17949,7 +17913,7 @@ main() {
       --provider) [ -n "${2:-}" ] || die "--provider requires a name (devin|cc|codex|droid|cursor|hermes|warp|cline|pi|gemini|gm|claudex|local|tokenrouter|grokbot|opencode)"
                   PROVIDER="$(_osrc_provider_alias "$2")"; [ "${_OSRC_PROVIDER_INJECTED:-0}" = "1" ] || OSRC_PROVIDER_ARG=1; PROVIDER_EXPLICIT=1; shift 2 ;;
       --account) [ -n "${2:-}" ] || die "--account needs a name"; OSRC_ACCOUNT="$2"; shift 2 ;;
-      --cloud-ack) export OSRC_CLOUD_ACK=1; shift ;;
+      --cloud-ack) _cloud_ack_flag; shift ;;
       --spend-ok)  OSRC_SPEND_OK=1; shift ;;    # paid-lane consent, argv-only, one command (lib/spend.sh)
       --cap)       [ -n "${2:-}" ] || die "--cap needs meter<=pct (e.g. --cap weekly<=40)"; OSRC_CAPS="${OSRC_CAPS:+$OSRC_CAPS }$2"; export OSRC_CAPS; shift 2 ;;
       --cap=*)     OSRC_CAPS="${OSRC_CAPS:+$OSRC_CAPS }${1#--cap=}"; export OSRC_CAPS; shift ;;
@@ -18011,10 +17975,10 @@ main() {
     plan) _factory_global_flags "$@"; set -- ${_FGF_ARGS[@]+"${_FGF_ARGS[@]}"}; cmd_plan "$@" ;;                          # factory: durable plan graph (plan new|ls|show|use|rm|run)
     task) _factory_global_flags "$@"; set -- ${_FGF_ARGS[@]+"${_FGF_ARGS[@]}"}; cmd_task "$@" ;;                          # factory: tasks in a plan (add|ls|show|ready|start|hold|release|done|fail|cancel|retry)
     fanout)      cmd_fanout "$@" ;;                        # parallel N-way multi-subagent (+ status|wait|collect|list)
-    fleet)       cmd_fleet "$@" ;;                         # unified managed + independent Claude Code fleet
+    fleet)       [ "${1:-}" != name ] || _cloud_ack_commit_flag; cmd_fleet "$@" ;;                         # unified managed + independent Claude Code fleet
     crew)        cmd_crew "$@" ;;                          # transactional write-swarm: fanout --worktree edit -> grade -> revert-or-promote
     land) _factory_global_flags "$@"; set -- ${_FGF_ARGS[@]+"${_FGF_ARGS[@]}"}; cmd_land "$@" ;;                          # merge gate: done contract -> serialized no-ff merge -> re-check -> ff target (factory-land.sh)
-    loop)        cmd_loop "$@" ;;                          # bounded delegate->check->retry loops (loop verify | loop escalate); recipes in references/loops.md
+    loop)        _cloud_ack_commit_flag; cmd_loop "$@" ;;                          # bounded delegate->check->retry loops (loop verify | loop escalate); recipes in references/loops.md
     flow) _factory_global_flags "$@"; set -- ${_FGF_ARGS[@]+"${_FGF_ARGS[@]}"}; cmd_flow "$@" ;;                          # factory flows: ls | show <name> | run <name> --var k=v (factory-flow.sh)
     status)      cmd_status "$@" ;;                        # job table / one job's state
     classify)    cmd_classify "$@" ;;                       # post-hoc verdict: REUSE-OUTPUT | RETRY-DIFFERENT-LANE | REAL-FAIL

@@ -1,16 +1,12 @@
 # lib/cloudgate.sh — cloud disclosure + secret-scan gate.
 #
-# Moved verbatim out of outsourcerer.sh (scripts/check_file_size.py ratchet: the legacy file may
-# only shrink). Defines functions only, runs nothing at load time. Callers, env vars and behavior
-# are unchanged.
-
 # =============================================================================
 # CLOUD DISCLOSURE + SECRET-SCAN GATE (security hardening).
 # Mirrors the _perm_escalate/_protected_scope shapes: a small pure classifier plus a
 # gate that dies on REFUSE. Local/ollama/lmstudio lanes are short-circuited in
 # route_delegate BEFORE this runs, so this only guards CLOUD lanes (cc/codex/OpenRouter,
 # devin, gemini, codex-native) where repo content actually leaves the machine.
-# Fail-closed: non-interactive without an explicit ack (OSRC_CLOUD_ACK=1 or --cloud-ack)
+# Fail-closed: non-interactive without saved consent or an explicit ack
 # REFUSEs; a REAL .env/credential file in scope hard-dies regardless of ack (KTD1/KTD2).
 # =============================================================================
 
@@ -300,7 +296,16 @@ _OSRC_GATE_SPECS
 # OSRC_CLOUD_ACKED (set on any successful ack so fanout does not re-prompt N times).
 _cloud_disclose() {
   local lane="$1" model="${2:-}" prompt="${3:-}" ctx="${4:-}"   # ctx: passed to _secret_scan
-  _is_cloud_lane "$lane" || return 0                 # local/ollama/lmstudio: skip entirely
+  # Session adapters pass provider names (cc, codex, gemini), not dispatch ids.
+  if [ "$ctx" = session ]; then
+    local session_lane
+    session_lane="$(_osrc_session_lane "$lane")"
+    case "$session_lane" in
+      dv|devin) lane=devin ;;
+      *) lane="$(_lane_disp "$session_lane" "$lane")" || die "CLOUD GATE: unknown session provider $1" ;;
+    esac
+  fi
+  _is_cloud_lane "$lane" || return 0
   # SECURITY (CRITICAL): the credential hard-block MUST run for every cloud delegation,
   # BEFORE any acknowledgement short-circuit. OSRC_CLOUD_ACKED is exported and therefore inherited by
   # child processes (bg/fanout __runjob, nested invocations); if the ACKED early-return preceded the
@@ -308,7 +313,9 @@ _cloud_disclose() {
   # API with the hard-block silently skipped. An ack only suppresses the human-facing notice/prompt --
   # never the scan.
   _secret_scan "$prompt" "$lane" "$ctx"              # dies here if a real cred file is in scope
-  [ "${OSRC_CLOUD_ACKED:-0}" = "1" ] && return 0     # already disclosed in-process -> skip the notice only
+  local accepted=0
+  _cloud_ack_check && accepted=1
+  if [ "$accepted" = 1 ] && [ "${OSRC_CLOUD_ACKED:-0}" = 1 ]; then return 0; fi
   local cwd="${PWD/#$HOME/~}"
   local train="paid/non-training route (no training on your data)"
   # match :free ANYWHERE — the model arg may be a comma-joined pair (second-opinion), so a leading
@@ -334,22 +341,19 @@ _cloud_disclose() {
   # A skipped credential scan is never silent: the one case where the gate stood down is the case the
   # operator most needs to see named, every single time.
   _lane_trusted_for_pwd "$lane" && printf '>>>   trust       : credential-file scan SKIPPED — lane '"'"'%s'"'"' is trusted for %s (trusted-lanes.json / --trust-lane). Pasted-secret and pattern scans still ran.\n' "$lane" "$cwd" >&2
-  # acknowledge: env/flag ack (persisted for next time), else remembered consent, else interactive
-  # prompt (persisted on yes), else fail-closed refuse with the one-time-fix spelled out.
-  if [ "${OSRC_CLOUD_ACK:-0}" = "1" ]; then
-    _cloud_consent_persist; export OSRC_CLOUD_ACKED=1; return 0
-  fi
-  if _cloud_consent_ok; then
-    printf '>>>   consent     : remembered grant in %s (revoke: %s consent revoke)\n' "${OSRC_CONSENT_FILE/#$HOME/~}" "$0" >&2
+  if [ "$accepted" = 1 ]; then
+    if [ "${OSRC_CLOUD_CONSENT:-}" = granted ]; then
+      printf '>>>   consent     : remembered grant in %s (revoke: %s consent revoke)\n' "${OSRC_CONSENT_FILE/#$HOME/~}" "$0" >&2
+    fi
     export OSRC_CLOUD_ACKED=1; return 0
   fi
   if [ -t 0 ] && [ -t 2 ]; then
     printf '>>>   Acknowledge cloud disclosure? (remembered for future runs) [y/N] ' >&2
     local ans=""; IFS= read -r ans || ans=""
-    case "$ans" in y|Y|yes|YES) _cloud_consent_persist; export OSRC_CLOUD_ACKED=1; return 0 ;; esac
+    case "$ans" in y|Y|yes|YES) _cloud_ack_save; export OSRC_CLOUD_ACKED=1; return 0 ;; esac
     die "CLOUD GATE: disclosure declined interactively — refusing cloud route. Re-run with OSRC_CLOUD_ACK=1 or --cloud-ack."
   fi
   die "CLOUD GATE: cloud delegation needs a ONE-TIME consent (this run sends repo content to a third-party API). Fix once, never see this again:
     $0 consent grant        # remember consent for all future runs
-  or pass --cloud-ack on this command (also remembered). Local ollama/lmstudio lanes never need this."
+  or pass --cloud-ack (also remembered). OSRC_CLOUD_ACK=1 covers only this run and its children. Local ollama/lmstudio lanes never need this."
 }

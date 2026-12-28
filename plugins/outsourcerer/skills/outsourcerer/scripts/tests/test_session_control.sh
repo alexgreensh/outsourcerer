@@ -178,6 +178,7 @@ fi
 
 # ---- relaunch (respawn-pane changes #{pane_pid}; new start record appended) --------------------
 # Fake tmux returns PID 11101 before respawn and 22202 after. respawn-pane flips the PID.
+export OSRC_CLOUD_ACK=1
 PID_NOW=11101
 RESPAWNED=0
 SEND_LOG="$TMP/rel-log"; : > "$SEND_LOG"
@@ -194,7 +195,7 @@ _state_jsonl_read() { printf '{"event":"start","session_id":"sess-ctrl","model_g
 _session_registry_append() { printf 'APPEND: %s\n' "$*" >> "$SEND_LOG"; return 0; }
 out="$(_session_control_relaunch "$PANE" devin glm-4.6 high 2>&1)"; rc=$?
 if [ "$rc" = 0 ] && [ -s "$ARM_LOG" ] \
-   && grep -q 'RESPAWN: respawn-pane -k -t sess-ctrl devin --model .glm-4.6. --respect-workspace-trust false' "$SEND_LOG" \
+   && grep -q 'RESPAWN: respawn-pane -k -t sess-ctrl .*OSRC_CLOUD_ACK=1 .*devin --model .glm-4.6. --respect-workspace-trust false' "$SEND_LOG" \
    && grep -q 'New pane PID 22202 (was 11101)' <<<"$out"; then
   ok "relaunch respawns the pane, verifies the PID changed, preserves the session"
 else

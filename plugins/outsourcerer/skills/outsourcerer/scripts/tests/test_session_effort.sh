@@ -7,7 +7,7 @@ SRC="$SCRIPT_DIR/../outsourcerer.sh"
 
 TMP="$(mktemp -d)"
 export HOME="$TMP/home"
-export OSRC_HOME="$TMP/state" OSRC_SESSION_LIVENESS_SECS=0
+export OSRC_HOME="$TMP/state" OSRC_SESSION_LIVENESS_SECS=0 OSRC_CLOUD_ACK=1
 # Launches here must not depend on the host's free space.
 mkdir -p "$OSRC_HOME/disk-policy" && printf 'OSRC_DISK_MIN_GB=0\nOSRC_DISK_PAUSE_GB=0\n' > "$OSRC_HOME/disk-policy/settings"
 BIN="$TMP/bin"

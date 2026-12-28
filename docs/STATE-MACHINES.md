@@ -25,6 +25,31 @@ sent job:        offered -> accepted -> running -> done        (here; `unknown` 
 hosted job:      absent -> accepted -> running -> done         (on the other computer)
 ```
 
+## Cloud consent
+
+`$OSRC_HOME/cloud-consent` records the first grant. Its absence means `none`
+or, after removal, `revoked`. A child using a remembered grant checks the file
+at every cloud launch. An explicit acknowledgment covers that command and its
+children even if someone revokes the saved grant. `OSRC_CLOUD_ACK=0` blocks
+cloud launches in either case. The credential scan still runs on every delegation.
+
+<!-- machine: consent; files: lib/cloud-consent.sh; start: none; final: revoked; derived: none revoked -->
+
+| From | Event | To | Code |
+|---|---|---|---|
+| none | Grant, answer yes or use `--cloud-ack` | granted | `_cloud_consent_persist` |
+| none | Decline, cancel, input timeout or no acknowledgment | none | `_cloud_disclose` |
+| none | Environment acknowledgment or failed save after yes | one-run | `_cloud_ack_run` |
+| granted | Resume or retry with the original grant still present | granted | `_cloud_consent_ok` |
+| granted | Repeat grant or failed revoke, keep first timestamp | granted | `cmd_consent` |
+| granted | Revoke, including while a job is running | revoked | `cmd_consent` |
+| revoked | Nested launch using remembered consent refuses | revoked | `_cloud_consent_ok` |
+| revoked | Retry with a fresh grant, flag or yes | granted | `_cloud_consent_persist` |
+| revoked | Allow just this run through the environment | one-run | `_cloud_ack_run` |
+| one-run | Launch another child with explicit consent | one-run | `_cloud_ack_run` |
+| one-run | Grant for future runs too | granted | `cmd_consent` |
+| one-run | Command ends without a saved grant | none | `_cloud_disclose` |
+
 ## Condition wait
 
 Each owner and key has one target in `$OSRC_HOME/waitfor/`. The creation check
