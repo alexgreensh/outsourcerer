@@ -109,7 +109,9 @@ State: `$OSRC_HOME/plans/<plan>/tasks/<tid>.json`. Every change goes through `_t
 | todo | claimed for launch | running | `_task_claim_locked` |
 | todo | needs a person first, or `task hold` | held | `_task_claim_locked` |
 | todo | a question answered by its default | done | `_ff_dispatch` |
-| held | `task release --answer`, or the default at its deadline | todo | `_ff_apply_defaults` |
+| held | Deadline default unless explicitly marked person-only | todo | `_ff_apply_defaults` |
+| held | Terminal answer, registered orchestrator relaying a person, or agent on ordinary holds | todo | `_task_cli_release` |
+| held | Invalid relay, incomplete risk setup, or agent or deadline on explicit person-only hold | held | `_rules_transition` |
 | todo | approved rule answers a new hold | todo | `_rules_transition` |
 | todo | undo receipt before dispatch | held | `_rules_undo` |
 | held | the answer is the result | done | `_task_cli_release` |
@@ -125,8 +127,8 @@ State: `$OSRC_HOME/plans/<plan>/tasks/<tid>.json`. Every change goes through `_t
 | failed | `task done` runs the check again | verifying | `_task_cli_done` |
 | running | `task cancel` (any state but done) | canceled | `_task_cli_cancel` |
 | canceled | `task retry` | todo | `_task_cli_retry` |
-| canceled | retry with unanswered risky hold | held | `_task_cli_retry` |
-| failed | retry with unanswered risky hold | held | `_task_cli_retry` |
+| canceled | retry with unanswered explicit risk | held | `_task_cli_retry` |
+| failed | retry with unanswered explicit risk | held | `_task_cli_retry` |
 
 - A dead checker: `verifying` keeps its owner's pid and start time; `_ff_reconcile` takes it over once that
   process is gone or the claim is stale.
@@ -233,6 +235,11 @@ Listed so nobody takes this map for complete. Tabulate one when you change it.
 
 ## Settled answers and review guards
 
+Only an explicit `paid`, `money`, `irreversible`, `delete`, `access`, `publish` or `public` risk
+requires a person. Risk words and nonlocal delivery only exclude learning and matching.
+For all personal rule changes, a registered orchestrator can relay the person's words.
+Refused relays leave the rule unchanged. A successful relay records the session and quote.
+
 <!-- machine: rules; files: lib/rules.py; start: learning; final:  -->
 
 | From | Event | To | Function |
@@ -240,7 +247,8 @@ Listed so nobody takes this map for complete. Tabulate one when you change it.
 | learning | Two matching personal answers | draft | `_rules` |
 | learning | Two distinct reviews report the same finding | observe | `_rules` |
 | draft | Different personal answer, start over | learning | `_rules` |
-| draft | Person accepts | active | `cmd_rules` |
+| draft | Person accepts in terminal or through registered orchestrator | active | `cmd_rules` |
+| draft | Invalid relay or canceled confirmation, retry with same ID | draft | `cmd_rules` |
 | draft | Cancel by deleting | deleted | `cmd_rules` |
 | active | Matching safe hold, save receipt | active | `_rules` |
 | active | Different personal answer, start over | learning | `_rules` |

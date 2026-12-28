@@ -1,6 +1,12 @@
 # Answer provenance and local review guard commands. Sourced by the CLI and task store.
 _RULES_PY="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/rules.py"
+. "${_RULES_PY%/*}/rules-relay.sh"
 _rules() { python3 -I "$_RULES_PY" "$OSRC_HOME" "$@"; }
+
+# Older tasks cached guesses here. Clear them on read so existing deadlines wake up too.
+_RULES_READ='def explicit_risk:
+  if .hold.person_only and ((.hold.risk // "") as $r | $r=="" or $r=="safe" or $r=="reversible")
+  then .hold.person_only = false else . end;'
 
 _rules_terminal() {
   [ -t 0 ] && [ -t 2 ] && [ -z "${OSRC_JOB_DIR:-}${OSRC_JOB_TOKEN:-}${CLAUDECODE:-}${CODEX_THREAD_ID:-}${CI:-}" ]
@@ -14,38 +20,44 @@ _rules_confirm() {
 }
 
 _rules_undo() {
-  local plan="$1" tid="$2" receipt="$3" current rid
+  local plan="$1" tid="$2" receipt="$3" relay="$4" current rid
   _plan_name_ok "$plan" && _task_id_ok "$tid" && [ -n "$receipt" ] || return 1
   current="$(_task_get "$plan" "$tid")" || return 1
   rid="$(printf '%s' "$current" | _ft_jq -er --arg r "$receipt" '
     select(.state=="todo" and .hold.receipt==$r and .hold.applied_at_attempt==.attempts) | .hold.rule_id // empty')" ||
     { echo "Cannot undo. The task moved on or the receipt no longer matches." >&2; return 1; }
-  _rules undo "$rid" || return 1
+  _rules undo "$rid" "" "$relay" || return 1
   FACTORY_EVENT_NOTE="undid rule $rid ($receipt)" _task_update "$plan" "$tid" '
     if .state!="todo" or .hold.receipt!=$r or .hold.applied_at_attempt!=.attempts then error("task moved")
     else .state = "held" | .hold.answer="" | .hold.until_epoch=0 | .hold.default="" | .hold.until=""
-      | del(.hold.applied_at_attempt) end' --arg r "$receipt" ||
+      | del(.hold.applied_at_attempt)
+      | if $relay.relayed_by then .hold.undo_receipt=$relay else . end end' --arg r "$receipt" --argjson relay "$relay" ||
     { echo "Rule paused, but the task moved on. Check task show." >&2; return 1; }
   printf '%s/%s is held again. Its deadline default is off.\n' "$plan" "$tid"
 }
 
 cmd_rules() {
-  local action="${1:-list}" rid="${2:-}"
+  local action="${1:-list}" rid="${2:-}" literal="" tid="" receipt="" relay='{}'
+  shift || true
   case "$action" in
-    list|ls) _rules list ;;
-    literal)
-      [ "$#" = 3 ] || { echo "usage: outsourcerer rules literal ID TEXT" >&2; return 2; }
-      _rules literal "$rid" "$3" ;;
-    accept|delete|enforce|observe|pause)
-      [ "$#" = 2 ] || { echo "usage: outsourcerer rules $action ID" >&2; return 2; }
-      _rules "$action" "$rid" ;;
-    undo)
-      [ "$#" = 4 ] || { echo "usage: outsourcerer rules undo PLAN TASK RECEIPT" >&2; return 2; }
-      _rules_terminal || { echo "Undo needs a person in a local terminal." >&2; return 1; }
-      _rules_undo "$2" "$3" "$4" ;;
-    *) echo "usage: outsourcerer rules list | accept|pause|delete|enforce|observe ID | literal ID TEXT | undo PLAN TASK RECEIPT" >&2
-       case "$action" in -h|--help|help) return 0 ;; *) return 2 ;; esac ;;
+    -h|--help|help) _rules_help; return 0 ;;
+    list|ls) [ "$#" = 0 ] || { _rules_help >&2; return 2; }; _rules list; return ;;
+    literal) literal="${2:-}"; shift 2 || { _rules_help >&2; return 2; } ;;
+    accept|delete|enforce|observe|pause) shift || { _rules_help >&2; return 2; } ;;
+    undo) tid="${2:-}"; receipt="${3:-}"; shift 3 || { _rules_help >&2; return 2; } ;;
+    *) _rules_help >&2; return 2 ;;
   esac
+  if [ "${1:-}" = --said ] && [ "$#" -le 2 ]; then
+    relay="$(_rules_relay "${2:-}")" || return $?
+  elif [ "$#" -ne 0 ]; then
+    _rules_help >&2; return 2
+  fi
+  if [ "$action" = undo ]; then
+    [ "$relay" != '{}' ] || _rules_terminal || { echo "Undo needs a person in a local terminal." >&2; return 1; }
+    _rules_undo "$rid" "$tid" "$receipt" "$relay"
+  else
+    _rules "$action" "$rid" "$literal" "$relay"
+  fi
 }
 
 # Uses the old/new task and state locals of _task_update_locked.
@@ -66,48 +78,63 @@ _rules_transition() {
 }
 
 _rules_record_receipt() {
-  local note
+  local note details
   note="$(_rules_receipt "$3")" || return 1
   if [ -n "$note" ]; then
-    _task_event "$1" "$2" rule "$note" || echo "Rule receipt saved only in the task." >&2
+    details="$(printf '%s' "$3" | _ft_jq -c '.hold | if .rule_receipt then {rule_receipt} else null end')" || return 1
+    _task_event_full "$1" "$2" rule "" "" "$note" "$details" || echo "Rule receipt saved only in the task." >&2
     printf '%s\n' "$note" >&2
   fi
 }
 
 _rules_receipt() {
   printf '%s' "$1" | _ft_jq -r '
-    select(.hold.receipt) | "Rule \(.hold.rule_id) answered \(.plan)/\(.id) with \(.hold.answer|@json). Undo before work starts: outsourcerer rules undo \(.plan) \(.id) \(.hold.receipt)"'
+    select(.hold.receipt) | "Rule \(.hold.rule_id) answered \(.plan)/\(.id) with \(.hold.answer|@json). "
+    + (if .hold.rule_receipt then "Acceptance relayed by \(.hold.rule_receipt.relayed_by): \(.hold.rule_receipt.said|@json). " else "" end)
+    + "Undo before work starts: outsourcerer rules undo \(.plan) \(.id) \(.hold.receipt)"'
 }
 
 _task_cli_release() {
-  _task_cli_args "$@"; set -- ${_TASK_ARGV[@]+"${_TASK_ARGV[@]}"}
-  local tid="" answer="" mkdone=false by="" hold
+  local tid="" answer="" mkdone=false by="" hold plan="" relay='{}' who
   while [ $# -gt 0 ]; do
     case "$1" in
+      --plan) _factory_optval "$1" $#; [ -n "$2" ] || die "--plan needs a plan name"; plan="$2"; shift 2 ;;
+      --plan=*) plan="${1#--plan=}"; shift ;;
+      --said)
+        [ "$relay" = '{}' ] || die "Pass --said once."
+        relay="$(_rules_relay "${2:-}")" || return $?
+        shift 2 ;;
       --answer) _factory_optval "$1" $#; answer="$2"; shift 2 ;;
       --by) _factory_optval "$1" $#; by="$2"; shift 2 ;;
       --done) mkdone=true; shift ;;
       -*) die "task release: unknown option '$1'" ;;
-      *) tid="$1"; shift ;;
+      *) [ -z "$tid" ] || die "task release needs one task id"; tid="$1"; shift ;;
     esac
   done
   _task_id_ok "$tid" || die "task release needs a task id"
   [ -n "${answer//[[:space:]]/}" ] || die "task release needs --answer \"<your decision>\"."
-  hold="$(_task_get "$_TASK_PLAN" "$tid" | _ft_jq -ce 'select(.state=="held") | .hold')" || die "$tid is not held."
+  plan="$(_plan_resolve "$plan")" || return 1
+  hold="$(_task_get "$plan" "$tid" | _ft_jq -ce 'select(.state=="held") | .hold')" || die "$tid is not held."
+  [ "$relay" = '{}' ] || [ "$by" = person ] || die "--said requires --by person."
   if [ -z "$by" ]; then if _rules_terminal; then by=person; else by=agent; fi; fi
+  who="$by"
   case "$by" in
     person)
-      printf 'Answer %s/%s %s with %s\n' "$_TASK_PLAN" "$tid" "$(printf '%s' "$hold" | _ft_jq -ac '.reason')" \
-        "$(printf '%s' "$answer" | _ft_jq -aRs '.')" >&2
-      _rules_confirm "$tid" || return 1 ;;
+      if [ "$relay" != '{}' ]; then
+        who="person (relayed by $(printf '%s' "$relay" | _ft_jq -r .relayed_by))"
+      else
+        printf 'Answer %s/%s %s with %s\n' "$plan" "$tid" "$(printf '%s' "$hold" | _ft_jq -ac '.reason')" \
+          "$(printf '%s' "$answer" | _ft_jq -aRs '.')" >&2
+        _rules_confirm "$tid" || return 1
+      fi ;;
     agent) ;;
     *) die "task release: --by must be person or agent. Only the scheduler can use a default." ;;
   esac
-  FACTORY_EVENT_NOTE="$by answered: $answer" _task_update "$_TASK_PLAN" "$tid" '
+  FACTORY_EVENT_NOTE="$who answered: $answer" _task_update "$plan" "$tid" '
     if .state!="held" or .hold!=$h then error("hold changed")
-    else .hold.answer=$a | .hold.answered_by=$by | .hold.defaulted=false | .hold.until_epoch=0
+    else .hold += $relay | .hold.answer=$a | .hold.answered_by=$by | .hold.defaulted=false | .hold.until_epoch=0
       | if $done then .state = "done" | .result=$a else .state = "todo" end end' \
-    --arg a "$answer" --argjson h "$hold" --arg by "$by" --argjson done "$mkdone" || return 1
-  if [ "$mkdone" = true ]; then echo "$tid is done with the $by answer."
-  else echo "$tid released with the $by answer. It goes back in line to run."; fi
+    --arg a "$answer" --argjson h "$hold" --arg by "$by" --argjson done "$mkdone" --argjson relay "$relay" || return 1
+  if [ "$mkdone" = true ]; then echo "$tid is done with the $who answer."
+  else echo "$tid released with the $who answer. It goes back in line to run."; fi
 }

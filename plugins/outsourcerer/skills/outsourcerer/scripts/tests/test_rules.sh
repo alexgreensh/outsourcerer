@@ -122,19 +122,50 @@ _task_cli_hold "$staged" --plan p --reason "$q" --risk paid >/dev/null
 check "$staged" '.state=="held" and .hold.risk=="paid" and .hold.person_only'
 for reason in 'Pay now?' 'Delete backups?' 'Grant access?' 'Post publicly?'; do
   t="$(add "$reason")"
-  deny _task_cli_release "$t" --plan p --answer yes
-  check "$t" '.state=="held" and .hold.person_only'
+  check "$t" '.state=="held" and (.hold.person_only|not)'
+  _task_cli_release "$t" --plan p --answer yes --by agent
 done
 t="$(_task_cli_add 'Publish the report' --plan p --hold "$q" 2>/dev/null)"
-check "$t" '.state=="held" and .hold.person_only'
+check "$t" '.state=="held" and (.hold.person_only|not)'
+for delivery in branch pr; do
+  t="$(_task_cli_add notes --plan p --deliver "$delivery" --hold "$q" 2>/dev/null)"
+  check "$t" '.state=="held" and (.hold.person_only|not)'
+  _task_cli_release "$t" --plan p --answer yes --by agent
+done
+coding() { _task_cli_add notes --plan p --prompt 'remove the unused token helper, then merge' --hold "$1" 2>/dev/null; }
+# A copy with the old word gate restored must fail the very same assertion.
+sed 's/h\["person_only"\] = person_only(task)/h["person_only"] = risky(task)/' "$_RULES_PY" > "$scratch/broken.py"
+broken="$(_RULES_PY="$scratch/broken.py" coding "$q")"
+ordinary_check() { jq -e '.state=="held" and .hold.person_only==false' "$(_task_file p "$1")" >/dev/null; }
+deny ordinary_check "$broken"
+jq -e '.hold.person_only==true' "$(_task_file p "$broken")" >/dev/null
+ordinary="$(coding "$q")"
+ordinary_check "$ordinary"
+_task_cli_release "$ordinary" --plan p --answer merge --by agent
+check "$ordinary" '.state=="todo" and .hold.answered_by=="agent"'
+answer "$(coding 'Which theme?')" blue
+answer "$(coding 'Which theme?')" blue
+[ "$(cmd_rules list | wc -l | tr -d ' ')" = 1 ]
+echo "PASS: coding words and delivery targets exclude rules without requiring a person"
 _task_cli_hold "$d" --plan p --reason "choose color" --default blue --until +1h >/dev/null
 _task_update p "$d" '.hold.until_epoch=1'
-_task_update p "$t" '.hold.default="yes" | .hold.until_epoch=1'
+due="$(coding "$q")"
+_task_cli_hold "$due" --plan p --reason "$q" --default html --until +1h >/dev/null
+check "$due" '.state=="held" and .hold.person_only==false'
+_task_update p "$due" '.hold.until_epoch=1'
+legacy="$(coding "$q")"
+_factory_write_json "$(_task_file p "$legacy")" "$(_task_get p "$legacy" | jq '.hold.default="html" | .hold.until_epoch=2 | .hold.person_only=true')"
+check "$legacy" '.hold.person_only==false'
+_task_cli_hold "$staged" --plan p --reason "$q" --risk paid --default yes --until +1h >/dev/null
+_task_update p "$staged" '.hold.until_epoch=1'
+deny _task_cli_release "$staged" --plan p --answer yes --by agent
 _ff_apply_defaults p
 check "$d" '.hold.defaulted and .hold.answered_by=="default" and .hold.answer=="blue"'
-check "$t" '.state=="held" and .hold.answer==""'
+check "$due" '.hold.defaulted and .hold.answered_by=="default" and .hold.answer=="html"'
+check "$legacy" '.hold.defaulted and .hold.answered_by=="default" and .hold.answer=="html"'
+check "$staged" '.state=="held" and .hold.answer=="" and .hold.person_only'
 [ -z "$(_ff_next_default p)" ]
-echo "PASS: risky decisions reject agents, defaults and downgrades, safe defaults are attributed"
+echo "PASS: explicit paid risk blocks defaults and agents, ordinary and legacy holds use defaults"
 
 rule delete "$rid"
 answer "$(add "$q")" markdown
@@ -156,6 +187,98 @@ answer "$(add "$q")" markdown
 answer "$(add "$q")" markdown
 cmd_rules list | grep -q "$rid draft"
 echo "PASS: 30-day deletion cooldown, two fresh answers needed after expiry"
+
+. "$S/lib/handover.sh"
+. "$S/lib/lanemsg.sh"
+. "$S/lib/proof.sh"
+export OSRC_JOBS="$OSRC_HOME/jobs"
+mkdir -p "$OSRC_HOME/owners/captain" "$OSRC_JOBS/worker" "$scratch/bin"
+printf '#!/usr/bin/env bash\nexit 1\n' > "$scratch/bin/tmux"
+chmod +x "$scratch/bin/tmux"
+chat() (
+  unset OSRC_JOB_DIR OSRC_JOB_TOKEN CI OSRC_LANE TMUX CLAUDE_CODE_CHILD_SESSION
+  export CLAUDE_CODE_SESSION_ID=captain CLAUDECODE=1 CODEX_THREAD_ID=chat
+  export PATH="$scratch/bin:$PATH"
+  have() { [ "$1" != tmux ] && command -v "$1" >/dev/null; }
+  "$@"
+)
+worker() (
+  _osrc_lane_ancestors() { echo 12345; }
+  echo 12345 > "$OSRC_JOBS/worker/pid"
+  "$@"
+)
+relay_answer() { _task_cli_release "$staged" --plan p --answer no --by person --said "$1"; }
+deny chat worker relay_answer "No thanks"
+deny chat worker cmd_rules accept "$rid" --said "Use it"
+: > "$OSRC_JOBS/worker/pid"
+for marker in OSRC_LANE=lane OSRC_JOB_DIR=job OSRC_JOB_TOKEN=job CI=1 CLAUDE_CODE_SESSION_ID=unknown; do
+  blocked() ( export "$marker"; "$@"; )
+  deny chat blocked relay_answer "No thanks"
+  deny chat blocked cmd_rules accept "$rid" --said "Use it"
+done
+deny chat relay_answer ""
+grep -q -- '--said needs' "$scratch/refusal"
+[ "$(wc -l < "$scratch/refusal")" -eq 1 ]
+deny chat cmd_rules accept "$rid" --said '   '
+grep -q -- '--said needs' "$scratch/refusal"
+deny chat cmd_rules accept "$rid" --said
+deny chat _task_cli_release "$staged" --plan p --answer no --by agent --said no
+check "$staged" '.state=="held" and .hold.answer==""'
+cmd_rules list | grep -q "$rid draft"
+echo "PASS: workers with inherited ownership, lanes, jobs, CI, unknown owners and blank quotes cannot relay"
+
+words=$'  No, "skip it".\nKeep $(false) as text.  '
+chat bash "$S/outsourcerer.sh" task release "$staged" --plan p --answer no --by person --said "$words"
+_task_get p "$staged" | jq -e --arg words "$words" '
+  .state=="todo" and (.hold | .answered_by=="person" and .relayed_by=="captain" and .said==$words)' >/dev/null
+jq -es --arg id "$staged" --arg words "$words" '
+  any(.[]; .task==$id and .to=="todo" and .answered_by=="person" and .relayed_by=="captain" and .said==$words)' \
+  "$OSRC_HOME/plans/p/events.jsonl" >/dev/null
+_task_cli_show "$staged" --plan p > "$scratch/show"
+grep -Fq 'answer relayed by captain: ' "$scratch/show"
+grep -Fq 'Keep $(false) as text.' "$scratch/show"
+_task_cli_hold "$staged" --plan p --reason "Another question" >/dev/null
+check "$staged" '.hold.relayed_by==null and .hold.said==null'
+long="$(python3 -I -c 'print("é"*501)')"
+chat _task_cli_release "$staged" --plan p --by person --said "$long" --answer blue --done
+check "$staged" '.state=="done" and (.hold.said|length)==500'
+echo "PASS: chat replies retain the session and first 500 characters in the task, display and event"
+
+chat bash "$S/outsourcerer.sh" rules accept "$rid" --said "Use markdown"
+cmd_rules list | grep -q "accept relayed by captain: 'Use markdown'"
+automatic="$(add "$q")"
+check "$automatic" '.hold.answered_by=="agent" and (.hold.rule_receipt | .answered_by=="person" and .relayed_by=="captain" and .said=="Use markdown")'
+grep -q 'Acceptance relayed by captain' "$scratch/add"
+jq -es --arg id "$automatic" 'any(.[]; .task==$id and .event=="rule" and .rule_receipt.said=="Use markdown")' \
+  "$OSRC_HOME/plans/p/events.jsonl" >/dev/null
+token="$(_task_get p "$automatic" | jq -r .hold.receipt)"
+chat cmd_rules undo p "$automatic" "$token" --said "Ask me again"
+check "$automatic" '.state=="held" and .hold.answered_by==null and .hold.undo_receipt.said=="Ask me again"'
+jq -es --arg id "$automatic" 'any(.[]; .task==$id and .to=="held" and .relayed_by=="captain" and .said=="Ask me again")' \
+  "$OSRC_HOME/plans/p/events.jsonl" >/dev/null
+chat cmd_rules accept "$rid" --said "Keep markdown"
+chat cmd_rules pause "$rid" --said "Pause markdown"
+cmd_rules list | grep -q "pause relayed by captain: 'Pause markdown'"
+for reply in "Use blue" "Blue again"; do
+  chat _task_cli_release "$(add 'Which accent?')" --plan p --by person --answer blue --said "$reply"
+done
+accent="$(cmd_rules list | awk '/Use blue/ && /Blue again/ {print $1}')"
+[ -n "$accent" ]
+chat cmd_rules delete "$accent" --said "Forget blue"
+python3 -I - "$OSRC_HOME/rules.sqlite" "$accent" <<'PY'
+import json, sqlite3, sys
+with sqlite3.connect(sys.argv[1]) as db:
+    rule = json.loads(db.execute("select data from rules where id=?", (sys.argv[2],)).fetchone()[0])
+    assert rule["state"] == "deleted" and rule["receipt"] == dict(
+        answered_by="person", relayed_by="captain", said="Forget blue", action="delete")
+PY
+echo "PASS: rule examples, acceptance, automatic receipts, undo, pause and deletion preserve the relay"
+for help in _task_cli_help _rules_help; do
+  "$help" > "$scratch/help"
+  grep -q 'Pass only words the user really wrote about this question' "$scratch/help"
+  grep -q 'Silence, or an earlier answer to something else, is not an answer' "$scratch/help"
+done
+echo "PASS: both help pages explain what counts as a chat answer"
 
 review() {
   local id="lane-$1"
@@ -192,6 +315,10 @@ jq -e '(.passed|not) and any(.failed[]; .guard=="review-rules" and .mode=="enfor
 deny person cmd_rules literal "$gid" bad
 rule observe "$gid"
 person cmd_rules literal "$gid" 'traceDebug(' <<<"$gid"
+chat cmd_rules literal "$gid" 'traceDebug(' --said 'Match this prefix'
+chat cmd_rules enforce "$gid" --said 'Block that'
+chat cmd_rules observe "$gid" --said 'Just warn'
+cmd_rules list | grep -q "observe relayed by captain: 'Just warn'"
 cmd_guards run --base comparison --json >"$scratch/reverted" 2>"$scratch/log"
 jq -e '.passed' "$scratch/reverted" >/dev/null
 jq -e 'any(.failed[]; .mode=="observe" and .guard=="review-rules")' "$scratch/reverted" >/dev/null

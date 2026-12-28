@@ -28,7 +28,13 @@ def clean(text):
     return " ".join(text.split())
 
 
+def person_only(task):
+    return task.get("hold", {}).get("risk") in (
+        "irreversible", "paid", "money", "publish", "delete", "access", "public")
+
+
 def risky(task, answer=""):
+    """Filter rule evidence and matches only. Words cannot require a person."""
     hold = task["hold"]
     if (hold.get("risk", "") not in ("", "reversible", "safe") or
             task.get("deliver", "local") != "local"):
@@ -40,7 +46,7 @@ def risky(task, answer=""):
         reason = reason.replace("task release ", "").replace("redo budget", "")
         if not hold.get("learn"):
             prompt = ""
-    text = " ".join([task.get("title", ""), prompt, reason, hold.get("default", ""), answer])
+    text = " ".join([task.get("title", ""), prompt, reason, hold.get("default", ""), answer, hold.get("said", "")])
     return bool(RISK.search(unicodedata.normalize("NFKC", text).replace("_", " ")))
 
 
@@ -81,12 +87,20 @@ def save(db, rule):
 
 def describe(rule):
     label = "answer" if rule["kind"] == "answer" else "literal"
-    return '{} {} {} [{}] {} -> {} {} (from {}, {})'.format(
+    line = '{} {} {} [{}] {} -> {} {} (from {}, {})'.format(
         rule["id"], rule["state"], rule["kind"], ascii(rule["scope"]),
         ascii(rule["text"]), label, ascii(rule["value"]), ascii(rule["source"]), ascii(rule["second"]))
+    for field in ("source_receipt", "second_receipt", "receipt"):
+        if field in rule:
+            line += " " + relay_label(rule[field])
+    return line
 
 
-def learn(db, kind, project, text, value, source):
+def relay_label(receipt):
+    return "{} relayed by {}: {}".format(receipt["action"], receipt["relayed_by"], ascii(receipt["said"]))
+
+
+def learn(db, kind, project, text, value, source, receipt=None):
     rid = key(kind, project, text)
     r = get(db, rid)
     if r.get("state") == "deleted":
@@ -101,8 +115,12 @@ def learn(db, kind, project, text, value, source):
     if not r:
         r = dict(id=rid, kind=kind, scope=project, text=text, value=value, source=source)
         r["state"] = "learning"
+        if receipt:
+            r["source_receipt"] = receipt
     elif r["state"] == "learning" and r["source"] != source:
         r["second"] = source
+        if receipt:
+            r["second_receipt"] = receipt
         if kind == "answer":
             r["state"] = "draft"
             action = "accept"
@@ -121,9 +139,12 @@ def record_answer(task):
         return
     if len(q) > 500 or len(h["answer"]) > 500 or "\n" in h["answer"]:
         return
+    receipt = None
+    if h.get("relayed_by"):
+        receipt = dict(action="answer", answered_by="person", relayed_by=h["relayed_by"], said=h["said"])
     with database() as db:
         db.execute("BEGIN IMMEDIATE")
-        learn(db, "answer", scope(task), q, h["answer"], task["plan"] + "/" + task["id"])
+        learn(db, "answer", scope(task), q, h["answer"], task["plan"] + "/" + task["id"], receipt)
 
 
 def match(task):
@@ -138,6 +159,8 @@ def match(task):
     task.update(state="todo")
     task["hold"].update(answer=r["value"], answered_by="agent", rule_id=rid,
                         receipt=uuid.uuid4().hex[:12], applied_at_attempt=task["attempts"], defaulted=False)
+    if r.get("receipt"):
+        task["hold"]["rule_receipt"] = r["receipt"]
 
 
 def transition(old, task):
@@ -148,37 +171,51 @@ def transition(old, task):
     if task.get("flow_expansion") and not h.get("reason") and not previous.get("reason"):
         return
     pending = (old.get("state") in ("held", "failed", "canceled") and
-               previous.get("reason") and not previous.get("answer") and risky(old))
+               previous.get("reason") and not previous.get("answer") and person_only(old))
     if previous.get("pending_risk") and task["state"] in ("done", "todo", "verifying"):
         raise ValueError("hold setup is incomplete. Set its risk with task hold first")
-    if pending and task["state"] == "held" and not risky(task):
+    if pending and task["state"] == "held" and not person_only(task):
         raise ValueError("cannot downgrade a risky hold. Answer it in person first")
     if pending and task["state"] in ("todo", "done", "verifying") and h.get("answered_by") != "person":
-        raise ValueError("a risky hold needs a person. Use task release in a local terminal")
+        raise ValueError("a risky hold needs a person. Use task release --by person")
     if pending and task["state"] in ("failed", "canceled"):
         h["person_only"] = True
     if task["state"] == "held":
         if old.get("state") == "held" and old["hold"] == h:
             return
         undo = bool(h.get("receipt") and h["receipt"] == previous.get("receipt"))
-        for field in ("answered_by", "rule_id", "receipt", "applied_at_attempt"):
+        for field in ("answered_by", "relayed_by", "said", "rule_id", "receipt", "rule_receipt", "applied_at_attempt"):
             h.pop(field, None)
-        h["person_only"] = bool(h.get("pending_risk")) or risky(task)
+        h["person_only"] = person_only(task)
         if not undo:
+            h.pop("undo_receipt", None)
             try:
                 match(task)
             except (ValueError, OSError, KeyError, sqlite3.Error) as exc:
                 print("Rule lookup failed. Still held:", exc, file=sys.stderr)
     elif old.get("state") == "held" and task["state"] in ("todo", "done"):
         h.setdefault("answered_by", "agent")
-        if h["answered_by"] != "person" and risky(old, h.get("answer", "")):
-            raise ValueError("risky decision. A person must answer in a local terminal")
 
 
-def change(action, rid, literal=None):
+def relay_receipt(action, relay_json):
+    relay = json.loads(relay_json)
+    if not relay:
+        return None
+    # Recheck registration before the write, even if the owner vanished after lane resolution.
+    session = relay.get("relayed_by", "")
+    if (not re.fullmatch(r"[A-Za-z0-9._-]{1,128}", session) or session in (".", "..", "all", "orchestrator") or
+            not (HOME / "owners" / session).is_dir() or relay.get("answered_by") != "person" or
+            not relay.get("said", "").strip() or len(relay["said"]) > 500 or
+            any(os.getenv(v) for v in ("OSRC_JOB_DIR", "OSRC_JOB_TOKEN", "OSRC_LANE", "CI", "CLAUDE_CODE_CHILD_SESSION"))):
+        raise ValueError("invalid orchestrator relay")
+    return dict(action=action, answered_by="person", relayed_by=session, said=relay["said"])
+
+
+def change(action, rid, literal=None, relay_json="{}"):
+    relay = relay_receipt(action, relay_json)
     if action != "undo":
-        if not sys.stdin.isatty() or not sys.stderr.isatty() or any(
-                os.getenv(v) for v in ("OSRC_JOB_DIR", "OSRC_JOB_TOKEN", "CODEX_THREAD_ID", "CLAUDECODE", "CI")):
+        if not relay and (not sys.stdin.isatty() or not sys.stderr.isatty() or any(
+                os.getenv(v) for v in ("OSRC_JOB_DIR", "OSRC_JOB_TOKEN", "CODEX_THREAD_ID", "CLAUDECODE", "CI"))):
             raise ValueError("a person must confirm in a local terminal")
         with database() as db:
             current = get(db, rid)
@@ -189,9 +226,10 @@ def change(action, rid, literal=None):
             print("New literal", ascii(literal), file=sys.stderr)
         if action == "accept":
             print("Only accept reversible local choices. Never approve spending, deletion, access or public actions.", file=sys.stderr)
-        print("Type {} to {}: ".format(rid, action), file=sys.stderr, end="", flush=True)
-        if sys.stdin.readline().strip() != rid:
-            raise ValueError("canceled")
+        if not relay:
+            print("Type {} to {}: ".format(rid, action), file=sys.stderr, end="", flush=True)
+            if sys.stdin.readline().strip() != rid:
+                raise ValueError("canceled")
     with database() as db:
         db.execute("BEGIN IMMEDIATE")
         r = get(db, rid)
@@ -217,8 +255,12 @@ def change(action, rid, literal=None):
             r["state"] = "deleted"
         else:
             raise ValueError("invalid operation for this rule")
+        if relay:
+            r["receipt"] = relay
+        else:
+            r.pop("receipt", None)
         save(db, r)
-    print(rid, r["state"])
+    print(rid, r["state"] + (" " + relay_label(relay) if relay else ""))
 
 
 def review_scope(url):
