@@ -139,7 +139,7 @@ _osrc_fanout_preflight() {
     { [ -n "$p" ] || [ "${PROVIDER_EXPLICIT:-0}" = 1 ]; } && _pf_provider=(--provider "${p:-$PROVIDER}")
     [ "$flag" = 1 ] && _pf_spend=(--spend-ok)
     [ -n "$m" ] && _pf_args+=(-m "$m"); _pf_args+=("fanout preflight")
-    r="$(OSRC_SPEND_OK= OSRC_CLOUD_ACK=1 OUTSOURCERER_DEPTH=0 OSRC_PROVIDER_ARG="${OSRC_PROVIDER_ARG:-0}" OSRC_PROVIDER_INJECTED="$(( ${#_pf_provider[@]} / 2 ))" \
+    r="$(OSRC_SPEND_OK= OUTSOURCERER_DEPTH=0 OSRC_PROVIDER_ARG="${OSRC_PROVIDER_ARG:-0}" OSRC_PROVIDER_INJECTED="$(( ${#_pf_provider[@]} / 2 ))" \
          OSRC_SPEND_NEXT="${OSRC_SPEND_NEXT:-}" _osrc_bg_preflight "$eng")" \
       || die "fanout: refusing to launch -- member ${labels[$i]} (${p:-$PROVIDER}${m:+ / $m}) failed the route preflight (spend/cap/dispatch, see above). Nothing was started."
     [ "$(printf '%s' "$r" | cut -d'|' -f5)" = 1 ] && asked=1

@@ -114,6 +114,7 @@ _devin_plan_tier_retry() {
   _OSRC_DV_PLAN_RETRIED=1
   _osrc_spend_gate dv "$fb" devin "Devin Free-plan fallback after \"$MODEL\" was refused on the plan tier"
   local was="$MODEL"; MODEL="$fb"; rc=0
+  _cloud_ack_recheck
   [ -n "$_dverr" ] && : > "$_dverr"
   _osrc_dv_job "$_dverr" "$perm" ${sbx[@]+"${sbx[@]}"} -- "$prompt" || rc=$?
   _dv_free=0; _devin_is_free_model "$MODEL" && ! _osrc_gate_paid dv && _dv_free=1

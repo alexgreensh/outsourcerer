@@ -17,6 +17,7 @@ WRITES = {
     "room_message": r"\.messageState = '" + WORD + "'",
     "room_question": r"(?:questionState:\s*|question\(key, name, )'" + WORD + "'",
     "room_agent": r"\bagentState\s*(?:=(?!=)|:)\s*'" + WORD + "'",
+    "consent": r'\bOSRC_CLOUD_CONSENT=' + WORD + r'\b',
     "waitfor": r'record\["state"\] = "' + WORD + r'"',
     "observation": r'verdict = "' + WORD + '"',
     "admission": r'_osrc_admit_record ' + WORD + r'\b',

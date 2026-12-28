@@ -331,11 +331,20 @@ before dispatch; local ollama/lmstudio lanes skip both (nothing leaves the machi
    `--trust-lane <lane>` grants the same thing for a single invocation. It is deliberately not an
    environment variable: an exported grant is inherited by every background job and nested call, which
    would quietly widen trust far past the repo you had in mind.
-2. **Cloud disclosure consent**: "repo content leaves this machine" must be acknowledged ONCE per
-   user, not once per run. Any explicit ack (interactive `y`, `--cloud-ack`, `OSRC_CLOUD_ACK=1`,
-   or `consent grant`) is remembered in `~/.outsourcerer/cloud-consent`; from then on the
-   disclosure banner still prints but nothing asks or refuses. `consent status|grant|revoke`
-   manages it; `OSRC_CLOUD_ACK=0` forces one run to ignore the stored grant.
+2. **Cloud disclosure consent.** Repo content leaves this machine. Answer `y`, pass
+   `--cloud-ack` on a cloud command, or use `outsourcerer consent grant` to remember
+   consent in `$OSRC_HOME/cloud-consent`. `outsourcerer consent status` shows the first
+   grant time. Repeated grants and launches leave that time unchanged.
+
+   `OSRC_CLOUD_ACK=1 outsourcerer run "summarize this repo"` covers this command and
+   its children without saving anything. An exported `1` applies to every command
+   that inherits it. Unset it to rely on saved consent again.
+
+   `outsourcerer consent revoke` removes the saved grant. Jobs relying on it must
+   check again before the next cloud launch. Revoking does not stop a request
+   already sent or withdraw an explicit acknowledgment for the current command
+   and its children. `OSRC_CLOUD_ACK=0` blocks a cloud launch even with a saved
+   grant, an inherited acknowledgment or `--cloud-ack`. Local lanes still work.
 
 **How Claude drives it:** first cloud delegation for a user → one conversational line ("this sends
 repo content to <lane>; ok if I remember that choice?"), then `consent grant` and proceed. Never
