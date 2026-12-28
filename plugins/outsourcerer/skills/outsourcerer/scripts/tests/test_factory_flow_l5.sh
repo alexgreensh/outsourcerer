@@ -173,6 +173,10 @@ out="$( cd "$REPO" && cmd_plan_start ps "$TMP/typo.txt" 2>&1 )" && bad "L5: plan
        && ok "L5: plan start refuses an existing plan that shares no task, and adds nothing" || bad "L5 reuse: $out"; }
 printf 'a | x\nb | y | after=c\nc | z\n' > "$TMP/bad.txt"
 ( cd "$REPO" && cmd_plan_start pbad "$TMP/bad.txt" ) >/dev/null 2>&1 && bad "L5: forward after= accepted" || { [ ! -d "$OSRC_HOME/plans/pbad" ] && ok "L5: after= must name an earlier line; nothing is created" || bad "L5: bad list left a plan"; }
+printf 'a | x | check="bash t.sh"\n' > "$TMP/bad.txt"; printf 'a | x | check=bash -c "x y"\nb | y | check="./my t" --flag "z"\n' > "$TMP/good.txt"
+out="$( cd "$REPO" && cmd_plan_start pbad "$TMP/bad.txt" 2>&1 )" && bad "L5: a check in quotes was accepted" \
+  || { grep -q 'take the quotes off' <<<"$out" && [ ! -d "$OSRC_HOME/plans/pbad" ] && ( cd "$REPO" && cmd_plan_start pgood "$TMP/good.txt" --dry-run ) >/dev/null 2>&1 \
+       && ok "L5: a value wrapped in quotes is refused (the check could never run); quotes inside a command stay" || bad "L5 quoted check: $out"; }
 printf 'a | x\nb | y | after=*\n' > "$TMP/bad.txt"
 ( cd "$REPO" && cmd_plan_start pbad "$TMP/bad.txt" ) >/dev/null 2>&1 && bad "L5: after=* accepted" || ok "L5: after= takes keys only (no glob)"
 # Dotted keys: after=a.b names a.b only, never axb (a regex dot matched both).

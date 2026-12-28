@@ -78,6 +78,10 @@ _osrc_fs_parse() {
       [ -n "$f" ] || continue
       case "$f" in *=*) ;; *) die "plan start: line $n ($key): '$f' is not key=value" ;; esac
       k="$(_osrc_fs_trim "${f%%=*}")"; v="$(_osrc_fs_trim "${f#*=}")"
+      # Nothing strips quotes here, so check="bash t.sh" would look for one file of that name and fail every finished job.
+      case "$v" in \"*\"|\'*\') a="${v#?}"; a="${a%?}"
+        case "$a" in *[\"\']*) ;; *) die "plan start: line $n ($key): $k=$v: take the quotes off; everything up to the next | is the value" ;; esac ;;
+      esac
       case "$k" in
         after) after="$(printf '%s' "$v" | tr -d ' ')"
           case "$after" in *[!A-Za-z0-9_.,-]*) die "plan start: line $n ($key): after=$after may list only keys, separated by commas" ;; esac
