@@ -88,6 +88,8 @@ When the user says "boost this prompt" (or "sharpen", "magic words"), or a reque
 
 `run`/`explore` (read-only) · `research` (sandboxed exec, devin/codex) · `edit` (auto-accept edits) · `yolo` (all tools, no sandbox; use sparingly). Wrap any verb in `bg` for supervised background work (poll `status`), or `fanout` for N parallel jobs.
 
+**Another computer you own** can take one job with `bg --on desk edit -m luna "Fix the parser"` or `bg --on auto run "Review the parser"`. Start [the logged-in worker](references/machines.md) first. A lost connection means **unknown**. Check the same id with `status` or `wait`. Never start a second copy on a guess.
+
 **`session`** is the mode for one interactive delegate: `session read` shows its work, `session send "…"` steers it and answers its prompts, `session model <name>` switches model, `session stop` ends it. `--perm safe` pre-allows each engine's safe rung. Local Claude lanes launch lean: only the MCP servers the task declares (`--with mcp=a,b`); `OSRC_SESSION_MCP=full` loads the user's whole set. A headless `bg`/`fanout` delegate that hits an approval wall goes `permission-blocked` and dies unseen, so use headless only for non-interactive callers or wide one-shot fan-outs, and say so. Full text: `references/factory-operating-rules.md`.
 
 ## Loops: work that has to be checked, not just done
