@@ -19,7 +19,7 @@ class Review(ValueError):
     pass
 
 
-def tree_age(path, device):
+def tree_age(path, device, problems=None, files=None):
     pending = [path]
     newest = path.lstat().st_mtime
     stop = time.monotonic() + min(0.2, claims.remaining())
@@ -30,6 +30,9 @@ def tree_age(path, device):
             raise Review("too large to verify inactivity within the scan budget")
         if claims.folder(current)[0] != device:
             raise ValueError("nested mount point or link")
+        if problems and current != path:
+            problems.check_record(current)
+            problems.check_root(current)
         if (discovery.metadata(current / "HEAD") and discovery.metadata(current / "objects")
                 and discovery.metadata(current / "refs")):
             raise ValueError("contains a Git repository")
@@ -48,7 +51,27 @@ def tree_age(path, device):
                     pending.append(Path(entry.path))
                 elif not stat.S_ISREG(info.st_mode) or info.st_nlink > 1:
                     raise Review("contains a link or special file")
+                elif files is not None:
+                    files.append(entry.path)
     return max(0, int(time.time() - newest))
+
+
+def ignored_output(repo, path, files):
+    if Path(claims.git(repo, "rev-parse", "--show-toplevel", strict=True)) != repo:
+        raise ValueError("Git checkout root changed")
+    relative = path.relative_to(repo).as_posix()
+    if claims.git(repo, "--literal-pathspecs", "ls-files", "--cached", "-z", "--", relative, strict=True):
+        raise ValueError("Git tracks files under this folder")
+    if claims.git(repo, "check-ignore", "-q", "--", "./" + relative,
+                  missing=True, strict=True) is not None:
+        return "Git ignores the folder and tracks nothing under it"
+    # An internal .gitignore can cover the contents without covering the folder.
+    # Exit status alone proves only one match. Compare every name, including the marker.
+    names = b"".join(os.fsencode(Path(p).relative_to(repo).as_posix()) + b"\0" for p in files)
+    if not names or claims.git(repo, "check-ignore", "-z", "--stdin", missing=True,
+                               strict=True, stdin_bytes=names) != names:
+        raise ValueError("Git does not ignore every file in this folder")
+    return "Git ignores every file and tracks none"
 
 
 def no_open_files(path):
@@ -63,7 +86,9 @@ def no_open_files(path):
 def adopt(home, path, until):
     identity = discovery.protect_path(home, path)
     root = claims.private(home / "disk-claims")
-    roots = discovery.watched(home, [])
+    problems = discovery.Problems()
+    roots = discovery.watched(home, problems)
+    problems.check_root(path)
     if not any(roots.get(parent, [None])[0] == identity[0] for parent in (path, *path.parents)):
         raise ValueError("use disk watch on the owning project first")
     if discovery.keep_list()[0].overlaps(path):
@@ -76,7 +101,7 @@ def adopt(home, path, until):
     return claims.claim(home, path, "adopted " + marker, until, adopt_identity=identity)
 
 
-def inspect_folder(home, path, source, keep, issues, cache):
+def inspect_folder(home, path, source, keep, problems, cache):
     row = dict(path=str(path), kind=source.get("manifest", "folder"),
                owner=source.get("owner", "unknown"), age_s=None, size_kb=None,
                size_age_s=None, claim=None, measure=False,
@@ -84,6 +109,11 @@ def inspect_folder(home, path, source, keep, issues, cache):
     row["group"] = "found"
     try:
         claims.remaining()
+        if problems:
+            if problems.global_hold:
+                raise ValueError(problems.global_hold)
+            problems.check_root(path)
+            problems.check_record(path)
         identity = discovery.protect_path(home, path)
         row.update(identity=identity, age_s=max(0, int(time.time() - path.stat().st_mtime)))
         if keep.overlaps(path):
@@ -101,26 +131,30 @@ def inspect_folder(home, path, source, keep, issues, cache):
         record = source.get("claim")
         if record:
             row["claim"] = {k: record[k] for k in ("claim_id", "until", "why")}
-            if not all(isinstance(v, str) and v.strip() for v in row["claim"].values()):
-                raise ValueError("invalid claim")
             if record["until"].startswith(("job:", "session:")):
                 row["owner"] = record["until"]
             elif "owner" not in source:
                 row["owner"] = record["why"]
-            claims.verify(record, path)
+            try:
+                claims.verify(record, path)
+            except ValueError as exc:
+                raise ValueError(f"disk-claims/{claims.journal_name(path)}: {exc}, "
+                                 "verify the folder before renewing with disk claim") from exc
         elif discovery.metadata(home / "disk-claims" / claims.journal_name(path)):
             raise ValueError("claim unavailable or changed, retry")
         if "nested" in source:
             raise ValueError("contains another claimed or recorded folder")
-        if issues:
-            raise ValueError("incomplete protection or ownership records, see warnings")
         if not kind:
             row["measure"] = bool(record or "manifest" in source)
             raise ValueError(marker + (", see cleanup for existing rules" if "manifest" in source else ""))
         if row["owner"] == "unknown":
             row["owner"] = "likely project " + path.parent.name
+        repo = None
         if kind == "build":
-            row["age_s"] = tree_age(path, identity[0])
+            if record:
+                repo = next((p for p in path.parents if discovery.metadata(p / ".git")), None)
+            files = [] if repo else None
+            row["age_s"] = tree_age(path, identity[0], problems, files)
         row["measure"] = True
         if not record:
             row["group"] = "unclaimed"
@@ -132,8 +166,6 @@ def inspect_folder(home, path, source, keep, issues, cache):
             raise ValueError("requires cleanup SAFE checks for owner and saved work")
         if home in path.parents and path.parent != home / "builds":
             raise ValueError("protected application data")
-        if any(discovery.metadata(p / ".git") for p in path.parents):
-            raise ValueError("inside a checkout, tracked or unsaved work cannot be ruled out")
         result = claims.current(home, path, "check")
         row["claim"].update(state=result["state"], reason=result["reason"])
         if result["claim_id"] != record["claim_id"]:
@@ -144,6 +176,8 @@ def inspect_folder(home, path, source, keep, issues, cache):
             raise ValueError(result["reason"])
         if row["age_s"] < 3600:
             raise ValueError("changed within the last hour")
+        if repo:
+            marker += ", " + ignored_output(repo, path, files)
         no_open_files(path)
         with claims.journal(home, path, False) as stream:
             claims.verify(record, path)
@@ -165,28 +199,28 @@ def scan(home):
     root = claims.private(home / "disk-claims")
     start = time.monotonic()
     claims.DEADLINE = start + 4
-    warnings, found = [], {}
+    problems = discovery.Problems()
+    warnings, found = problems.warnings, {}
     keep, gone, roots, cache = discovery.Protection(), [], {}, {}
     try:
         try:
             keep, gone = discovery.keep_list()
         except space.ERRORS as exc:
-            warnings.append(f"could not read leftovers-keep.txt: {exc}")
+            problems.hold_all(f"cannot read leftovers-keep.txt: {exc}, repair the keep list and rescan")
         try:
-            discovery.recorded(home, found, warnings)
+            discovery.recorded(home, found, problems)
         except space.ERRORS as exc:
-            warnings.append(f"could not read inventory records: {exc}")
+            problems.hold_all(f"cannot list disk-claims: {exc}, restore access and rescan")
         try:
-            roots = discovery.watched(home, warnings)
+            roots = discovery.watched(home, problems)
         except space.ERRORS as exc:
-            warnings.append(f"could not read watch roots: {exc}")
-        incomplete = bool(warnings)
+            problems.hold_all(f"cannot read disk-claims/watch: {exc}, repair the watch log and rescan")
         try:
             cache = space.load(root / "sizes.json")
         except space.ERRORS as exc:
             warnings.append(f"could not read sizes: {exc}")
         parents = {p for folder in found for p in folder.parents}
-        discovery.discover(roots, found, warnings, start + 2)
+        discovery.discover(roots, found, problems, start + 2)
         rows = []
         # Check claims and discovered output before routine job records.
         for path, source in sorted(found.items(), key=lambda pair: set(pair[1]) == {"manifest", "owner"}):
@@ -195,7 +229,7 @@ def scan(home):
                 break
             if path in parents:
                 source["nested"] = True
-            rows.append(inspect_folder(home, path, source, keep, incomplete, cache))
+            rows.append(inspect_folder(home, path, source, keep, problems, cache))
     finally:
         claims.DEADLINE = None
     try:
@@ -203,7 +237,8 @@ def scan(home):
     except space.ERRORS as exc:
         warnings.append(f"could not schedule size refresh: {exc}")
     return dict(items=rows, warnings=warnings, partial=bool(warnings), gone=gone,
-                watched=list(map(str, roots)), free_kb=space.free_kb(home), note=space.NOTE)
+                watched=list(map(str, roots)), gone_watched=problems.gone_watched,
+                free_kb=space.free_kb(home), note=space.NOTE)
 
 
 def display(report):
@@ -227,6 +262,8 @@ def display(report):
         print("No folders listed. Use disk watch ROOT to include a project.")
     for name in report["gone"]:
         print("Missing from disk, still on the keep list:", ascii(name))
+    for name in report["gone_watched"]:
+        print("Watched root gone, use disk unwatch with this path:", ascii(name))
     for warning in report["warnings"]:
         print("Partial scan:", ascii(warning))
 
@@ -235,10 +272,10 @@ def main():
     parser = argparse.ArgumentParser(prog="outsourcerer disk")
     parser.add_argument("home", type=Path)
     commands = parser.add_subparsers(dest="verb", required=True)
-    for verb in ("watch", "adopt", "scan", "status", "_measure"):
+    for verb in ("watch", "unwatch", "adopt", "scan", "status", "_measure"):
         cmd = commands.add_parser(verb, allow_abbrev=False)
         cmd.add_argument("--json", action="store_true")
-        if verb in ("watch", "adopt"):
+        if verb in ("watch", "unwatch", "adopt"):
             cmd.add_argument("path")
         if verb == "adopt":
             cmd.add_argument("--until", required=True, help=claims.HELP)
@@ -252,6 +289,9 @@ def main():
     if args.verb == "watch":
         result = discovery.watch(home, discovery.local_path(args.path))
         message = "Watching " + ascii(result["path"])
+    elif args.verb == "unwatch":
+        result = discovery.watch(home, discovery.local_path(args.path, missing_ok=True), unwatch=True)
+        message = "Stopped watching " + ascii(result["path"])
     elif args.verb == "adopt":
         result = adopt(home, discovery.local_path(args.path), args.until)
         message = f"Claimed {ascii(result['path'])} until {ascii(args.until)}"

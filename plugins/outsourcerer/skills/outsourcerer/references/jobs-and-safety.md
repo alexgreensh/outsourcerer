@@ -193,8 +193,12 @@ outsourcerer disk status
 
 Add `--json` to any of these commands. A scan reads the creation manifest,
 folder claims and explicitly watched roots. It skips protected directories,
-links and mount boundaries during discovery. A replaced root needs another
-`disk watch`. Watching a folder gives no permission to remove anything.
+links and mount boundaries during discovery. Missing roots appear in
+`gone_watched` and hold nothing. A replacement holds only its own tree.
+Verify the replacement before running `disk watch ROOT` again. Use
+`disk unwatch ROOT` to stop watching that exact path even if it is gone.
+Claims, other watches and keep entries still apply. Watching a folder gives
+no permission to remove anything.
 `adopt` takes a marked build folder or worktree under a watched root.
 It uses the [same conditions as a claim](#give-a-folder-an-end-date).
 Use `disk claim` to renew an existing claim.
@@ -209,9 +213,15 @@ The scan groups each result by what you can do next.
 | `kept` | See `reason` for protection, active use, missing evidence or a failed check. |
 
 Worktrees never become candidates here. The [cleanup manifest](hub.md#cleanup-manifest-safeask-rules-disk-gate-cleanup-libcleanupsh)
-still governs recorded worktrees. Build output inside a checkout also stays
-kept when claimed because it may contain work Git has not saved. Folder names
-alone never prove rebuildability. The scan reads `~/.claude/state/leftovers-keep.txt`
+still governs recorded worktrees. Inside a checkout or worktree, marked
+build output needs its own ended claim and all the usual checks. Git must
+track nothing under it and ignore the folder itself or every file in it,
+including the marker. A nested repository, Git error or timeout keeps it.
+Without a claim, eligible output is listed only.
+
+A damaged claim holds its matching folder and any build output containing
+that folder. Check `reason` and `warnings` for the record and recovery step.
+The scan reads `~/.claude/state/leftovers-keep.txt`
 as one absolute or `~/` path per line. Use a tab before a note. Blank lines and
 `#` comment lines are ignored. Missing entries appear in `gone`. The file is
 never edited. An unreadable list blocks candidates.

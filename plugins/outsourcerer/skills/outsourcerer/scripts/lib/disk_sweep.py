@@ -107,21 +107,24 @@ def timestamp(value):
     return dt.datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
 
 
-def git(repo, *args, missing=False):
+def git(repo, *args, missing=False, strict=False, stdin_bytes=None):
     env = os.environ.copy()
     for key in ("GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE",
                 "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE"):
         env.pop(key, None)
     env.update(GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL="", GIT_TERMINAL_PROMPT="0",
                GIT_NO_REPLACE_OBJECTS="1")
-    result = subprocess.run(["git", "-C", str(repo), *args], env=env,
-                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                            stderr=subprocess.DEVNULL, timeout=remaining(), text=True)
+    result = subprocess.run(["git", "-C", str(repo), *args], env=env, input=stdin_bytes,
+                            stdin=subprocess.DEVNULL if stdin_bytes is None else None,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE if strict else subprocess.DEVNULL,
+                            timeout=remaining(), text=stdin_bytes is None)
+    if strict and result.stderr:
+        raise ValueError("git reported a problem checking " + args[0])
     if missing and result.returncode == 1:
         return None
     if result.returncode:
         raise ValueError("git could not verify " + args[0])
-    return result.stdout.rstrip("\n")
+    return result.stdout.rstrip("\n") if stdin_bytes is None else result.stdout
 
 
 def condition(until):

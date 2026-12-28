@@ -44,10 +44,12 @@ def absolute(name):
     return path
 
 
-def local_path(name):
+def local_path(name, *, missing_ok=False):
     if not name or ".." in Path(name).parts:
         raise ValueError("expected a folder path without '..'")
     raw = absolute(str(Path(name).absolute()))
+    if missing_ok:
+        return raw  # Match the original spelling even after removal or replacement.
     path = raw.resolve(strict=True)
     if raw != path:
         raise ValueError("use the physical folder path, without links")
@@ -69,37 +71,92 @@ def protect_path(home, path):
     return claims.folder(path)
 
 
-def watch(home, path):
-    if home in path.parents:
-        raise ValueError("cannot watch inside the state home")
-    identity = protect_path(home, path)
-    record = dict(path=str(path), identity=identity)
+def watch_records(stream):
+    roots = {}
+    for line in stream:
+        claims.remaining()
+        row = json.loads(line)
+        path = absolute(row["path"])
+        if row.get("unwatch") is True:
+            roots.pop(path, None)
+        else:
+            roots[path] = row.get("identity")
+    return roots
+
+
+def watch(home, path, *, unwatch=False):
+    if unwatch:
+        record = dict(path=str(path), unwatch=True)
+    else:
+        if home in path.parents:
+            raise ValueError("cannot watch inside the state home")
+        record = dict(path=str(path), identity=protect_path(home, path))
     with claims.locked(claims.private(home / "disk-claims") / "watch") as stream:
-        latest = {item["path"]: item["identity"] for item in map(json.loads, stream)}
-        if latest.get(str(path)) != identity:
+        latest = watch_records(stream)
+        if unwatch and path not in latest:
+            raise ValueError("no watch for this exact path")
+        if unwatch or latest.get(path) != record["identity"]:
             claims.append(stream, record)
     return record
 
 
-def watched(home, warnings):
-    roots = {}
+class Problems:
+    def __init__(self):
+        self.warnings = []
+        self.gone_watched = []
+        self.roots = {}
+        self.journals = {}
+        self.manifest = {}
+        self.global_hold = None
+
+    def hold_all(self, reason):
+        self.warnings.append(reason)
+        self.global_hold = self.global_hold or reason
+
+    def hold_root(self, path, error):
+        reason = f"watch {path}: {error}, verify and run disk watch or disk unwatch on this root"
+        self.warnings.append(reason)
+        self.roots[str(path).casefold()] = reason
+
+    def check_root(self, path):
+        if not self.roots:
+            return
+        for parent in (path, *path.parents):
+            reason = self.roots.get(str(parent).casefold())
+            if reason:
+                raise ValueError(reason)
+
+    def check_record(self, path):
+        # A damaged journal still has a path-derived name, even with no readable rows.
+        if self.journals:
+            reason = self.journals.get(claims.journal_name(path))
+            if reason:
+                raise ValueError(reason)
+        if path in self.manifest:
+            raise ValueError(self.manifest[path])
+        # Worktrees are the only manifest entries allowed outside protected state.
+        if None in self.manifest and path.parent.parts[-2:] == (".outsourcerer", "worktrees"):
+            raise ValueError(self.manifest[None])
+
+
+def watched(home, problems):
     file = home / "disk-claims" / "watch"
     if not metadata(file):
-        return roots
+        return {}
     with claims.locked(file, False) as stream:
-        for line in stream:
-            claims.remaining()
-            row = json.loads(line)
-            roots[absolute(row["path"])] = row["identity"]
+        roots = watch_records(stream)
     valid = {}
     for path, identity in roots.items():
         claims.remaining()
         try:
+            if metadata(path) is None:
+                problems.gone_watched.append(str(path))
+                continue
             if home in path.parents or protect_path(home, path) != identity:
-                raise ValueError("watched root changed, watch it again to approve")
+                raise ValueError("watched root changed")
             valid[path] = identity
         except ERRORS as exc:
-            warnings.append(f"{path}: {exc}")
+            problems.hold_root(path, exc)
     return valid
 
 
@@ -175,10 +232,18 @@ def identify(path):
     return None, "no verified build marker"
 
 
-def recorded(home, found, warnings):
+def recorded(home, found, problems):
     manifest = home / "created.jsonl"
-    if metadata(manifest):
-        for number, line in enumerate(read_bytes(manifest).splitlines(), 1):
+    try:
+        lines = read_bytes(manifest).splitlines() if metadata(manifest) else []
+    except ERRORS as exc:
+        reason = f"cannot read created.jsonl: {exc}, restore the manifest and rescan"
+        problems.warnings.append(reason)
+        problems.manifest[None] = reason
+        lines = []
+    if lines:
+        for number, line in enumerate(lines, 1):
+            path = None
             claims.remaining()
             try:
                 item = json.loads(line)
@@ -199,7 +264,9 @@ def recorded(home, found, warnings):
                 if metadata(path):
                     found.setdefault(path, {}).update(manifest=kind, owner=owner)
             except ERRORS as exc:
-                warnings.append(f"created.jsonl line {number}: {exc}")
+                reason = f"created.jsonl line {number}: {exc}, repair the entry and rescan"
+                problems.warnings.append(reason)
+                problems.manifest[path] = reason
     root = home / "disk-claims"
     for file in root.iterdir():
         claims.remaining()
@@ -211,12 +278,22 @@ def recorded(home, found, warnings):
             path = absolute(last["path"])
             if claims.journal_name(path) != file.name:
                 raise ValueError("claim path mismatch")
-            found.setdefault(path, {})["claim"] = last
+            source = found.setdefault(path, {})
+            if (not all(isinstance(last.get(k), str) and last[k].strip()
+                        for k in ("claim_id", "until", "why", "reason"))
+                    or not (last.get("state") == "claimed" or
+                            (last.get("state") == "ended" and last.get("reason") == "released"))
+                    or "identity" not in last):
+                raise ValueError("invalid claim")
+            source["claim"] = last
         except ERRORS as exc:
-            warnings.append(f"{file.name}: {exc}")
+            reason = f"disk-claims/{file.name}: {exc}, retry or renew the claim with disk claim"
+            problems.warnings.append(reason)
+            problems.journals[file.name] = reason
 
 
-def discover(roots, found, warnings, stop):
+def discover(roots, found, problems, stop):
+    warnings = problems.warnings
     # Breadth first so a deep checkout cannot hide all its neighbours.
     pending = deque((path, identity[0]) for path, identity in roots.items())
     seen = set()
@@ -230,9 +307,12 @@ def discover(roots, found, warnings, stop):
             warnings.append("discovery time limit reached, results are partial")
             return
         try:
+            if problems.roots and str(path).casefold() in problems.roots:
+                continue
             identity = claims.folder(path)
             if path in roots and identity != roots[path]:
-                raise ValueError("watched root changed during scan")
+                problems.hold_root(path, "watched root changed during scan")
+                continue
             if (identity[0] != device or metadata(path / ".DO-NOT-DELETE")
                     or path.resolve(strict=True) != path):
                 continue

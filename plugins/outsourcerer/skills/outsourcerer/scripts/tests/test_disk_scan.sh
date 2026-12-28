@@ -119,10 +119,10 @@ created.mkdir(parents=True)
 (home / "created.jsonl").write_text(json.dumps(dict(path=str(created), kind="worktree",
                                                    session="lane", repo=str(repo))) + "\n")
 real_age = scan.tree_age
-def limited(path, device):
+def limited(path, device, *args):
     if path.name == "large":
         raise scan.Review("too large")
-    return real_age(path, device)
+    return real_age(path, device, *args)
 
 with patch.object(scan, "tree_age", limited), patch.object(space, "start_worker") as spawn:
     report = scan.scan(home)
@@ -194,6 +194,87 @@ assert space.week_gain(home, now) == 14
 with patch.object(subprocess, "run", side_effect=subprocess.TimeoutExpired("df", 1)):
     assert space.free_kb(home) is None
 print("PASS: low-priority sizes, cache identity, growth and paired weekly df readings")
+
+# Separate watch log and claims so the CLI checks below see the original fixtures.
+home = Path(os.environ["OSRC_HOME"]).with_name("records")
+projects = Path.home() / "projects"
+changed = projects / "changed"
+changed.mkdir(parents=True)
+discovery.watch(home, projects)
+discovery.watch(home, changed)
+changed.rename(projects / "original")
+held = mark(changed / "new output")
+good = mark(projects / "independent")
+damaged = mark(projects / "damaged")
+parent = mark(projects / "parent")
+child = parent / "child"
+child.mkdir()
+for path in (held, good, parent):
+    end(path)
+    old(path)
+for path in (damaged, child):
+    (home / "disk-claims" / claims.journal_name(path)).write_bytes(b"{")
+(home / "created.jsonl").write_text("{\n")
+
+def inventory():
+    with patch.object(space, "start_worker"):
+        return {Path(r["path"]): r for r in scan.scan(home)["items"]}
+
+rows = inventory()
+assert rows[good]["group"] == "candidate", rows[good]
+assert rows[held]["group"] == "kept" and "disk watch" in rows[held]["reason"]
+for path, journal in ((damaged, damaged), (parent, child)):
+    assert rows[path]["group"] == "kept" and claims.journal_name(journal) in rows[path]["reason"]
+discovery.watch(home, changed)
+assert inventory()[held]["group"] == "candidate"
+with patch.object(discovery, "keep_list", side_effect=PermissionError("unreadable")):
+    blocked = inventory()
+    assert blocked and all(r["group"] == "kept" and "leftovers-keep.txt" in r["reason"]
+                           for r in blocked.values())
+print("PASS: replaced roots and torn claims hold only affected output, unreadable keeps hold all")
+
+home = home.with_name("git-records")
+projects = Path.home() / "git projects"
+projects.mkdir()
+discovery.watch(home, projects)
+checkout = projects / "checkout"
+lane = projects / "linked worktree"
+def git(*args):
+    subprocess.run(["git", "-C", str(checkout), *args], check=True)
+
+checkout.mkdir()
+git("init", "-q")
+(checkout / ".gitignore").write_text("target/\ntracked/\ninside/\nfree/\n")
+git("add", ".gitignore")
+git("-c", "user.name=Fixture", "-c", "user.email=test@example.org", "commit", "-qm", "fixture")
+git("worktree", "add", "-q", "--detach", str(lane))
+target = checkout / "target"
+(target / "debug").mkdir(parents=True)
+(target / ".rustc_info.json").write_text("{}")
+tracked = mark(checkout / "tracked")
+git("add", "-f", "tracked/CACHEDIR.TAG")
+inside = mark(checkout / "inside")
+(inside / "sub/.git").mkdir(parents=True)
+free = mark(checkout / "free")
+tool = mark(lane / "tool cache")
+mixed = mark(lane / "mixed")
+for path in (tool, mixed):
+    (path / ".gitignore").write_text("*\n" if path == tool else "*\n!notes\n")
+    (path / "generated\nfile").write_text("output")
+(mixed / "notes").write_text("keep")
+for path in (target, tracked, inside, tool, mixed):
+    end(path)
+    for entry in (*path.rglob("*"), path):
+        os.utime(entry, (100, 100))
+rows = inventory()
+for path in (target, tool):
+    assert rows[path]["group"] == "candidate", rows[path]
+for path in (tracked, inside, mixed):
+    assert rows[path]["group"] == "kept", rows[path]
+assert rows[free]["group"] == "unclaimed"
+with patch.object(claims, "git", side_effect=subprocess.TimeoutExpired("git", 1)):
+    assert inventory()[target]["group"] == "kept"
+print("PASS: ignored Cargo and worktree caches qualify, tracked, nested or mixed output stays kept")
 PY
 
 disk scan --json | jq -e --arg p "$cache" 'any(.items[]; .path==$p and .size_kb==1024)' >/dev/null || exit 1
@@ -204,3 +285,12 @@ _osrc_hub_unowned_project() { :; }
 _osrc_hub_export_run | jq -e '.disk | contains("free now") and contains("freed this week") and contains("waiting for you")' >/dev/null || exit 1
 [ -f "$cache/CACHEDIR.TAG" ] && [ -f "$root/private/.env" ] && [ -f "$root/work/unsaved" ] || exit 1
 echo "PASS: CLI JSON, Mission Control and fixture contents"
+
+missing="$HOME/old project"
+mkdir "$missing" && disk watch "$missing" && mv "$missing" "$HOME/moved" || exit 1
+disk scan --json | jq -e --arg p "$missing" --arg c "$cache" '
+  .gone_watched==[$p] and (.partial|not) and
+  any(.items[]; .path==$c and .group=="candidate")' >/dev/null || exit 1
+disk unwatch "$missing" --json | jq -e --arg p "$missing" '.path==$p' >/dev/null || exit 1
+disk scan --json | jq -e --arg p "$root" '.gone_watched==[] and .watched==[$p]' >/dev/null || exit 1
+echo "PASS: a missing watch leaves other candidates eligible and can be unwatched"

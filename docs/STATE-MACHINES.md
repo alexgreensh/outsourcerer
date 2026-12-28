@@ -333,14 +333,20 @@ Each scan starts fresh. Only watch roots, claims and measurements persist.
 Cancel leaves the last complete snapshot available. Retry with `disk scan`.
 No result grants permission to remove a folder.
 
+Missing watches appear in `gone_watched` and hold nothing. A replacement
+holds its subtree until verified with `disk watch ROOT` or forgotten with
+`disk unwatch ROOT`. Unwatch appends to the watch log even for a missing
+path. Claims and the keep list remain in force.
+
 <!-- machine: inventory; files: lib/disk_scan.py; start: found; final: candidate kept review unclaimed -->
 
 | From | Event | To | Code |
 |---|---|---|---|
 | found | No claim, list only | unclaimed | `inspect_folder` |
-| found | Protected, active, missing evidence or failed check | kept | `inspect_folder` |
+| found | Replaced watch, matching damaged record, unreadable keep list, active use or failed check | kept | `inspect_folder` |
+| found | Checkout output with tracked files, incomplete ignore evidence or a nested repository | kept | `inspect_folder` |
 | found | Links or too much to check for inactivity | review | `inspect_folder` |
-| found | Ended claim, rebuildable output, quiet and no open files | candidate | `inspect_folder` |
+| found | Marked output, own ended claim, quiet for at least 1 hour, no open files, Git checks pass where applicable | candidate | `inspect_folder` |
 | unclaimed | Adopt under a watched root and rescan | found | `adopt` |
 | kept | Retry after failure, timeout or renewal | found | `inspect_folder` |
 | review | Resume after manual review | found | `inspect_folder` |

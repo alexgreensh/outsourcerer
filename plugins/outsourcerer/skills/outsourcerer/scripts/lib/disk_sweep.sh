@@ -10,7 +10,7 @@ _osrc_inventory() {
 _osrc_disk_dispatch() {
   case "${1:-status}" in
     claim|release|check) _osrc_folder "$@" ;;
-    watch|scan|adopt) _osrc_inventory "$@" ;;
+    watch|unwatch|scan|adopt) _osrc_inventory "$@" ;;
     build-dir) shift; _osrc_disk_build_dir "$@" ;;
     status)
       [ "$#" -eq 0 ] || shift
@@ -24,14 +24,15 @@ disk check PATH     Show the current claim, state and reason as JSON.
 disk release PATH   End the claim and leave the folder in place.
 disk build-dir [--until COND]   Print a new claimed path. Defaults to the current job or session.
 disk watch ROOT     Include this project folder in future scans.
+disk unwatch ROOT   Stop watching this exact path, even if it is gone.
 disk scan           List build output and worktrees. Nothing is removed.
 disk adopt PATH --until COND   Claim a watched folder with an end condition.
 disk status         Show free space, measured gains, decisions and growth.
 disk resume         Resume paused lanes.
-Add --json to watch, scan, adopt or status for machine-readable output.
+Add --json to watch, unwatch, scan, adopt or status for machine-readable output.
 EOF
       ;;
-    *) echo "disk: claim | check | release | build-dir | watch | scan | adopt | status | resume" >&2; return 2 ;;
+    *) echo "disk: claim | check | release | build-dir | watch | unwatch | scan | adopt | status | resume" >&2; return 2 ;;
   esac
 }
 
