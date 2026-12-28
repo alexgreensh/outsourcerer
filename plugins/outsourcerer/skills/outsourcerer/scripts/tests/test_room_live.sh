@@ -24,6 +24,19 @@ two="$(OSRC_HOME="$ROOT/two" room join "$link" --as sky --no-open)"
 case "$two" in http://127.0.0.1:*/#*) ;; *) echo 'FAIL: expected second page link'; exit 1 ;; esac
 [ "$one" != "$two" ]
 [ "$(OSRC_HOME="$ROOT/two" room ls)" = 'demo as sky' ]
+if room forget >/dev/null 2>&1; then exit 1; fi
+if room forget demo extra >/dev/null 2>&1; then exit 1; fi
+if refusal="$(room forget demo 2>&1)"; then echo 'FAIL: forgot a live room'; exit 1; fi
+case "$refusal" in *'use room close demo'*) ;; *) echo 'FAIL: missing close advice'; exit 1 ;; esac
+[ "$(room ls)" = 'demo as ash (owner)' ]
+node - "$ROOT"/{one,two}/rooms/*.json <<'NODE'
+const assert = require('node:assert/strict')
+const [owner, guest] = process.argv.slice(2).map(file => JSON.parse(require('node:fs').readFileSync(file)))
+assert.ok(Number.isInteger(owner.hostPid) && owner.hostPid > 0)
+assert.equal(owner.hostPid, guest.hostPid)
+process.kill(owner.hostPid, 0)
+NODE
+echo 'PASS: forget requires one name, protects the live room and records the host PID for both members'
 if OSRC_HOME="$ROOT/two" room close >/dev/null 2>&1; then exit 1; fi
 if room listen --agent arbitrary --share "$ROOT" >/dev/null 2>&1; then exit 1; fi
 OSRC_HOME="$ROOT/two" room leave

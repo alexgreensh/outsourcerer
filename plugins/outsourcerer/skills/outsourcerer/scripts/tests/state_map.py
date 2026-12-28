@@ -12,6 +12,8 @@ JSON_STATE = r'(?<!check)\.state *= *\\?"' + WORD + r'\\?"'
 WRITES = {
     "difference": r'coverage\["assignment"\] = "' + WORD + r'"',
     "room_lifetime": r"\broomState = '" + WORD + "'",
+    "room_record": r"\brecordState = '" + WORD + "'",
+    "room_notice": r"\bnoticeState = '" + WORD + "'",
     "room_member": r"\.memberState = '" + WORD + "'",
     "room_invite": r"\.inviteState = '" + WORD + "'",
     "room_message": r"\.messageState = '" + WORD + "'",

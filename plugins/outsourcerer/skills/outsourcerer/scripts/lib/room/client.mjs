@@ -41,7 +41,7 @@ export async function join(link, name) {
   const signature = await sign(me.sign, ['join', origin, token, name, auth])
   const info = await post({ origin, room }, '/join', token, { name, auth, verify: me.verify, signature })
   if (info.room !== room) throw Error('Wrong room.')
-  return { name: info.name, room, origin, me }
+  return { name: info.name, room, origin, me, hostPid: info.hostPid }
 }
 
 export function client(config, role = 'page') {

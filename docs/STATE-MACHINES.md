@@ -535,6 +535,26 @@ Refused relays leave the rule unchanged. A successful relay records the session 
 | idle | Owner closes | closed | `command` |
 | connected | Owner closes | closed | `command` |
 
+## Local room record
+
+<!-- machine: room_record; files: lib/room/records.mjs; start: saved; final: forgotten; derived: saved -->
+
+| From | Event | To | Function |
+|---|---|---|---|
+| saved | Membership verified or host answers the signed challenge | live | `probe` |
+| saved | Timeout, refused connection or unrecognized service | unreachable | `probe` |
+| saved | Missing or ambiguous name, cancel before probing | saved | `forgetRoom` |
+| live | Forget refused, use room close | live | `forgetRoom` |
+| live | Connection lost on retry | unreachable | `probe` |
+| unreachable | Resume after successful retry | live | `probe` |
+| unreachable | Host still running, unknown PID, changed record or removal error, retry later | unreachable | `forgetRoom` |
+| unreachable | Explicit forget with host confirmed gone | forgotten | `forgetRoom` |
+| unreachable | Listing confirms ended membership, or port refuses connection with no recorded PID or a dead host | forgotten | `active` |
+| live | Leave or close succeeds | forgotten | `forget` |
+
+Each command checks the saved record again. Forget never runs the listing cleanup
+on other rooms. Cancelling before removal leaves the record available for retry.
+
 ## Room member
 
 <!-- machine: room_member; files: lib/room/relay.mjs; start: invited; final: left removed; derived: invited -->
@@ -595,6 +615,19 @@ Refused relays leave the rule unchanged. A successful relay records the session 
 | answering | Last chunk | answered | `answer` |
 | answering | Failure or timeout | no-answer | `answer` |
 | answering | Listener stops | cancelled | `answer` |
+
+## Claude room notice
+
+<!-- machine: room_notice; files: lib/room/claude.mjs; start: available; final: mentioned -->
+
+| From | Event | To | Function |
+|---|---|---|---|
+| available | Ordinary answer, refusal, timeout or cancellation before formatting | available | `answer` |
+| available | Relevant notice included in an answer | mentioned | `format` |
+| available | Live or replayed agent answer already contains the notice | mentioned | `observe` |
+| mentioned | Follow-up or retry, omit repeated notice | mentioned | `format` |
+
+Each listener starts fresh and observes the agent messages it can read on replay.
 
 ## Room agent
 
