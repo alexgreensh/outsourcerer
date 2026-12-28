@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # lib/hub-report.sh -- Mission Control that is never empty. Sourced by outsourcerer.sh; defines
-# functions only. Bash 3.2 and Git Bash safe: no python, mkfifo, flock or /dev/fd on any path here.
+# functions only. Question edits use the same Python module as the local page.
 #
 # Three things live here:
 #  1. Heartbeat + lane memory. $OSRC_HOME/hub/seen/<claude-sid>/ exists once a Claude session has used
@@ -174,6 +174,29 @@ their age and never hide newer lane activity.
 EOF
 }
 
+_osrc_cards() {
+  python3 -I "$(dirname "${BASH_SOURCE[0]}")/hub_cards.py" "$OSRC_HOME" "$@"
+}
+
+cmd_hub_cards() {
+  case "${1:-}" in
+    list) cmd_hub_export | _osrc_cards "$@" ;;
+    preferences) [ "$#" = 1 ] || die "hub cards preferences reads the current session"; _osrc_cards preferences "$(_osrc_hub_sid)" ;;
+    feedback|wake|snooze|-h|--help) _osrc_cards "$@" ;;
+    *) echo "usage: hub cards list | preferences | snooze OWNER ID <ISO-time|report> | wake OWNER ID | feedback OWNER ID <text>" >&2; return 2 ;;
+  esac
+}
+
+_osrc_card_feedback_event() {
+  local owner="$1" f="$OSRC_HOME/hub/cards/$1.json" pending
+  [ -f "$f" ] && [ ! -L "$f" ] && [ ! -L "$OSRC_HOME/hub" ] && [ ! -L "$OSRC_HOME/hub/cards" ] || return 0
+  pending="$(jq -er '.pending | strings | select(test("^[a-f0-9]{32}$"))' "$f" 2>/dev/null)" || return 0
+  if _sv_append card card "You have writing feedback on a question. Read it before asking again." \
+    "$SCRIPT_PATH hub cards preferences" supervise "$owner"; then
+    _osrc_cards _ack "$owner" "$pending"
+  fi
+}
+
 cmd_hub_report() {
   local pkey="" st="" pct="" eta="" nxt="" name="" ask="" weight="High" done_ask="" board="" any=0 v why="" rec="" when="" opts='[]' nopt=0
   while [ "$#" -gt 0 ]; do
@@ -241,7 +264,7 @@ cmd_hub_report() {
     [ -f "$board" ] && [ ! -L "$board" ] || die "hub report: --board takes a JSON file"
     jq -e '(.tasks | type == "array" and length > 0) and all(.tasks[]; (.short | type == "string") and (.short | test(" ")))' "$board" >/dev/null 2>&1 \
       || die "hub report: --board needs .tasks[] each with a human .short name (words, not a code name)"
-    _osrc_hub_write_json "$hub/projects/$sid.json" '(if type == "object" then . else {} end) + {board:$b[0], reportedAt:$now}' --slurpfile b "$board" --arg now "$now" || return 1
+    _osrc_cards _board "$sid" "$now" < "$board" || return 1
     said="board"
   fi
   if [ -n "$st$pct$eta$nxt$name$pkey" ]; then
@@ -259,25 +282,17 @@ cmd_hub_report() {
     [ -n "$st" ] && said="$st"
     [ -n "$pct" ] && said="${said:+$said, }$pct%"
   fi
-  local dfile="$hub/decisions/$sid.json" newid=""
+  local newid="" request=null
   if [ -n "$ask" ]; then
-    newid="$(jq -r 'if type == "array" then . elif (.decisions | type) == "array" then .decisions else [] end
-      | [.[] | .id // "" | select(test("^D[0-9]+$")) | .[1:] | tonumber] | "D\((max // 0) + 1)"' "$dfile" 2>/dev/null)"
-    [ -n "$newid" ] || newid="D1"
-    _osrc_hub_write_json "$dfile" '
-      (if type == "array" then . elif type == "object" and (.decisions | type) == "array" then .decisions else [] end)
-      + [{id:$id, q:$q, short:($q | if length > 70 then .[0:69] + "…" else . end), status:"wait", weight:$w, askedAt:$now,
-          why:$why, options:$opts} + (if $rec == "" then {} else {rec:$rec} end) + (if $when == "" then {} else {when:$when} end)]' \
-      --arg id "$newid" --arg q "$ask" --arg w "$weight" --arg now "$now" --arg why "$why" --arg rec "$rec" --arg when "$when" --argjson opts "$opts" || return 1
+    request="$(jq -cn --arg q "$ask" --arg w "$weight" --arg why "$why" --arg rec "$rec" --arg when "$when" --argjson opts "$opts" '
+      {q:$q, weight:$w, why:$why, rec:$rec, options:$opts} + (if $when == "" then {} else {when:$when} end)')" || return 1
   fi
-  if [ -n "$done_ask" ]; then
-    jq -e --arg id "$done_ask" '(if type == "array" then . else (.decisions // []) end) | any(.[]; .id == $id)' "$dfile" >/dev/null 2>&1 \
-      || die "hub report: no question '$done_ask' on this session's card"
-    _osrc_hub_write_json "$dfile" '
-      (if type == "array" then . else (.decisions // []) end)
-      | map(if .id == $id then . + {status:"done", doneAt:$now} else . end)' --arg id "$done_ask" --arg now "$now" || return 1
+  if [ -n "$ask$done_ask" ]; then
+    newid="$(_osrc_cards _report "$sid" "$done_ask" <<<"$request")" || return 1
+    if [ -n "$newid" ] && [ "$newid" = "$done_ask" ]; then done_ask=""; fi
   fi
   osrc_hub_beat "$sid"
+  if [ -f "$hub/cards/$sid.json" ]; then _osrc_cards _notify "$sid" || return 1; fi
   printf 'Mission Control updated%s%s%s.\n' "${said:+ ($said)}" "${newid:+; question $newid is waiting on you}" "${done_ask:+; $done_ask closed}"
   ! type _osrc_phone_say >/dev/null 2>&1 || _osrc_phone_say
   if [ -n "$board" ] && type _sg_board_unnamed >/dev/null 2>&1; then

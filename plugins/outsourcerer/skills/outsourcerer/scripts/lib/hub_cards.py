@@ -1,0 +1,477 @@
+"""Question history, reminders and private feedback for the reporting session."""
+import argparse
+import contextlib
+import datetime as dt
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import sys
+import tempfile
+import time
+import uuid
+
+RECENT = 300
+FALLBACK = 86400
+SLUG = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}")
+CLOSED = "done decided answered closed resolved approved settled declined dropped".split()
+
+
+def valid(value):
+    if not isinstance(value, str) or not SLUG.fullmatch(value):
+        raise ValueError("Invalid session or decision id")
+    return value
+
+
+def stamp(epoch):
+    return dt.datetime.fromtimestamp(epoch, dt.timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def epoch(value):
+    try:
+        return dt.datetime.fromisoformat(str(value).replace("Z", "+00:00")).timestamp()
+    except (OSError, ValueError, OverflowError):
+        return 0
+
+
+def norm(value):
+    return " ".join(str(value).casefold().split())
+
+
+def similarity(a, b):
+    if norm(a) == norm(b):
+        return 1
+    left, right = (set(re.findall(r"\w+", norm(x))) for x in (a, b))
+    # A different amount, issue number or negation can reverse the decision.
+    if any(w.isdigit() or w in {"not", "never", "no", "without"} for w in left ^ right):
+        return 0
+    score = len(left & right) / max(1, len(left | right))
+    return score if score >= .45 else 0
+
+
+def rows(doc):
+    if isinstance(doc, dict):
+        doc = doc.get("decisions", [])
+    if not isinstance(doc, list):
+        raise ValueError("Invalid decisions file")
+    return doc
+
+
+def board_rows(board):
+    # Missing or null decisions are common on boards that only publish tracks.
+    items = board.get("decisions") if isinstance(board, dict) else None
+    return items if isinstance(items, list) else []
+
+
+def question(row):
+    return next((str(row[k]) for k in ("q", "question", "title", "name", "short", "what", "text", "decision")
+                 if isinstance(row.get(k), (str, int)) and str(row[k]).strip()), "")
+
+
+def state(row):
+    status = norm(row.get("status", ""))
+    if status in ("note", "rule", "info"):
+        return "note"
+    answer = any(isinstance(row.get(k), str) and norm(row[k]) and not re.fullmatch(
+        r"pending|tbd|waiting|none|open|n/?a|[?.-]+", norm(row[k])) for k in ("a", "answer"))
+    if status in CLOSED or (not status and answer):
+        return "done"
+    if (not status and not row.get("q") and not row.get("question") and not row.get("options")
+            and not row.get("rec") and not question(row).rstrip().endswith("?")):
+        return "note"
+    return "wait"
+
+
+def snapshot(row):
+    result = {k: row[k] for k in ("id", "owner", "status", "why", "rec", "options",
+                                  "askedAt", "doneAt", "answer", "note") if k in row}
+    result["q"] = question(row)
+    if row.get("a") and not result.get("answer"):
+        result["answer"] = row["a"]
+    return result
+
+
+def history(row):
+    return [x for x in row.get("history", []) if isinstance(x, dict)] if isinstance(row.get("history"), list) else []
+
+
+def revise(new, old, answer):
+    prev = snapshot(old)
+    if answer:
+        prev.update(answer=answer.get("choice"), note=answer.get("note"), doneAt=answer.get("at"))
+    if state(old) == "wait" and not answer:
+        new["thread"] = old.get("thread") or norm(question(old))
+    # Byte-identical reposts must never inherit an answer or a pending draft.
+    new.update(history=history(old) + [prev], revision=uuid.uuid4().hex)
+
+
+def read(path, default):
+    if path.parent.is_symlink() or path.is_symlink():
+        raise ValueError("Refusing linked card data")
+    try:
+        with open(path, encoding="utf-8", opener=lambda p, f: os.open(
+                p, f | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))) as stream:
+            if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                raise ValueError("Expected a regular file")
+            return json.load(stream)
+    except FileNotFoundError:
+        return default
+
+
+def write(path, doc):
+    if path.is_symlink() or path.parent.is_symlink():
+        raise ValueError("Refusing linked card data")
+    fd, tmp = tempfile.mkstemp(dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            json.dump(doc, stream, ensure_ascii=False)
+            stream.write("\n")
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+class Cards:
+    def __init__(self, home):
+        self.hub = Path(home) / "hub"
+        self.folder = self.hub / "cards"
+
+    def path(self, sub, owner):
+        if self.hub.is_symlink():
+            raise ValueError("Refusing linked hub")
+        return self.hub / sub / (valid(owner) + ".json")
+
+    @contextlib.contextmanager
+    def lock(self, owner):
+        # Lock a stable inode, not the JSON that gets replaced on each edit.
+        path = self.path("cards", owner).with_suffix(".lock")
+        if self.folder.is_symlink() or path.is_symlink():
+            raise ValueError("Refusing linked card folder")
+        self.folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        fd = os.open(path, os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
+        with os.fdopen(fd, "r+b") as stream:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise ValueError("Invalid lock file")
+            if os.name == "nt":
+                import msvcrt
+                msvcrt.locking(stream.fileno(), msvcrt.LK_LOCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(fd, fcntl.LOCK_EX)
+            yield
+
+    def answered(self, owner, row):
+        try:
+            path = self.hub / "answers" / (valid(owner) + "--" + valid(row["id"]) + ".json")
+            if self.hub.is_symlink():
+                return {}
+            answer = read(path, {})
+        except (KeyError, OSError, ValueError):
+            return {}
+        if (isinstance(answer, dict) and answer.get("revision", "") == row.get("revision", "")
+                and (not answer.get("question") or norm(answer["question"]) == norm(question(row)))):
+            return answer
+        return {}
+
+    def report(self, owner, close, ask):
+        with self.lock(owner):
+            path = self.path("decisions", owner)
+            doc = read(path, [])
+            if isinstance(doc, dict):
+                doc.setdefault("decisions", [])
+            items = rows(doc)
+            now = time.time()
+            current = {str(d.get("id")): d for d in items if isinstance(d, dict) and d.get("id")}
+            if close:
+                if close not in current:
+                    raise ValueError("No question '%s' on this session's card" % close)
+                current[close].update(status="done", doneAt=stamp(now))
+            key = ""
+            if ask:
+                project = read(self.path("projects", owner), {})
+                if isinstance(project, dict) and project.get("project"):
+                    ask["cardProject"] = project["project"]
+                matches = []
+                for key, old in current.items():
+                    if not SLUG.fullmatch(key) or old.get("cardProject") != ask.get("cardProject"):
+                        continue
+                    score = similarity(question(old), ask["q"])
+                    if not score or state(old) == "note":
+                        continue
+                    answer = self.answered(owner, old)
+                    closed = state(old) == "done" or bool(answer)
+                    ended = epoch(old.get("doneAt") or answer.get("at"))
+                    if closed and not 0 <= now - ended <= RECENT:
+                        continue
+                    matches.append((score, not closed, epoch(old.get("askedAt")), key, answer))
+                q = ask["q"]
+                ask.update(status="wait", askedAt=stamp(now), short=q if len(q) <= 70 else q[:69] + "…",
+                           thread=uuid.uuid4().hex)
+                if matches:
+                    _, _, _, key, answer = max(matches)
+                    old = current[key]
+                    revise(ask, old, answer)
+                    ask["id"] = key
+                    old.clear()
+                    old.update(ask)
+                else:
+                    key = "D%d" % (max((int(k[1:]) for k in current if re.fullmatch(r"D\d+", k)), default=0) + 1)
+                    items.append(dict(ask, id=key))
+            write(path, doc)
+            return key
+
+    def publish(self, owner, board, reported_at):
+        """Board refreshes often repeat the entire list unchanged. Keep those revisions stable."""
+        with self.lock(owner):
+            path = self.path("projects", owner)
+            doc = read(path, {})
+            before = doc.get("board") or {}
+            previous = [x for x in board_rows(before) if isinstance(x, dict) and question(x) and state(x) != "note"]
+            now = time.time()
+            for row in board_rows(board):
+                if not isinstance(row, dict) or not question(row) or state(row) == "note":
+                    continue
+                if state(row) == "done":
+                    row.setdefault("doneAt", reported_at)
+                matches = [(similarity(question(row), question(old)), old.get("id") == row.get("id"), i)
+                           for i, old in enumerate(previous)]
+                score, same_id, index = max(matches, default=(0, False, 0))
+                if not score:
+                    continue
+                old = previous.pop(index)
+                if state(old) == "done" and state(row) == "wait":
+                    if not 0 <= now - epoch(old.get("doneAt")) <= RECENT:
+                        row.update(revision=uuid.uuid4().hex, thread=uuid.uuid4().hex)
+                        continue
+                elif same_id and norm(question(row)) == norm(question(old)):
+                    for field in ("history", "thread", "revision", "doneAt"):
+                        if field in old and (field != "doneAt" or state(row) == "done"):
+                            row[field] = old[field]
+                    if old.get("askedAt"):
+                        row.setdefault("askedAt", old["askedAt"])
+                    continue
+                row.setdefault("askedAt", reported_at)
+                revise(row, old, self.answered(owner, old))
+            doc.update(board=board, reportedAt=reported_at)
+            write(path, doc)
+
+    def lookup(self, owner, key):
+        session = rows(read(self.path("decisions", owner), []))
+        project = read(self.path("projects", owner), {})
+        board = project.get("board") if isinstance(project, dict) else None
+        candidates = {}
+        for group in (session, board_rows(board)):
+            for i, row in enumerate(group, 1):
+                if not isinstance(row, dict) or not question(row):
+                    continue
+                rid = str(row.get("id") or "D%d" % i)
+                if rid in candidates and norm(question(candidates[rid])) != norm(question(row)):
+                    rid = "B-" + rid
+                candidates[rid] = dict(row, id=rid, q=question(row))
+        if key not in candidates:
+            raise ValueError("Unknown question")
+        return candidates[key]
+
+    def change(self, body):
+        if not isinstance(body, dict):
+            raise ValueError("Expected a card action")
+        owner, key = valid(body.get("owner")), valid(body.get("id"))
+        with self.lock(owner):
+            row = self.lookup(owner, key)
+            if (body.get("q", row["q"]) != row["q"] or body.get("revision", row.get("revision")) != row.get("revision")
+                    or state(row) != "wait" or self.answered(owner, row)):
+                raise ValueError("Question changed or closed. Refresh first.")
+            path = self.path("cards", owner)
+            data = read(path, {})
+            now, action, value = time.time(), body.get("action"), body.get("value")
+            if action == "feedback":
+                if not isinstance(value, str) or not 0 < len(value.strip()) <= 500:
+                    raise ValueError("Use 1 to 500 characters of feedback")
+                note = " ".join(value.split())
+                prefs = data.setdefault("preferences", {})
+                prefs[norm(note)] = dict(id=key, at=stamp(now), feedback=note, q=row["q"])
+                data["pending"] = uuid.uuid4().hex
+            elif action in ("snooze", "wake"):
+                event = action == "snooze" and value == "report"
+                until = now if action == "wake" else now + FALLBACK if event else epoch(value)
+                if action == "snooze" and until <= now:
+                    raise ValueError("Choose a future ISO date and time or report")
+                data.setdefault("reminders", {})[key] = dict(
+                    thread=row.get("thread") or norm(row["q"]), until=stamp(until), event=event)
+            else:
+                raise ValueError("Unknown card action")
+            write(path, data)
+            return {"ok": True}
+
+    def acknowledge(self, owner, pending):
+        with self.lock(owner):
+            path = self.path("cards", owner)
+            data = read(path, {})
+            if pending and data.get("pending") == pending:
+                del data["pending"]
+                write(path, data)
+
+    def preferences(self, owner, reporting=False):
+        with self.lock(owner):
+            path = self.path("cards", owner)
+            data = read(path, {})
+            changed = data.pop("pending", None) is not None
+            if reporting:
+                now = time.time()
+                for reminder in data.get("reminders", {}).values():
+                    if reminder.get("event") and epoch(reminder.get("until")) > now:
+                        reminder.update(until=stamp(now), event=False)
+                        changed = True
+            if changed:
+                write(path, data)
+            return list(data.get("preferences", {}).values())
+
+    def write_answer(self, body, id_pattern, save):
+        if not isinstance(body, dict):
+            return None, "body must be a JSON object"
+        aid = body.get("id")
+        if not isinstance(aid, str) or not id_pattern.fullmatch(aid):
+            return None, "bad answer id"
+        choice, note = ("" if body.get(k) is None else body[k] for k in ("choice", "note"))
+        # The page offers "your own answer" in the note, so a note alone is a full
+        # answer (a typed-only answer used to 400 and vanish). One of the two
+        # must carry text.
+        if not isinstance(choice, str) or len(choice) > 4000:
+            return None, "bad choice"
+        if not isinstance(note, str) or len(note) > 4000:
+            return None, "bad note"
+        if not choice.strip() and not note.strip():
+            return None, "empty answer"
+        rec = {
+            "project": str(body.get("project") or "")[:200],
+            "decision": str(body.get("decision") or "")[:200],
+            "question": str(body.get("question") or "")[:2000],
+            "choice": choice.strip()[:4000],
+            "note": note.strip()[:4000],
+            "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        }
+        try:
+            if "revision" in body:
+                owner, key = valid(rec["project"]), valid(rec["decision"])
+                if aid != owner + "--" + key:
+                    return None, "wrong question id"
+                with self.lock(owner):
+                    row = self.lookup(owner, key)
+                    if (body["revision"] != row.get("revision") or rec["question"] != row["q"]
+                            or state(row) != "wait"):
+                        return None, "question changed, refresh first"
+                    if row.get("revision"):
+                        rec["revision"] = row["revision"]
+                    save("answers", aid + ".json", rec)
+            else:
+                save("answers", aid + ".json", rec)
+        except ValueError:
+            return None, "invalid question"
+        except OSError as e:
+            return None, "cannot write answer: %s" % str(e)[:200]
+        return rec, None
+
+    def deck(self, doc):
+        """Project a fresh queue over the raw export, including a cached one."""
+        now, reminders, projects = time.time(), {}, []
+        for project in doc.get("projects", []):
+            if not project.get("decisions"):
+                projects.append(project)
+                continue
+            cards = []
+            for source in project["decisions"]:
+                if not isinstance(source, dict):
+                    continue
+                row = dict(source)
+                if row.get("owner") and row["owner"] not in (project.get("members") or []):
+                    row.pop("owner")
+                owner = row.get("owner") or project["id"]
+                key = row.get("id")
+                # Only the local reminder file may take something out of the queue.
+                row.pop("snooze", None)
+                if state(row) == "wait" and isinstance(key, str) and isinstance(owner, str):
+                    if owner not in reminders:
+                        try:
+                            data = read(self.path("cards", owner), {})
+                            reminders[owner] = data.get("reminders") if isinstance(data, dict) else {}
+                        except (OSError, ValueError):
+                            reminders[owner] = {}
+                    group = reminders[owner]
+                    rec = group.get(key) if isinstance(group, dict) else None
+                    if isinstance(rec, dict) and rec.get("thread") == (row.get("thread") or norm(question(row))):
+                        until = epoch(rec.get("until"))
+                        if until > now:
+                            row["snooze"] = {"until": rec["until"], "event": bool(rec.get("event"))}
+                        elif until > epoch(row.get("confirmedAt") or row.get("askedAt")):
+                            row["confirmedAt"] = rec["until"]
+                    answer = self.answered(owner, row)
+                    if answer:
+                        row.update(status="done", doneAt=answer.get("at"), answer=answer.get("choice") or answer.get("note"))
+                cards.append(row)
+            projects.append(dict(project, decisions=fold(cards)))
+        return dict(doc, projects=projects)
+
+
+def fold(cards):
+    # A repost from another session must not wake a sleeping question. Keep its
+    # original owner for cancellation, then return to the newest open copy.
+    active = sorted((r for r in cards if state(r) == "wait"),
+                    key=lambda r: (bool(r.get("snooze")), epoch(r.get("askedAt"))), reverse=True)
+    visible, folded = [], set()
+    for row in active + [r for r in cards if state(r) == "done"]:
+        ended = epoch(row.get("doneAt"))
+        options = [(similarity(question(r), question(row)), i) for i, r in enumerate(visible)
+                   if r.get("cardProject") == row.get("cardProject")
+                   and (state(row) == "wait" or (ended and 0 <= epoch(r.get("askedAt")) - ended <= RECENT))]
+        score, index = max(options, default=(0, 0))
+        if score:
+            target = visible[index]
+            target["history"] = history(row) + [snapshot(row)] + history(target)
+            folded.add(id(row))
+        elif state(row) == "wait":
+            visible.append(row)
+    return [r for r in cards if id(r) not in folded]
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="outsourcerer hub cards")
+    parser.add_argument("home", help=argparse.SUPPRESS)
+    commands = parser.add_subparsers(dest="action", required=True)
+    commands.add_parser("list", help="show questions with their history, owners and reminders")
+    for name in ("wake", "snooze", "feedback"):
+        sub = commands.add_parser(name)
+        sub.add_argument("owner")
+        sub.add_argument("id")
+        if name != "wake":
+            sub.add_argument("value", help="ISO date and time or report" if name == "snooze" else "writing feedback")
+    commands.add_parser("preferences", help="read feedback for this session").add_argument("owner")
+    args = parser.parse_args()
+    cards = Cards(args.home)
+    if args.action == "list":
+        result = [{**r, "project": p["id"], "owner": r.get("owner") or p["id"]}
+                  for p in cards.deck(json.load(sys.stdin))["projects"] for r in p.get("decisions", [])]
+    elif args.action == "preferences":
+        result = cards.preferences(args.owner)
+    else:
+        result = cards.change(vars(args))
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+
+
+if __name__ == "__main__":
+    try:
+        if len(sys.argv) == 5 and sys.argv[2] == "_report":
+            print(Cards(sys.argv[1]).report(sys.argv[3], sys.argv[4], json.load(sys.stdin)))
+        elif len(sys.argv) == 5 and sys.argv[2] == "_board":
+            Cards(sys.argv[1]).publish(sys.argv[3], json.load(sys.stdin), sys.argv[4])
+        elif len(sys.argv) == 5 and sys.argv[2] == "_ack":
+            Cards(sys.argv[1]).acknowledge(sys.argv[3], sys.argv[4])
+        elif len(sys.argv) == 4 and sys.argv[2] == "_notify":
+            for item in Cards(sys.argv[1]).preferences(sys.argv[3], reporting=True):
+                print("Writing feedback only (never approval) for %s: %s" %
+                      (valid(item["id"]), json.dumps(item["feedback"])))
+        else:
+            main()
+    except (OSError, ValueError, TypeError, AttributeError, KeyError) as exc:
+        sys.exit("hub cards: %s" % (exc.strerror if isinstance(exc, OSError) else exc))

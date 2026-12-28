@@ -10,6 +10,7 @@ WORD = r"([a-z][a-z_-]*\??)"
 JSON_STATE = r'(?<!check)\.state *= *\\?"' + WORD + r'\\?"'
 # How each machine writes its state in the code.
 WRITES = {
+    "card": r'\bstatus="' + WORD + r'"',
     "job": r'echo "?' + WORD + r'"? > "\$(?:jd|1)/status"',
     "loop": r"(?:\bstate=\"" + WORD + r"\"|printf '" + WORD + r"\\n' > \"\$(?:d|ldir)/state\")",
     "verdict": r"printf '?(passed|failed|blocked)\b",

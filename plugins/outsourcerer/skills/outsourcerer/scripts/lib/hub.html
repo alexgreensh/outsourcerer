@@ -223,6 +223,14 @@ section > h2 { margin: 0; font-size: 1.5rem; font-weight: 600; text-wrap: balanc
 .go:disabled { opacity: .6; cursor: default; }
 .saved { font-weight: 600; color: var(--up); }
 .saved.err { color: var(--down); }
+.card-tools { min-width: 0; overflow-wrap: anywhere; font-size: .94rem; color: var(--ink); }
+.card-tools summary { cursor: pointer; font-weight: 600; padding: 10px 0; }
+.card-tools .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 6px 0; }
+.card-tools input, .card-tools button { min-width: 0; max-width: 100%; min-height: 44px; font: inherit; font-size: 1rem; color: var(--ink); background: var(--card); padding: 7px 10px; border: 1.5px solid var(--edge); border-radius: 12px; }
+.card-tools input { flex: 1 1 14rem; }
+.card-tools button { cursor: pointer; white-space: normal; }
+.card-tools button:hover { background: var(--hi); color: var(--on-hi); }
+.card-tools button:disabled { opacity: .6; }
 .ans textarea::placeholder { color: var(--ink); opacity: .7; }
 .empty h1, .empty p { margin: 0; }
 a.pill { text-decoration: none; color: inherit; }
@@ -398,6 +406,7 @@ a.pill svg { width: 13px; height: 13px; }
     const s = sig(snap); if (s === sigP && !firstPull && !pullErr) { const ex = {}; snap.docs.forEach((d) => { ex[d.id] = d.data().exported_at; }); projects.forEach((p) => { if (ex[p.id] !== undefined) p.exported_at = ex[p.id]; }); if (A && A.refresh(projects).moved) { renderRail(); pollRender(); } return; } sigP = s;
     pullErr = '';
     projects = snap.docs.map((d) => Object.assign({ id: d.id }, d.data())).map((p) => (window.OSRC_HUB_CLEAN ? OSRC_HUB_CLEAN.project(p) : p)).filter((p) => p.status !== 'archived').sort((a, b) => (a.order || 99) - (b.order || 99));
+    scheduleWake();
     if (firstPull) { current = pickStart(); firstPull = false; } else if (current && !projects.some((p) => p.id === current)) current = null;
     if (A) A.refresh(projects); renderRail(); pollRender();   // count first: the sidebar shows the same number; the title counts even while a render is held
   }
@@ -438,6 +447,10 @@ a.pill svg { width: 13px; height: 13px; }
     }
     function pullAll() { pull('projects').catch(() => {}); pull('limits').catch(() => {}); pull('answers').catch(() => {}); }
     return {
+      async card(obj) {
+        await api('/api/cards', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(obj) });
+        await pull('projects');
+      },
       collection(name) {
         return {
           onSnapshot(ok, err) {
@@ -468,7 +481,7 @@ a.pill svg { width: 13px; height: 13px; }
           set(obj) {
             const id = String(path).replace(/^answers\//, '');
             return api('/api/answers', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ id, project: obj.project, decision: obj.decision, question: obj.question, choice: obj.choice, note: obj.note }) });
+              body: JSON.stringify({ id, project: obj.project, decision: obj.decision, question: obj.question, revision: obj.revision, choice: obj.choice, note: obj.note }) });
           },
         };
       },
@@ -632,8 +645,25 @@ a.pill svg { width: 13px; height: 13px; }
   // A saved answer belongs to the question it was given to. Boards reuse ids (D1 again next week), so a stored
   // question that reads differently is another question, and that one is still open.
   const same = (a, b) => { const n = (s) => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim(); return n(a) === n(b); };
-  const answerOf = (p, d) => { const a = answers[(d.owner || p.id) + '--' + d.id]; return a && (!a.question || same(a.question, d.q)) ? a : null; };
-  const openDecs = (p) => (p.decisions || []).filter((d) => d.status !== 'done' && d.status !== 'note' && (d.q || d.short) && !answerOf(p, d)).sort(byWeight);
+  const answerOf = (p, d) => { const a = answers[(d.owner || p.id) + '--' + d.id]; return a && (a.revision || '') === (d.revision || '') && (!a.question || same(a.question, d.q)) ? a : null; };
+  const unanswered = (p) => (p.decisions || []).filter((d) => d.status !== 'done' && d.status !== 'note' && (d.q || d.short) && !answerOf(p, d));
+  const sleeping = (d) => d.snooze && Date.parse(d.snooze.until) > Date.now();
+  const openDecs = (p) => unanswered(p).filter((d) => !sleeping(d)).sort(byWeight);
+  let wakeTimer;
+  function scheduleWake() {
+    clearTimeout(wakeTimer);
+    let next = Infinity;
+    projects.forEach((p) => unanswered(p).filter(sleeping).forEach((d) => { next = Math.min(next, Date.parse(d.snooze.until)); }));
+    if (Number.isFinite(next)) wakeTimer = setTimeout(() => {
+      scheduleWake(); renderRail(); pollRender();
+    }, Math.max(1, Math.min(2147483647, next - Date.now())));
+  }
+  function reminders(ps) {
+    if (!D || !D.reminder) return null;
+    const body = el('div', 'decs'); let n = 0;
+    ps.forEach((p) => unanswered(p).filter(sleeping).forEach((d) => { body.append(D.reminder(p, d)); n++; }));
+    return n ? FO.make('mc-snoozed', 'mc-snoozed', 'Snoozed (' + n + ')', body, false, el, ic) : null;
+  }
   const stuckIn = (p) => { const AT = window.OSRC_HUB_ATTN; return AT && AT.stuck ? AT.stuck(p) : 0; };
   const openNow = (p) => { const C = window.OSRC_HUB_CLEAN; return openDecs(p).filter((d) => !(C && C.decOld && C.decOld(p, d))); };   // the same count everywhere
 
@@ -785,11 +815,13 @@ a.pill svg { width: 13px; height: 13px; }
         if (now.length) sec.appendChild(grid(now));
         if (old.length) sec.append(foldAs('mc-old-' + p.id, old.length + (old.length === 1 ? ' older question, may be settled already' : ' older questions, may be settled already'), grid(old), false));
       }
+      const later = reminders([p]); if (later) sec.append(later);
       const rules = (p.decisions || []).filter((d) => d.status === 'note' && d.q);   // stated on the board, nothing to answer
       if (rules.length) { const ul = el('ul'); rules.forEach((d) => ul.appendChild(el('li', 'dli', d.q))); sec.append(foldAs('mc-rules-' + p.id, 'Ground rules (' + rules.length + ')', ul)); }
       const done = (p.decisions || []).filter((d) => d.status === 'done' || answerOf(p, d));
       if (done.length) {
-        const ul = el('ul'); done.forEach((d) => { const a = answerOf(p, d); const li = el('li', 'dli'); li.append(tags(d), el('span', null, (d.q || d.short) + (a ? ' You said: ' + (a.choice || a.note) : d.answer ? ' You said: ' + d.answer : ''))); ul.appendChild(li); });
+        const ul = el('ul'); done.forEach((d) => { const a = answerOf(p, d); const li = el('li', 'dli'); li.append(tags(d), el('span', null, (d.q || d.short) + (a ? ' You said: ' + (a.choice || a.note) : d.answer ? ' You said: ' + d.answer : '')));
+          const previous = D && D.past && D.past(d); if (previous) li.append(previous); ul.appendChild(li); });
         sec.append(foldAs('mc-done-' + p.id, 'Already decided (' + done.length + ')', ul));
       }
       main.appendChild(sec);
@@ -872,7 +904,8 @@ a.pill svg { width: 13px; height: 13px; }
 
   // Home, Mark done and Refresh live in assets/hub-home.js (keeps this file under 1,000 lines).
   const H = typeof window.OSRC_HUB_HOME === 'function' ? window.OSRC_HUB_HOME({
-    $, el, ic, pri, paint, openDecs, byWeight, go, hide, renderRail, renderMain, staleCheck,
+    $, el, ic, pri, paint, openDecs, byWeight, go, hide, renderRail, renderMain, staleCheck, reminders,
+    decCard: (p, d) => D && D.decCard(p, d),
     get projects() { return projects; }, get limits() { return limits; }, get db() { return db; }, get mode() { return mode; }, get pullErr() { return pullErr; },
     get current() { return current; }, get canWrite() { return canWrite; }, set canWrite(v) { canWrite = v; },
   }) : null;
