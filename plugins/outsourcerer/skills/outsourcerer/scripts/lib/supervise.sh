@@ -3,6 +3,7 @@
 #
 #   outsourcerer.sh supervise [--session SID | --all] [--loop] [--watch DIR|FILE ...] [id ...]
 #   outsourcerer.sh supervise --unwatch DIR|FILE
+#   outsourcerer.sh waitfor KEY [options] -- CMD   (register a condition before arming supervise)
 #   outsourcerer.sh supervise --stop [--session SID]   (end running waiters; never pgrep -f them)
 #
 # Blocks until something the current Claude Code session owns ($OSRC_HOME/owners/<sid>/, or the
@@ -10,7 +11,7 @@
 #   EVENT <kind> <target-id> <unix-ts> <one-line detail>
 #   NEXT <exact shell command to run>
 # and exits 0. Kinds, highest priority first: approval question failed poll-failed limit done idle
-# stalled unreviewed drift underused (plus watcher-lost/approved passed through from other modules).
+# stalled unreviewed drift underused (plus condition/gave-up from waitfor and watcher-lost/approved).
 #
 # Durable, replayable: every observation that is an event is appended to the append-only
 # $OSRC_HOME/lanes/events.jsonl (by supervise itself and by the heartbeat beacon on each tick).
@@ -278,7 +279,11 @@ _sv_unknown_persistent() { # <session-id>
 _sv_observe() { # <id> <now> [src] [owner]
   local id="$1" now="$2" src="${3:-supervise}" owner="${4:-}" st code h out ev stall cap sig rf
   SV_K=""; SV_D=""; SV_H=0; SV_OUT=0; SV_DROP=0; SV_PEND=0; SV_NX=""; SV_WT=""; SV_STOPPED=0; SV_RM=""; SV_HA=""; SV_STALL_START=""
-  case "$id" in watch.*) _sv_observe_watch "$id" "$src" "$owner"; return 0 ;; plan.*) _sv_observe_plan "$id"; return 0 ;; esac   # lib/plan-auto.sh
+  case "$id" in
+    watch.waitfor.*) _sv_observe_waitfor "$id" "$src" "$owner"; return ;;
+    watch.*) _sv_observe_watch "$id" "$src" "$owner"; return 0 ;;
+    plan.*) _sv_observe_plan "$id"; return 0 ;;
+  esac
   # Disk-paused (SIGSTOPped by lib/disk_policy.sh): its screen and log are frozen on purpose. Owed a
   # waiter, one `disk-paused` event per pause (hourly reminder), no nudge, and the stall clock restarts so a
   # resumed lane is never read as stalled for the time it spent paused.

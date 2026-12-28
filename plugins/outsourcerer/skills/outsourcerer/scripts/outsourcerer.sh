@@ -49,9 +49,8 @@
 #                                  OPENROUTER_API_KEY). Prints the written file path. `doctor` reports
 #                                  which one resolves right now; force one with -m gpt-image / -m
 #                                  nano-banana / -m <openrouter-image-id>.
-#   explain <job-id>               Diagnose a job's terminal state: state + persisted reason +
-#                                  last OSRC:: marker + the _classify_job routing verdict. Degrades
-#                                  gracefully (missing jq/meta/reason -> "(not recorded)").
+#   explain <job-id>               Diagnose terminal state, reason, last marker and routing verdict. Missing data shows as "(not recorded)".
+#   waitfor KEY [options] -- CMD   Register a read-only condition for supervise. See waitfor --help.
 #   supervise [--session SID] [id..] ORCHESTRATOR DEFAULT: one background waiter for everything this session owns; returns EVENT/NEXT lines (approval|question|failed|limit|done|idle|stalled|...) and replays missed events.
 #   wait <job-id> [--for N]        BLOCK until a job is terminal; exit 0 done|done?, 3 blocked|permission-blocked, 1 other failure (failed|wedged|timeout|interrupted|canceled), 124 --for N elapsed while still live. Unlike watch (a bounded ~15s status poll), wait blocks to terminal by default.
 #   adopt --list | adopt <sid>     Session handover: --list shows every owners/ session dir; adopt
@@ -17944,7 +17943,7 @@ main() {
   # Surface neglected jobs on EVERY invocation (forgetting to watch is the observed failure), except
   # inside a detached job (it IS the work) and in commands whose whole purpose is already to look.
   case "${1:-}" in
-    __runjob|__heartbeat-beacon|watch|watcher|status|result|logs|cancel|gc|rundown|bearings|fleet|stop-guard|supervise|lane|review|team|lease|"") ;;
+    __runjob|__heartbeat-beacon|watch|watcher|waitfor|status|result|logs|cancel|gc|rundown|bearings|fleet|stop-guard|supervise|lane|review|team|lease|"") ;;
     *) [ "${OSRC_STREAM:-0}" = "1" ] || _warn_unwatched || true ;;
   esac
   # GLOBAL flags are accepted in ANY order before the subcommand (and --provider/--cloud-ack are
@@ -18028,6 +18027,7 @@ main() {
     bearings)    cmd_bearings "$@" ;;                      # render the last normalized fleet snapshot
     heartbeat)   cmd_heartbeat "$@" ;;                     # verified supervision arm: start|status
     watch)       cmd_watch "$@" ;;                         # bounded ~15s status poll (OSRC_STATUS_DEADLINE); run-to-terminal callers use `wait`
+    waitfor)     cmd_waitfor "$@" ;;
     supervise)   cmd_supervise "$@" ;;                     # ONE blocking waiter for everything this session owns: EVENT/NEXT lines (lib/supervise.sh)
     watcher)     cmd_watcher "$@" ;;                       # the per-user watcher: install|uninstall|status|run (lib/watchsvc.sh)
     stop-guard)  cmd_stop_guard "$@" ;;                  # Claude Code Stop hook: block a turn end while owned runs have no waiter (#48)
@@ -18104,7 +18104,7 @@ main() {
   fi
   case "$cmd" in
     __runjob|__heartbeat-beacon|__gencost|__runcost|__so-agree|__escalate-ladder|\
-    watch|watcher|status|result|logs|cancel|gc|rundown|bearings|heartbeat|fleet|wait|stop-guard|supervise|lane|review|team|lease|explain|classify|session|\
+    watch|watcher|status|result|logs|cancel|gc|rundown|bearings|heartbeat|fleet|wait|waitfor|stop-guard|supervise|lane|review|team|lease|explain|classify|session|\
     ""|-h|--help|help|--version|-V) ;;
     run|explore|research|edit|yolo|bg|fanout|crew|loop|continue|cloud)
       if ! _blind_turn_guard; then
