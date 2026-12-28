@@ -492,6 +492,7 @@ _sv_emit() { # <id> <now> <src> [owner]
 # each tick, so the log fills even while no supervise is running.
 _sv_observe_all() { # [src]
   local now d id o; now="$(_sv_now)"
+  if [ "${1:-}" = beacon ]; then _osrc_sweep_tick >/dev/null 2>&1 || true; fi
   _pa_sweep "${1:-beacon}"   # started plans: restart a dead driver, report the ones no session owns
   [ -d "$OSRC_HOME/owners" ] || return 0
   for d in "$OSRC_HOME"/owners/*/; do
@@ -567,6 +568,7 @@ _sv_tick() { # <owner state dir> <epoch>: refresh both project rows and limits a
   interval="$(_sv_num "${OSRC_SUPERVISE_TICK_SECS:-}" 600)"; [ "$interval" -gt 0 ] || interval=600
   last="$(_sv_num "$(cat "$dir/tick.time" 2>/dev/null)" 0)"
   [ "$last" -eq 0 ] || [ $((now - last)) -ge "$interval" ] || return 0
+  _osrc_sweep_tick >/dev/null 2>&1 || true
   type cmd_hub_export >/dev/null 2>&1 || return 1
   # Keep each card's summary current from real lane state, so the page never shows an old narrative.
   if type osrc_hub_tick_touch >/dev/null 2>&1; then

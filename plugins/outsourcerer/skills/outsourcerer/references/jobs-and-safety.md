@@ -162,6 +162,176 @@ distinct handling:
   records an actionable reason; re-run in the foreground (`--wait`) or a shell that allows background
   processes. A stillborn/meta-less job still appears in `status --json` (never silently dropped).
 
+## Give a folder an end date
+
+Claim an existing folder to record why you need it. Check it on demand.
+Release it when you finish early. All three commands leave its contents alone.
+If you enable the [disk sweep](#preview-and-enable-the-disk-sweep), release
+can make marked output eligible for removal on the next heartbeat.
+
+```bash
+outsourcerer disk claim ./build --for "keep until review lands" --until merged:review
+outsourcerer disk check ./build
+outsourcerer disk release ./build
+```
+
+Each command prints a JSON record. Read `state` and `reason`. A successful
+check can report `claimed` (still needed), `ended` (condition met or released)
+or `kept` (insufficient evidence). A command error gives no permission to
+act. Repeat `claim` to renew or change the condition. A check that overlaps
+a renewal asks for a retry. Only a manual release persists across changes
+to the evidence.
+
+| Condition | What ends the claim |
+|---|---|
+| `job:ID` | The recorded job status is terminal, including failure or cancellation. |
+| `session:ID` | The latest registry event for that exact session records its end. |
+| `date:2027-04-30` | Midnight UTC at the start of that day. For a particular time use `date:2027-04-30T18:00:00+02:00` or a timestamp ending in `Z`. |
+| `idle:3` | All files and directories under the folder, including the folder itself, have gone 3 full days without a modification. Use a positive whole number. |
+| `merged:review` | The local branch tip is an ancestor of the recorded repository's `origin/HEAD`, falling back to local `main` then `master` if that remote default is unset. |
+| `tag:build/v1` | That exact local tag exists. |
+
+Run Git claims in the owning checkout. Checks use that repository without
+fetching. A branch already in the base must gain a commit before it can
+qualify. Deleted or rewritten branches and possible squash merges stay
+`kept`. Renew older merge claims that lack a starting tip. Ancestry says
+nothing about uncommitted work, ignored files or whether a branch was pushed.
+
+Claims reject an ended job or session, an existing tag, a past deadline or
+a tree already idle for the requested period. A failed renewal preserves the
+previous claim. A missing owner without an archived end, changed folder
+identity, Git failure or timeout gives `kept`. Each Git command and each
+standalone idle scan gets 4 seconds. Idle scans check a symlink's own
+modification time and never follow it.
+
+Job gc and session compaction save ends under `$OSRC_HOME/disk-claims/`.
+Live records take precedence. Above 128 ends, trimming keeps the latest 64
+plus every ID still named by an unreleased claim. Claims leave the cleanup
+manifest and its rules unchanged.
+
+### Request a separate build folder
+
+Launches leave Cargo and Go settings alone. `outsourcerer disk build-dir`
+prints one new claimed path under `$OSRC_HOME/builds/` for the current job
+or session. Outside a recognized job or session, supply a condition, for
+example `outsourcerer disk build-dir --until idle:2`. If the state home
+is unwritable, use the checkout's own build folder.
+
+## See disk use without removing anything
+
+Start with a project folder. Use a physical path, without links.
+
+```bash
+outsourcerer disk watch ./projects
+outsourcerer disk scan
+outsourcerer disk adopt "./projects/build output" --until idle:7
+outsourcerer disk status
+```
+
+Add `--json` to any of these commands. A scan reads the creation manifest,
+folder claims and explicitly watched roots. It skips protected directories,
+links and mount boundaries during discovery. Missing roots appear in
+`gone_watched` and hold nothing. A replacement holds only its own tree.
+Verify the replacement before running `disk watch ROOT` again. Use
+`disk unwatch ROOT` to stop watching that exact path even if it is gone.
+Claims, other watches and keep entries still apply. Watching a folder gives
+no permission to remove anything.
+`adopt` takes a marked build folder or worktree under a watched root.
+It uses the [same conditions as a claim](#give-a-folder-an-end-date).
+Use `disk claim` to renew an existing claim.
+
+The scan groups each result by what you can do next.
+
+| JSON `group` | Meaning |
+|---|---|
+| `candidate` | A valid CACHEDIR.TAG signature or Cargo marker beside a profile directory, an ended claim, at least one quiet hour and no open files found. Check again before acting. |
+| `review` | Special files or too much data to prove inactivity. The sweep can check larger claimed folders. |
+| `unclaimed` | Listed only. Adopt it to give it an end condition. |
+| `kept` | See `reason` for protection, active use, missing evidence or a failed check. |
+
+Worktrees never become candidates here. The [cleanup manifest](hub.md#cleanup-manifest-safeask-rules-disk-gate-cleanup-libcleanupsh)
+still governs recorded worktrees. Inside a checkout or worktree, marked
+build output needs its own ended claim and all the usual checks. Git must
+track nothing under it and ignore the folder itself or every file in it,
+including the marker. A nested repository, Git error or timeout keeps it.
+Without a claim, eligible output is listed only.
+
+A damaged claim holds its matching folder and any build output containing
+that folder. Check `reason` and `warnings` for the record and recovery step.
+The scan reads `~/.claude/state/leftovers-keep.txt`
+as one absolute or `~/` path per line. Use a tab before a note. Blank lines and
+`#` comment lines are ignored. Missing entries appear in `gone`. The file is
+never edited. An unreadable list blocks candidates.
+
+The scan budgets 4 seconds for checks, including up to 2 seconds for discovery.
+It allows another second for `df`. Discovery stops after 100,000 entries. A build
+tree gets up to 10,000 entries or 0.2 seconds to verify inactivity. Check
+`partial` and `warnings` before interpreting a short list. `age_s` measures time
+since the newest change for fully checked build output, otherwise since the
+folder's own modification. `owner` is a clue from the manifest, claim or project.
+
+Sizes arrive on a later scan. A single low-priority worker uses `du` for up
+to 3 seconds per folder and 12 seconds per pass. It tries older readings first
+and waits 5 minutes between attempts. `size_kb` and `size_age_s` describe the
+last successful measurement of this folder identity. Missing values are null.
+APFS clones, hard links and snapshots can make the gain smaller than the size.
+
+`disk status` keeps the pressure report and adds one line. `disk status --json`
+returns the inventory summary alone. Free space comes from `df -kP` on
+`$OSRC_HOME`. Waiting counts unclaimed and review rows in the last scan.
+Fastest growth compares two measurements of the same folder, normalized per day.
+Weekly gain is the net change in paired free-space readings since Monday
+00:00 UTC on this volume. Other activity can affect that difference.
+Without readings, or with unmeasured removals this week, the result is unknown.
+Legacy cleanup entries record paths alone. The optional sweep logs measurements.
+For measured removals the reader accepts JSON lines in `$OSRC_HOME/cleanup.log`
+with `event` set to `removed`, ISO timestamp `ts`, numeric filesystem `device`
+and integer `before_kb` and `after_kb` readings.
+
+## Preview and enable the disk sweep
+
+**Off by default in every state home.** Review `outsourcerer disk scan` first.
+Run `outsourcerer disk sweep` to preview the next pass even while off. It shows
+the previous pass, reasons and known sizes. It never moves folders, resumes a
+removal or advances the cursor.
+
+To opt in, run `outsourcerer disk sweep on` in your own foreground terminal
+and type `disk sweep on` at the prompt. This authorizes permanent removal of
+eligible build output across **all claims in this state home**, including
+claims outside watched roots. Watching alone grants no permission. Use
+`outsourcerer disk sweep off` to stop before the next folder. A missing,
+unreadable or damaged switch also stops the sweep.
+
+Supervise and plan heartbeats start a low-priority worker without waiting.
+One pass per state home checks up to **3 folders in 25 seconds**. Missing
+folders and active job, session or date claims skip the queue without using
+a slot. A missing folder with no pending intent appears once as `gone`.
+Its journal stays in place. Preview leaves that notice pending.
+
+The first folder beyond the scan's 10,000 entries or 0.2 seconds ends the
+pass after its check. The sweep allows **300,000 entries** and still requires
+a fresh `candidate` decision under the claim lock. It yields to waiting
+renewals before moving. It pauses on unknown load or above the launch limit
+(default 2 per core). An in-flight operation may finish later. A large check
+matches open files by device and inode. An incomplete check keeps the folder.
+
+The sweep unlinks symlinks without following them. Hard links elsewhere
+keep their data and may reduce the gain. Pipes, sockets, devices, worktrees
+and unclaimed output stay in place.
+
+Before removal the worker records an intent under `$OSRC_HOME/disk-claims/`,
+renames the folder to a private sibling and checks its identity, contents and
+open files again. A failed check restores the original name only if vacant.
+If both names are occupied, inspect both before intervening. A new folder at
+the original path during deletion survives. A later enabled pass can finish
+a verified remainder after interruption. Permission errors leave the remainder
+in place. Run `outsourcerer disk sweep` to see the reason. Only systems with
+safe descriptor operations and exclusive rename support can enable removal.
+
+Each removal adds one JSON line to `$OSRC_HOME/cleanup.log` with the path,
+rule, claim ID and free space on that volume before and after. Missing readings
+mean unknown gain. The sweep works independently of the disk pressure policy.
+
 ## Disk pressure policy
 
 Three floors, derived from the volume holding `$OSRC_HOME`: **launch** = max(10GB, 5% of the
@@ -234,8 +404,9 @@ nothing new) that blocks new pauses until space recovers or falls under the crit
 `disk-paused-secs`, and the watchdog shifts its no-init, stall and hard-timeout clocks past it.
 
 **Automatic reclaim** runs only while free space is under the pause floor (once per pressure
-episode, up to `OSRC_DISK_RECLAIM_MAX` lanes); with normal free space nothing is deleted on its own,
-and `cleanup --apply` removes SAFE items. It removes only artifacts of a lane proven merged (a remote
+episode, up to `OSRC_DISK_RECLAIM_MAX` lanes). With normal free space the pressure
+monitor removes nothing. Manual `cleanup --apply` removes SAFE items. Automatic
+reclaim removes only artifacts of a lane proven merged (a remote
 or a tip-matched merged PR holds the branch tip): the lane's worktree (its live
 branch must match the receipt, its HEAD be the proven commit, and `git status --ignored` be empty,
 so every file in it is tracked at a preserved commit) and its recorded branch (deleted only if the

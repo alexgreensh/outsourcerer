@@ -949,7 +949,7 @@ cmd_gc() {
   case "$cap" in 0) ;; *[!0-9]*|'') cap=20 ;; esac
   type _osrc_tmp_sweep >/dev/null 2>&1 && _osrc_tmp_sweep   # lib/tmp_sweep.sh
   [ -d "$OSRC_JOBS" ] || { echo "[outsourcerer] no jobs to gc."; return 0; }
-  local removed=0 skipped=0 checked=0 kept=0 d st mtime now cutoff
+  local removed=0 skipped=0 checked=0 kept=0 d st mtime now cutoff skip_trim= warning
   now=$(date +%s)
   cutoff=$(( now - days * 86400 ))
   for d in "$OSRC_JOBS"/*/; do
@@ -980,6 +980,12 @@ cmd_gc() {
       skipped=$((skipped+1)); continue
     fi
     if [ "$mtime" -lt "$cutoff" ]; then
+      local owner="${d%/}"
+      if ! warning="$(_osrc_folder preserve-job "${owner##*/}" ${skip_trim:+--skip-trim} 2>&1)"; then
+        [ -z "$warning" ] || printf '%s\n' "$warning" >&2
+        skipped=$((skipped+1)); continue
+      fi
+      if [ -n "$warning" ]; then printf '%s\n' "$warning" >&2; skip_trim=1; fi
       rm -rf "$d"
       removed=$((removed+1))
     else

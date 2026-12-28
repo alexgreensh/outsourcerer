@@ -364,11 +364,116 @@ so two offers, or an offer and a withdrawal, cannot both win. An unreadable reco
 | canceling | linked job failed before cancellation | failed | `_mhost_end` |
 | canceling | linked job blocked before cancellation | blocked | `_mhost_end` |
 
+## Folder claim
+
+Claims and requested build folders start with a pending condition. An already
+ended owner, existing tag, elapsed deadline or already idle tree is refused
+without replacing a claim. All transitions leave the folder in place.
+
+A merge requires the branch tip in the base. The claim remembers the latest
+tip seen outside the base, at registration or during a check. Later tips must
+descend from it. Without that observation, only a new tip off the base's
+first-parent chain proves a merge. A fast-forward between checks looks like
+an update from the base. Use `disk release` for that case or a squash merge.
+
+Checks read live records first. Before job gc or registry compaction drops
+an end, it archives the result. A failed archive write stops that removal.
+An unreadable journal skips trimming for the pass. Unknown session ends stay
+in the registry. Only manual release persists across changes to the evidence.
+
+<!-- machine: folder; files: lib/disk_sweep.py; start: claimed; final: ended -->
+
+| From | Event | To | Code |
+|---|---|---|---|
+| claimed | Record the first claim or renew it | claimed | `register` |
+| claimed | Allocate a build folder on request | claimed | `build_dir` |
+| claimed | Branch still at its already merged starting tip | claimed | `git_end` |
+| claimed | Save a new tip outside the base, including after unrelated base commits | claimed | `current` |
+| claimed | Branch deleted, rewritten or indistinguishable from a base update | kept | `check` |
+| claimed | Observed work reached the base or a side branch merge proves it | ended | `git_end` |
+| claimed | Condition still pending | claimed | `check` |
+| claimed | Condition met, including a canceled job | ended | `check` |
+| claimed | Check fails, times out or folder changes identity | kept | `check` |
+| claimed | A renewal, release or another check changed the journal | kept | `current` |
+| kept | Retry after interruption, evidence still missing | kept | `check` |
+| kept | Resume with a pending condition | claimed | `check` |
+| kept | Retry confirms the condition | ended | `check` |
+| claimed | Release by hand | ended | `release` |
+| kept | Release the original folder by hand | ended | `release` |
+| ended | Renew with a new reason and condition | claimed | `claim` |
+| ended | Archived job or session end still applies | ended | `archived_end` |
+| ended | Activity resumes or the condition no longer holds | claimed | `check` |
+| ended | Lost evidence or changed folder | kept | `check` |
+
+## Disk inventory
+
+Each scan starts fresh. Only watch roots, claims and measurements persist.
+Cancel leaves the last complete snapshot available. Retry with `disk scan`.
+No result grants permission to remove a folder.
+
+Missing watches appear in `gone_watched` and hold nothing. A replacement
+holds its subtree until verified with `disk watch ROOT` or forgotten with
+`disk unwatch ROOT`. Unwatch appends to the watch log even for a missing
+path. Claims and the keep list remain in force.
+
+<!-- machine: inventory; files: lib/disk_scan.py; start: found; final: candidate kept review unclaimed -->
+
+| From | Event | To | Code |
+|---|---|---|---|
+| found | No claim, list only | unclaimed | `inspect_folder` |
+| found | Replaced watch, matching damaged record, unreadable keep list, active use or failed check | kept | `inspect_folder` |
+| found | Checkout output with tracked files, incomplete ignore evidence or a nested repository | kept | `inspect_folder` |
+| found | Special files or over 10,000 entries or 0.2 seconds to verify inactivity | review | `inspect_folder` |
+| found | Marked output, own ended claim, quiet for at least 1 hour, no open files, Git checks pass where applicable | candidate | `inspect_folder` |
+| unclaimed | Adopt under a watched root and rescan | found | `adopt` |
+| kept | Retry after failure, timeout or renewal | found | `inspect_folder` |
+| review | Retry on scan or check a large claimed folder in full during sweep | found | `inspect_folder` |
+| candidate | Recheck on the next scan | found | `inspect_folder` |
+
+## Disk sweep
+
+The switch belongs to one state home. Only an explicit interactive opt-in
+enables heartbeat passes. Preview never advances the cursor or resumes an intent.
+Off stops admission immediately. A crash before intent leaves nothing to recover.
+After intent, the next enabled pass checks both names under the claim lock.
+The detached worker budgets 25 seconds and 3 slots. It stops after the
+first large folder. Hard links share data across names. Symlinks are
+checked and unlinked by their own identity. Neither blocks recovery.
+
+<!-- machine: sweep; files: lib/disk_pass.py; start: off; final: off removed kept interrupted -->
+
+| From | Event | To | Code |
+|---|---|---|---|
+| off | Missing or damaged switch, off, renewal, crash or busy machine | off | `switch` |
+| off | Person enables this home | on | `configure` |
+| on | Off or invalid switch | off | `switch` |
+| on | Busy, another pass, renewal or crash before selection, retry next beat | on | `run_pass` |
+| on | No intent and original gone (report once, retain journal) or active job, session or date, skip without a slot | on | `run_pass` |
+| on | Select next claim, up to 300,000 entries | checking | `inspect_claim` |
+| on | Unfinished intent found | interrupted | `recover` |
+| checking | Off, busy, timeout, waiting renewal, special file or incomplete open-file check | kept | `inspect_claim` |
+| checking | Crash before intent, retry from cursor | on | `run_pass` |
+| checking | Candidate verified under lock and intent saved | moving | `move` |
+| moving | Off, busy, renewal or mismatch, restore only to a vacant name | kept | `restore` |
+| moving | Crash, timeout or restore conflict | interrupted | `recover` |
+| moving | Moved identity and open files checked again | removing | `finish` |
+| removing | Off, crash, renewal, busy, permission error or timeout, save remainder | interrupted | `finish` |
+| removing | Directory gone and receipt logged | removed | `receipt` |
+| interrupted | Off, crash, busy or timeout, leave intent alone | interrupted | `recover` |
+| interrupted | Original intact, forget intent and retry later | on | `recover` |
+| interrupted | Renewal or ambiguous identity, keep and report | kept | `recover` |
+| interrupted | Verified private directory and unchanged claim, resume | removing | `finish` |
+| interrupted | Removal complete, reconcile receipt once | removed | `receipt` |
+| kept | Off or damaged switch | off | `switch` |
+| kept | Renewal, crash, busy or next pass, recheck from scratch | on | `run_pass` |
+| removed | Off or damaged switch | off | `switch` |
+| removed | Renewal, crash, busy or next pass, never reuse a verdict | on | `run_pass` |
+
 ## Not tabulated yet
 
 Listed so nobody takes this map for complete. Tabulate one when you change it.
 
-- `lib/disk_policy.sh`, `lib/cleanup.sh`: disk claims and what cleanup may delete.
+- `lib/disk_policy.sh`, `lib/cleanup.sh`: pause records and what cleanup may delete.
 - `lib/limits.sh`: plan limits and parked lanes.
 - `lib/screen.sh`: what a live screen shows (idle, working, approval, question).
 - `lib/send.sh`: delivery of a message to a session.

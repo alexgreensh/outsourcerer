@@ -65,9 +65,9 @@
 #   room open NAME --as MEMBER     Local encrypted chat and read-only agents. references/rooms.md
 #   hub export|limits|serve        Mission Control: project docs or plan limits as JSON, or the page on 127.0.0.1 (serve [--port N]). references/hub.md
 #   boost "<prompt>" | -           Expert words that fit a vague prompt, for you or an agent to rewrite it with. Local, no model. references/prompt-boost.md
-#   cleanup [<id> [--force]]       Manifest dry run over $OSRC_HOME/created.jsonl (SAFE/ASK verdicts);
-#                                  --apply deletes SAFE only, --ack acknowledges ASK; <id> removes a
-#                                  job/fanout git worktree (conservative, unchanged).
+#   disk claim|check|release|build-dir   Manage folder end conditions. See disk --help.
+#   cleanup [<id> [--force]]       Manifest dry run. An id targets a job/fanout worktree.
+#                                  --apply deletes SAFE only, --ack acknowledges ASK.
 #
 # GEMINI / ANTIGRAVITY LANE (model-alias-selected, like sol/terra/fable, no --provider needed):
 #   gemini-pro / gemini-flash / gemini-flash-lite  -> Gemini text/agentic lane. Gemini models are
@@ -382,10 +382,10 @@ _osrc_exit_chain() {  # <action>
 # denied write must be an INSTANT actionable error, never a silent half-run.
 _state_home_preflight() {
   mkdir -p "$OSRC_HOME" 2>/dev/null
-  # Lock down to 0700: cloud-consent / mode / ledger / rate-limits live here and must not be
-  # world-readable on a shared host (a permissive default umask would leave them 0755).
+  # Keep consent and ledger files private even with a permissive umask.
   chmod 700 "$OSRC_HOME" 2>/dev/null || true
   if ( : > "$OSRC_HOME/.wtest" ) 2>/dev/null; then rm -f "$OSRC_HOME/.wtest" 2>/dev/null; return 0; fi
+  [ "${1:-}" != disk ] || [ "${2:-}" != build-dir ] || die "Cannot write $OSRC_HOME. Use the checkout's own build folder."
   die "state home $OSRC_HOME is NOT WRITABLE (sandboxed shell?). Jobs/ledger/model-cache live there, so nothing can run.
   Fix ONE of:
     1) allow writes to ~/.outsourcerer in your harness sandbox (Claude Code: settings.json -> sandbox allowWrite; or run this one command with the sandbox disabled),
@@ -4853,9 +4853,7 @@ _emit_empty_mcp_cfg() {
 }
 
 # _build_prompt <model-id> <raw-task> [table-tier] -> final prompt (preamble + tier wrapper).
-# BUILD DISCIPLINE: injected for mutating verbs (edit/research/yolo) so a delegate PRODUCES early
-# instead of spiralling into repo exploration. Counters model exploration-spiral behavior at the
-# prompt level.
+# Mutating verbs get this reminder to produce an artifact early.
 _build_discipline() {
   [ "${OSRC_BUILD_DISCIPLINE:-0}" = "1" ] || return 0
   cat <<'OSRCEOF'
@@ -4863,6 +4861,7 @@ BUILD DISCIPLINE (you have file-write tools): produce the requested artifact(s) 
 minimum needed to start, then WRITE the file(s) with the Write/Edit tool within your first few steps.
 Do NOT explore the whole repo or read unrelated files. If you already have the spec, start writing NOW
 and refine after. A run that only reads/greps and never writes a file has FAILED — writing is the job.
+For a separate build folder use `outsourcerer disk build-dir`, never an unclaimed folder.
 
 OSRCEOF
 }
@@ -15775,10 +15774,7 @@ _state_file_rewrite_locked() { # <path> <content>
   _state_sync "$path" 2>/dev/null || true
 }
 
-# Compact registry.jsonl: keep only the LAST event per session_id, and drop sessions whose last
-# event is `end` (they are ended — there is nothing live to preserve). A live session's last event
-# is start/effort and is always kept, so compaction can never lose a live session's record. No-op
-# below the line threshold so a small registry is not rewritten every tick.
+# Keep the latest live event per session and archive ends before rewriting.
 _session_registry_compact() {
   have jq || return 1
   [ -f "$OSRC_SESSION_REGISTRY" ] || return 0
@@ -15792,7 +15788,7 @@ _session_registry_compact() {
   local compacted rc=0
   compacted="$(_state_jsonl_read "$OSRC_SESSION_REGISTRY" 2>/dev/null | jq -cs '
     sort_by(.session_id, (.ts // "")) | group_by(.session_id)
-    | map(sort_by(.ts // "") | last) | map(select(.event != "end")) | .[]' 2>/dev/null)" || rc=1
+    | map(sort_by(.ts // "") | last) | .[]' 2>/dev/null | _osrc_folder compact-sessions)" || rc=1
   [ "$rc" -eq 0 ] || { _state_lock_release "$OSRC_SESSION_REGISTRY"; return 1; }
   _state_file_rewrite_locked "$OSRC_SESSION_REGISTRY" "$compacted" || rc=1
   _state_lock_release "$OSRC_SESSION_REGISTRY"
@@ -17938,7 +17934,7 @@ main() {
   # tap is exempt too: `tap run` fires on EVERY statusline render and MUST reach its guaranteed
   # passthrough even when OSRC_HOME is unwritable (a preflight die would silently kill the user's
   # real statusline). Its write paths self-guard. brief/mode are read-only/self-guarding likewise.
-  case "$cmd" in ""|-h|--help|help|--version|-V|doctor|brief|mode|tap|exclude|parity|parity-*) ;; *) _state_home_preflight ;; esac
+  case "$cmd" in ""|-h|--help|help|--version|-V|doctor|brief|mode|tap|exclude|parity|parity-*) ;; *) _state_home_preflight "$cmd" "${1:-}" ;; esac
   type osrc_hub_beat_cmd >/dev/null 2>&1 && osrc_hub_beat_cmd "$cmd" "$@"   # Mission Control heartbeat + watcher/auto-open hook (lib/hub-report.sh)
   case "$cmd" in
     --version|-V) echo "outsourcerer $OSRC_VERSION"; exit 0 ;;
@@ -17997,7 +17993,7 @@ main() {
     logs)        cmd_logs "$@" ;;                          # tail a job's raw log (forensics only)
     cancel)      if _machine_exists "${1:-}"; then _machine_show cancel "$1"; else cmd_cancel "$@"; fi ;;
     cleanup)     cmd_cleanup "$@" ;;                       # manifest dry run; <id> [--force] removes a worktree; --apply/--ack
-    disk)        _osrc_disk_cmd "$@" ;;                    # disk status | resume (lib/disk_policy.sh)
+    disk)        _osrc_disk_dispatch "$@" ;;
     gc)          cmd_gc "$@" ;;                            # remove old completed job dirs (gc --older-than DAYS)
     hub)         cmd_hub "$@" ;;
     mc|mission-control) cmd_hub_mc "$@" ;;                             # mission control: export (SCHEMA json) | serve (local page, 127.0.0.1+token)
