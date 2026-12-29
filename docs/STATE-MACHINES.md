@@ -761,5 +761,4 @@ shell can close it. A missing, closed or linked door, a worker, a job or CI is r
 |---|---|---|
 | On Windows a loop stops everything it started, shared helpers included | Mission Control may need a restart there | open: needs a real Windows check |
 | A background job started by a loop attempt shares its group | it stops with the attempt; workers cannot start jobs today, team leads will | open: fix with team leads |
-| A hosted worker that dies leaves its job `running` or `canceling` there | the sender waits for an ending that never comes | open: the worker must tie the record to its bg job before `--on` ships |
-| A job the other computer accepted and then lost the record of | stays `unknown`; `cancel` closes it, but cannot prove nothing still runs there | open |
+| Someone deletes the job record on the other computer | stays `unknown`, nothing there deletes it by itself; `cancel` closes it but cannot prove nothing still runs | accepted limit |
