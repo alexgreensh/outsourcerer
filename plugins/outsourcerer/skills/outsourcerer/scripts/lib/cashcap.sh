@@ -329,7 +329,7 @@ _osrc_cashcap_park() {
   if [ -z "$note" ]; then
     src=log
     note="$(printf 'The delegate did not answer the wrap-up request in time, so this note is built from its log.\n\nLast progress lines:\n%s\n\nLast output:\n%s\n' \
-      "$(grep -aoE 'OSRC::(PROGRESS|PLAN)[^"\\]*' "$jd/out.log" 2>/dev/null | tail -5 | sed 's/^/- /')" \
+      "$(_job_marker "$jd" history | sed 's/^/- /')" \
       "$(_osrc_cashcap_text_after "$jd" 0 | grep -av '^[[:space:]]*$' | tail -12)")"
   fi
   local more; more="$(awk -v c="$cap" 'BEGIN{printf "%.2f", c*2}')"

@@ -807,9 +807,9 @@ _watch_digest() {
   local id="$1" interval="$2" next="$3" st="$4"
   local jd="$OSRC_JOBS/$id"
   local prog started now elapsed
-  prog="$(tail -1 "$jd/progress" 2>/dev/null)"
+  prog="$(_job_progress "$jd")"
   case "$prog" in
-    *OSRC::*) prog="OSRC::$(printf '%s' "${prog##*OSRC::}" | tr -d '"\\')" ;;
+    OSRC::*) ;;
     'waiting for a free slot'*) ;;
     *) prog="(none yet)" ;;
   esac
@@ -852,7 +852,7 @@ cmd_watch() {
     # HEARTBEAT: print on a status change OR when a NEW OSRC::PROGRESS marker lands.
     # Before this, watch was silent for the entire multi-minute 'running' phase even while the delegate
     # emitted progress — the native equivalent of "going dark" the whole time work is happening.
-    local prog; prog="$(tail -1 "$jd/progress" 2>/dev/null)"
+    local prog; prog="$(_job_progress "$jd")"
     if [ "$st" != "$last" ] || { [ -n "$prog" ] && [ "$prog" != "$lastprog" ]; }; then
       _status_line "$id"; last="$st"; lastprog="$prog"
     fi

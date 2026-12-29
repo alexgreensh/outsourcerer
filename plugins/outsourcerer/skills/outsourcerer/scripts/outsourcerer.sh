@@ -10952,8 +10952,7 @@ _status_line() {
   started="$(_job_field "$id" '.started')"; case "$started" in ''|'?'|*[!0-9]*) started="$(cat "$jd/started_at" 2>/dev/null)" ;; esac
   local agetxt agenum=0
   case "$started" in ''|*[!0-9]*) agetxt="?" ;; *) agenum=$(( now - started )); agetxt="${agenum}s" ;; esac
-  prog="$(tail -1 "$jd/progress" 2>/dev/null)"
-  case "$prog" in *OSRC::*) prog="OSRC::$(printf '%s' "${prog##*OSRC::}" | tr -d '"\\' )" ;; esac
+  prog="$(_job_progress "$jd")"
   acts="$(_job_acts "$jd" 2>/dev/null)"
   verb="$(_job_field "$id" '.verb')"
   case "$verb" in edit|research|yolo)
@@ -11005,7 +11004,7 @@ _job_json() {
     w=$(grep -aco '"name":"\(Write\|Edit\|MultiEdit\|NotebookEdit\)"' "$L" 2>/dev/null); w=${w:-0}
     b=$(grep -aco '"name":"Bash"' "$L" 2>/dev/null); b=${b:-0}
   fi
-  last="$(grep -aoE 'OSRC::(PROGRESS|PLAN|BLOCKED|NEED_INPUT|DONE)' "$L" 2>/dev/null | tail -1)"
+  last="$(_job_marker "$jd" name)"
   [ -s "$jd/last.txt" ] && rp="$jd/last.txt"
   jq -n --rawfile m "$jd/meta.json" --arg id "$id" \
     --arg status "$st" --argjson exit "${exitc:-null}" \
@@ -11311,7 +11310,7 @@ _explain_evidence() {
 
 # cmd_explain <job-id> -> human-readable diagnosis of a job's terminal state.
 # Composes EXISTING helpers only (no new detection logic): _job_field for verb/model/provider,
-# _reconcile_status for the live state, _last_marker for the genuine terminal marker, _classify_job
+# _reconcile_status for the live state, _job_marker for the genuine terminal marker, _classify_job
 # for the routing verdict. Degrades gracefully: missing jq/meta.json/out.log/reason -> prints
 # "(not recorded)" / "(none)" rather than erroring. Reconciles READ-ONLY so a read never mutates
 # the job dir. rc 0 on success, non-zero only for a missing job id (die).
@@ -11339,7 +11338,7 @@ cmd_explain() {
   # run them through the secret redactor before printing — an injected key must not leak via explain.
   reason="$(_explain_redact < "$jd/reason" 2>/dev/null || printf '')"
   error="$(_explain_redact < "$jd/error" 2>/dev/null || printf '')"
-  local last; last="$(_last_marker "$jd/out.log" 2>/dev/null || printf '')"
+  local last; last="$(_job_marker "$jd" terminal)"; last="${last%%[[:space:]#]*}"
   local verdict; verdict="$(_classify_job "$id" 2>/dev/null || printf '')"
   printf 'job:       %s\n' "$id"
   printf 'verb:      %s\n' "$verb"
@@ -11520,7 +11519,7 @@ cmd_wait() {
     # HEARTBEAT (to stderr so a caller's captured stdout stays clean): print on a state change
     # or when a NEW OSRC::PROGRESS marker lands, exactly like cmd_watch. The return code, not
     # the heartbeat, is what callers contract on.
-    prog="$(tail -1 "$jd/progress" 2>/dev/null)"
+    prog="$(_job_progress "$jd")"
     if [ "$st" != "$last" ] || { [ -n "$prog" ] && [ "$prog" != "$lastprog" ]; }; then
       _status_line "$id" >&2; last="$st"; lastprog="$prog"
     fi
@@ -11693,9 +11692,7 @@ _fanout_status() {
     # start time: meta.started -> started_at sentinel -> unknown (never epoch 0 => no meaningless huge age from an epoch-0 fallback).
     started="$(_job_field "$jid" '.started')"; case "$started" in ''|'?'|*[!0-9]*) started="$(cat "$jd/started_at" 2>/dev/null)" ;; esac
     now=$(date +%s); local agetxt; case "$started" in ''|*[!0-9]*) age=0; agetxt="?" ;; *) age=$(( now - started )); agetxt="${age}s" ;; esac
-    prog="$(tail -1 "$jd/progress" 2>/dev/null)"
-    # stream-json out.log makes progress a raw JSON blob; surface the human OSRC:: line and truncate.
-    case "$prog" in *OSRC::*) prog="OSRC::$(printf '%s' "${prog##*OSRC::}" | tr -d '"\\')" ;; esac
+    prog="$(_job_progress "$jd")"
     prog="$(printf '%s' "$prog" | cut -c1-72)"
     printf '%-24s %-9s %-7s %-22s %s\n' "$jid" "$st" "$agetxt" "$label" "$prog"
   done < "$gd/members.tsv"

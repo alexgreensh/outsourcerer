@@ -36,6 +36,10 @@ outsourcerer.sh cancel $ID        # kill the tree, mark canceled
 (concurrency-capped), tracks them as a group, and collects their final messages. Same watchdog, same
 tier windows, same ledger, per member. See `parallel-and-fanout.md`.
 
+`status --json` reports the latest marker from the job's own signed lines,
+including assistant text in streamed JSON. Older jobs without a saved mark
+accept unsigned markers at the start of a line. A missing marker appears as null.
+
 **Exit contract** (script → you): `0` done (OSRC::DONE seen) · `2` done? (exited clean, no DONE ,
 verify before trusting) · `3` blocked / needs-input (read `result`, answer or escalate) · `124`
 hard timeout · `125` wedged (stall-killed) · other = the delegate's own failure. On `wedged`/`timeout`

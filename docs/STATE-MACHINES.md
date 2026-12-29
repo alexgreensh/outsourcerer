@@ -100,9 +100,9 @@ One delegated run. State: `$OSRC_JOBS/<id>/status`. Words and readers: `lib/job_
 | stalled? | output again | running | `_supervise` |
 | exploring? | a write | running | `_supervise` |
 | no-progress-writes | a write | running | `_supervise` |
-| running | clean exit, last marker `OSRC::DONE` | done | `_supervise` |
+| running | clean exit, last trusted terminal marker is DONE | done | `_supervise` |
 | running | clean exit without the marker | done? | `_supervise` |
-| running | asks for input, or parked at its cash cap | blocked | `_supervise` |
+| running | trusted BLOCKED or NEED_INPUT (signed for this job, anchored for older unsigned jobs), or parked at its cash cap | blocked | `_supervise` |
 | running | an approval nobody can answer | permission-blocked | `_supervise` |
 | running | nonzero exit or empty output | failed | `_supervise` |
 | stalled? | silent past the kill floor | wedged | `_supervise` |

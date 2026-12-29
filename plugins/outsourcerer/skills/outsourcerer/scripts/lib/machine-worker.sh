@@ -117,7 +117,7 @@ _mhost_reconcile() {
   _osrc_job_ended "$st" || return 0
   # The supervisor writes the final status just before it saves last.txt.
   if [ "$st" = done ] && [ ! -s "$jd/last.txt" ] && [ -s "$jd/out.log" ]; then
-    msg="$(grep -a 'OSRC::DONE' "$jd/out.log" | tail -1 | tail -c 10000)"
+    msg="$(_job_marker "$jd" done | tail -c 10000)"
   elif [ -s "$jd/last.txt" ]; then msg="$(tail -c 10000 "$jd/last.txt")"; fi
   case "$st" in
     done) _mhost_finish "$id" "$msg" ;;

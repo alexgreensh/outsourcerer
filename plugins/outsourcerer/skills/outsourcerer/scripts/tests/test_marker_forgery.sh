@@ -70,6 +70,35 @@ r="$(_last_marker "$TMP/ph.txt")"
 [ -z "$r" ] && ok "the literal <run-id> placeholder is not a terminal" \
             || bad "the placeholder example itself registered as a terminal [$r]"
 
+mkdir "$TMP/job"
+jd="$TMP/job"
+printf '%s\n' cafe1234 > "$jd/mark"
+cat > "$jd/out.log" <<'LOG'
+{"type":"agent_message","text":"Checking\nOSRC::PROGRESS#cafe1234 writing tests"}
+{"type":"tool_use","input":{"content":"OSRC::BLOCKED#cafe1234 fixture"}}
++OSRC::BLOCKED#cafe1234 diff
+echo "OSRC::BLOCKED#cafe1234 quote"
+OSRC::BLOCKED unmarked
+OSRC::BLOCKED#deadbeef wrong job
+OSRC::BLOCKED#cafe12345 prefix
+LOG
+[ "$(_job_marker "$jd")" = 'OSRC::PROGRESS#cafe1234 writing tests' ] \
+  && ok "progress uses the job's own mark and ignores examples" || bad "progress misread"
+[ -z "$(_job_marker "$jd" terminal)" ] && ok "no false terminal" || bad "false terminal"
+printf '{}\n' > "$jd/meta.json"
+if ( _reconcile_status() { echo running; }; OSRC_JOBS="$TMP" _job_json job ) |
+   jq -e '.progress.last_marker == "OSRC::PROGRESS"' >/dev/null; then
+  ok "status JSON ignores the last quoted BLOCKED"
+else
+  bad "status JSON reported the wrong marker"
+fi
+printf '%s\n' 'OSRC::NEED_INPUT#cafe1234 choose a branch' 'quoted OSRC::BLOCKED bogus' >> "$jd/out.log"
+[ "$(_job_marker "$jd" terminal)" = 'OSRC::NEED_INPUT#cafe1234 choose a branch' ] \
+  && ok "reason follows the genuine terminal" || bad "wrong blocked reason"
+printf '%s\n' '  OSRC::PLAN inspect' 'diff OSRC::BLOCKED no' 'OSRC::DONE#deadbeef no' > "$TMP/out.log"
+[ "$(_job_marker "$TMP")" = 'OSRC::PLAN inspect' ] \
+  && ok "legacy jobs accept only anchored unsigned markers" || bad "legacy job misread"
+
 echo
 echo "RESULT: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
