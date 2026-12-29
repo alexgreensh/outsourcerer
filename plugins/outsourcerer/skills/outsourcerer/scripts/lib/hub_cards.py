@@ -2,14 +2,17 @@
 import argparse
 import contextlib
 import datetime as dt
+import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import stat
+import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 import uuid
 
 RECENT = 300
@@ -17,6 +20,7 @@ FILLER = set("a an the this that these those is are be do does did can could sho
              "my our your it to of for in on at now please just still again instead ok okay and so then here".split())
 FALLBACK = 86400
 SLUG = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}")
+ANSWER_ID = re.compile(SLUG.pattern + "--" + SLUG.pattern)
 CLOSED = "done decided answered closed resolved approved settled declined dropped".split()
 
 
@@ -85,7 +89,7 @@ def state(row):
 
 
 def snapshot(row):
-    result = {k: row[k] for k in ("id", "owner", "status", "why", "rec", "options",
+    result = {k: row[k] for k in ("id", "owner", "status", "why", "rec", "options", "risk",
                                   "askedAt", "doneAt", "answer", "note") if k in row}
     result["q"] = question(row)
     if row.get("a") and not result.get("answer"):
@@ -134,6 +138,88 @@ def write(path, doc):
             os.unlink(tmp)
 
 
+def clean(text):
+    if not isinstance(text, str):
+        raise ValueError("Expected text")
+    return "".join(c for c in text if unicodedata.category(c) not in ("Cc", "Cf", "Cs", "Zl", "Zp"))
+
+
+def revision(row):
+    # First editions on the page have a null revision. Bind CLI replies to that exact edition too.
+    if row.get("revision"):
+        return clean(str(row["revision"]))
+    fields = [question(row), row.get("thread"), row.get("askedAt"), row.get("why"), row.get("rec"),
+              row.get("options") or [], row.get("risk")]
+    return hashlib.sha256(json.dumps(fields, sort_keys=True).encode()).hexdigest()[:32]
+
+
+def answer_state(row, rec):
+    if rec and (rec.get("unbound") or (rec.get("questionRevision") and rec["questionRevision"] != revision(row))
+                or (rec.get("revision") or "") != (row.get("revision") or "")
+                or (rec.get("question") and norm(rec["question"]) != norm(question(row)))):
+        return "superseded"
+    if state(row) != "wait":
+        if rec:
+            return "handled"
+        return "withdrawn"
+    if not rec:
+        return "asked"
+    if rec.get("deliveredAt"):
+        return "delivered"
+    return "answered"
+
+
+def scan_words(*words):
+    # Check both raw and cleaned input before clipping. No reply text enters the shell program.
+    text = "\n".join([*words, *(clean(w) for w in words)])
+    script = r'''
+_RULES_PY="$1/rules.py"
+. "$1/rules-relay.sh" || exit 1
+words="$(cat)" || exit 1
+_rules_scan "$words"
+'''
+    result = subprocess.run(["bash", "-c", script, "hub", str(Path(__file__).resolve().parent)],
+                            input=text.encode(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+    if result.returncode:
+        raise ValueError("Possible secret. Answer not saved.")
+
+
+def save_answer(cards, body, rec, save, relay):
+    owner, key = rec["project"], rec["decision"]
+    name = body["id"] + ".json"
+    with cards.lock(owner):
+        path = cards.hub / "answers" / name
+        old = read(path, {})
+        if not isinstance(old, dict) or (old and (old.get("project", owner), old.get("decision", key)) != (owner, key)):
+            raise ValueError("Ambiguous answer id")
+        row = cards.questions(owner).get(key)
+        if not row:
+            # Legacy clients can POST a standalone note. It can never answer a future question.
+            if "revision" in body or relay or (old and not old.get("unbound")):
+                raise ValueError("Question withdrawn or unknown. Read hub waiting again.")
+            rec["unbound"] = True
+        else:
+            current = revision(row)
+            expected = current if relay else row.get("revision")
+            if body.get("revision") != expected or (not relay and rec["question"] != row["q"]):
+                raise ValueError("Question changed. Current revision %s: %s" % (current, clean(row["q"])))
+            if state(row) != "wait":
+                raise ValueError("Question withdrawn or already closed.")
+            status = answer_state(row, old)
+            rec.update(question=row["q"], questionRevision=current, risk=row.get("risk"))
+            if row.get("revision"):
+                rec["revision"] = row["revision"]
+            if status in ("answered", "delivered"):
+                if old.get("said") == rec["said"]:
+                    return old
+                if status == "delivered":
+                    raise ValueError("Already delivered. Ask the owner to post a new revision with hub report --ask.")
+        if old:
+            rec["history"] = history(old) + [{k: v for k, v in old.items() if k != "history"}]
+        save("answers", name, rec)
+        return rec
+
+
 class Cards:
     def __init__(self, home):
         self.hub = Path(home) / "hub"
@@ -171,8 +257,7 @@ class Cards:
             answer = read(path, {})
         except (KeyError, OSError, ValueError):
             return {}
-        if (isinstance(answer, dict) and answer.get("revision", "") == row.get("revision", "")
-                and (not answer.get("question") or norm(answer["question"]) == norm(question(row)))):
+        if isinstance(answer, dict) and answer_state(row, answer) != "superseded":
             return answer
         return {}
 
@@ -184,11 +269,18 @@ class Cards:
                 doc.setdefault("decisions", [])
             items = rows(doc)
             now = time.time()
-            current = {str(d.get("id")): d for d in items if isinstance(d, dict) and d.get("id")}
+            current = {str(d.get("id") or "D%d" % i): d for i, d in enumerate(items, 1) if isinstance(d, dict)}
             if close:
-                if close not in current:
+                sources = {}
+                self.questions(owner, sources)
+                if close not in sources:
                     raise ValueError("No question '%s' on this session's card" % close)
-                current[close].update(status="done", doneAt=stamp(now))
+                if close in current:
+                    current[close].update(status="done", doneAt=stamp(now))
+                if sources[close]:
+                    project, entry = sources[close]
+                    entry.update(status="done", doneAt=stamp(now))
+                    write(self.path("projects", owner), project)
             key = ""
             if ask:
                 project = read(self.path("projects", owner), {})
@@ -236,29 +328,32 @@ class Cards:
                     continue
                 if state(row) == "done":
                     row.setdefault("doneAt", reported_at)
+                row.setdefault("askedAt", reported_at)
                 matches = [(similarity(question(row), question(old)), old.get("id") == row.get("id"), i)
                            for i, old in enumerate(previous)]
                 score, same_id, index = max(matches, default=(0, False, 0))
                 if not score:
+                    if same_id:
+                        row.update(revision=uuid.uuid4().hex, thread=uuid.uuid4().hex)
                     continue
                 old = previous.pop(index)
                 if state(old) == "done" and state(row) == "wait":
                     if not 0 <= now - epoch(old.get("doneAt")) <= RECENT:
                         row.update(revision=uuid.uuid4().hex, thread=uuid.uuid4().hex)
                         continue
-                elif same_id and norm(question(row)) == norm(question(old)):
+                elif (same_id and question(row) == question(old) and
+                      all(row.get(k) == old.get(k) for k in ("why", "rec", "options", "risk"))):
                     for field in ("history", "thread", "revision", "doneAt"):
                         if field in old and (field != "doneAt" or state(row) == "done"):
                             row[field] = old[field]
                     if old.get("askedAt"):
-                        row.setdefault("askedAt", old["askedAt"])
+                        row["askedAt"] = old["askedAt"]
                     continue
-                row.setdefault("askedAt", reported_at)
                 revise(row, old, self.answered(owner, old))
             doc.update(board=board, reportedAt=reported_at)
             write(path, doc)
 
-    def lookup(self, owner, key):
+    def questions(self, owner, sources=None):
         session = rows(read(self.path("decisions", owner), []))
         project = read(self.path("projects", owner), {})
         board = project.get("board") if isinstance(project, dict) else None
@@ -270,7 +365,19 @@ class Cards:
                 rid = str(row.get("id") or "D%d" % i)
                 if rid in candidates and norm(question(candidates[rid])) != norm(question(row)):
                     rid = "B-" + rid
+                if sources is not None:
+                    sources[rid] = None if group is session else (project, row)
+                if rid in candidates:
+                    same = candidates[rid]
+                    if not row.get("risk") and same.get("risk"):
+                        row = dict(row, risk=same["risk"])
+                    if not row.get("status") and state(same) == "done":
+                        row = dict(row, status="done")
                 candidates[rid] = dict(row, id=rid, q=question(row))
+        return candidates
+
+    def lookup(self, owner, key):
+        candidates = self.questions(owner)
         if key not in candidates:
             raise ValueError("Unknown question")
         return candidates[key]
@@ -329,50 +436,50 @@ class Cards:
                 write(path, data)
             return list(data.get("preferences", {}).values())
 
-    def write_answer(self, body, id_pattern, save):
+    def page_answers(self):
+        folder = self.hub / "answers"
+        out = {}
+        if self.hub.is_symlink() or folder.is_symlink():
+            return out
+        for path in folder.glob("*.json"):
+            if not ANSWER_ID.fullmatch(path.stem):
+                continue
+            try:
+                rec = read(path, {})
+                if isinstance(rec, dict) and rec and not rec.get("unbound"):
+                    out[path.stem] = {k: v for k, v in rec.items() if k not in ("history", "said")}
+            except (ValueError, OSError):
+                continue
+        return out
+
+    def write_answer(self, body, id_pattern, save, relay=None):
         if not isinstance(body, dict):
             return None, "body must be a JSON object"
         aid = body.get("id")
         if not isinstance(aid, str) or not id_pattern.fullmatch(aid):
             return None, "bad answer id"
-        choice, note = ("" if body.get(k) is None else body[k] for k in ("choice", "note"))
-        # The page offers "your own answer" in the note, so a note alone is a full
-        # answer (a typed-only answer used to 400 and vanish). One of the two
-        # must carry text.
-        if not isinstance(choice, str) or len(choice) > 4000:
-            return None, "bad choice"
-        if not isinstance(note, str) or len(note) > 4000:
-            return None, "bad note"
-        if not choice.strip() and not note.strip():
-            return None, "empty answer"
-        rec = {
-            "project": str(body.get("project") or "")[:200],
-            "decision": str(body.get("decision") or "")[:200],
-            "question": str(body.get("question") or "")[:2000],
-            "choice": choice.strip()[:4000],
-            "note": note.strip()[:4000],
-            "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        }
         try:
-            if "revision" in body:
-                owner, key = valid(rec["project"]), valid(rec["decision"])
-                if aid != owner + "--" + key:
-                    return None, "wrong question id"
-                with self.lock(owner):
-                    row = self.lookup(owner, key)
-                    if (body["revision"] != row.get("revision") or rec["question"] != row["q"]
-                            or state(row) != "wait"):
-                        return None, "question changed, refresh first"
-                    if row.get("revision"):
-                        rec["revision"] = row["revision"]
-                    save("answers", aid + ".json", rec)
-            else:
-                save("answers", aid + ".json", rec)
-        except ValueError:
-            return None, "invalid question"
-        except OSError as e:
-            return None, "cannot write answer: %s" % str(e)[:200]
-        return rec, None
+            owner, _, key = aid.rpartition("--")
+            owner = valid(body.get("project", owner))
+            key = valid(body.get("decision", key))
+            if aid != owner + "--" + key:
+                raise ValueError("Wrong question id")
+            choice, note = ("" if body.get(k) is None else body[k] for k in ("choice", "note"))
+            if not isinstance(choice, str) or not isinstance(note, str):
+                raise ValueError("Expected choice or note text")
+            words = body.get("said") if relay else " ".join(x for x in (choice, note) if x)
+            if not isinstance(words, str) or not clean(words)[:4000].strip():
+                raise ValueError("Give the person's exact words with --said")
+            scan_words(words, choice, note)
+            choice, note = (clean(x)[:4000].strip() for x in (choice, note))
+            if not choice and not note:
+                raise ValueError("Empty answer")
+            rec = dict(project=owner, decision=key, question=str(body.get("question") or ""),
+                       choice=choice, note=note, at=stamp(time.time()), relayed_by=relay or "page",
+                       said=clean(words)[:4000])
+            return save_answer(self, body, rec, save, relay), None
+        except (ValueError, OSError, subprocess.SubprocessError) as exc:
+            return None, str(exc)[:5000]
 
     def deck(self, doc):
         """Project a fresh queue over the raw export, including a cached one."""

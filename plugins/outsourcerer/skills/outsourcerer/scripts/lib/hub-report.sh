@@ -161,7 +161,8 @@ _osrc_hub_report_usage() {
 usage: outsourcerer hub report [--status building|review|waiting|shipped] [--pct N] [--eta "<text>"]
                                [--next "<one line>"] [--name "<project name>"]
                                [--ask "<question for the user>" --why "<background>" --rec "<your pick and why>"
-                                [--option "<choice>"]... [--when "<needed by>"] [--weight Critical|High|Medium|Low]]
+                                [--option "<choice>"]... [--when "<needed by>"] [--weight Critical|High|Medium|Low]
+                                [--risk irreversible|paid|publish]]
                                [--done-ask <id>] [--board <board.json>] [--project <key>]
 Run it from the orchestrator's own Claude Code session. Each flag updates one field of this
 session's Mission Control card; fields you leave out keep their last value.
@@ -198,14 +199,16 @@ _osrc_card_feedback_event() {
 }
 
 cmd_hub_report() {
+  local risk=""
   local pkey="" st="" pct="" eta="" nxt="" name="" ask="" weight="High" done_ask="" board="" any=0 v why="" rec="" when="" opts='[]' nopt=0
   while [ "$#" -gt 0 ]; do
     case "$1" in
       -h|--help) _osrc_hub_report_usage; return 0 ;;
-      --status|--pct|--eta|--next|--name|--ask|--weight|--done-ask|--why|--rec|--when|--option|--board|--project)
+      --status|--pct|--eta|--next|--name|--ask|--risk|--weight|--done-ask|--why|--rec|--when|--option|--board|--project)
         [ "$#" -ge 2 ] || die "hub report: $1 needs a value"
         v="$2"
         case "$1" in
+          --risk) case "$v" in irreversible|paid|publish) risk="$v" ;; *) die "hub report: --risk takes irreversible, paid or publish" ;; esac ;;
           --project) pkey="$v" ;; --status) st="$v" ;; --pct) pct="$v" ;; --eta) eta="$v" ;; --next) nxt="$v" ;;
           --name) name="$v" ;; --ask) ask="$v" ;; --weight) weight="$v" ;; --done-ask) done_ask="$v" ;;
           --why) why="$v" ;; --rec) rec="$v" ;; --when) when="$v" ;; --board) [ -n "$v" ] || die "hub report: --board takes a JSON file"; board="$v" ;;
@@ -235,7 +238,7 @@ cmd_hub_report() {
     why="$(_osrc_hub_text 600 "$why")"; rec="$(_osrc_hub_text 400 "$rec")"; when="$(_osrc_hub_text 40 "$when")"
     [ -n "$why" ] || die "hub report: --ask needs --why \"<what this is about and what changes with the answer, in plain words>\""
     [ -n "$rec" ] || [ "$nopt" -ge 2 ] || die "hub report: --ask needs --rec \"<your pick and why>\" or two or more --option"
-  elif [ -n "$why$rec$when" ] || [ "$nopt" -gt 0 ]; then die "hub report: --why, --rec, --option and --when go with --ask"; fi
+  elif [ -n "$why$rec$when$risk" ] || [ "$nopt" -gt 0 ]; then die "hub report: --why, --rec, --option, --risk and --when go with --ask"; fi
   if [ -n "$name" ]; then
     name="$(_osrc_hub_text 60 "$name")"; [ -n "$name" ] || die "hub report: --name is empty"
     # A URL, a path, owner/repo (one token with a slash) or a long hex id is not a name.
@@ -284,8 +287,9 @@ cmd_hub_report() {
   fi
   local newid="" request=null
   if [ -n "$ask" ]; then
-    request="$(jq -cn --arg q "$ask" --arg w "$weight" --arg why "$why" --arg rec "$rec" --arg when "$when" --argjson opts "$opts" '
-      {q:$q, weight:$w, why:$why, rec:$rec, options:$opts} + (if $when == "" then {} else {when:$when} end)')" || return 1
+    request="$(jq -cn --arg q "$ask" --arg w "$weight" --arg why "$why" --arg rec "$rec" --arg when "$when" --arg risk "$risk" --argjson opts "$opts" '
+      {q:$q, weight:$w, why:$why, rec:$rec, options:$opts} + (if $when == "" then {} else {when:$when} end)
+      + (if $risk == "" then {} else {risk:$risk} end)')" || return 1
   fi
   if [ -n "$ask$done_ask" ]; then
     newid="$(_osrc_cards _report "$sid" "$done_ask" <<<"$request")" || return 1

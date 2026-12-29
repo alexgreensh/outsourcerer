@@ -192,10 +192,16 @@ _sv_ledger_add() { # <ledger> <rows>: record row ids, prune entries older than 2
 #   rc 0 printed | 1 nothing left to print (delivered elsewhere) | 2 ledger lock busy: printed
 #   nothing, the caller must keep its cursor | 3 superseded: printed nothing
 _sv_deliver() { # <ledger> <rows> <batch|all>
-  local l="$1.lock" rows i=0 tab; tab="$(printf '\t')"
+  local l="$1.lock" rows i=0 tab rc=0; tab="$(printf '\t')"
   mkdir -p "${1%/*}" 2>/dev/null
   until _sv_lock_try "$l" "$(_sv_num "${OSRC_SUPERVISE_LEDGER_STALE:-}" 30)"; do i=$((i + 1)); [ "$i" -lt 50 ] || return 2; sleep 0.1; done
   if [ -n "${_SV_DIR:-}" ] && _sv_superseded "$_SV_DIR" >/dev/null; then _sv_lock_rel "$l"; return 3; fi
+  # The answer file is its own permanent receipt. Don't replay private words through the shared log.
+  if [ "$3" = answers ]; then
+    _osrc_answer_deliver "$2" || rc=$?
+    _sv_lock_rel "$l"
+    return "$rc"
+  fi
   rows="$(_sv_ledger_filter "$1" "$2")"
   # batch: only a real (non-informational) row is worth a wake; `approved` rows ride along with one
   if [ -z "$rows" ] || { [ "$3" = batch ] && [ -z "$(printf '%s\n' "$rows" | awk -F '\t' 'NF && $3 != "approved"')" ]; }; then

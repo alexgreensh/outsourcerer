@@ -186,6 +186,84 @@ A half-typed answer survives every poll and re-render: the page keeps a per-deci
 - **Other sessions** (in the export only, the page does not list them). Other Claude Code sessions (not orchestrators, not lanes) that are working, waiting on you, or wrote their transcript within `OSRC_HUB_ACTIVE_MIN`, from the fleet's peer observation (`_fleet_cc_peer_observations`). Read-only: nothing attaches to or sends to them. Export field `also`; cached `OSRC_HUB_ALSO_TTL` (30) s under `hub serve`.
 - **Renewals** read "in 4 days · Thu 19 Nov", "today · 18:40", "tomorrow · 09:10" (local time, 24h clock) in the page, the export and `lane summary`.
 
+## Answer a question from any session
+
+Run `outsourcerer hub waiting` to see local questions, oldest first. Use the
+owner, ID and revision on the same row. A person at a terminal or a registered
+orchestrator relaying a chat reply can answer. Workers, jobs and CI cannot.
+
+```sh
+outsourcerer hub waiting --json
+outsourcerer hub answer writer D1 --revision "$rev" --choice "Wait" --said "Wait until Friday."
+```
+
+Set `rev` to the listed revision. Use `--note "Friday after lunch"` instead
+of `--choice` for a free reply. Always quote the person's actual words in
+`--said`. The registry identifies the relay. It cannot verify the quote.
+Both the page and CLI check for secrets before clipping. They strip control
+characters and keep up to 4,000 characters per field.
+
+Mark a sensitive question when posting it. Use one of `irreversible`, `paid`
+or `publish`. The CLI repeats the full marked question with the receipt.
+**An answer alone never grants permission to spend, publish or take action.**
+
+```sh
+outsourcerer hub report --ask "Publish the minutes?" --risk publish \
+  --why "The meeting notes include a draft that is still under review." \
+  --rec "Wait for review." --option Publish --option Wait
+outsourcerer supervise
+outsourcerer hub answers --json
+outsourcerer hub report --done-ask D1
+```
+
+Run these commands in the **asking session**. Supervise checks before each
+refresh, even with no lanes. It prints `EVENT answer` and a `NEXT` line
+with the reply as a comment. Read it as data. The shared log holds a receipt
+without the words. Side watchers and `--all` cannot consume it.
+
+**Saved, not yet seen** means the owner's waiter has yet to print the answer.
+If the owner is gone, resume that session and run `outsourcerer supervise`.
+A stop or crash before printing leaves the answer available for the next poll.
+Delivery means a successful print, not proof that anyone read it. A crash
+between printing and recording that print can cause a repeat.
+
+Retrying the same reply changes nothing. Before delivery a correction replaces
+the reply and keeps the old one in the same file's `history`. After delivery
+ask the owner to repost the question for a new revision. A stale revision
+shows the current question. A closed question refuses replies.
+
+### JSON for chat assistants
+
+`hub waiting --json` returns an array ordered by `askedAt`, owner and ID.
+It keeps sessions separate, omits snoozed questions and includes saved replies
+awaiting delivery. Ask a person only about rows with `state` equal to `asked`.
+
+```json
+[
+  {
+    "project": "Team notes", "owner": "writer", "id": "D1",
+    "revision": "82a7db3f4859414f9b45b3cc909c90e8",
+    "question": "Publish the minutes?",
+    "why": "The meeting notes include a draft that is still under review.",
+    "recommendation": "Wait for review.", "options": ["Publish", "Wait"],
+    "risk": "publish", "askedAt": "2026-12-29T10:15:00Z",
+    "state": "asked", "session": "idle", "waiter": false
+  }
+]
+```
+
+`revision` is an opaque string even on a first question. `risk` is null
+when unmarked. Missing text is empty, including unknown dates on old cards.
+`options` is an array of strings. `session` is `alive`, `idle` or `gone`
+from Mission Control's session evidence. `waiter` independently reports live
+supervise coverage. `state` is `asked` or `answered` (saved, awaiting print).
+
+`hub answers --json` returns only this session's delivered, unhandled replies,
+oldest delivery first. Each object has `owner`, `id`, `revision`, `question`,
+`risk`, `choice`, `note`, `said`, `relayed_by` (session ID, `terminal` or
+`page`), `at` (save time) and `deliveredAt`. Times are ISO 8601 strings.
+Reading keeps the reply available until `--done-ask` or a new revision.
+
 ## Question history, snooze and feedback
 
 Open a question in Home or on the project page served by `outsourcerer hub serve`.

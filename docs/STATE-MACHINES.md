@@ -669,6 +669,27 @@ Each listener starts fresh and observes the agent messages it can read on replay
 Claude requires consent before attachment. A refused start creates no listener.
 Restarting creates a fresh listener. Replay restores the loop brake and skips old questions.
 
+## Hub question and answer
+
+Each revision has its own life. Only a successful print by the owner's waiter counts as delivery.
+
+<!-- machine: hub_answer; files: lib/hub_answers.py lib/hub_cards.py lib/supervise.sh; start: asked; final: handled withdrawn superseded -->
+
+| From | Event | To | Function |
+|---|---|---|---|
+| asked | Bad words, refused relay or save failure, retry allowed | asked | `save_answer` |
+| asked | Page or CLI saves a reply | answered | `save_answer` |
+| asked | Owner cancels, late reply refused | withdrawn | `answer_state` |
+| asked | Question changes, show current text on stale reply | superseded | `answer_state` |
+| answered | Same words retried, or new words replace and preserve the old | answered | `save_answer` |
+| answered | Owner gone, waiter canceled, timeout, print failure or crash before wake, retry on resume | answered | `deliver` |
+| answered | Owner's waiter prints the answer | delivered | `deliver` |
+| answered | Question changes before delivery | superseded | `answer_state` |
+| answered | Owner closes before delivery | handled | `answer_state` |
+| delivered | Retry is harmless, different answer refused | delivered | `save_answer` |
+| delivered | Owner closes the question | handled | `answer_state` |
+| delivered | Question changes | superseded | `answer_state` |
+
 ## Open gaps
 
 | Gap | Effect | Status |
