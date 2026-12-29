@@ -17,7 +17,7 @@ This also handles a squash or a rebased series when the published range is recor
 At **1 and 7 days**, the heartbeat looks for Git's `This reverts commit` message naming the full landed ID.
 At **14 days**, it also compares nonblank added lines against the current local branch tip.
 A late check uses the latest due checkpoint and the tip available then. A named revert ends the checks.
-Later reverts of that revert do not reopen them.
+A revert undone before the check does not count. One undone after it does not reopen the checks.
 
 Git detects renames. The comparison counts occurrences per file, ignoring whitespace and ordering.
 Rewrapping a whole file without changing its non-whitespace text also preserves it.
@@ -26,8 +26,9 @@ Additions removed by a later landing in the same plan count as **followed up**.
 Of the remaining additions, losing **more than half** means mostly rewritten. Smaller losses mean partly rewritten.
 
 Each beat checks at most **two repositories**, one landing each, with a **1.5 second** Git budget per repository.
-No fetch or checkout is needed. A moved or missing repo, shallow clone, missing commit, changed ancestry,
-timeout, unsupported binary or nonregular file, blob over **2,000,000 bytes**, or no measurable additions can leave the answer unknown.
+No fetch or checkout is needed. Landings belong to the repository, so removing the worktree they came from changes nothing.
+Added images, other binaries, links and files over **2,000,000 bytes** are left out of the comparison.
+A moved or missing repo, shallow clone, missing commit, changed ancestry, timeout, or no measurable additions leaves the answer unknown.
 Restore a moved checkout at its original path before the next due check. An interrupted check resumes on a later beat.
 Run `outsourcerer outcomes --repo . --cancel FULL_SHA` to end pending checks for one unambiguous landing.
 

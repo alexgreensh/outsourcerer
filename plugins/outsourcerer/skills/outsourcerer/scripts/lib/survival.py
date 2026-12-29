@@ -11,7 +11,7 @@ import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from survival_git import History, Unavailable
+from survival_git import History, Unavailable, identity
 from survival_cost import attribution, report, read_rows
 
 DAY = 86400
@@ -35,7 +35,7 @@ def register(db, home, repo, plan, task, job, land, intent):
     branch = land["into"]
     if land.get("verdict") != "landed" or not SHA.fullmatch(sha):
         return
-    repo = os.path.realpath(repo)
+    repo = identity(repo)
     with db:
         db.execute("BEGIN IMMEDIATE")
         key = (repo, branch, sha)
@@ -97,7 +97,7 @@ def check(record, repo, day, siblings, deadline):
             record["state"] = "unknown"
 
 
-def teach(home, record, deadline=None):
+def teach(home, record):
     # The queue's write lock serializes reporters. After a crash between append and
     # checkpoint commit, the existing monthly outcome is the idempotency receipt.
     if not record.get("verified_worker") or os.getenv("OSRC_LEARN_REVERTS") != "1":
@@ -105,8 +105,6 @@ def teach(home, record, deadline=None):
     job = record["job"]
     for path in [home / "outcomes.jsonl", *home.glob("outcomes-*.jsonl")]:
         for row in read_rows(path):
-            if deadline is not None and time.monotonic() > deadline:
-                return
             if row.get("run_id") == job and row.get("outcome") in ("blocked", "abandoned"):
                 return
             if row.get("outcome") == "reverted" and (
@@ -148,7 +146,7 @@ def tick(db, home, now):
             check(record, repo, day, siblings, deadline)
             due = None
             if record["state"] == "reverted":
-                teach(home, record, deadline)
+                teach(home, record)
             elif day < 14:
                 due = record["landed"] + (7 if day == 1 else 14) * DAY
             db.execute("UPDATE checks SET data=?,due=? WHERE rowid=?", (json.dumps(record), due, key))
@@ -158,7 +156,7 @@ def cancel(db, repo, sha):
     with db:
         db.execute("BEGIN IMMEDIATE")
         rows = db.execute("SELECT rowid,data FROM checks WHERE repo=? AND sha=? AND due IS NOT NULL",
-                          (os.path.realpath(repo), sha)).fetchall()
+                          (identity(repo), sha)).fetchall()
         if len(rows) != 1:
             raise ValueError("expected one pending landing in this repo")
         key, data = rows[0]
@@ -177,7 +175,7 @@ def main(home, action, args):
         tick(queue(home), home, now)
     elif action in ("report", "export"):
         parser = argparse.ArgumentParser(prog="outsourcerer outcomes", allow_abbrev=False)
-        parser.add_argument("--repo", type=os.path.realpath)
+        parser.add_argument("--repo", type=identity)
         parser.add_argument("--by", choices=("model", "lane", "kind"), default="model")
         parser.add_argument("--since", type=int)
         parser.add_argument("--json", action="store_true")

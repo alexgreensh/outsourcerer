@@ -11,6 +11,30 @@ class Unavailable(Exception):
     pass
 
 
+class Unmeasurable(Unavailable):
+    """This one file has no lines to compare. The rest of the landing still counts."""
+
+
+def clean_env():
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.update(GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL="", GIT_NO_REPLACE_OBJECTS="1",
+               GIT_OPTIONAL_LOCKS="0", GIT_TERMINAL_PROMPT="0", LC_ALL="C")
+    return env
+
+
+def identity(path):
+    """The shared Git folder. A landing must outlive the worktree it was made from."""
+    path = os.path.realpath(path)
+    if os.path.isfile(os.path.join(path, "HEAD")) and os.path.isdir(os.path.join(path, "objects")):
+        return path
+    try:
+        found = subprocess.run(["git", "rev-parse", "--git-common-dir"], cwd=path, env=clean_env(), timeout=5,
+                               stdin=subprocess.DEVNULL, capture_output=True, check=True).stdout
+    except (OSError, subprocess.SubprocessError):
+        return path
+    return os.path.realpath(os.path.join(path, os.fsdecode(found.rstrip(b"\r\n"))))
+
+
 @dataclass
 class File:
     original: Counter
@@ -31,21 +55,17 @@ class File:
 
 class History:
     def __init__(self, repo, deadline):
-        self.repo = repo
+        self.repo = identity(repo)
         self.deadline = deadline
-        self.env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-        self.env.update(GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL="", GIT_NO_REPLACE_OBJECTS="1",
-                        GIT_OPTIONAL_LOCKS="0", GIT_TERMINAL_PROMPT="0", LC_ALL="C")
+        self.env = clean_env()
         if self.git("rev-parse", "--is-shallow-repository").strip() != b"false":
-            raise Unavailable
-        if os.path.realpath(os.fsdecode(self.git("rev-parse", "--show-toplevel").rstrip(b"\r\n"))) != repo:
             raise Unavailable
 
     def git(self, *args):
         remaining = self.deadline - time.monotonic()
         if remaining <= 0:
             raise Unavailable
-        return subprocess.run(["git", "--no-pager", "-c", "core.fsmonitor=false",
+        return subprocess.run(["git", "--git-dir=" + self.repo, "--no-pager", "-c", "core.fsmonitor=false",
                                "-c", "log.showSignature=false", *args], cwd=self.repo,
                               env=self.env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                               stderr=subprocess.DEVNULL, check=True, timeout=remaining).stdout
@@ -59,10 +79,15 @@ class History:
 
     def reverted(self, sha, tip):
         # Git's own footer, including the two-line variant for a reverted merge.
-        messages = self.git("log", "--format=%B%x00", "--grep=^This reverts commit ",
+        messages = self.git("log", "--topo-order", "--format=%H%n%B%x00", "--grep=^This reverts commit ",
                             sha + ".." + tip, "--")
-        return bool(re.search(rb"(?m)^This reverts commit " + sha.encode() +
-                              rb"(?:\.|, reversing\b|[ \t]*$)", messages))
+        undone = set()
+        # Newest first, so a revert that was itself reverted never counts.
+        for entry in messages.split(b"\0"):
+            commit, _, body = entry.lstrip().partition(b"\n")
+            if commit not in undone:
+                undone.update(re.findall(rb"(?m)^This reverts commit ([0-9a-f]{40,64})(?:\.|, reversing\b|[ \t]*$)", body))
+        return sha.encode() in undone
 
     def changes(self, before, after):
         fields = iter(self.git("diff-tree", "-r", "--raw", "-z", "--no-commit-id",
@@ -82,10 +107,10 @@ class History:
         if mode == b"000000":
             return Counter(), b""
         if not mode.startswith(b"100") or int(self.git("cat-file", "-s", oid)) > 2_000_000:
-            raise Unavailable
+            raise Unmeasurable
         data = self.git("cat-file", "blob", oid)
         if b"\0" in data:
-            raise Unavailable
+            raise Unmeasurable
         lines = [b"".join(s.split()) for s in data.split(b"\n")]
         return Counter(line for line in lines if line), b"".join(lines)
 
@@ -94,8 +119,11 @@ class History:
         for dst, old, new, old_mode, mode in self.changes(base, sha).values():
             if mode == b"000000" or old == new:
                 continue
-            original, before = self.lines(old, old_mode)
-            landed, compact = self.lines(new, mode)
+            try:
+                original, before = self.lines(old, old_mode)
+                landed, compact = self.lines(new, mode)
+            except Unmeasurable:
+                continue
             added = landed - original
             if added and compact != before:
                 tracked[dst] = File(original, added, added, Counter(), compact)

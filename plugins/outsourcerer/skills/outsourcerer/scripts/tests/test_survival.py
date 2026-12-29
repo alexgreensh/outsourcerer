@@ -143,6 +143,42 @@ class Survival(unittest.TestCase):
         self.assertFalse(list(self.home.glob("outcomes-*.jsonl")))
         self.catches(patch.object(History, "reverted", return_value=False), sha, "reverted")
 
+    def test_revert_undone_before_the_check(self):
+        sha = self.commit(LINES)
+        self.land(sha)
+        self.git("revert", "--no-edit", sha)
+        self.expect(sha, "reverted")
+        self.git("revert", "--no-edit", "HEAD")
+        self.git("commit", "--amend", "-qm", "Put it back\n\nThis reverts commit " + self.git("rev-parse", "HEAD^") + ".")
+        self.expect(sha, "kept")
+        self.git("revert", "--no-edit", "HEAD")
+        self.expect(sha, "reverted")
+
+    def test_landing_outlives_its_worktree(self):
+        side = self.repo.with_name("side tree")
+        self.git("worktree", "add", "-q", "--detach", str(side))
+        sha = self.commit(LINES)
+        s.register(self.db, self.home, str(side), "plan", "t1", "job1", self.receipt(sha), {})
+        self.land(sha)
+        self.assertEqual(1, self.db.execute("SELECT count(*) FROM checks").fetchone()[0])
+        self.git("worktree", "remove", "--force", str(side))
+        self.tick(14)
+        self.assertEqual("kept", self.record(sha)["state"])
+
+    def test_an_added_image_does_not_hide_the_code(self):
+        (self.repo / "logo.png").write_bytes(b"\x89PNG\0\0")
+        (self.repo / "big.txt").write_text("x\n" * 1_100_000)
+        sha = self.commit(LINES)
+        self.land(sha)
+        self.expect(sha, "kept", added=4)
+        only = self.commit("same\n", "other")
+        (self.repo / "two.png").write_bytes(b"\0")
+        self.git("add", "--all")
+        self.git("commit", "-qm", "image")
+        image = self.git("rev-parse", "HEAD")
+        self.land(image, task="t2", job="job2", base=only)
+        self.expect(image, "unknown")
+
     def test_follow_up_only_credits_the_same_plan_lines(self):
         sha = self.commit(LINES)
         self.land(sha)
