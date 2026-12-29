@@ -14,6 +14,7 @@ WRITES = {
     "survival": r'\["state"\] = "' + WORD + '"',
     "fleet_main": r'_main_state ' + WORD + r'|(?P<expired>keep = retained_mains\(mains\))',
     "fleet_message": r'_main_receipt ' + WORD + r'|(?P<expired>os\.unlink\(path\))',
+    "drive": r'\btransition\("' + WORD + r'"\)',
     "main_wait": r'wait\["phase"\] = "' + WORD + '"',
     "watcher": r'\b_ws_state=' + WORD + r'\b',
     "screen_cache": (r'(?P<fresh>mv -f "\$pf\.\$\$" "\$pf")'

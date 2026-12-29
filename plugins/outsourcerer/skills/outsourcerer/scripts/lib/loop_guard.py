@@ -44,6 +44,8 @@ def survivors(group):
         os.killpg(group, 0)
     except ProcessLookupError:
         return False
+    except PermissionError:
+        pass  # macOS says this for a group with only exited members. ps decides below.
     rows = subprocess.check_output(["ps", "-A", "-o", "pid=,pgid=,stat="],
                                    start_new_session=True, timeout=3)
     require(rows.strip())

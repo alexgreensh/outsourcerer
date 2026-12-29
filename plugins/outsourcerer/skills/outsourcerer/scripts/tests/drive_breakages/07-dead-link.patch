@@ -1,0 +1,7 @@
+--- a/lib/hub-assets/hub-queue.js
++++ b/lib/hub-assets/hub-queue.js
+@@ -58,3 +58,3 @@
+         const body = el('div', 'qbody'); const c = ctx.decCard && ctx.decCard(p, d); if (c) body.append(c);
+-        const o = el('button', 'pt-more', 'Open '); o.append(h.nameInto(el('span'), p.name, el)); o.type = 'button'; o.id = 'tpo-' + k; o.addEventListener('click', () => ctx.go(p.id, k)); body.append(o);
++        const o = el('button', 'pt-more', 'Open '); o.append(h.nameInto(el('span'), p.name, el)); o.type = 'button'; o.id = 'tpo-' + k; o.addEventListener('click', () => ctx.go(d.id, k)); body.append(o);
+         li.append(body);

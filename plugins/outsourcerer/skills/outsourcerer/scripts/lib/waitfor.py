@@ -124,7 +124,7 @@ def sample(argv, cwd, timeout):
                 proc.kill()
             else:
                 os.killpg(proc.pid, signal.SIGKILL)
-        except ProcessLookupError:
+        except (ProcessLookupError, PermissionError):  # macOS uses EPERM for an exited group
             pass
         proc.wait()
         return "timeout", None, None, b""

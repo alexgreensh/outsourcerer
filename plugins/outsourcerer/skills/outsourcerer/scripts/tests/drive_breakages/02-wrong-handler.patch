@@ -1,0 +1,7 @@
+--- a/lib/hub-assets/hub-decide.js
++++ b/lib/hub-assets/hub-decide.js
+@@ -124,3 +124,3 @@
+       if (!db) st.textContent = 'Answering works when you are signed in on claude.ai.';
+-      go2.addEventListener('click', async () => {
++      ta.addEventListener('click', async () => {
+         go2.disabled = true; say('Saving…'); saving++;   // renders hold while a send is in flight

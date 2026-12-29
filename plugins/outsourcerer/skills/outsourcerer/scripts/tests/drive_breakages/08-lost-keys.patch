@@ -1,0 +1,7 @@
+--- a/lib/hub-assets/hub-attn.js
++++ b/lib/hub-assets/hub-attn.js
+@@ -141,3 +141,3 @@
+     }
+-    doc.addEventListener('keydown', onKey);
++    doc.addEventListener('change', onKey);
+     return { refresh, bands, onKey, band: tr.band };

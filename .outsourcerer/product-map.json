@@ -1,0 +1,97 @@
+{
+  "start": ["bash","plugins/outsourcerer/skills/outsourcerer/scripts/outsourcerer.sh","hub","serve","--no-open","--port","{port}"],
+  "root": "plugins/outsourcerer/skills/outsourcerer/scripts/lib/",
+  "shared": ["hub.html","hub.sh","hub_server.py","hub-assets/hub-home.js","hub-assets/hub-mc*.css","hub-assets/hub-alive.js"],
+  "entries": [
+    {
+      "id": "waiting",
+      "what": "See which decision needs me",
+      "where": "Mission Control home",
+      "seed": "mission-control",
+      "steps": [["open","/"],["wait for text","1 decision waits on you"]],
+      "proof": [["expect text","When should we send the digest?"],["expect visible","Send answer"],["expect no console error"]],
+      "paths": ["hub-assets/hub-queue.js","hub-assets/hub-decide.js","hub-assets/hub-attn.js","hub-answers.sh"]
+    },
+    {
+      "id": "answer",
+      "what": "Send my choice and check it survived a reload",
+      "where": "Mission Control home",
+      "seed": "mission-control",
+      "steps": [["open","/"],["wait for text","1 decision waits on you"],["click","Friday"],["type","Note","After lunch"],["click","Send answer"],["wait for text","Saved. Your orchestrator reads it"],["reload"],["wait for text","Your projects"],["click","Parcel delivery"],["click","Already decided (1)"]],
+      "proof": [["expect text","You said: Friday"],["expect not visible","Send answer"],["expect no console error"]],
+      "paths": ["hub-assets/hub-queue.js","hub-assets/hub-decide.js","hub-answers.sh","hub_cards.py","card_fresh.sh"]
+    },
+    {
+      "id": "running",
+      "what": "See who is building each part",
+      "where": "Home, open Parcel delivery",
+      "seed": "mission-control",
+      "steps": [["open","/"],["wait for text","1 decision waits on you"],["click","Open Parcel delivery"],["wait for text","The work"]],
+      "proof": [["expect text","Being built (1)"],["expect visible","Delivery alerts"],["expect text","Codex"],["expect no console error"]],
+      "paths": ["hub-assets/hub-queue.js","hub-assets/hub-work.js","hub_board.sh","hub-truth.sh"]
+    },
+    {
+      "id": "details",
+      "what": "Read the note on a running lane",
+      "where": "Home, open Parcel delivery",
+      "seed": "mission-control",
+      "steps": [["open","/"],["wait for text","1 decision waits on you"],["click","Open Parcel delivery"],["wait for text","The work"],["click","Delivery alerts"]],
+      "proof": [["expect text","Retrying late deliveries"],["expect text","Branch: alerts"],["expect no console error"]],
+      "paths": ["hub-assets/hub-queue.js","hub-assets/hub-work.js","hub_board.sh"]
+    },
+    {
+      "id": "finished",
+      "what": "Find a finished lane and its review",
+      "where": "Home, open Parcel delivery",
+      "seed": "mission-control",
+      "steps": [["open","/"],["wait for text","1 decision waits on you"],["click","Open Parcel delivery"],["wait for text","The work"],["click","Finished (1)"],["click","Receipt formatting"]],
+      "proof": [["expect text","Reviewed by: Mira"],["expect no console error"]],
+      "paths": ["hub-assets/hub-queue.js","hub-assets/hub-work.js","hub_board.sh","hub-truth.sh"]
+    },
+    {
+      "id": "plans",
+      "what": "See when my plan resets",
+      "where": "Home, Your plans",
+      "seed": "mission-control",
+      "steps": [["open","/"],["wait for text","45% left"],["click","45% left"]],
+      "proof": [["expect text","5 hours"],["expect text","70% left"],["expect text","Resets "],["expect no console error"]],
+      "paths": ["hub-assets/hub-plans.js","hub-perf.sh","hub-limits.sh","spend.sh","limits.sh"]
+    },
+    {
+      "id": "restore",
+      "what": "Mark a project done and bring it back",
+      "where": "Home, open Parcel delivery",
+      "seed": "mission-control",
+      "steps": [["open","/"],["wait for text","1 decision waits on you"],["click","Open Parcel delivery"],["wait for text","The work"],["click","Mark done, move to Shipped"],["wait for text","Moved Parcel delivery to Shipped"],["click","Move back to running"]],
+      "proof": [["expect text","Parcel delivery is back in Running now"],["expect visible","Mark done, move to Shipped"],["expect no console error"]],
+      "paths": ["hub-assets/hub-queue.js","hub-report.sh"]
+    },
+    {
+      "id": "phone",
+      "what": "Read and reach the answer on a phone",
+      "where": "Mission Control home",
+      "seed": "mission-control",
+      "steps": [["open","/"],["resize",360,780],["wait for text","1 decision waits on you"],["click","Friday"]],
+      "proof": [["expect visible","Send answer"],["expect nothing overflows sideways"],["expect no console error"]],
+      "paths": ["hub-assets/hub-queue.js","hub-assets/hub-decide.js"]
+    },
+    {
+      "id": "keys",
+      "what": "Open and dismiss keyboard help",
+      "where": "Mission Control home",
+      "seed": "mission-control",
+      "steps": [["open","/"],["wait for text","1 decision waits on you"],["press","?"],["wait for text","next or previous thing waiting on you"],["press","?"]],
+      "proof": [["expect not visible","Keys"],["expect visible","Send answer"],["expect no console error"]],
+      "paths": ["hub-assets/hub-attn.js"]
+    },
+    {
+      "id": "empty",
+      "what": "Find a first task to try",
+      "where": "Home before starting a project",
+      "seed": "hub-empty",
+      "steps": [["open","/"],["wait for text","Nothing is running right now"]],
+      "proof": [["expect text","outsource the test fixes to Codex"],["expect not visible","Send answer"],["expect no console error"]],
+      "paths": ["hub-assets/hub-queue.js"]
+    }
+  ]
+}

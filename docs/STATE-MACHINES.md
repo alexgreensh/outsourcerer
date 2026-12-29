@@ -1751,6 +1751,24 @@ The checker accepts these lines only with a reason. A passing mention of a filen
 - `lib/guards/honesty_lib/common.py` reports file changes from a diff.
 - `lib/guards/slop.py` reads source lines using a temporary comment parser state.
 
+## Drive a product map
+
+<!-- machine: drive; files: lib/drive.py lib/drive_map.py lib/drive_cdp.py; start: starting; final: stopped -->
+
+| From | Event | To | Code |
+|---|---|---|---|
+| starting | Local server and browser respond | ready | `run` |
+| ready | Begin selected jobs | driving | `run` |
+| driving | Every check and screenshot completed | passed | `run` |
+| driving | Interaction failed or expected page never appeared, even if time then ran out | failed | `run` |
+| starting | Missing browser, unsafe map, startup crash, timeout or cancel | could_not_check | `run` |
+| ready | Cancel or lost connection | could_not_check | `run` |
+| driving | Browser or server crash, hung transport, overloaded computer, deadline or cancel, with no failure seen | could_not_check | `run` |
+| passed | Close browser and server, keep evidence | stopped | `run` |
+| failed | Same cleanup after a product failure | stopped | `run` |
+| could_not_check | Stop owned processes even after partial startup | stopped | `run` |
+| stopped | Retry or resume by running selected ids again with fresh state | starting | `run` |
+
 ## Open gaps
 
 | Gap | Effect | Status |

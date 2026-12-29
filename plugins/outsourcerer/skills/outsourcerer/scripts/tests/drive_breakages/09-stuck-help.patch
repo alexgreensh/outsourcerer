@@ -1,0 +1,7 @@
+--- a/lib/hub-assets/hub-attn.js
++++ b/lib/hub-assets/hub-attn.js
+@@ -117,3 +117,3 @@
+     function toggleHelp() {
+-      if (help) { help.remove(); help = null; return; }
++      if (help) { help = null; return; }
+       help = el('div', 'card kb-help'); help.setAttribute('role', 'dialog'); help.setAttribute('aria-label', 'Keys');

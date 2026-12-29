@@ -408,6 +408,11 @@ _osrc_proof_exec() { # <lane> <dir> <head> <base> <method> <reason> <source> <cm
     n="$(_osrc_proof_note_fail "$lane" "" "$stamp" "$(jq -c '[.commands[] | select(.exit != 0) | .tail[]] | .[-30:]' <<<"$rec")")"
   fi
   rec="$(jq -c --arg s "$stamp" --argjson n "${n:-0}" '. + {stamp:$s, round:$n}' <<<"$rec")"
+  local drive_report with_drive
+  if declare -F _osrc_drive_proof >/dev/null && drive_report="$(_osrc_drive_proof "$dir" "$base")" \
+      && with_drive="$(printf '%s\n%s\n' "$rec" "$drive_report" | jq -ecs '.[0] + {drive:.[1]}')"; then
+    rec="$with_drive"
+  fi
   _osrc_proof_put "$(_osrc_proof_file "$lane")" "$rec" || { echo "proof: could not write $(_osrc_proof_file "$lane")" >&2; return 2; }
   rm -f "$pdir"/run.$$.*.log 2>/dev/null
   _PR_RECORD="$rec"
