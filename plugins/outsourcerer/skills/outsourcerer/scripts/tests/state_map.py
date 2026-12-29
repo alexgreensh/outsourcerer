@@ -10,6 +10,7 @@ WORD = r"([a-z][a-z_-]*\??)"
 JSON_STATE = r'(?<!check)\.state *= *\\?"' + WORD + r'\\?"'
 # How each machine writes its state in the code.
 WRITES = {
+    "t3": r'phase\(job, info, "' + WORD + r'"|state, note = "' + WORD + r'"',
     "discovery": r'\bresult\["state"\] = "' + WORD + r'"',
     "hub_answer": r'\breturn "' + WORD + r'"',
     "difference": r'coverage\["assignment"\] = "' + WORD + r'"',

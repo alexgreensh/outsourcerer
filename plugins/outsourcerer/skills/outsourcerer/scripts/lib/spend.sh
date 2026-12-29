@@ -341,7 +341,7 @@ osrc_lane_billing() {
     opencode) printf 'metered\n'; return ;; # Go extra usage can bill; auth list does not prove its billing state.
     local) printf 'free\n'; return ;;
     or|tokenrouter|gi) printf 'metered\n'; return ;;          # API-key cash lanes by definition
-    claudex) printf 'unknown\n'; return ;;                     # CLIProxyAPI upstream billing is not externally provable -> asks
+    claudex|t3) printf 'unknown\n'; return ;; # The provider instance cannot prove upstream billing.
     cc)
       if [ -n "${OSRC_ACCOUNT_DIR:-}" ]; then local CLAUDE_CONFIG_DIR="$OSRC_ACCOUNT_DIR"; export CLAUDE_CONFIG_DIR; fi
       # Native Claude Code: per-use evidence FIRST — an API key, an auth token, a base-URL

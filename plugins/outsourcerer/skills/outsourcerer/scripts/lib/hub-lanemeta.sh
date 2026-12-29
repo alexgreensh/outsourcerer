@@ -42,6 +42,7 @@ _osrc_hub_lane_label() {
     tokenrouter) _OSRC_LL="TokenRouter" ;;
     grokbot) _OSRC_LL="Grok" ;;
     opencode) _OSRC_LL="OpenCode" ;;
+    t3) _OSRC_LL="T3 Code" ;;
     local) _OSRC_LL="Local model" ;;
     *) _OSRC_LL="${1:-}" ;;
   esac

@@ -5,6 +5,10 @@ _osrc_answer_data() {
 }
 
 _osrc_answer_live() {
+  if [ -n "${OSRC_JOBS:-}" ] && [ -f "$OSRC_JOBS/$1/t3-job" ] && [ -s "$OSRC_JOBS/$1/t3.json" ]; then
+    _osrc_job_pid_alive "$OSRC_JOBS/$1" "$(cat "$OSRC_JOBS/$1/pid" 2>/dev/null)"
+    return
+  fi
   local d="$OSRC_HOME/supervise/$1"
   [ ! -L "$OSRC_HOME/supervise" ] && [ ! -L "$d" ] && [ -d "$d" ] &&
     [ -n "$(_sv_armed_cover "$1")" ]

@@ -175,6 +175,12 @@ is Pi's, so do NOT promise a model or price.
   `pi` and `/login` once. `doctor` shows whether it is on PATH. `session start --provider pi` opens
   Pi's TUI in tmux.
 
+## [T3 Code](t3.md) (`--provider t3`)
+
+Use `yolo -m <provider>/<model>` with a running T3 server. The project can
+grant Full access. Billing needs consent and stopping requires **Stop in T3**.
+The [T3 guide](t3.md) covers questions, recovery and read-only thread lists.
+
 ## OpenCode Go lane (`--provider opencode`)
 
 `--provider opencode` uses the OpenCode CLI (https://opencode.ai). A model is required.

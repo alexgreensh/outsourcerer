@@ -307,6 +307,7 @@ _sv_observe() { # <id> <now> [src] [owner]
     st="$(_reconcile_status "$id" 2>/dev/null || printf '?')"
     h="$(printf '%s %s %s' "$st" "$(wc -c 2>/dev/null < "$OSRC_JOBS/$id/out.log")" "$(tail -1 "$OSRC_JOBS/$id/progress" 2>/dev/null)" | cksum | awk '{print $1}')"
     SV_H="$h"
+    if [ -s "$OSRC_JOBS/$id/t3.json" ] && ! _osrc_job_ended "$st" && _t3_attention "$OSRC_JOBS/$id"; then _sv_state_write "$id"; return 0; fi
     case "$st" in
       done|'done?') SV_K=done; SV_D="job finished ($st)"; SV_DROP=1 ;;
       blocked|permission-blocked) SV_K=approval; SV_D="headless job ended $st: it hit a permission wall"; SV_DROP=1

@@ -423,7 +423,7 @@ a.pill svg { width: 13px; height: 13px; }
   // Local-mode adapter: same collection()/doc() surface the artifact db exposes,
   // backed by GET/POST /api/* on hub serve. Polls every 15s; limits ride inside
   // the /api/projects payload as a top-level array.
-  let plansChecked = 0;
+  let plansChecked = 0, t3Threads = [];
   function makeLocalDb() {
     const subs = { projects: [], answers: [], limits: [] };
     let timer = null, seq = 0; const applied = {};
@@ -442,6 +442,10 @@ a.pill svg { width: 13px; height: 13px; }
       const request = ++seq, data = snapshot || await api(name === 'answers' ? '/api/answers' : '/api/projects');
       if (request < (applied[name] || 0)) return; applied[name] = request;
       if (data && data.starting) { await new Promise((r) => setTimeout(r, 1000)); return pull(name); }   // startup export still running: stay on "Loading", ask again
+      if (name === 'projects') {
+        const rows = (data.also || []).filter((r) => r.harness === 't3' && r.read_only);
+        if (JSON.stringify(rows) !== JSON.stringify(t3Threads)) { t3Threads = rows; sigP = ''; }
+      }
       const snap = { docs: docsFor(name, data) };
       subs[name].slice().forEach((cb) => { try { cb(snap); } catch (e) { try { console.error('hub render (' + name + ')', e); } catch (e2) {} } });
     }
@@ -904,6 +908,7 @@ a.pill svg { width: 13px; height: 13px; }
 
   // Home, Mark done and Refresh live in assets/hub-home.js (keeps this file under 1,000 lines).
   const H = typeof window.OSRC_HUB_HOME === 'function' ? window.OSRC_HUB_HOME({
+    get t3Threads() { return t3Threads; },
     $, el, ic, pri, paint, openDecs, byWeight, go, hide, renderRail, renderMain, staleCheck, reminders,
     decCard: (p, d) => D && D.decCard(p, d),
     get projects() { return projects; }, get limits() { return limits; }, get db() { return db; }, get mode() { return mode; }, get pullErr() { return pullErr; },

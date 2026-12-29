@@ -20,6 +20,7 @@ _lane_plan_display() {
     cline) printf 'Cline' ;; pi) printf 'Pi' ;; gm) printf 'Gemini CLI' ;; or) printf 'OpenRouter (cash)' ;;
     tokenrouter) printf 'TokenRouter (cash)' ;; grokbot) printf 'Grok Bot' ;; claudex) printf 'Claudex proxy' ;; local) printf 'local' ;;
     opencode) printf 'OpenCode Go' ;;
+    t3) printf 'T3 Code' ;;
     *) printf '%s' "${1:-?}" ;;
   esac
 }

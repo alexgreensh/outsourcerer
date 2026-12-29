@@ -100,6 +100,7 @@
 #                     Inherits YOUR Claude skills / MCP / Task subagents without separate setup.
 #   codex             Codex `exec` -> OpenRouter (native OpenAI Responses API, 0 hops; best tool
 #                     fidelity). Runs in Codex's own AGENTS.md + MCP ecosystem, not Claude's.
+#   t3                T3 Code, yolo only. Use -m <provider>/<model> with an existing server.
 #   droid             Factory Droid CLI (`droid exec`). YOUR configured models pass through
 #                     verbatim, incl. BYOK customModels in ~/.factory/settings.json.
 #   cursor            Cursor CLI (`cursor-agent -p`). Bills your Cursor subscription credits.
@@ -1044,7 +1045,7 @@ parse_model() {
       --cloud-ack)          _cloud_ack_flag; shift ;;
       --worktree) die "--worktree goes before the verb: outsourcerer bg --worktree <verb> \"task\"" ;;
       --trust-lane)         [ -n "${2:-}" ] || die "--trust-lane needs a lane name (e.g. devin)"; OSRC_TRUST_LANE_ONCE="${OSRC_TRUST_LANE_ONCE:-} $2"; shift 2 ;;
-      --provider)           [ -n "${2:-}" ] || die "--provider requires a name (devin|cc|codex|droid|cursor|hermes|warp|cline|pi|gemini|gm|claudex|local|tokenrouter|grokbot|opencode)"; PROVIDER="$(_osrc_provider_alias "$2")"; [ "${_OSRC_PROVIDER_INJECTED:-0}" = "1" ] || OSRC_PROVIDER_ARG=1; PROVIDER_EXPLICIT=1; shift 2 ;;
+      --provider)           [ -n "${2:-}" ] || die "--provider requires a name (devin|cc|codex|droid|cursor|hermes|warp|cline|pi|gemini|gm|claudex|local|tokenrouter|grokbot|opencode|t3)"; PROVIDER="$(_osrc_provider_alias "$2")"; [ "${_OSRC_PROVIDER_INJECTED:-0}" = "1" ] || OSRC_PROVIDER_ARG=1; PROVIDER_EXPLICIT=1; shift 2 ;;
       --)                   shift; REST+=("$@"); break ;;
       *)                    REST+=("$1"); shift ;;
     esac
@@ -3024,7 +3025,7 @@ resolve_tier() {
 # FIRST and falls back to its legacy `case` arm for unported lanes; the fallback
 # arms retire as each lane lands.
 # =============================================================================
-OSRC_LANE_REGISTRY="local dv gm cx or cc gi ci droid cursor hermes warp cline pi claudex tokenrouter grokbot opencode"; unset _OSRC_LT_KEY   # never inherited (with _OSRC_LF_* it would stand in for the descriptors)
+OSRC_LANE_REGISTRY="local dv gm cx or cc gi ci droid cursor hermes warp cline pi claudex tokenrouter grokbot opencode t3"; unset _OSRC_LT_KEY   # never inherited (with _OSRC_LF_* it would stand in for the descriptors)
 
 # The registry as one table (_OSRC_LF_<lane>__<field>), built once per process right after the last
 # descriptor and rebuilt only if OSRC_LANE_REGISTRY changes: lookups are fork-free (a launch did 536 forked reads).
@@ -3952,6 +3953,7 @@ _effective_lane() {
   local _el
   # Local short-circuit — the descriptor's model_globs vocabulary forces local
   # regardless of --provider; providers=local pins `--provider local` below.
+  if [ "$2" = t3 ]; then printf t3; return; fi
   if _el="$(_lane_by_model_glob "${3:-}" 2>/dev/null)"; then printf '%s' "$_el"; return; fi
   # Engine lanes: the provider IS the lane (provider_is_lane=yes on the descriptor).
   if _el="$(_lane_by_provider "$2" 2>/dev/null)" && [ "$(_lane_field "$_el" provider_is_lane 2>/dev/null)" = "yes" ]; then
@@ -4927,10 +4929,10 @@ _consume_flags() {
       # Per-invocation trust grant. Assigned WITHOUT export on purpose: it must not be inherited by a
       # bg/fanout child, which re-evaluates trust from config for whatever repo it actually runs in.
       --trust-lane) [ -n "${2:-}" ] || die "--trust-lane needs a lane name (e.g. devin)"; OSRC_TRUST_LANE_ONCE="${OSRC_TRUST_LANE_ONCE:-} $2"; shift 2 ;;
-      --provider) [ -n "${2:-}" ] || die "--provider requires a name (devin|cc|codex|droid|cursor|hermes|warp|cline|pi|gemini|gm|claudex|local|tokenrouter|grokbot|opencode)"; PROVIDER="$(_osrc_provider_alias "$2")"; [ "${_OSRC_PROVIDER_INJECTED:-0}" = "1" ] || OSRC_PROVIDER_ARG=1; PROVIDER_EXPLICIT=1; shift 2 ;;  # accepted AFTER the subcommand too (flag-placement tolerance)
+      --provider) [ -n "${2:-}" ] || die "--provider requires a name (devin|cc|codex|droid|cursor|hermes|warp|cline|pi|gemini|gm|claudex|local|tokenrouter|grokbot|opencode|t3)"; PROVIDER="$(_osrc_provider_alias "$2")"; [ "${_OSRC_PROVIDER_INJECTED:-0}" = "1" ] || OSRC_PROVIDER_ARG=1; PROVIDER_EXPLICIT=1; shift 2 ;;  # accepted AFTER the subcommand too (flag-placement tolerance)
       # `--provider=X` (equals spelling): without this it fell through to `*) break`, became REST/prompt text,
       # and the run silently used the devin default — the same explicit-lane-lost bug as the bg path.
-      --provider=*) PROVIDER="$(_osrc_provider_alias "${1#--provider=}")"; [ -n "$PROVIDER" ] || die "--provider requires a name (devin|cc|codex|droid|cursor|hermes|warp|cline|pi|gemini|gm|claudex|local|tokenrouter|grokbot|opencode)"; [ "${_OSRC_PROVIDER_INJECTED:-0}" = "1" ] || OSRC_PROVIDER_ARG=1; PROVIDER_EXPLICIT=1; shift ;;
+      --provider=*) PROVIDER="$(_osrc_provider_alias "${1#--provider=}")"; [ -n "$PROVIDER" ] || die "--provider requires a name (devin|cc|codex|droid|cursor|hermes|warp|cline|pi|gemini|gm|claudex|local|tokenrouter|grokbot|opencode|t3)"; [ "${_OSRC_PROVIDER_INJECTED:-0}" = "1" ] || OSRC_PROVIDER_ARG=1; PROVIDER_EXPLICIT=1; shift ;;
       --wait|--foreground) OSRC_NO_AUTODETACH=1; shift ;;  # D3: force foreground even for slow lanes (escape hatch)
       --effort|--reasoning)
                   [ -n "${2:-}" ] || die "--effort requires: minimal|low|medium|high|xhigh|max"
@@ -7266,6 +7268,7 @@ _fleet_snapshot_collect() {
     done < <(find "$OSRC_JOBS" -mindepth 1 -maxdepth 1 -type d -print 2>/dev/null)
   fi
   items="$(_external_session_observations "$items")" || return 1
+  if have t3; then items="$(printf '%s\n' "$items" "$(_t3_external)" | jq -cs 'add')" || return 1; fi
   cc_items="$(_fleet_cc_peer_observations)" || return 1
   while IFS= read -r peer; do
     [ -n "$peer" ] || continue
@@ -9297,6 +9300,7 @@ _ready_lanes() {
   _rp="$(_lane_ready_probe grokbot 2>/dev/null)" && lanes="$lanes $_rp"
   _rp="$(_lane_ready_probe claudex 2>/dev/null)" && lanes="$lanes $_rp"
   _rp="$(_lane_ready_probe opencode 2>/dev/null)" && lanes="$lanes $_rp"
+  _rp="$(_lane_ready_probe t3 2>/dev/null)" && lanes="$lanes $_rp"
   printf '%s\n' "${lanes# }"
 }
 
@@ -9964,18 +9968,8 @@ _bg_launch() {
   chmod 700 "$jd" 2>/dev/null
   [ -z "${_dc_body:-}${OSRC_CASHCAP_RESUME_FROM:-}" ] || _difference_save_job "$jd" || die "cannot save difference card"
   type _osrc_created_record >/dev/null 2>&1 && _osrc_created_record "$jd" job "$id" "$(git rev-parse --show-toplevel 2>/dev/null)" || true
-  # Spend/cap add-on: spend consent scoped to THIS job only, BOUND to the lane|model pairs the
-  # detached child will resolve (lib/spend.sh _osrc_spend_marker_pairs). A --spend-ok on
-  # the parent command (or an interactive preflight yes carried forward by cmd_bg) drops
-  # the marker the child's spend gate reads via _osrc_spend_ok; it lives and dies with
-  # the job dir — never persisted, never inherited by later commands, consumed on first
-  # use, and useless for a different lane/model (the inherited-OSRC_JOB_DIR hole). Post-
-  # verb --spend-ok also reaches the child on argv; this marker covers the leading-flag/
-  # interactive paths that never do.
-  # OSRC_JOB_TOKEN is the per-job consent secret: minted here, embedded in the marker
-  # header, and exported to THIS child alone by run_job (delegates get it scrubbed with
-  # OSRC_JOB_DIR). A marker in any other dir — or this dir read by any other process —
-  # consents nothing.
+  if [ "$PROVIDER" = t3 ]; then : > "$jd/t3-job" || return 1; fi
+  # Bind spend consent to this job, lane and model. Never pass the token to an engine.
   OSRC_JOB_TOKEN="$(_new_job_id)"
   _osrc_spend_marker_write "$jd" "$PROVIDER" "$@"
   # Link a factory job early so a replacement scheduler can adopt it.
@@ -10118,7 +10112,7 @@ _bg_capture_provider() {
     if [ "$_want_val" = "1" ]; then
       # empty value ( `--provider ""` ) fails loud here, mirroring the leading loop's `[ -n ]` guard,
       # instead of setting PROVIDER="" EXPLICIT=1 and dying later with the wrapped preflight error.
-      [ -n "$_tok" ] || die "--provider requires a name (devin|cc|codex|droid|cursor|hermes|warp|cline|pi|gemini|gm|claudex|local|opencode)"
+      [ -n "$_tok" ] || die "--provider requires a name (devin|cc|codex|droid|cursor|hermes|warp|cline|pi|gemini|gm|claudex|local|opencode|t3)"
       PROVIDER="$(_osrc_provider_alias "$_tok")"; [ "${_OSRC_PROVIDER_INJECTED:-0}" = "1" ] || OSRC_PROVIDER_ARG=1; PROVIDER_EXPLICIT=1; _want_val=0; continue
     fi
     case "$_tok" in
@@ -10127,11 +10121,11 @@ _bg_capture_provider() {
       # prompt text, and route to the devin default — the very silent-fallback this fix exists to kill,
       # surviving in the equals spelling. Accept it (value normalized back to the space form downstream).
       --provider=*) PROVIDER="$(_osrc_provider_alias "${_tok#--provider=}")"; [ "${_OSRC_PROVIDER_INJECTED:-0}" = "1" ] || OSRC_PROVIDER_ARG=1; PROVIDER_EXPLICIT=1
-                    [ -n "$PROVIDER" ] || die "--provider requires a name (devin|cc|codex|droid|cursor|hermes|warp|cline|pi|gemini|gm|claudex|local|opencode)" ;;
+                    [ -n "$PROVIDER" ] || die "--provider requires a name (devin|cc|codex|droid|cursor|hermes|warp|cline|pi|gemini|gm|claudex|local|opencode|t3)" ;;
       *)            _BG_ARGV+=("$_tok") ;;
     esac
   done
-  [ "$_want_val" = "1" ] && die "--provider requires a name (devin|cc|codex|droid|cursor|hermes|warp|cline|pi|gemini|gm|claudex|local|opencode)"
+  [ "$_want_val" = "1" ] && die "--provider requires a name (devin|cc|codex|droid|cursor|hermes|warp|cline|pi|gemini|gm|claudex|local|opencode|t3)"
   return 0   # never inherit the trailing test's exit status (a bare `&& die` would return 1 on the happy path)
 }
 
@@ -10149,7 +10143,7 @@ cmd_bg() {
     --spend-ok)  OSRC_SPEND_OK=1; shift ;;    # paid-lane consent for THIS bg command (lib/spend.sh)
     --cap)       [ -n "${2:-}" ] || die "--cap needs meter<=pct (e.g. --cap weekly<=40)"; OSRC_CAPS="${OSRC_CAPS:+$OSRC_CAPS }$2"; export OSRC_CAPS; shift 2 ;;
     --cap=*)     OSRC_CAPS="${OSRC_CAPS:+$OSRC_CAPS }${1#--cap=}"; export OSRC_CAPS; shift ;;
-    --provider)  [ -n "${2:-}" ] || die "--provider requires a name (devin|cc|codex|droid|cursor|hermes|warp|cline|pi|gemini|gm|claudex|local|tokenrouter|grokbot|opencode)"; PROVIDER="$(_osrc_provider_alias "$2")"; [ "${_OSRC_PROVIDER_INJECTED:-0}" = "1" ] || OSRC_PROVIDER_ARG=1; PROVIDER_EXPLICIT=1; shift 2 ;;
+    --provider)  [ -n "${2:-}" ] || die "--provider requires a name (devin|cc|codex|droid|cursor|hermes|warp|cline|pi|gemini|gm|claudex|local|tokenrouter|grokbot|opencode|t3)"; PROVIDER="$(_osrc_provider_alias "$2")"; [ "${_OSRC_PROVIDER_INJECTED:-0}" = "1" ] || OSRC_PROVIDER_ARG=1; PROVIDER_EXPLICIT=1; shift 2 ;;
     *) break ;;
   esac; done
   [ $# -gt 0 ] || die "bg needs a task (e.g. bg \"map this repo\" or bg run -m glm \"...\")"
@@ -10522,7 +10516,7 @@ _resolve_run_cost() {
         # `tokenrouter` is a metered gateway lane: no receipt means we COULD NOT MEASURE the run,
         # never that it cost $0 (some models are a $0 promo, but that is a runtime fact, not a
         # ledger default — recording $0 here would understate spend the same way the or guard does).
-        or|gi|gemini|gm|gmnative|droid|warp|tokenrouter|opencode) real_cost="" ;; # API/BYOK-capable vehicle: no receipt is not measured zero
+        or|gi|gemini|gm|gmnative|droid|warp|tokenrouter|opencode|t3) real_cost="" ;; # API/BYOK-capable vehicle: no receipt is not measured zero
         *)  real_cost="0.000000" ;;         # local or verified subscription vehicle
       esac
     fi
@@ -10685,7 +10679,7 @@ run_job() {
   # Engine lanes (droid/cursor) own their model catalog: -m passes through verbatim, and with no -m
   # the ENGINE's configured default runs -- never our alias table's, so don't record it as such.
   case "$prov" in
-    droid|cursor|hermes|warp|cline|pi|opencode) lane="$prov"; [ "$MODEL_EXPLICIT" = "1" ] || id2="($prov default)" ;;
+    droid|cursor|hermes|warp|cline|pi|opencode|t3) lane="$prov"; [ "$MODEL_EXPLICIT" = "1" ] || id2="($prov default)" ;;
     # tokenrouter has NO default model (-m is required, the roster is the gateway's): a bg job on
     # this lane always carries an explicit model; just record the lane.
     tokenrouter)  lane="tokenrouter" ;;
@@ -10749,6 +10743,7 @@ run_job() {
   local sc=$?
   # The child may have auto-isolated itself (issue #51, _cloud_autoisolate): it left the initial
   # receipt in the job dir. Adopt it so the job gets the same receipt and cleanup as --worktree.
+  if [ "$lane" = t3 ] && _t3_pending "$jd"; then return 2; fi
   if [ -z "$wt" ] && [ -f "$jd/worktree.json" ] && have jq; then
     wt="$(jq -r '.path // ""' "$jd/worktree.json" 2>/dev/null)"
     wbr="$(jq -r '.branch // ""' "$jd/worktree.json" 2>/dev/null)"
@@ -10776,13 +10771,11 @@ run_job() {
   [ -s "$jd/last.txt" ] || cp "$jd/out.log" "$jd/last.txt" 2>/dev/null || true
   # last.txt is the result payload; keep it private.
   [ -f "$jd/last.txt" ] && chmod 600 "$jd/last.txt" 2>/dev/null || true
-  # REAL cash, resolved by _resolve_run_cost (see its doc comment for the priority order and the
-  # Hermes receipt/estimate contract). Extracted so the hermes cost path is unit-testable.
-  local real_cost; real_cost="$(_resolve_run_cost "$lane" "$_started" "$jd/out.log")"
-  # Always record the run (even unmeasured): an empty cost is meaningful (cmd_tab counts it as
-  # est-only), and the old `[ -n "$real_cost" ]` guard would DROP an unmeasured cash run entirely,
-  # hiding a real offload from the Tab. record_ledger tolerates an empty cost arg.
-  OSRC_LEDGER_FORCE=1 OSRC_JOB_DIR="$jd" record_ledger "$prov" "$id2" "$tier" "$verb" "job:$id" "$real_cost" "$lane"   # JOB_DIR: the row carries the cash cap/park
+  # Unmeasured runs still get one ledger entry. Never infer T3 billing from reply text.
+  if [ "$lane" = t3 ]; then _t3_receipt "$jd"; else
+    local real_cost; real_cost="$(_resolve_run_cost "$lane" "$_started" "$jd/out.log")"
+    OSRC_LEDGER_FORCE=1 OSRC_JOB_DIR="$jd" record_ledger "$prov" "$id2" "$tier" "$verb" "job:$id" "$real_cost" "$lane"
+  fi
   # Record the delegation OUTCOME, correlated by run_id (= job id), for advise learning.
   # Infra/permission/provider failures map to blocked/abandoned so they NEVER teach model quality
   # (only passed/failed/reverted feed the fold). A checkless success is completed_unverified (excluded);
@@ -10819,6 +10812,7 @@ _reconcile_status() {
   local jd="$OSRC_JOBS/$1" st now
   [ -d "$jd" ] || return 1
   st="$(cat "$jd/status" 2>/dev/null || echo '?')"
+  if [ -f "$jd/t3-job" ] && _t3_pending "$jd"; then printf running; return; fi
   # A job is alive only if either
   #   (a) the DELEGATE pid is live AND still OUR process — a bare `kill -0` can match a recycled pid,
   #       so compare live `ps -o lstart=` against the saved pid_start exactly as _supervise does; or
@@ -11006,7 +11000,7 @@ _job_json() {
   fi
   last="$(_job_marker "$jd" name)"
   [ -s "$jd/last.txt" ] && rp="$jd/last.txt"
-  jq -n --rawfile m "$jd/meta.json" --arg id "$id" \
+  jq -n --rawfile m "$jd/meta.json" --arg id "$id" --argjson t3 "$(if [ -s "$jd/t3.json" ]; then _t3_summary "$jd"; else echo null; fi)" \
     --arg status "$st" --argjson exit "${exitc:-null}" \
     --argjson reads "${r:-0}" --argjson writes "${w:-0}" --argjson bash "${b:-0}" \
     --arg last "$last" --arg lbl "$lbl" --arg result_path "$rp" --arg log_path "$L" \
@@ -11018,7 +11012,7 @@ _job_json() {
        status:$status, exit:$exit, started:($me.started // null), cwd:($me.cwd // null),
        progress:{last_marker:(if $last=="" then null else $last end), reads:$reads, writes:$writes, bash:$bash},
        result_path:(if $result_path=="" then null else $result_path end), log_path:$log_path
-     }'
+     } + (if $t3 then {t3:$t3} else {} end)'
 }
 
 # _classify_job <job-id> -> "ROUTING-LABEL<TAB>reason" on stdout.
@@ -11992,6 +11986,7 @@ $body"
         _ready_probe_grokbot >/dev/null 2>&1 \
           || die "fanout: lane 'grokbot' needs GROKBOT_WEBHOOK_URL and GROKBOT_WEBHOOK_KEY (env or ~/.env). Nothing was started."
         continue ;;
+      t3) _dp_cli=t3 ;;
       opencode)
         _opencode_fanout_check "$g_model" "$route_spec" "${labels[$_pi]}" "${a_model[$_pi]}"
         _dp_cli="opencode" ;;
@@ -12713,15 +12708,7 @@ delegate_claudex() {
   return "$rc"
 }
 
-# =============================================================================
-# DROID / CURSOR ENGINE LANES (provider-selected: --provider droid | cursor).
-# "The skill works with YOUR tools, you don't adapt to its": these lanes drive the user's own
-# agent CLI, with whatever models THEY configured there (incl. BYOK/custom models -- droid:
-# ~/.factory/settings.json customModels; cursor: the user's Cursor account models). A -m value is
-# passed VERBATIM to the engine (never re-routed by our alias table); no -m = the engine's default.
-# Both are cloud lanes (the engine calls its vendor + the model API) -> full cloud gate applies.
-# Billing: droid = your Factory plan/BYOK keys; cursor = your Cursor subscription credits.
-# =============================================================================
+# Droid and Cursor use their own catalogs and billing. Both require the cloud gate.
 
 # _droid_effort <ours> -> droid exec -r value (off|none|low|medium|high). Ours: minimal..max.
 _droid_effort() {
@@ -14821,13 +14808,15 @@ route_delegate() {
 
   # Preserve original argv for the devin lane (kept byte-identical: it re-parses via parse_model).
   local ORIG=(${ARGV[@]+"${ARGV[@]}"})
-  _consume_flags ${ARGV[@]+"${ARGV[@]}"}   # sets MODEL / MODEL_EXPLICIT / TIER_FLAG / WITH_SPEC / REST (+ OSRC_TIER_OVERRIDE)
+  _consume_flags ${ARGV[@]+"${ARGV[@]}"}
+  if [ "$PROVIDER" = t3 ] && [ -z "${OSRC_JOB_DIR:-}" ] && [ "${OSRC_PREFLIGHT:-0}" != 1 ]; then _t3_job "$verb" "${ORIG[@]}"; return; fi
   # Parsers preserve absence as empty. Resolve a route identity here, after the
   # provider is known, so a Devin default never leaks into Gemini or local.
   if [ "$MODEL_EXPLICIT" != "1" ]; then
     # tokenrouter has NO default model: the roster is the gateway's (discovered live), so a run
     # without -m is a user error, not a route we can resolve. Fail fast with the catalog pointer.
     [ "$PROVIDER" != "tokenrouter" ] || die "the tokenrouter lane needs -m <gateway-model-id> (no hardcoded default — list the gateway's catalog: curl -s -H 'Authorization: Bearer ***' $(_tr_base_url)/models)"
+    [ "$PROVIDER" != t3 ] || die "T3 requires -m <provider>/<model>."
     [ "$PROVIDER" != "opencode" ] || die "the opencode lane needs -m <go-model-id> (e.g. glm-5.3-flash or opencode-go/glm-5.3-flash — a bare run would fall back to opencode's configured model, which may not bill your Go plan)"
     MODEL="$(_route_provider_default_model "$PROVIDER")" || die "unknown provider '$PROVIDER'"
     # A provider's built-in default can be a model the user excluded (e.g. --provider codex -> sol).
@@ -14846,6 +14835,7 @@ route_delegate() {
   local _sc_lane=""
   _sc_lane="$(_lane_by_model_glob "$MODEL" 2>/dev/null)"; [ "$_sc_lane" = "local" ] || _sc_lane=""
   [ -z "$_sc_lane" ] && { _sc_lane="$(_lane_by_provider "$PROVIDER" 2>/dev/null)"; [ "$_sc_lane" = "local" ] || _sc_lane=""; }
+  if [ "$PROVIDER" = t3 ]; then _t3_validate; _sc_lane=""; fi
   if [ -n "$_sc_lane" ]; then
       _route_resolution local "$MODEL"
       _route_requires_confirmation && _route_confirm
@@ -14958,7 +14948,7 @@ route_delegate() {
     else
     case "$PROVIDER" in
       devin) disp=devin ;;
-      *)     die "unknown provider '$PROVIDER' (use: devin|cc|codex|droid|cursor|hermes|warp|cline|pi|claudex|local|tokenrouter|grokbot|opencode)" ;;
+      *)     die "unknown provider '$PROVIDER' (use: devin|cc|codex|droid|cursor|hermes|warp|cline|pi|claudex|local|tokenrouter|grokbot|opencode|t3)" ;;
     esac
     fi
   fi
@@ -17041,6 +17031,7 @@ doctor() {
   else
     echo "    pi: NOT on PATH. Install: npm i -g @earendil-works/pi-coding-agent (or see https://pi.dev), then run pi and /login once."
   fi
+  _doctor_t3
   type _doctor_opencode >/dev/null 2>&1 && _doctor_opencode
   echo "  -- Claudex lane (GPT-5.6 Sol/Terra INSIDE the Claude Code harness, via YOUR local CLIProxyAPI) --"
   if [ "$_doff" = "1" ]; then echo "    claudex: probe skipped (OSRC_DOCTOR_OFFLINE)"
@@ -17865,7 +17856,7 @@ main() {
   # being read as an "unknown subcommand" and costing whole retry round-trips -- never again.
   while :; do
     case "${1:-}" in
-      --provider) [ -n "${2:-}" ] || die "--provider requires a name (devin|cc|codex|droid|cursor|hermes|warp|cline|pi|gemini|gm|claudex|local|tokenrouter|grokbot|opencode)"
+      --provider) [ -n "${2:-}" ] || die "--provider requires a name (devin|cc|codex|droid|cursor|hermes|warp|cline|pi|gemini|gm|claudex|local|tokenrouter|grokbot|opencode|t3)"
                   PROVIDER="$(_osrc_provider_alias "$2")"; [ "${_OSRC_PROVIDER_INJECTED:-0}" = "1" ] || OSRC_PROVIDER_ARG=1; PROVIDER_EXPLICIT=1; shift 2 ;;
       --account) [ -n "${2:-}" ] || die "--account needs a name"; OSRC_ACCOUNT="$2"; shift 2 ;;
       --cloud-ack) _cloud_ack_flag; shift ;;
@@ -17920,7 +17911,7 @@ main() {
     posture)  cmd_posture "$@" ;;                          # remembered lane org-policy restrictions: status|reset
     limits)   cmd_limits "$@" ;;                            # per-model daily caps: set <lane> <model> N/day | status | clear
     exclude)  cmd_exclude "$@" ;;                           # never-use model list: add|rm|ls|clear|check (issue #45)
-    models)   models "$@" ;;
+    models)   if [ "$PROVIDER" = t3 ]; then _t3_models; else models "$@"; fi ;;
     rules)    cmd_rules "$@" ;;
     run|explore) route_delegate "auto" "$cmd" "$@" ;;
     research)    route_delegate "autonomous" "$cmd" "$@" ;;      # exec tools inside a sandbox (devin/codex), see header
@@ -17949,7 +17940,7 @@ main() {
     adopt)       cmd_adopt "$@" ;;                        # session handover: move another session's owned targets here (adopt --list | adopt <old-sid>)
     handover)    cmd_handover "$@" ;;                     # write the markdown brief a fresh session picks this fleet up with [--out FILE]
     boost) cmd_boost "$@" ;; notify) cmd_notify "$@" ;; lane) cmd_lane "$@" ;; review) cmd_review "$@" ;; guards) cmd_guards "$@" ;; proof) cmd_proof "$@" ;;   # remote lanes, reviewer queue, diff guards, proof files (lib/remote.sh, review.sh, guards.sh, proof.sh)
-    team)        osrc_team "$@" ;; lease) osrc_lease "$@" ;; resume) osrc_cashcap_resume "$@" ;;   # team score (tests passed - token-cost penalty); file leases (lib/lease.sh)
+    team)        osrc_team "$@" ;; lease) osrc_lease "$@" ;; resume) _t3_resume_or_cashcap "$@" ;;   # team score (tests passed - token-cost penalty); file leases (lib/lease.sh)
     wait)        cmd_wait "$@" ;;                          # BLOCK until a job is terminal; honest exit code (0 done|done?, 3 blocked|permission-blocked, 1 other failure, 124 --for elapsed while live)
     result)      cmd_result "$@" ;;                        # print a job's final message (last.txt)
     logs)        cmd_logs "$@" ;;                          # tail a job's raw log (forensics only)
@@ -17985,7 +17976,7 @@ main() {
     *) case "$cmd" in
          -*) die "'$cmd' looks like a flag, not a subcommand. Global flags (--provider X, --cloud-ack) are accepted before OR after the subcommand, but a subcommand is required. Example: $0 run --provider cc --cloud-ack \"task\"" ;;
        esac
-       die "unknown subcommand '$cmd' (try: doctor|checkin|brief|mode|consent|cloud|exclude|models|plan|task|land|flow|lane|review|guards|team|run|research|edit|yolo|explore|deals|bg|fanout|fleet|status|classify|explain|rundown|bearings|heartbeat|watch|wait|supervise|notify|result|logs|cancel|cleanup|gc|tab|spend|mc|hub|estimate|suggest|advise|bench|second-opinion|advisors|image|continue|session|adopt|handover|connect|parity|parity-codex|parity-droid|parity-cursor|parity-hermes; providers: devin|cc|codex|droid|cursor|hermes|warp|cline|pi|gemini|gm|claudex|local|tokenrouter|grokbot|opencode)" ;;
+       die "unknown subcommand '$cmd' (try: doctor|checkin|brief|mode|consent|cloud|exclude|models|plan|task|land|flow|lane|review|guards|team|run|research|edit|yolo|explore|deals|bg|fanout|fleet|status|classify|explain|rundown|bearings|heartbeat|watch|wait|supervise|notify|result|logs|cancel|cleanup|gc|tab|spend|mc|hub|estimate|suggest|advise|bench|second-opinion|advisors|image|continue|session|adopt|handover|connect|parity|parity-codex|parity-droid|parity-cursor|parity-hermes; providers: devin|cc|codex|droid|cursor|hermes|warp|cline|pi|gemini|gm|claudex|local|tokenrouter|grokbot|opencode|t3)" ;;
 
   esac
   # ---- blind-turn guard: refuse to end the orchestrating turn while live delegated work needs a
