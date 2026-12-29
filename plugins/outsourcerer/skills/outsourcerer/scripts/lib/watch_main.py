@@ -111,7 +111,29 @@ def prompt_kind(event, row):
     return None
 
 
-def edit_question(cards, sid, wait, add):
+def place(sid, row):
+    name = row.get("name") if row else None
+    if isinstance(name, str):
+        name = " ".join("".join(c if c.isprintable() else " " for c in name).split())[:60]
+        try:
+            scan_words(name)
+        except ValueError:
+            name = ""
+        if name:
+            return 'Open Claude session "%s" (%s).' % (name, sid)
+    return "Open Claude session " + sid + "."
+
+
+def moved_on(wait, row):
+    """Only a status that changed after the prompt appeared proves it was answered. Claude may keep
+    saying "busy" while its prompt is open, so the word alone proves nothing. The 2 seconds cover a
+    status written while the prompt was opening."""
+    changed = row.get("statusUpdatedAt")
+    return (row.get("status") in ("working", "running", "busy", "done", "ended", "idle")
+            and isinstance(changed, (int, float)) and changed / 1000 > wait["since"] + 2)
+
+
+def edit_question(cards, sid, wait, add, row=None):
     path = cards.path("decisions", sid)
     doc = read(path, [])
     if isinstance(doc, dict):
@@ -124,7 +146,7 @@ def edit_question(cards, sid, wait, add):
         if existing:  # A crash after saving the card but before recording delivery.
             return
         path.parent.mkdir(mode=0o700, exist_ok=True)
-        q = LABELS[wait["kind"]] + ". Open Claude session " + sid + "."
+        q = LABELS[wait["kind"]] + ". " + place(sid, row)
         scan_words(q)
         items.append(dict(id=key, revision=wait["revision"], mainWait=wait["kind"],
                           q=q, status="wait", askedAt=stamp(wait["since"]), options=[],
@@ -205,8 +227,7 @@ def publish(cards, path, wait, row, now, grace):
         clear_wait(cards, path, wait, True)
         return
     if row:
-        status = row.get("status")
-        if status in ("working", "running", "busy", "done", "ended", "idle"):
+        if moved_on(wait, row):
             clear_wait(cards, path, wait)
             return
         if not wait.get("registered"):
@@ -221,7 +242,7 @@ def publish(cards, path, wait, row, now, grace):
         if "created" not in wait:
             wait["created"] = not cards.path("decisions", path.stem).exists()
             write(path, wait)
-        edit_question(cards, path.stem, wait, True)
+        edit_question(cards, path.stem, wait, True, row)
         wait["phase"] = "alerted"
         write(path, wait)
 

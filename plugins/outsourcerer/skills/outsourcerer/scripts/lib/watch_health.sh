@@ -50,19 +50,27 @@ _ws_health() {
 }
 
 _ws_daily_hint() {
-  local d="$OSRC_HOME/watcher-hint" day cmd="$SCRIPT_PATH"
+  local d="$OSRC_HOME/watcher-hint" day f cmd="$SCRIPT_PATH"
   [ ! -f "$(_ws_root)/installed" ] || return 0
   day="$(date +%Y-%m-%d)" || return 0
   mkdir -p "$d" 2>/dev/null && ( set -C; : > "$d/.daily-$day" ) 2>/dev/null || return 0
   _ws_install_path "$cmd" || cmd=outsourcerer.sh
+  for f in "$d"/.daily-*; do [ "$f" = "$d/.daily-$day" ] || rm -f "$f"; done
   printf 'Watcher not installed. To flag waiting sessions and watch lanes, run %q watcher install from the installed plugin.\n' "$cmd"
 }
 
 # Never pin or follow a Git checkout, including a symlink from the plugin cache into a worktree.
+# People keep ~ or ~/.claude itself in Git: a .git there says nothing about the plugin inside it.
 _ws_install_path() {
   case "$1" in */.outsourcerer/worktrees/*|*$'\n'*) return 1 ;; esac
   python3 -I -c 'from pathlib import Path
 import sys
 p = Path(sys.argv[1]).resolve()
-sys.exit(int(".outsourcerer/worktrees/" in p.as_posix() or any((d / ".git").exists() for d in p.parents)))' "$1"
+home = Path.home().resolve()
+bad = ".outsourcerer/worktrees/" in p.as_posix()
+for d in p.parents:
+    if d == home or (d.parent == home and d.name.startswith(".")):
+        break
+    bad = bad or (d / ".git").exists()
+sys.exit(int(bad))' "$1"
 }

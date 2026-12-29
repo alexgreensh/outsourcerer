@@ -733,6 +733,7 @@ Restarting creates a fresh listener. Replay restores the loop brake and skips ol
 
 One wait per main session. Only an explicit request for input starts the clock.
 An ordinary idle notification after a completed turn never opens a question.
+A session status counts as activity only when it changed after the prompt appeared.
 
 <!-- machine: main_wait; files: lib/watch_main.py; start: quiet; final: gone; derived: quiet -->
 

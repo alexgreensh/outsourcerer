@@ -3,6 +3,13 @@
 set -eu
 . "$(dirname "$0")/lib_scratch.sh"
 here="$(cd "$(dirname "$0")" && pwd)"
+# Every lib/*.sh is loaded at startup. One that exits ends every command in silence.
+load_log="$(mktemp)"
+( set +eu; HOME="$load_log.none"; OSRC_HOME="$HOME/o"
+  for _load_lib in "$here"/../lib/*.sh; do echo "$_load_lib" > "$load_log"; . "$_load_lib"; done
+  echo loaded > "$load_log" ) >/dev/null 2>&1 </dev/null || true
+last="$(cat "$load_log")"; rm -f "$load_log"
+[ "$last" = loaded ] || { echo "FAIL: loading $last ends the shell"; exit 1; }
 python3 -I -B - "$here/../lib" <<'PY'
 import json
 import os
@@ -88,6 +95,7 @@ class MainWait(unittest.TestCase):
 
     def test_question_clears_without_disturbing_neighbors(self):
         self.env["OSRC_WATCH_GRACE"] = "2"
+        self.cards.path("decisions", "lead").parent.mkdir(parents=True, exist_ok=True)   # hub report makes it
         self.cards.report("lead", "", dict(q="Keep this card?", options=["Yes", "No"]))
         before = waiting(self.cards)
         self.hook("PreToolUse", tool_name="AskUserQuestion", tool_input={"questions": ["private"]})
@@ -111,10 +119,26 @@ class MainWait(unittest.TestCase):
         self.session(waitingFor="input")
         self.hook("Notification", notification_type="idle_prompt")
         self.assertEqual(self.tick()[0]["mainWait"], "idle")
-        self.session("working")
+        self.session("working", statusUpdatedAt=1200000)
         self.assertEqual(self.tick(), [])
+
+    def test_status_clears_only_when_it_changed_after_the_prompt(self):
+        for status in ("busy", "idle"):
+            for stamp in ({}, dict(statusUpdatedAt=990000), dict(statusUpdatedAt=1001500)):
+                self.session(status, **stamp)
+                self.hook("PermissionRequest")
+                self.assertEqual(len(self.tick()), 1, (status, stamp))
+            self.session(status, statusUpdatedAt=1290000)
+            self.assertEqual(self.tick(), [])
+
+    def test_notice_names_the_session_but_never_a_secret(self):
+        self.session(name="Garden\n plan")
         self.hook("PermissionRequest")
-        self.assertEqual(self.tick(), [])
+        self.assertIn('"Garden plan" (lead)', self.tick()[0]["question"])
+        self.hook("Stop")
+        self.session(name="sk-" + "x" * 24)
+        self.hook("PermissionRequest")
+        self.assertEqual(self.tick()[0]["question"], "Permission needed. Open Claude session lead.")
 
     def test_jobs_subagents_and_uninstalled_sessions_are_silent(self):
         self.hook("PermissionRequest", agent_id="child")

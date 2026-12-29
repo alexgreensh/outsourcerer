@@ -472,6 +472,8 @@ out="$(S 'osrc_mc_cmd_hook brief; osrc_mc_cmd_hook doctor; osrc_mc_cmd_hook brie
 mkdir -p "$TMP/checkout/.git"; cp "$SRC" "$TMP/checkout/outsourcerer.sh"
 S "SCRIPT_PATH='$TMP/checkout/outsourcerer.sh'; _ws_install" >/dev/null 2>&1 &&
   no "pinned a dev checkout" || ok "install rejects a dev checkout"
+mkdir -p "$HOME/.claude/.git"; S "_ws_install_path '$SRC'" && ok "a dotfiles repo around ~/.claude does not block install" || no "dotfiles repo refused"
+rmdir "$HOME/.claude/.git"
 printf '#!/bin/sh\necho "$*" >> "%s/launch.log"\n' "$TMP" > "$TMP/bin/launchctl"; chmod +x "$TMP/bin/launchctl"
 mac_watch() { PATH="$TMP/bin:$PATH" OSRC_WATCH_LAUNCHD_DIR="$TMP/agents" OSRC_WATCH_BACKEND=launchd "$SRC" watcher "$@"; }
 mac_watch install >/dev/null && grep -q bootstrap "$TMP/launch.log" && grep -q 'watchsvc/launch' "$TMP"/agents/*.plist &&
