@@ -236,7 +236,7 @@ _pa_ensure() { # <plan>: start its driver unless one is alive
     [ -n "$CLAUDE_CODE_SESSION_ID" ] || unset CLAUDE_CODE_SESSION_ID
     cd "$(_pa_get "$1" cwd)" 2>/dev/null || cd "$OSRC_HOME" || exit 0
     set -m   # own group: the job that starts it must not take it down
-    nohup "${OSRC_PLAN_KEEPER_EXE:-$SCRIPT_PATH}" plan keep "$1" </dev/null >/dev/null 2>&1 7>&- 8>&- 9>&- & )
+    nohup "${OSRC_PLAN_KEEPER_EXE:-$SCRIPT_PATH}" plan keep "$1" </dev/null >/dev/null 2>&1 7>&- 8>&- 9>&- & ) 2>/dev/null
   return 0
 }
 

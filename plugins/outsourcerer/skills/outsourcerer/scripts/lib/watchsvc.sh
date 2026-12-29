@@ -449,7 +449,7 @@ _ws_spawn() { # start the detached loop unless one runs; never blocks the caller
   if command -v setsid >/dev/null 2>&1; then
     setsid nohup "$BASH" "$l" </dev/null >>"$(_ws_root)/service.log" 2>&1 7>&- 8>&- 9>&- &
   else
-    ( set -m; nohup "$BASH" "$l" </dev/null >>"$(_ws_root)/service.log" 2>&1 7>&- 8>&- 9>&- & )
+    ( set -m; nohup "$BASH" "$l" </dev/null >>"$(_ws_root)/service.log" 2>&1 7>&- 8>&- 9>&- & ) 2>/dev/null
   fi
   return 0
 }
