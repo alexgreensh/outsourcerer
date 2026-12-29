@@ -31,6 +31,7 @@ WRITES = {
     "load_plan": r'\bstate = "' + WORD + r'"|\breturn "' + WORD + r'", \w+, ""',
     "card": r'\bstatus="' + WORD + r'"',
     "job": r'echo "?' + WORD + r'"? > "\$(?:jd|1)/status"',
+    "loop_ladder": r'data\["phase"\] = "' + WORD + r'"',
     "loop": r"(?:\bstate=\"" + WORD + r"\"|printf '" + WORD + r"\\n' > \"\$(?:d|ldir)/state\")",
     "verdict": r"printf '?(passed|failed|blocked)\b",
     "task": JSON_STATE,
@@ -42,7 +43,8 @@ WRITES = {
     "lane": r"printf (live|ready|done|failed|gone)\b",
 }
 # Only these functions count, where the same words mean something else in the rest of the file.
-INSIDE = {"loop": {"cmd_loop", "cmd_loop_escalate", "_loop_claim"}, "hub_answer": {"answer_state"}}
+INSIDE = {"loop": {"cmd_loop", "cmd_loop_escalate", "_loop_claim", "_loop_ladder_launch", "_loop_ladder_open"},
+          "hub_answer": {"answer_state"}}
 # Lines that write some machine's state; a file with one must be on the map.
 ANY_WRITE = re.compile(JSON_STATE + r'|(?:echo|printf)[^|#]*> *"\$\w+/(?:state|status)"')
 HEAD = re.compile(r"<!-- machine: (\w+); files: ([^;]+); start: (\S+); final: ([^;]*?)(?:; derived: ([^;]*?))? -->")

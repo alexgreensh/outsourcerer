@@ -208,7 +208,7 @@ keeps other heavy jobs out until exit.
 
 A bounded delegate, check, retry cycle. State: `$OSRC_HOME/loops/<id>/state`; every reader asks `_loop_state`.
 
-<!-- machine: loop; files: outsourcerer.sh lib/loop_meta.sh; start: running; final: success; derived: interrupted -->
+<!-- machine: loop; files: outsourcerer.sh lib/loop_meta.sh lib/loop_runtime.sh lib/loop_guard.py lib/loop_ladder.sh; start: running; final: success; derived: interrupted -->
 
 | From | Event | To | Code |
 |---|---|---|---|
@@ -218,14 +218,38 @@ A bounded delegate, check, retry cycle. State: `$OSRC_HOME/loops/<id>/state`; ev
 | running | time used up (looked at between attempts) | max_time | `cmd_loop` |
 | running | the next attempt needs a paid yes | needs-approval | `_osrc_loop_needs_approval` |
 | running | its process is gone | interrupted | `_loop_state` |
+| running | TERM, INT or HUP cancels the delegate or local check group | interrupted | `_loop_signal` |
+| running | no cash left or capped spend unknown | blocked | `_loop_ladder_launch` |
+| running | failed or timed out check, retry or advance a rung | running | `cmd_loop_escalate` |
+| running | last rung exhausted | blocked | `cmd_loop_escalate` |
+| interrupted | tick or resume stops the recorded group, or cannot prove ownership and refuses | interrupted | `_loop_reap` |
+| interrupted | ladder check changed, refuse before dispatch | interrupted | `_loop_ladder_resume` |
 | blocked | `loop resume` | running | `_loop_claim` |
-| max_turns | `loop resume --max N` | running | `_loop_claim` |
-| max_time | `loop resume` | running | `_loop_claim` |
+| max_turns | verify resumes with a higher `--max N`, ladder rechecks the original cap | running | `_loop_claim` |
+| max_time | `loop resume`, a ladder with no time left stops before dispatch | running | `_loop_claim` |
 | needs-approval | `loop resume --spend-ok` | running | `_loop_claim` |
-| interrupted | `loop resume`: runs the attempt that got no verdict again | running | `_loop_claim` |
+| interrupted | `loop resume` after cleanup, with the saved rung and remaining budget | running | `_loop_claim` |
 
 - One runner at a time: `_loop_claim` refuses while the process that holds the loop lives.
-- `loop escalate` shares the states but cannot be resumed: its rung is not saved. Start a new one.
+- A ladder keeps its original deadline and requires fresh consent for paid work. Finished rungs stay closed.
+
+## Escalation ladder
+
+`ladder.json` holds the next rung, failure history and budget. A single replacement commits the receipt and the decision. Resume rebuilds `receipts.tsv` from it.
+
+<!-- machine: loop_ladder; files: lib/loop_ladder.py; start: ready; final: passed exhausted -->
+
+| From | Event | To | Code |
+|---|---|---|---|
+| ready | reserve one attempt before launching | pending | `main` |
+| ready | time or attempt limit reached, no launch | ready | `cmd_loop_escalate` |
+| ready | capped spend unknown or exhausted, no launch | ready | `_loop_ladder_launch` |
+| pending | spend gate refuses before launch, release reservation | ready | `main` |
+| pending | cancel or kill, count the interrupted launch on resume at the same rung | ready | `finish` |
+| pending | human block or check unavailable, keep this rung for resume | ready | `finish` |
+| pending | failure or timeout, retry here or advance after a stall or tier limit | ready | `finish` |
+| pending | final rung stalls or runs out of retries | exhausted | `finish` |
+| pending | check passes | passed | `finish` |
 
 ## Verdict
 
@@ -719,7 +743,7 @@ shell can close it. A missing, closed or linked door, a worker, a job or CI is r
 
 | Gap | Effect | Status |
 |---|---|---|
-| A killed loop can leave its delegate running for a while | a quick resume may share the checkout with it; `--worktree` does not help, it is the same worktree | open |
-| `loop escalate` cannot be resumed | a killed or blocked ladder starts over | open, by design so far |
+| On Windows a loop stops everything it started, shared helpers included | Mission Control may need a restart there | open: needs a real Windows check |
+| A background job started by a loop attempt shares its group | it stops with the attempt; workers cannot start jobs today, team leads will | open: fix with team leads |
 | A hosted worker that dies leaves its job `running` or `canceling` there | the sender waits for an ending that never comes | open: the worker must tie the record to its bg job before `--on` ships |
 | A job the other computer accepted and then lost the record of | stays `unknown`; `cancel` closes it, but cannot prove nothing still runs there | open |

@@ -8,8 +8,9 @@ _osrc_inventory() {
 }
 
 _osrc_sweep_tick() {
+  if declare -F _loop_tick >/dev/null; then _loop_tick; fi
   [ -f "$OSRC_HOME/disk-claims/sweep.on" ] || return 0
-  ( nohup python3 -I "$_OSRC_FACTORY_DIR/lib/disk_pass.py" "$OSRC_HOME" _tick \
+  ( set -m; nohup python3 -I "$_OSRC_FACTORY_DIR/lib/disk_pass.py" "$OSRC_HOME" _tick \
       </dev/null >/dev/null 2>&1 7>&- 8>&- 9>&- & ) || true
 }
 

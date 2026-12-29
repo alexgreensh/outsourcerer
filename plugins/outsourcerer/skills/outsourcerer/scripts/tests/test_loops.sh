@@ -8,16 +8,15 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SRC="$HERE/../outsourcerer.sh"
 [ -f "$SRC" ] || { echo "FAIL: cannot find $SRC"; exit 1; }
 
-TMP="$(mktemp -d)"; export OSRC_HOME="$TMP"
+TMP="$(mktemp -d)"; export HOME="$TMP" OSRC_HOME="$TMP"
 trap 'rm -rf "$TMP"' EXIT
 pass=0; fail=0
 ok(){ echo "PASS: $1"; pass=$((pass+1)); }
 bad(){ echo "FAIL: $1"; fail=$((fail+1)); }
 
-# Source the script with the main dispatcher stripped, so cmd_loop/_new_job_id/die are defined.
-sed '/^[[:space:]]*main "\$@"[[:space:]]*$/d' "$SRC" > "$TMP/src.sh"
-set +e; . "$TMP/src.sh" >/dev/null 2>&1; set +e
-for _l in atomic-claim devin-lock remote job_state loop_meta; do . "$(dirname "$SRC")/lib/$_l.sh"; done   # the copy above has no lib/ beside it
+OSRC_SOURCED=1
+. "$SRC" >/dev/null 2>&1
+unset OSRC_SOURCED
 
 # Mock delegate: records that it ran (grows a counter), optionally emits BLOCKED.
 MOCK="$TMP/mock.sh"

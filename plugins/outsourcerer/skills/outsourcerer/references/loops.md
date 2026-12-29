@@ -84,7 +84,7 @@ codes), but it climbs a price ladder: attempts run on the cheapest rung until th
 does the next rung get delegated, carrying the last failure across as feedback.
 
 ```
-outsourcerer loop escalate [-m <cheap>] [--ladder "m1,m2,m3"] --check "npm test" [--max N] [--max-minutes M] [--per-tier R] "make the auth tests pass"
+outsourcerer loop escalate [-m <cheap>] [--ladder "m1,m2,m3"] --check "npm test" [--max N] [--max-minutes M] [--cash-cap USD] [--per-tier R] "make the auth tests pass"
 ```
 
 - Default ladder: `haiku`, the live Devin Free default, `fable`, or `-m <model>` followed by the last two (override with
@@ -94,18 +94,36 @@ outsourcerer loop escalate [-m <cheap>] [--ladder "m1,m2,m3"] --check "npm test"
 - Receipts: every attempt appends a row to `receipts.tsv` in the loop folder (attempt, rung, model, tier,
   lane, pass/fail/blocked, seconds), so "the cheap tier passed and the expensive one never ran" is a
   visible fact.
-- Escalate loops cannot be resumed; start a fresh one (the cheap rung makes that inexpensive).
+- The ladder checks its cash budget **between attempts**. A single foreground attempt can exceed the
+  amount left. The loop subtracts ledger costs, including estimates, and stops if a capped attempt has
+  no price on a metered or unknown lane. Free and subscription attempts can have zero cost.
 
 ## `loop resume` (built in)
 
 ```
-outsourcerer loop resume <loop-id> [--max N]
+outsourcerer loop status
+outsourcerer loop resume <loop-id>
+outsourcerer loop resume <loop-id> --spend-ok
 ```
 
-Picks up a `verify` loop that ended `blocked`, `max_turns`, or `max_time`, using its saved task, check,
-model, verb, time bound, worktree, and accumulated failure feedback. Use only the loop id and optional
-`--max N` (which must raise the attempt ceiling). A loop that already succeeded is refused, and so is
-any replacement task text: start a new loop for a different task.
+Run from the original directory. Use the id shown by `loop status`. A live or successful loop refuses
+resume. Both shapes need Python 3 for process isolation. TERM, INT and HUP cancel the active delegate
+or local check group. After KILL, the next heartbeat, supervisor tick or resume checks the job, PID
+and start time and asks the original group leader to stop. If ownership or shutdown is uncertain,
+resume refuses to launch. Inspect the loop folder before retrying.
+
+**Verify** keeps the task, check, model, verb, worktree and failure feedback. An interrupted attempt
+with no verdict runs again. Only verify accepts `loop resume <loop-id> --max N` to raise the ceiling.
+
+**Escalate** restores the current rung, stall history, feedback and receipts from `ladder.json`.
+An interrupted launch counts toward the total, and retries on the same rung if budget remains.
+A spend refusal consumes no attempt. A paid rung asks again. Use `--spend-ok` only after checking
+the model shown in the approval request. On resume this covers the saved rung alone.
+
+The original attempt and cash limits stay fixed. Time away counts toward `--max-minutes`.
+Exhausted rungs stay closed. Resume refuses changed saved settings (including the exact check
+command), changed model routes and older ladders without a checkpoint. The check command is frozen,
+its input files can still change as the delegate works.
 
 ## Recipes you drive (no engine, just compose the verbs)
 
