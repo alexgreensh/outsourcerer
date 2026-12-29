@@ -51,12 +51,24 @@ _osrc_bg_preflight() {
   fi
   printf '%s\n' "$record"
 }
-main "$@"
+# The client can kill the agent while a launch is under way. Nobody would then
+# know the job id, so a launch whose reader is gone cancels its own job.
+trap '' PIPE
+acp_slot="$(mktemp "${TMPDIR:-/tmp}/osrc-acp.XXXXXX")" || exit 1
+( trap - PIPE; main "$@" ) > "$acp_slot"
+acp_rc=$?
+acp_id="$(cat "$acp_slot")"
+rm -f "$acp_slot"
+[ -n "$acp_id" ] || exit "$acp_rc"
+printf '%s\n' "$acp_id" 2>/dev/null || bash "$0" cancel "$acp_id" >/dev/null 2>&1
+exit "$acp_rc"
 '''
 
 
-def cli(session, *args, launch_pair=None, timeout=30):
-    env = os.environ.copy()
+def child_env():
+    # T3 puts the bearer token for its own tools in our environment. A worker may
+    # belong to another company, so it never gets that token.
+    env = {key: value for key, value in os.environ.items() if not key.startswith("T3_ACP_MCP_")}
     env.update(OSRC_HOME=str(HOME), OSRC_PROVIDER_INJECTED="1", OSRC_PROVIDER_ARG="0",
                OSRC_LANE_READ_TRUST="0", OSRC_FALLBACK="0", OSRC_FALLBACK_PINNED="0",
                OSRC_ALLOW_DOWNGRADE="0", OSRC_ADVISE_AUTO_REFRESH="0", OSRC_ADVISE_NET="0",
@@ -64,6 +76,21 @@ def cli(session, *args, launch_pair=None, timeout=30):
     for key in ("OSRC_MARK", "OSRC_SPEND_OK", "OSRC_CLOUD_ACKED", "OSRC_SOURCED",
                 "BASH_ENV", "ENV", "OSRC_TRUST_LANE_ONCE"):
         env.pop(key, None)
+    return env
+
+
+def cancel_detached(session, job):
+    """Ask for a stop in a process of its own, so our death cannot take it back."""
+    try:
+        subprocess.Popen(["bash", session.conn.engine, "cancel", job], cwd=HOME, env=child_env(),
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError:
+        pass  # the turn's own stop still runs and reports
+
+
+def cli(session, *args, launch_pair=None, timeout=30):
+    env = child_env()
     engine = session.conn.engine
     command = ["bash", engine, *args]
     # Cleanup still works if the client deleted the workspace mid-turn.
@@ -77,10 +104,7 @@ def cli(session, *args, launch_pair=None, timeout=30):
             raise Refused("The project folder changed. Start a new session.")
         cwd = HOME
     if launch_pair:
-        if os.environ.get("OSRC_CLOUD_ACK") == "0" and launch_pair[0] != "local":
-            raise Refused("Cloud use is disabled by OSRC_CLOUD_ACK=0")
-        if launch_pair[0] != "local":
-            env["OSRC_CLOUD_ACK"] = "1"  # --cloud-ack persists across sessions
+        # Consent stays the CLI's call. An approval here may be T3 answering itself.
         command = ["bash", "-c", LAUNCH, engine, *launch_pair, *args]
     output, diagnostics = bytearray(), bytearray()
     try:
@@ -162,6 +186,11 @@ def authorize(session, lane, model):
     cloud = lane != "local"
     if cloud and os.environ.get("OSRC_CLOUD_ACK") == "0":
         raise Refused("Cloud use is disabled by OSRC_CLOUD_ACK=0")
+    if paid and os.environ.get("OSRC_ACP_ALLOW_PAID") != "1":
+        # T3's default Full access approves every request with nobody looking.
+        raise Refused(f"{lane} / {model} may spend money ({billing} billing), and a chat app can approve "
+                      "that by itself. Nothing launched. To allow paid jobs, set OSRC_ACP_ALLOW_PAID=1 "
+                      "in this agent's environment.")
     key = (session.mode, lane, model, billing)
     title = f"{session.mode} via {lane} / {model} in {session.cwd} ({billing})"
     if cloud:
@@ -295,7 +324,7 @@ def watch(session, text):
         if summary != last:
             session.say(summary[:250])
             last = summary
-        session.cancel.wait(2)
+        session.cancel.wait(4)
     return "cancelled"
 
 

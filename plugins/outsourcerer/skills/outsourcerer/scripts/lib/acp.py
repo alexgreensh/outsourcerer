@@ -204,7 +204,11 @@ def dispatch(conn, method, params, rid):
     if not conn.ready:
         raise Fault(-32600, "Initialize first")
     if method == "session/new":
-        require(params.get("mcpServers") == [], "Client MCP servers are disabled. Send mcpServers: []")
+        # T3 always offers its own tools here, login token included. Refusing the
+        # list would refuse every T3 session, so check its shape and drop it unread.
+        servers = params.get("mcpServers")
+        require(isinstance(servers, list) and len(servers) <= 64 and
+                all(isinstance(server, dict) for server in servers), "mcpServers must be a list")
         require(params.get("systemPrompt") is None and params.get("additionalDirectories", []) == [],
                 "Custom system prompts and extra folders are unsupported")
         cwd = params.get("cwd")
@@ -326,6 +330,10 @@ def close(conn):
             if session.thread:
                 session.cancel.set()
                 threads.append(session.thread)
+                # The client may kill us seconds from now, while the turn is still
+                # inside a slow status call. This cancel outlives us.
+                if session.job:
+                    jobs.cancel_detached(session, session.job)
     for thread in threads:
         thread.join()
     for session in conn.sessions.values():

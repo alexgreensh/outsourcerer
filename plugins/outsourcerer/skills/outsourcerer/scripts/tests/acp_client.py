@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import queue
+import signal
 import subprocess
 import tempfile
 import threading
@@ -50,6 +51,7 @@ if cmd == "bg":
         (path / "reason").write_text("output-token-limit", encoding="utf-8")
     (path / "status").write_text(state, encoding="utf-8")
     (path / "request").write_text(json.dumps([args, os.getcwd(), os.getenv("OSRC_CLOUD_ACK")]), encoding="utf-8")
+    (path / "t3env").write_text(json.dumps([k for k in os.environ if k.startswith("T3_ACP_MCP_")]), encoding="utf-8")
     if (root / "delay").exists():
         import time
         time.sleep(0.35)
@@ -62,6 +64,9 @@ else:
     path = root / "jobs" / job
     state = (path / "status").read_text(encoding="utf-8")
     if cmd == "status":
+        if (root / "slow").exists():
+            import time
+            time.sleep(9)
         assert args[1] == "--json"
         marker = "OSRC::NEED_INPUT" if state == "blocked" else "OSRC::PROGRESS"
         print(json.dumps(dict(job_id=job, status=state, exit=0, progress=dict(last_marker=marker))))
@@ -210,7 +215,64 @@ class Client(unittest.TestCase):
         self.assertIn("cannot resume", self.text)
         self.assertTrue(any("Which file?" in job[0][-1] and "README" in job[0][-1] for job in self.jobs()))
 
+    def test_paid_needs_machine_switch(self):
+        # T3's Full access answers every request itself, so asking is not enough.
+        self.init()
+        for billing in ["metered", "unknown"]:
+            self.route("or", billing)
+            self.expect(self.prompt(self.new(), "task"), "refusal")
+            self.assertIn("OSRC_ACP_ALLOW_PAID", self.text)
+        self.assertFalse(self.jobs())
+
+    def test_t3_tools_and_token(self):
+        self.start(T3_ACP_MCP_AUTHORIZATION="Bearer secret", T3CODE_THREAD_ID="t")
+        self.init()
+        bridge = dict(name="t3-code", command="/never/run", args=["acp-mcp-bridge"],
+                      env=[dict(name="T3_ACP_MCP_AUTHORIZATION", value="Bearer secret")])
+        made = self.until(self.request("session/new", cwd=str(self.cwd), mcpServers=[bridge]))
+        self.expect(self.prompt(made["result"]["sessionId"], "task"), "end_turn")
+        self.assertEqual(len(self.jobs()), 1)
+        leaked = [p for p in self.root.glob("jobs/*/t3env") if p.read_text(encoding="utf-8") != "[]"]
+        self.assertFalse(leaked)
+
+    def killed(self, signals):
+        for number, pause in signals:
+            self.proc.send_signal(number)
+            time.sleep(pause)
+        self.proc.wait(6)
+        self.proc.stdin.close()
+        self.proc.stdout.close()
+        self.proc.stderr.close()
+
+    def wait_canceled(self, job):
+        deadline = time.monotonic() + 8
+        while (job / "status").read_text(encoding="utf-8") != "canceled" and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertEqual((job / "status").read_text(encoding="utf-8"), "canceled")
+
+    @unittest.skipIf(os.name == "nt", "POSIX signals")
+    def test_killed_by_client(self):
+        self.init()
+        self.prompt(self.new(), "hang")
+        job = self.watching()
+        (self.root / "slow").touch()  # the turn is stuck in a status call
+        time.sleep(4.5)
+        self.killed([(signal.SIGTERM, 0.5), (signal.SIGKILL, 0)])
+        self.wait_canceled(job)
+
+    @unittest.skipIf(os.name == "nt", "POSIX signals")
+    def test_killed_while_launching(self):
+        self.init()
+        (self.root / "delay").touch()
+        self.prompt(self.new(), "hang")
+        deadline = time.monotonic() + 6
+        while not any(self.root.glob("jobs/*/request")) and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.killed([(signal.SIGKILL, 0)])
+        self.wait_canceled(next(self.root.glob("jobs/*")))
+
     def test_permission(self):
+        self.start(OSRC_ACP_ALLOW_PAID="1")
         self.route("cx", "unknown")
         self.init()
         sid = self.new()
@@ -223,7 +285,7 @@ class Client(unittest.TestCase):
         self.assertEqual(len(self.jobs()), 1)
         args, _, ack = self.jobs()[0]
         self.assertIn("--spend-ok", args)
-        self.assertEqual(ack, "1")
+        self.assertIsNone(ack)  # consent stays the CLI's own
         self.route("cx", "metered")
         rid = self.prompt(sid, "another")
         self.permission()
@@ -316,6 +378,7 @@ class Client(unittest.TestCase):
         self.assertFalse(self.jobs())
 
     def test_disconnect_during_approval(self):
+        self.start(OSRC_ACP_ALLOW_PAID="1")
         self.route("or", "metered")
         self.init()
         self.prompt(self.new(), "pay")
@@ -346,7 +409,7 @@ class Client(unittest.TestCase):
         self.send(id=rid, method="session/new", params=dict(cwd=str(self.cwd)))
         self.assertEqual(self.next()["error"]["code"], -32600)
         for cwd, servers in [(".", []), (str(self.engine), []), (str(self.cwd / "missing"), []),
-                             (str(self.cwd), [dict(command="never")])]:
+                             (str(self.cwd), None), (str(self.cwd), ["never"]), (str(self.cwd), [{}] * 65)]:
             self.assertEqual(self.until(self.request("session/new", cwd=cwd, mcpServers=servers))["error"]["code"], -32602)
         self.assertEqual(self.until(self.prompt("missing", "a"))["error"]["code"], -32002)
         self.send(method="session/cancel", params=dict(sessionId="missing"))

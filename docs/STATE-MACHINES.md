@@ -761,6 +761,12 @@ Each connection owns its sessions. A mode selection applies to the next prompt.
 Switching to read-only also cancels an active edit. Closing the connection
 requests a stop for active jobs and keeps their CLI records.
 
+The client can force-kill the agent seconds after asking it to quit. Two exits cover
+that without the agent: closing sends each running job a cancel in its own process, and
+a launch whose reader is gone cancels the job it just made. A paid route is refused
+unless the agent's environment sets `OSRC_ACP_ALLOW_PAID=1`, because the client may
+answer permission questions by itself.
+
 <!-- machine: acp_session; files: lib/acp.py lib/acp_jobs.py; start: idle; final: closed -->
 
 | From | Event | To | Function |

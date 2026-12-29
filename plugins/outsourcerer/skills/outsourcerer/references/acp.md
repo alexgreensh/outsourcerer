@@ -14,8 +14,9 @@ worker. Use `outsourcerer doctor` there to check the setup.
    `acp`, on its own row. T3 does no shell expansion. Set the display name
    to **Outsourcerer** and choose **Add provider**.
 3. Pick **Outsourcerer** for a thread in your project. Use **Supervised** in T3
-   to see permission questions. **Auto** and **Full access** can approve
-   requests automatically, including spending. ACP cannot tell who clicked.
+   to see permission questions. **Full access**, which is T3's default, and
+   **Auto** approve them for you. ACP cannot tell who clicked, so paid jobs
+   and cloud consent each need a switch outside T3 (below).
 4. Try “Explain how this project starts.” The first reply names the lane,
    model and reason. The job ID, progress, result and available proof follow.
    A T3 parent can also use `delegate_task` or an @ mention. Check approvals
@@ -37,7 +38,14 @@ projects and clients. The worker's normal CLI permissions apply.
 
 Every cloud request needs approval unless you allowed that same mode, lane,
 model, billing class and folder for this session. This choice covers future
-prompts there. Metered and unknown billing always need a new one-job approval.
+prompts there. The machine also needs your one-time `outsourcerer consent grant`,
+because T3 can answer its own question.
+
+Metered and unknown billing is refused by default. To allow it, set
+`OSRC_ACP_ALLOW_PAID=1` in the agent's environment in T3. Each paid job then asks
+for its own approval. Use **Supervised** with that switch, or T3 approves the
+spending itself.
+
 A missing answer after **120 seconds**, an unrecognized selection or a
 disconnect means no. No ACP approval saves a global consent setting.
 `OSRC_CLOUD_ACK=0` still blocks cloud work.
@@ -56,7 +64,8 @@ chat stays stopped. To raise the total cap deliberately, run
 before reporting cancellation. An unconfirmed stop produces an error and
 blocks new work in that session. Closing the connection, losing the client or
 receiving a termination signal also requests a stop. Job records stay on disk.
-A force kill or power loss can interrupt cleanup. If the chat disappears,
+The stop request runs on its own, so it survives T3 killing the agent. A
+direct force kill or power loss can still interrupt cleanup. If the chat disappears,
 check `outsourcerer status`, then `outsourcerer status JOB --json`,
 `outsourcerer cancel JOB` or `outsourcerer result JOB` on the server.
 `outsourcerer proof show JOB` shows any separate proof filed under that ID.
@@ -65,8 +74,9 @@ A clean exit alone does not verify the work.
 ## Other ACP clients
 
 Use ACP v1 newline-delimited JSON-RPC over stdio. Send an absolute existing
-`cwd` and `mcpServers: []`. The agent refuses client MCP servers, extra
-roots and custom system prompts. Text and resource links are accepted.
+`cwd` and a `mcpServers` list. The agent never starts, contacts or keeps those
+servers, so T3's own tools are not available to its workers, and T3's login token
+is removed from their environment. It refuses extra roots and custom system prompts. Text and resource links are accepted.
 Links are passed as descriptions, never fetched by the adapter. Sessions
 live on this connection only. Reconnect to start fresh. No session load,
 terminal, file or authentication service is advertised.
