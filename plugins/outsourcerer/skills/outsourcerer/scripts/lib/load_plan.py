@@ -186,6 +186,17 @@ class Ticket:
         return (f"{self.owner} pid={self.pid} cores={self.cores or 'all'} "
                 f"mem={self.gb}GB project={self.project}")
 
+    def light(self, cap, memory):
+        # The admission shell suffixes each owner with the command class.
+        # Defaults and old tickets without a class cannot establish a small peak.
+        known = ("explicit", "learned")
+        return (self.owner.endswith(":other") and self.cpu_source in known and
+                self.mem_source in known and self.cores == 1 and cap > 1 and
+                0 < self.gb <= 2 and self.gb < memory // 1024)
+
+    def elapsed(self, now):
+        return f"{max(0, now - self.stamp)}s"
+
 
 def read_ticket(path):
     lines = path.read_text(encoding="ascii").splitlines()
@@ -216,7 +227,15 @@ def decide(job, running, cpu, mb, sample, sampled, pressure):
     auto_cpu = job.cpu_source != "explicit"
     auto_mem = job.mem_source != "explicit"
     fills = (auto_cpu and job.cores >= cap) or (auto_mem and mb and job.gb >= memory // 1024)
-    if running and (fills or any(r.alone for r in running)):
+    solo = next((r for r in running if r.alone), None)
+    if solo:
+        if solo.stamp >= sampled - FRESH:
+            return state, 0, "solo startup"
+        if not job.light(cap, memory):
+            return state, 0, "solo holder only admits light work"
+        if len(running) != 1:
+            return state, 0, "light slot occupied"
+    if running and fills:
         return state, 0, "needs to run alone"
     if (not mb or available is None or free is None) and running:
         return state, 0, "unknown readings, running one at a time"
@@ -234,7 +253,7 @@ def decide(job, running, cpu, mb, sample, sampled, pressure):
     short_cpu = room < job.cores
     if short_cpu and not (job.scalable and room >= 2) and (running or not auto_cpu):
         return state, 0, f"cores {sum(r.cores for r in fresh)}/{cpu} reserved, {room} usable, need {job.cores}"
-    # A solo claim lasts until exit, even after the fresh reservation ages out.
+    # A new solo claim still needs an empty machine.
     if fills or short_mem or (short_cpu and not running):
         workers = 0
         if job.scalable:
@@ -279,22 +298,33 @@ def plan(directory, action, me, owner, project, cpu, mb, sample, sampled, pressu
         return (1 if first != "off" and w.project == first else 2), w.seq
 
     waiting.sort(key=priority)
+    cap, memory = budget(cpu, mb)
+    solo = next((r for r in running if r.alone), None)
+    front = waiting[0] if waiting else None
+    # Only backfill while the heavy head cannot possibly run. Stop at its
+    # age limit so repeated arrivals cannot keep the queue from draining.
+    if (front and solo and len(running) == 1 and solo.stamp < int(sampled) - FRESH
+            and now - front.stamp < age):
+        front = next((w for w in waiting if w.light(cap, memory)), front)
     if action == "status":
         print(f"capacity {cpu} cores, {mb} MB (0 unknown), {sample}, first={first}")
         for r in running:
-            print("running", r.summary())
+            print("running", r.summary(), "alone" if r.alone else "shared", "for", r.elapsed(now))
     for w in waiting:
         if current and w is not current:
             continue
         head = waiting[0]
         reason = quiet
-        if not reason and w is not head:
-            reason = f"behind {head.owner} pid={head.pid} project={head.project}"
+        if not reason and w is not head and w is not front:
+            blocker = front if w.light(cap, memory) else head
+            reason = (f"behind {blocker.owner} pid={blocker.pid} project={blocker.project} "
+                      f"waiting {blocker.elapsed(now)}")
         state = "waiting"
         workers = 0
         if not reason:
             state, workers, reason = decide(w, running, cpu, mb, sample, int(sampled), pressure)
-        cap, memory = budget(cpu, mb)
+        if solo and reason and not quiet:
+            reason += f", held by {solo.owner} pid={solo.pid} for {solo.elapsed(now)}"
         impossible = ((w.cpu_source == "explicit" and w.cores > cap) or
                       (w.mem_source == "explicit" and mb and w.gb * 1024 > memory))
         if impossible:
@@ -307,8 +337,10 @@ def plan(directory, action, me, owner, project, cpu, mb, sample, sampled, pressu
             verdict += " with 1 worker" if workers == 1 else f" with {workers} workers"
         if state == "alone" and not reason:
             verdict += " alone"
+        elif solo and not reason:
+            verdict += f" alongside {solo.owner} pid={solo.pid} running for {solo.elapsed(now)}"
         if action == "status":
-            print(f"waiting {w.summary()}: {verdict}")
+            print(f"waiting {w.summary()} for {w.elapsed(now)}: {verdict}")
         elif action == "where":
             print(f"{kind} project={project}, {cores} cores ({cs}), {gb} GB ({gs}): {verdict}")
         else:

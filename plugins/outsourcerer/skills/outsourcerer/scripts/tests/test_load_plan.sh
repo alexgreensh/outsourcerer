@@ -190,7 +190,7 @@ class Planner(unittest.TestCase):
         job = p.Ticket(3, 4, 4, "jest", "project", 1, 0, 2, "default", "default")
         self.assertEqual(p.decide(job, [loop], 8, 32768, "", 100, "")[2], "exclusive loop check")
 
-    def test_solo_claim_survives_poll_and_fresh_period(self):
+    def test_solo_claim_keeps_heavy_jobs_out_after_startup(self):
         self.cli("quiet", "30s")
         cmd = 'echo ready > "$HOME/ready"; while [ ! -f "$HOME/solo.end" ]; do sleep .04; done'
         job = sp.Popen(["bash", "-c", shell, "_", "run", "--", "bash", "-c", cmd],
@@ -201,10 +201,65 @@ class Planner(unittest.TestCase):
         self.until(lambda: (self.base / "ready").exists())
         ticket = p.read_ticket(self.d / f"running.{job.pid}")
         self.assertTrue(ticket.alone)
-        other = p.Ticket(3, 1, 1, "next", "project", 1, 0, 2)
+        other = p.Ticket(3, 1, 1, "next:build", "project", 1, 0, 2)
         self.assertEqual(p.decide(other, [ticket], 8, 32768, "idle_cores=8 available_mb=32768",
                                   ticket.stamp + p.FRESH + 1, "")[0], "waiting")
         self.done("solo", job)
+
+    def test_light_slot_needs_measured_room_and_a_small_known_job(self):
+        solo = p.Ticket(2, 6, 6, "big:build", "docs", 100, 0, 1, alone=True)
+        light = p.Ticket(3, 1, 2, "next:other", "docs", 103, 0, 2)
+
+        def check(expected="waiting", idle=3, mb=10240, when=106, pressure="", holders=(solo,)):
+            sample = f"idle_cores={idle} available_mb={mb}"
+            self.assertEqual(p.decide(light, holders, 8, 32768, sample, when, pressure)[0], expected)
+
+        check("full")
+        check(when=105)
+        check(idle=2)
+        check(mb=10239)
+        check(idle="?")
+        check(mb="?")
+        check(pressure="swap")
+        check(holders=(solo, light))
+        check(holders=(p.Ticket(4, 0, 0, "loop", "docs", 98, 0, 3),))
+        for kind in ("test", "gate", "build", "benchmark", "install"):
+            with patch.object(light, "owner", "next:" + kind):
+                check()
+        for name, value in (("cores", 2), ("gb", 3), ("cpu_source", "default"),
+                            ("mem_source", "memory-kill"), ("mem_source", "default")):
+            with patch.object(light, name, value):
+                check(idle=8, mb=32768)
+        with patch.object(light, "cpu_source", "learned"), patch.object(light, "mem_source", "learned"):
+            check("full")
+
+    def test_solo_backfill_stops_at_age_limit_and_exit(self):
+        self.d.mkdir(parents=True)
+        holder = self.d / "running.42"
+        holder.write_text("42\nbirth\n6 6 big:build\nwork 10 0\ndefault default alone\n")
+        (self.d / "waiting.1").write_text("43\nbirth\n4 4 next:test\nwork 20 0\ndefault default waiting\n")
+        (self.d / "waiting.2").write_text("44\nbirth\n1 1 small:other\nwork 21 0\nexplicit explicit waiting\n")
+
+        def decision(action, pid=44, now=39, quiet=""):
+            inputs = "".join(f.name + "\n" for f in self.d.iterdir())
+            with patch("sys.stdin", io.StringIO(inputs)), patch.object(p.time, "time", return_value=now), \
+                    patch.dict(os.environ, OSRC_HEAVY_MAX_WAIT_SECS="20"), \
+                    contextlib.redirect_stdout(io.StringIO()) as out:
+                rc = p.plan(self.d, action, pid, "later:other", "work", 8, 32768,
+                            "idle_cores=8 available_mb=32768", now, "", quiet, "1 1 other - 0 explicit explicit")
+                self.assertEqual(rc, 0)
+                return out.getvalue()
+
+        self.assertIn("held by big:build pid=42 for 29s", decision("run", 43))
+        self.assertIn("for 19s: wait", decision("status"))
+        self.assertIn("run alongside big:build pid=42 running for 29s", decision("where"))
+        self.assertTrue(decision("run").startswith("full 000000000002 0"))
+        self.assertIn("behind small:other", decision("where", 45))
+        self.assertIn("quiet", decision("run", quiet="quiet"))
+        self.assertIn("behind next:test", decision("run", now=40))
+        holder.unlink()
+        self.assertIn("behind next:test", decision("run"))
+        self.assertTrue(decision("run", 43).startswith("full 000000000001 0"))
 
     def test_failed_tests_train_but_failed_builds_do_not(self):
         self.d.mkdir(parents=True)

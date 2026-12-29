@@ -95,6 +95,19 @@ reserve is capped at a quarter of the machine, rounded down to whole cores or MB
 The load and swap checks still apply. Unknown CPU or memory permits one job at a time.
 A request that can never fit after reserves exits 2.
 
+**Sharing a solo run.** Try `outsourcerer heavy where --cores 1 --mem 1 -- git diff --stat`.
+Change `where` to `run` to start it. Once a solo job is over five seconds old,
+one light command at a time can join if measured idle cores and available
+memory cover it after reserves. Only commands classified as `other` with
+one core and at most 2 GB qualify. Both estimates must be explicit or learned,
+and each must be smaller than the machine's budget. Known builds, tests,
+benchmarks, installs, gates and exclusive loop checks stay out.
+
+The first eligible light command in priority order can pass a blocked heavy
+waiter until that waiter is overdue. Once the solo job ends, normal order
+resumes. `heavy status` shows elapsed seconds for holders and waiters.
+`heavy where` names the solo holder and how long it has run.
+
 **Workers.** When memory fits but CPU is tight, the planner can offer at least two
 workers for Cargo builds and tests, pytest-xdist with `-n auto`, Vitest and this
 project's conformance gate. It only sets environment variables. Explicit `--cores`,
