@@ -177,7 +177,7 @@ _osrc_cashcap_arm() {
      && [ "$(_osrc_cashcap_get "$jd" .cap)" != "" ] \
      || { rm -f "$jd/cashcap.json.tmp" 2>/dev/null; _OSRC_CC_REFUSED="could not write $jd/cashcap.json, so the cap could not be enforced; refusing to run uncapped"; return 2; }
   # The user's own args: everything after the verb in the child argv, consent and cap stripped.
-  local seen=0 pre_prov="" prev="" a verb="${OSRC_JOB_VERB:-}"
+  local with_pending=0 literal=0 seen=0 pre_prov="" prev="" a verb="${OSRC_JOB_VERB:-}"
   : > "$jd/cashcap.argv"
   for a in "$@"; do
     if [ "$seen" = 0 ]; then
@@ -185,7 +185,19 @@ _osrc_cashcap_arm() {
       [ -n "$verb" ] && [ "$a" = "$verb" ] && [ "$prev" != "--provider" ] && seen=1
       prev="$a"; continue
     fi
-    case "$a" in --spend-ok) continue ;; esac
+    if [ "$literal" = 0 ]; then
+      if [ "$with_pending" = 1 ]; then
+        with_pending=0
+        [ "$a" != unfiltered-environment=yes ] || continue
+        printf '%s\0' --with >> "$jd/cashcap.argv"
+      else
+        case "$a" in
+          --spend-ok) continue ;;
+          --with) with_pending=1; continue ;;
+          --) literal=1 ;;
+        esac
+      fi
+    fi
     printf '%s\0' "$a" >> "$jd/cashcap.argv"
   done
   printf '%s\n' "$pre_prov" > "$jd/cashcap.provider"

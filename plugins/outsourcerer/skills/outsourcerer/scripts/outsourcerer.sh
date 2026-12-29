@@ -897,7 +897,7 @@ _devin_free_probe() {
   local model
   model="$(_devin_probe_pick "${OSRC_DEVIN_PROBE_MODEL:-}")" || { echo "no Devin probe model is proven free (excluded, or the live catalog does not mark it Free); probe skipped" >&2; return 3; }
   _timeout "${OSRC_DEVIN_PROBE_SECS:-30}" \
-    devin --model "$model" --permission-mode auto --respect-workspace-trust false -p PONG </dev/null
+    _keycard_exec devin devin --model "$model" --permission-mode auto --respect-workspace-trust false -p PONG </dev/null
 }
 
 # _lane_free_probe <lane> [model] -> prints exactly one of: answered | limit-refused | unreachable
@@ -945,7 +945,7 @@ _lane_free_probe() {
     [ -n "$out" ] && printf 'devin CLI not on PATH\n' > "$out"
     printf 'unreachable'; return 0
   fi
-  _timeout "$secs" devin --model "$model" --permission-mode auto --respect-workspace-trust false -p PONG \
+  _timeout "$secs" _keycard_exec devin devin --model "$model" --permission-mode auto --respect-workspace-trust false -p PONG \
     </dev/null > "${out:-/dev/null}" 2>&1 || rc=$?
   if [ -n "$out" ] && { _devin_plan_quota_exhausted "$out" || { [ "$rc" -ne 0 ] && _devin_quota_refusal "$out"; }; }; then
     printf 'limit-refused'; return 0
@@ -1009,17 +1009,14 @@ _validate_model_token() {
 parse_model() {
   # Strip ALL outsourcerer flags (not just leading -m) so none leak into the Devin CLI.
   # The `--effort high` leak crashed `devin -p` ("unexpected argument '--effort high...'").
-  # parse_model sets the SAME flag state as _consume_flags (TIER_FLAG/OSRC_TIER_OVERRIDE,
-  # WITH_SPEC) and validates --effort identically, so the two parsers no longer diverge. The Devin lane
-  # still ignores tier/with (advisory only); non-Devin callers of parse_model (session, continue) get
-  # the correct tier/effort state instead of silently dropping it.
-  MODEL=""; MODEL_EXPLICIT=0; EFFORT="${OUTSOURCERER_EFFORT:-}"; TIER_FLAG=""; WITH_SPEC=""; REST=()
+  # Keep session and headless grant parsing in sync.
+  MODEL=""; MODEL_EXPLICIT=0; EFFORT="${OUTSOURCERER_EFFORT:-}"; TIER_FLAG=""; WITH_SPEC=""; _KEYCARD=""; REST=()
   PERM_PROFILE="${OSRC_PERM_PROFILE:-default}"; PERM_FLAG_SEEN=0
   while [ $# -gt 0 ]; do
     case "$1" in
       -m|--model)           [ -n "${2:-}" ] || die "-m requires a model name"; _exclude_refuse "$2"; MODEL="$2"; MODEL_EXPLICIT=1; shift 2 ;;
       --tier)               [ -n "${2:-}" ] || die "--tier requires: frontier|capable|mid|budget|raw"; TIER_FLAG="$2"; OSRC_TIER_OVERRIDE="$2"; shift 2 ;;
-      --with)               [ -n "${2:-}" ] || die "--with requires e.g. skills=a,b or mcp=x"; _validate_with_token "$2"; WITH_SPEC="$WITH_SPEC $2"; shift 2 ;;
+      --with)               [ -n "${2:-}" ] || die "--with requires e.g. skills=a,b or mcp=x"; _keycard_with "$2"; shift 2 ;;
       --effort|--reasoning) [ -n "${2:-}" ] || die "--effort requires: minimal|low|medium|high|xhigh|max"
                             case "$2" in minimal|low|medium|high|xhigh|max|none) EFFORT="$2" ;;
                               *) die "--effort '$2' invalid (use: minimal|low|medium|high|xhigh|max)" ;; esac
@@ -1648,7 +1645,7 @@ _lane_model_for() {
 # leaking that expected failure to the caller (otherwise `doctor` exits 1 on a clean run).
 live_models() {
   local out rc=0
-  out="$(_timeout "${OSRC_DEVIN_PROBE_SECS:-30}" devin --model "__list__" -p "x" </dev/null 2>&1)" || rc=$?
+  out="$(_timeout "${OSRC_DEVIN_PROBE_SECS:-30}" _keycard_exec devin devin --model "__list__" -p "x" </dev/null 2>&1)" || rc=$?
   [ "$rc" -eq 124 ] && return 0
   printf '%s\n' "$out" | grep -i "^Available:" | sed 's/^Available:[[:space:]]*//' || true
 }
@@ -2651,16 +2648,15 @@ continue_turn() {
   # was a silent privilege escalation. Remove it.
   # Capture exit code so callers can detect failure.
   local rc=0
-  devin -c --model "$MODEL" -p "$prompt" </dev/null || rc=$?
+  _keycard_exec devin devin -c --model "$MODEL" -p "$prompt" </dev/null || rc=$?
   return "$rc"
 }
 
 # ---- OpenRouter backends (no proxy, no install), cc = Claude Code, codex = Codex ----
 # OpenRouter natively serves BOTH the Anthropic Messages API (for cc) and the OpenAI Responses
 # API (for codex), so each CLI talks to it without a translation server.
-# ---- Shared key extraction from ~/.env (strips export, quotes, comments, whitespace) ----
 _extract_kv_value() {
-  # $1 = env var name (e.g. OPENROUTER_API_KEY). Echoes the value or empty if not found.
+  # Keep the configured account first. An exported provider key works without a file.
   local _key="$1" _l _v
   _l="$(grep -E "^[[:space:]]*(export[[:space:]]+)?${_key}=" "$HOME/.env" 2>/dev/null | tail -n1)"
   _v="${_l#*${_key}=}"
@@ -2668,6 +2664,7 @@ _extract_kv_value() {
   _v="${_v%"${_v##*[![:space:]]}"}"  # strip trailing whitespace
   _v="${_v%\"}"; _v="${_v#\"}"  # strip double quotes
   _v="${_v%\'}"; _v="${_v#\'}"  # strip single quotes
+  case "$_key" in OPENROUTER_API_KEY|GEMINI_API_KEY|GOOGLE_API_KEY) _v="${_v:-${!_key:-}}" ;; esac
   printf '%s' "$_v"
 }
 
@@ -2711,7 +2708,7 @@ _curl_with_auth() {
   _curl_hdr_tmp="$(mktemp "$OSRC_HOME/.hdr.$$.XXXXXX" 2>/dev/null || mktemp)"
   chmod 600 "$_curl_hdr_tmp" 2>/dev/null || true
   printf 'Authorization: Bearer %s\n' "$_hdr_val" > "$_curl_hdr_tmp"
-  curl -H @"$_curl_hdr_tmp" "$@"
+  _keycard_exec http curl -H @"$_curl_hdr_tmp" "$@"
   local rc=$?
   rm -f "$_curl_hdr_tmp" 2>/dev/null; _curl_hdr_tmp=""
   return $rc
@@ -2721,7 +2718,7 @@ _curl_with_gemini_key() {
   _curl_hdr_tmp="$(mktemp "$OSRC_HOME/.hdr.$$.XXXXXX" 2>/dev/null || mktemp)"
   chmod 600 "$_curl_hdr_tmp" 2>/dev/null || true
   printf 'x-goog-api-key: %s\n' "$_hdr_val" > "$_curl_hdr_tmp"
-  curl -H @"$_curl_hdr_tmp" "$@"
+  _keycard_exec http curl -H @"$_curl_hdr_tmp" "$@"
   local rc=$?
   rm -f "$_curl_hdr_tmp" 2>/dev/null; _curl_hdr_tmp=""
   return $rc
@@ -4262,7 +4259,7 @@ _with_specs() {
   _words_noglob "$WITH_SPEC"
   for tok in ${WORDS[@]+"${WORDS[@]}"}; do
     case "$tok" in
-      skills=*|mcp=*) [ -n "$cur" ] && printf '%s\n' "$cur"; cur="$tok" ;;
+      skills=*|mcp=*|env=*|unfiltered-environment=yes) [ -n "$cur" ] && printf '%s\n' "$cur"; cur="$tok" ;;
       *)              cur="$cur $tok" ;;
     esac
   done
@@ -4352,6 +4349,7 @@ _validate_with_token() {
   # A literal control character in the spec is never legitimate - names use spaces, every
   # transport here is line-oriented (a newline inside a name splits it into two fake entries),
   # and the tokenizer itself splits on TAB, silently turning one name into two fragments.
+  case "${1:-}" in env=*) _keycard_names "${1#env=}"; return ;; unfiltered-environment=yes) return 0 ;; esac
   case "${1:-}" in *[[:cntrl:]]*) die "--with: control characters (CR/LF/TAB) are not allowed in a spec - names may contain spaces, never control characters" ;; esac
   local IFS=$' \t\n'
   _words_noglob "${1:-}"
@@ -4901,13 +4899,13 @@ _tier_banner() {
 # MODEL/MODEL_EXPLICIT/TIER_FLAG/WITH_SPEC/REST and OSRC_ALLOW_DOWNGRADE. --tier also sets
 # OSRC_TIER_OVERRIDE so classification honors it.
 _consume_flags() {
-  MODEL=""; MODEL_EXPLICIT=0; TIER_FLAG=""; WITH_SPEC=""; EFFORT="${OUTSOURCERER_EFFORT:-}"; OSRC_ALLOW_DOWNGRADE="${OSRC_ALLOW_DOWNGRADE:-0}"
+  MODEL=""; MODEL_EXPLICIT=0; TIER_FLAG=""; WITH_SPEC=""; _KEYCARD=""; EFFORT="${OUTSOURCERER_EFFORT:-}"; OSRC_ALLOW_DOWNGRADE="${OSRC_ALLOW_DOWNGRADE:-0}"
   PERM_PROFILE="${OSRC_PERM_PROFILE:-default}"; PERM_FLAG_SEEN=0
   while [ $# -gt 0 ]; do
     case "$1" in
       -m|--model) [ -n "${2:-}" ] || die "-m requires a model name"; _exclude_refuse "$2"; MODEL="$2"; MODEL_EXPLICIT=1; shift 2 ;;
       --tier)     [ -n "${2:-}" ] || die "--tier requires: frontier|capable|mid|budget|raw"; TIER_FLAG="$2"; OSRC_TIER_OVERRIDE="$2"; shift 2 ;;
-      --with)     [ -n "${2:-}" ] || die "--with requires e.g. skills=a,b or mcp=x"; _validate_with_token "$2"; WITH_SPEC="$WITH_SPEC $2"; shift 2 ;;
+      --with)     [ -n "${2:-}" ] || die "--with requires e.g. skills=a,b or mcp=x"; _keycard_with "$2"; shift 2 ;;
       --perm)     [ -n "${2:-}" ] || die "--perm requires: safe|default"
                   case "$2" in safe|default) PERM_PROFILE="$2" ;;
                     *) die "--perm '$2' invalid (use: safe|default)" ;; esac
@@ -9282,7 +9280,7 @@ _ready_lanes() {
   # The auth output is captured before matching: `cmd | grep -q` under pipefail returns grep's
   # early-exit SIGPIPE (141) as a miss once the reply outgrows the pipe buffer.
   if have devin && _au="$(_timeout "${OSRC_BRIEF_TIMEOUT:-5}" devin auth status 2>/dev/null)" && grep -qi "Logged in" <<<"$_au"; then
-    dlm="$(_timeout "${OSRC_BRIEF_TIMEOUT:-5}" bash -c 'devin --model "__list__" -p "x" </dev/null 2>&1 | grep -i "^Available:"' 2>/dev/null)"
+    dlm="$(_timeout "${OSRC_BRIEF_TIMEOUT:-5}" _keycard_exec devin bash -c 'devin --model "__list__" -p "x" </dev/null 2>&1 | grep -i "^Available:"' 2>/dev/null)"
     printf '%s' "$dlm" | grep -qiE 'glm|swe' && lanes="$lanes devin=glm/swe"
   fi
   _rp="$(_lane_ready_probe gm 2>/dev/null)" && lanes="$lanes $_rp"
@@ -10662,11 +10660,8 @@ run_job() {
       return 1
     fi
   fi
-  # The worktree decision is made: these switches were for THIS job only. Leaving them exported would
-  # make every nested outsourcerer call the delegate makes inherit them (a nested job pinned to our
-  # base commit, or refusing to run without a worktree). The task shape goes to the job child only.
+  # Worktree switches and task shape belong only to this job.
   local _run_shape="${OSRC_TASK_SHAPE:-}"; unset OSRC_WORKTREE OSRC_WORKTREE_REQUIRED OSRC_WORKTREE_BASE OSRC_TASK_REF OSRC_TASK_ATTEMPT OSRC_TASK_SHAPE OSRC_JOB_TASK_SHAPE
-  # peek model/tier for windows + meta (non-fatal)
   _consume_flags "$@" 2>/dev/null || true
   # Classify from the REAL task text (REST), not the "job:<id>" placeholder record_ledger sees.
   export OSRC_TASK_CLASS="$(_classify_task "${REST[*]:-}")"
@@ -10716,11 +10711,12 @@ run_job() {
     # Spend/cap add-on: record the effective caps (standing + per-launch) on the job so Mission Control
     # lane cards and `status` can render "cap 40% weekly, now 31%" without re-deriving them.
     local _jcaps; _jcaps="$(_osrc_cap_specs_for "$lane" 2>/dev/null | tr '\n' ' ' | sed 's/  */ /g;s/^ //;s/ $//')"
-    jq -cn --arg id "$id" --arg p "$prov" --arg v "$verb" --arg m "$id2" --arg t "$tier" --arg lane "$lane" \
+    jq -cn --arg grant "$_KEYCARD" --arg id "$id" --arg p "$prov" --arg v "$verb" --arg m "$id2" --arg t "$tier" --arg lane "$lane" \
        --arg cwd "$PWD" --arg owner "$(_owner_sid)" --argjson st "$_started" --arg wt "$wt" --arg wbr "$wbr" --arg wbase "$wbase" --arg caps "$_jcaps" \
        '{id:$id,provider:$p,verb:$v,model:$m,tier:$t,cwd:$cwd,started:$st} + (if $owner=="" then {} else {owner:$owner} end)
         + (if $lane=="" then {} else {lane:$lane} end)
         + (if $caps=="" then {} else {caps:$caps} end)
+        + (if $grant=="" then {} else {env_grant:$grant} end)
         + (if $wt=="" then {} else {worktree:$wt,branch:$wbr,base_sha:$wbase} end)' > "$jd/meta.json.tmp" 2>/dev/null && mv -f "$jd/meta.json.tmp" "$jd/meta.json" || true   # atomic: a reader never sees it half-written
   fi
   # Run the real dispatch (foreground path) under the watchdog, in stream mode so we get last.txt+cost.
@@ -10972,6 +10968,7 @@ _status_line() {
   fi
   if [ "$st" = running ] && _w="$(_osrc_disk_paused_note "$id" 2>/dev/null)"; then prog="$_w"; st=paused; fi   # SIGSTOPped
   prog="$(printf '%s' "$prog" | cut -c1-"${OSRC_PROG_WIDTH:-64}")"
+  _w="$(_job_field "$id" .env_grant)"; case "$_w" in ""|"?") ;; *) flag="$flag env=$_w" ;; esac
   printf '%-22s %-8s %-6s %-16s %-12s %s\n' "$id" "$st" "$agetxt" "$model" "${acts:-—}$flag" "$prog"
 }
 
@@ -11010,7 +11007,7 @@ _job_json() {
     '(($m | fromjson? | objects) // {}) as $me | {
        schema_version:"1", job_id:($me.id // $id),
        label:(if $lbl=="" then ($me.label // null) else $lbl end),
-       provider:($me.provider // null), verb:($me.verb // null), shape:($me.shape // null),
+       env_grant:($me.env_grant // null), provider:($me.provider // null), verb:($me.verb // null), shape:($me.shape // null),
        model:($me.model // null), tier:($me.tier // null), effort:($me.effort // null),
        status:$status, exit:$exit, started:($me.started // null), cwd:($me.cwd // null),
        progress:{last_marker:(if $last=="" then null else $last end), reads:$reads, writes:$writes, bash:$bash},
@@ -12155,7 +12152,7 @@ _so_resolve() {  # <model> -> "resolved_id|disp|tier" (mirrors run-verb routing)
 _so_rid() { local _r; _r="$(_so_resolve "$1" 2>/dev/null)"; _r="${_r%%|*}"; printf '%s' "${_r:-$1}"; }   # <model> -> resolved id
 _so_run() {   # <model> <prompt> -> stdout text via the same read-only routing as `run`
   OSRC_NO_AUTODETACH=1 OSRC_STREAM=0 OSRC_LEDGER_QUIET=1 \
-    route_delegate auto run -m "$1" -- "$2"
+    _keycard_second "$1" "$2"
 }
 second_opinion() {
   # --judge-anyway forces the paid adjudication even when the free gate could decide for $0.
@@ -12363,7 +12360,7 @@ delegate_cxnative() {
   local iso=(); [ "${OSRC_CODEX_USER_CONFIG:-0}" = "1" ] || iso=(--ignore-user-config)
   _codex_win_sandbox_args; [ "${#iso[@]}" -eq 0 ] || iso+=(${_CODEX_WIN_ARGS[@]+"${_CODEX_WIN_ARGS[@]}"})
   local rc=0 _lerr; _lerr="$(_lane_errfile)"
-  _run_tee_stderr "$_lerr" codex exec --skip-git-repo-check ${iso[@]+"${iso[@]}"} ${cmh[@]+"${cmh[@]}"} ${eff[@]+"${eff[@]}"} "${sflag[@]}" ${sfx[@]+"${sfx[@]}"} -m "$id" "$wrapped" || rc=$?
+  _run_tee_stderr "$_lerr" _keycard_exec codex codex exec --skip-git-repo-check ${iso[@]+"${iso[@]}"} ${cmh[@]+"${cmh[@]}"} ${eff[@]+"${eff[@]}"} "${sflag[@]}" ${sfx[@]+"${sfx[@]}"} -m "$id" "$wrapped" || rc=$?
   _lane_plan_limit_after_run cx "$_lerr" "$id" "$rc"; [ -n "$_lerr" ] && rm -f "$_lerr" 2>/dev/null
   record_ledger codex-native "$id" "$ttier" "$tier" "$task" "0.000000" cx
   if [ "${OSRC_STREAM:-0}" != "1" ]; then
@@ -12493,13 +12490,13 @@ delegate_ccnative() {
   local emode; emode="$(_perm_escalate "$mode" "$wrapped")"; [ "$emode" = REFUSE ] && die "$_perm_refuse_msg"
   if [ "${OSRC_STREAM:-0}" = "1" ]; then
     # bg/stream path: stream-json carries modelUsage (verify from the captured out.log downstream).
-    _osrc_envrun "${clean[@]}" claude -p ${bare[@]+"${bare[@]}"} --verbose --output-format stream-json ${CC_MCP_FLAGS[@]+"${CC_MCP_FLAGS[@]}"} --model "$id" ${tools[@]+"${tools[@]}"} --permission-mode "$emode" "$wrapped" || rc=$?
+    _osrc_envrun "${clean[@]}" _keycard_exec claude claude -p ${bare[@]+"${bare[@]}"} --verbose --output-format stream-json ${CC_MCP_FLAGS[@]+"${CC_MCP_FLAGS[@]}"} --model "$id" ${tools[@]+"${tools[@]}"} --permission-mode "$emode" "$wrapped" || rc=$?
     record_ledger claude-native "$id" "$ttier" "$tier" "$task" "0.000000" cc
   else
     # foreground: capture JSON, print the result text, then VERIFY the real model from modelUsage.
     mkdir -p "$OSRC_HOME"; local tmpj="$OSRC_HOME/.ccnative.$$.json"
     local old_umask; old_umask="$(umask)"; umask 077
-    _osrc_envrun "${clean[@]}" claude -p ${bare[@]+"${bare[@]}"} --output-format json ${CC_MCP_FLAGS[@]+"${CC_MCP_FLAGS[@]}"} --model "$id" ${tools[@]+"${tools[@]}"} --permission-mode "$emode" "$wrapped" > "$tmpj" 2>/dev/null || rc=$?
+    _osrc_envrun "${clean[@]}" _keycard_exec claude claude -p ${bare[@]+"${bare[@]}"} --output-format json ${CC_MCP_FLAGS[@]+"${CC_MCP_FLAGS[@]}"} --model "$id" ${tools[@]+"${tools[@]}"} --permission-mode "$emode" "$wrapped" > "$tmpj" || rc=$?
     record_ledger claude-native "$id" "$ttier" "$tier" "$task" "0.000000" cc
     if [ "$rc" -eq 0 ] && have jq && [ -s "$tmpj" ]; then jq -r '.result // empty' "$tmpj" 2>/dev/null; else cat "$tmpj" 2>/dev/null; fi
     _cc_verify_model "$id" "$tmpj"
@@ -12573,7 +12570,7 @@ delegate_gmnative() {
     _agy_launch_prepare headless
     local _aerr _tmp_base="${TMPDIR:-/tmp}" _prev_int _prev_term; _aerr="$(mktemp "${_tmp_base%/}/osrc-agy.XXXXXX")"; _AGY_ACTIVE_ERR="$_aerr"
     _prev_int="$(trap -p INT)"; _prev_term="$(trap -p TERM)"; trap '_agy_delegate_abort 130' INT; trap '_agy_delegate_abort 143' TERM
-    _osrc_nojob env "${AGY_ENV_ARGS[@]}" agy -p "$wrapped" ${AGY_TRUST_FLAGS[@]+"${AGY_TRUST_FLAGS[@]}"} ${aflag[@]+"${aflag[@]}"} --model "$atok" ${aeffflag[@]+"${aeffflag[@]}"} \
+    _keycard_exec agy env "${AGY_ENV_ARGS[@]}" agy -p "$wrapped" ${AGY_TRUST_FLAGS[@]+"${AGY_TRUST_FLAGS[@]}"} ${aflag[@]+"${aflag[@]}"} --model "$atok" ${aeffflag[@]+"${aeffflag[@]}"} \
         --print-timeout "${OSRC_AGY_PRINT_TIMEOUT:-5m}" 2> "$_aerr" || rc=$?
     [ -s "$_aerr" ] && cat "$_aerr" >&2
     # Self-heal the effort/model mismatch: some agy builds treat a concrete id (e.g. `gemini-3.5-flash`)
@@ -12589,7 +12586,7 @@ delegate_gmnative() {
        && grep -qiE -- '--effort.*not supported for model|not supported for model.*--effort' "$_aerr" 2>/dev/null; then
       printf '>>> [gemini] agy rejected --effort for "%s"; retrying once without it (the model runs at its own default).\n' "$atok" >&2
       aeffflag=(); rc=0; : > "$_aerr"
-      _osrc_nojob env "${AGY_ENV_ARGS[@]}" agy -p "$wrapped" ${AGY_TRUST_FLAGS[@]+"${AGY_TRUST_FLAGS[@]}"} ${aflag[@]+"${aflag[@]}"} --model "$atok" \
+      _keycard_exec agy env "${AGY_ENV_ARGS[@]}" agy -p "$wrapped" ${AGY_TRUST_FLAGS[@]+"${AGY_TRUST_FLAGS[@]}"} ${aflag[@]+"${aflag[@]}"} --model "$atok" \
           --print-timeout "${OSRC_AGY_PRINT_TIMEOUT:-5m}" 2> "$_aerr" || rc=$?
       [ -s "$_aerr" ] && cat "$_aerr" >&2
     fi
@@ -12690,12 +12687,12 @@ delegate_claudex() {
   local emode; emode="$(_perm_escalate "$mode" "$wrapped")"; [ "$emode" = REFUSE ] && die "$_perm_refuse_msg"
   local rc=0
   if [ "${OSRC_STREAM:-0}" = "1" ]; then
-    _osrc_envrun "${clean[@]}" claude -p --verbose --output-format stream-json ${CC_MCP_FLAGS[@]+"${CC_MCP_FLAGS[@]}"} --model "$id" ${tools[@]+"${tools[@]}"} --permission-mode "$emode" "$wrapped" || rc=$?
+    _osrc_envrun "${clean[@]}" _keycard_exec bridge claude -p --verbose --output-format stream-json ${CC_MCP_FLAGS[@]+"${CC_MCP_FLAGS[@]}"} --model "$id" ${tools[@]+"${tools[@]}"} --permission-mode "$emode" "$wrapped" || rc=$?
     record_ledger claudex "$id" "$ttier" "$tier" "$task" "0.000000" claudex
   else
     mkdir -p "$OSRC_HOME"; local tmpj="$OSRC_HOME/.claudex.$$.json"
     local old_umask; old_umask="$(umask)"; umask 077
-    _osrc_envrun "${clean[@]}" claude -p --output-format json ${CC_MCP_FLAGS[@]+"${CC_MCP_FLAGS[@]}"} --model "$id" ${tools[@]+"${tools[@]}"} --permission-mode "$emode" "$wrapped" > "$tmpj" 2>/dev/null || rc=$?
+    _osrc_envrun "${clean[@]}" _keycard_exec bridge claude -p --output-format json ${CC_MCP_FLAGS[@]+"${CC_MCP_FLAGS[@]}"} --model "$id" ${tools[@]+"${tools[@]}"} --permission-mode "$emode" "$wrapped" > "$tmpj" || rc=$?
     record_ledger claudex "$id" "$ttier" "$tier" "$task" "0.000000" claudex
     if [ "$rc" -eq 0 ] && have jq && [ -s "$tmpj" ]; then jq -r '.result // empty' "$tmpj" 2>/dev/null; else cat "$tmpj" 2>/dev/null; fi
     _cc_verify_model "$id" "$tmpj"
@@ -12751,7 +12748,7 @@ delegate_droid() {
   local wrapped; wrapped="$(_build_prompt "$model_key" "$task" "$ttier" "bundle")"
   _tier_banner "droid (Factory)" "$id" "$ttier" "$posture | $(_lane_cost_disclosure droid)"
   local rc=0 _lerr; _lerr="$(_lane_errfile)"
-  _run_tee_stderr "$_lerr" droid exec ${mflag[@]+"${mflag[@]}"} ${aflag[@]+"${aflag[@]}"} ${eff[@]+"${eff[@]}"} -o text "$wrapped" || rc=$?
+  _run_tee_stderr "$_lerr" _keycard_exec droid droid exec ${mflag[@]+"${mflag[@]}"} ${aflag[@]+"${aflag[@]}"} ${eff[@]+"${eff[@]}"} -o text "$wrapped" || rc=$?
   _lane_plan_limit_after_run droid "$_lerr" "$ledger_model" "$rc"; [ -n "$_lerr" ] && rm -f "$_lerr" 2>/dev/null
   record_ledger droid "$ledger_model" "$ttier" "$tier" "$task" "$(_fg_run_cost droid 0 "")" droid
   printf '>>> [receipt] %s.\n' "$(_lane_cost_disclosure droid)" >&2
@@ -12786,7 +12783,7 @@ delegate_cursor() {
   local wrapped; wrapped="$(_build_prompt "${MODEL:-cursor}" "$task" "$ttier" "bundle")"
   _tier_banner "cursor-agent" "$id" "$ttier" "$posture | $(_lane_cost_disclosure cursor)"
   local rc=0 _lerr; _lerr="$(_lane_errfile)"
-  _run_tee_stderr "$_lerr" "$cur" -p "$wrapped" ${mflag[@]+"${mflag[@]}"} ${fflag[@]+"${fflag[@]}"} --trust --output-format text || rc=$?
+  _run_tee_stderr "$_lerr" _keycard_exec cursor "$cur" -p "$wrapped" ${mflag[@]+"${mflag[@]}"} ${fflag[@]+"${fflag[@]}"} --trust --output-format text || rc=$?
   _lane_plan_limit_after_run cursor "$_lerr" "${MODEL:-cursor-default}" "$rc"; [ -n "$_lerr" ] && rm -f "$_lerr" 2>/dev/null
   record_ledger cursor "${MODEL:-cursor-default}" "$ttier" "$tier" "$task" "$(_fg_run_cost cursor 0 "")" cursor
   printf '>>> [receipt] %s.\n' "$(_lane_cost_disclosure cursor)" >&2
@@ -12838,7 +12835,7 @@ delegate_hermes() {
   _tier_banner "hermes (NousResearch)" "$id" "$ttier" "$posture | $(_lane_cost_disclosure hermes)"
   local _fg_launch; _fg_launch="$(date +%s)"   # launch epoch for the Hermes receipt lookup
   local rc=0
-  _osrc_nojob hermes ${wflag[@]+"${wflag[@]}"} -z "$wrapped" ${mflag[@]+"${mflag[@]}"} ${yflag[@]+"${yflag[@]}"} || rc=$?
+  _keycard_exec hermes hermes ${wflag[@]+"${wflag[@]}"} -z "$wrapped" ${mflag[@]+"${mflag[@]}"} ${yflag[@]+"${yflag[@]}"} || rc=$?
   record_ledger hermes "${MODEL:-hermes-default}" "$ttier" "$tier" "$task" "$(_fg_run_cost hermes "$_fg_launch" "")" hermes
   printf '>>> [receipt] %s.\n' "$(_lane_cost_disclosure hermes)" >&2
   return "$rc"
@@ -12895,7 +12892,7 @@ delegate_warp() {
   local wrapped; wrapped="$(_build_prompt "$model_key" "$task" "$ttier" "bundle")"
   _tier_banner "warp (Oz agent)" "$id" "$ttier" "$posture | $(_lane_cost_disclosure warp)"
   local rc=0 _lerr; _lerr="$(_lane_errfile)"
-  _run_tee_stderr "$_lerr" oz agent run -p "$wrapped" ${mflag[@]+"${mflag[@]}"} ${hflag[@]+"${hflag[@]}"} ${pflag[@]+"${pflag[@]}"} -C "$PWD" --output-format text || rc=$?
+  _run_tee_stderr "$_lerr" _keycard_exec warp oz agent run -p "$wrapped" ${mflag[@]+"${mflag[@]}"} ${hflag[@]+"${hflag[@]}"} ${pflag[@]+"${pflag[@]}"} -C "$PWD" --output-format text || rc=$?
   _lane_plan_limit_after_run warp "$_lerr" "$ledger_model" "$rc"; [ -n "$_lerr" ] && rm -f "$_lerr" 2>/dev/null
   record_ledger warp "$ledger_model" "$ttier" "$tier" "$task" "$(_fg_run_cost warp 0 "")" warp
   printf '>>> [receipt] %s.\n' "$(_lane_cost_disclosure warp)" >&2
@@ -13027,7 +13024,7 @@ delegate_cline() {
   local wrapped; wrapped="$(_build_prompt "${MODEL:-cline}" "$task" "$ttier" "bundle")"
   _tier_banner "cline (Cline CLI)" "$id" "$ttier" "$posture, bills your ClinePass subscription or the keys configured in ~/.cline"
   local rc=0 _lerr; _lerr="$(_lane_errfile)"
-  _run_tee_stderr "$_lerr" cline ${pflag[@]+"${pflag[@]}"} ${mflag[@]+"${mflag[@]}"} ${eff[@]+"${eff[@]}"} "$wrapped" || rc=$?
+  _run_tee_stderr "$_lerr" _keycard_exec cline cline ${pflag[@]+"${pflag[@]}"} ${mflag[@]+"${mflag[@]}"} ${eff[@]+"${eff[@]}"} "$wrapped" || rc=$?
   _lane_plan_limit_after_run cline "$_lerr" "${MODEL:-cline-default}" "$rc"; [ -n "$_lerr" ] && rm -f "$_lerr" 2>/dev/null
   # Pass the resolved lane ("cline") as the 7th arg so the Tab's plan-vs-cash split buckets
   # foreground cline runs correctly. Without it, fg rows carry no .lane field and are
@@ -13096,7 +13093,7 @@ delegate_pi() {
   local rc=0 _lerr; _lerr="$(_lane_errfile)"
   # --no-session: delegated runs do not pile up in Pi's session history. `--` keeps a prompt that
   # starts with '-' from being read as a flag.
-  _run_tee_stderr "$_lerr" pi -p --no-session ${mflag[@]+"${mflag[@]}"} ${eff[@]+"${eff[@]}"} ${tflag[@]+"${tflag[@]}"} -- "$wrapped" || rc=$?
+  _run_tee_stderr "$_lerr" _keycard_exec pi pi -p --no-session ${mflag[@]+"${mflag[@]}"} ${eff[@]+"${eff[@]}"} ${tflag[@]+"${tflag[@]}"} -- "$wrapped" || rc=$?
   [ -n "$_lerr" ] && rm -f "$_lerr" 2>/dev/null
   record_ledger pi "${MODEL:-pi-default}" "$ttier" "$tier" "$task" "$(_fg_run_cost pi 0 "")" pi
   printf '>>> [receipt] %s.\n' "$(_lane_cost_disclosure pi)" >&2
@@ -13121,7 +13118,7 @@ cmd_image_codex() {
   # (auth survives --ignore-user-config; escape hatch OSRC_CODEX_USER_CONFIG=1).
   local _iso=(); [ "${OSRC_CODEX_USER_CONFIG:-0}" = "1" ] || _iso=(--ignore-user-config)
   _codex_win_sandbox_args; [ "${#_iso[@]}" -eq 0 ] || _iso+=(${_CODEX_WIN_ARGS[@]+"${_CODEX_WIN_ARGS[@]}"})
-  local codex_cmd=(codex exec --cd "$rundir" --sandbox workspace-write --skip-git-repo-check ${_iso[@]+"${_iso[@]}"} ${_cmh[@]+"${_cmh[@]}"} --enable artifact -)
+  local codex_cmd=(_keycard_exec codex codex exec --cd "$rundir" --sandbox workspace-write --skip-git-repo-check ${_iso[@]+"${_iso[@]}"} ${_cmh[@]+"${_cmh[@]}"} --enable artifact -)
   local out_log rc=0
   out_log="$(printf '%s' "$stdin_prompt" | _timeout 600 "${codex_cmd[@]}" 2>&1)" || rc=$?
   if [ "$rc" -ne 0 ]; then
@@ -13161,7 +13158,7 @@ cmd_image_gemini() {
   local resp; resp="$(_curl_with_gemini_key "$GEMINI_API_KEY" -fsS -m "${OSRC_IMAGE_TIMEOUT:-180}" -X POST \
     "https://generativelanguage.googleapis.com/v1beta/models/$id:generateContent" \
     -H 'Content-Type: application/json' \
-    -d "$(jq -cn --arg p "$prompt" '{contents:[{parts:[{text:$p}]}]}')" 2>/dev/null)" \
+    -d "$(jq -cn --arg p "$prompt" '{contents:[{parts:[{text:$p}]}]}')")" \
     || die "gemini image API call failed (network / auth / model id?)"
   local b64; b64="$(printf '%s' "$resp" | jq -r '.candidates[0].content.parts[]? | select(.inlineData) | .inlineData.data' 2>/dev/null | head -1)"
   if [ -z "$b64" ] || [ "$b64" = "null" ]; then
@@ -13184,7 +13181,7 @@ cmd_image_openrouter() {
   echo ">>> [openrouter-image] $id  tier=$ttier  -> $out" >&2
   local resp; resp="$(_curl_with_auth "$OPENROUTER_API_KEY" -fsS -m "${OSRC_IMAGE_TIMEOUT:-180}" -X POST "https://openrouter.ai/api/v1/chat/completions" \
     -H 'Content-Type: application/json' \
-    -d "$(jq -cn --arg m "$id" --arg p "$prompt" '{model:$m,messages:[{role:"user",content:$p}],modalities:["image","text"]}')" 2>/dev/null)" \
+    -d "$(jq -cn --arg m "$id" --arg p "$prompt" '{model:$m,messages:[{role:"user",content:$p}],modalities:["image","text"]}')")" \
     || die "OpenRouter image API call failed (network / auth / model id?)"
   local url; url="$(printf '%s' "$resp" | jq -r '.choices[0].message.images[0].image_url.url // empty' 2>/dev/null)"
   [ -n "$url" ] || die "no image returned from OpenRouter (check OPENROUTER_API_KEY / model id). Raw response (truncated): $(printf '%s' "$resp" | head -c 300)"
@@ -13470,10 +13467,8 @@ delegate_cc() {
     _with_preamble_render "bundle+mcp"   # in-process: an unhonorable --with grant dies HERE, not in a capture subshell
     wrapped="$(_build_prompt "$m" "$prompt" "" "bundle+mcp")"
     _tier_banner "cc-openrouter" "$m" "$ttier" "$posture | env: $load_note"
-    # Use an explicit `env` array so MAX_THINKING_TOKENS can be appended CONDITIONALLY. A
-    # ${think:+VAR=val} prefix does NOT work: bash only treats literal WORD=WORD tokens as
-    # assignments, so an expanded one becomes a bogus command ("MAX_THINKING_TOKENS=… not found").
-    local envp=(env
+    # Keep credentials in shell variables until exec. Never pass them to env as argv.
+    local envp=(
       "ANTHROPIC_BASE_URL=https://openrouter.ai/api"
       "ANTHROPIC_AUTH_TOKEN=$OPENROUTER_API_KEY"
       ANTHROPIC_API_KEY=
@@ -13487,7 +13482,7 @@ delegate_cc() {
     # stderr-only capture leaves _is_transport_failure permanently blind to it (verified live: a
     # real 402 here produced empty/unrelated stderr -- just an "Advisor disabled" warning -- while
     # the actual error only ever appeared in stdout). PIPESTATUS[0], not $?, after the pipe.
-    "${envp[@]}" claude -p ${bare[@]+"${bare[@]}"} ${sfx[@]+"${sfx[@]}"} ${CC_MCP_FLAGS[@]+"${CC_MCP_FLAGS[@]}"} ${tools[@]+"${tools[@]}"} --permission-mode "$emode" "$wrapped" 2>&1 | tee "$cap"
+    _osrc_envrun "${envp[@]}" _keycard_exec bridge claude -p ${bare[@]+"${bare[@]}"} ${sfx[@]+"${sfx[@]}"} ${CC_MCP_FLAGS[@]+"${CC_MCP_FLAGS[@]}"} ${tools[@]+"${tools[@]}"} --permission-mode "$emode" "$wrapped" 2>&1 | tee "$cap"
     rc=${PIPESTATUS[0]}
     chmod 600 "$cap" 2>/dev/null || true
     if [ "$rc" -eq 0 ]; then record_ledger cc "$m" "$ttier" "$tier" "$prompt" "$(_fg_run_cost or "$_fg_launch" "$cap")" or; last_transport=0; break; fi
@@ -13597,9 +13592,7 @@ _local_resolve() {
     local det dm; det="$(_local_detect)" || return 1
     base="${base:-${det%%|*}}"; dm="${det#*|}"; model="${model:-${dm%%|*}}"
   fi
-  # The prefixed-model path (`-m ollama:x` with OSRC_LOCAL_URL set) resolves `base` directly from the
-  # env and skips the auto-detect probe that validates it. Enforce the loopback guard here too, so the
-  # "nothing leaves your machine" lane cannot be pointed at a remote endpoint via OSRC_LOCAL_URL.
+  # Explicit models skip auto-detection. Check their endpoint too.
   _is_loopback_url "$base" || die "local base URL must point to localhost/127.0.0.1 (got: $base). Set OSRC_LOCAL_ALLOW_REMOTE=1 to override."
   printf '%s|%s' "$base" "$model"
 }
@@ -13633,7 +13626,7 @@ delegate_local() {
   local line data tok rc=0
   _curl_with_auth "${OSRC_LOCAL_KEY:-local}" -sN --fail-with-body -m "${OSRC_LOCAL_GEN_TIMEOUT:-900}" "$base/chat/completions" \
        -H 'Content-Type: application/json' \
-       -d "$payload" 2>/dev/null | while IFS= read -r line; do
+       -d "$payload" | while IFS= read -r line; do
     case "$line" in
       data:*) data="${line#data:}"; data="${data# }"
         [ "$data" = "[DONE]" ] && continue
@@ -13695,7 +13688,7 @@ _local_agentic_codex() {
   _tier_banner "local-agentic/codex ($base)" "$model" "$ttier" "$posture | AGENTIC tool use | PRIVATE: on YOUR hardware, $(_lane_cost_disclosure local), nothing leaves your machine"
   local rc=0
   OSRC_LOCAL_KEY="${OSRC_LOCAL_KEY:-local}" \
-  codex exec --skip-git-repo-check ${_iso[@]+"${_iso[@]}"} ${cmh[@]+"${cmh[@]}"} ${eff[@]+"${eff[@]}"} "${sflag[@]}" ${sfx[@]+"${sfx[@]}"} \
+  _keycard_exec local codex exec --skip-git-repo-check ${_iso[@]+"${_iso[@]}"} ${cmh[@]+"${cmh[@]}"} ${eff[@]+"${eff[@]}"} "${sflag[@]}" ${sfx[@]+"${sfx[@]}"} \
     -c model_provider=oslocal -c 'model_providers.oslocal.name="Local"' \
     -c "model_providers.oslocal.base_url=\"$base\"" \
     -c 'model_providers.oslocal.env_key="OSRC_LOCAL_KEY"' \
@@ -13725,8 +13718,9 @@ _local_agentic_shim() {
     [ -f "$shimf" ] || die "vendored shim not found at $shimf (build it first; the local-bridge plan documents how)."
     local port="${OSRC_SHIM_PORT:-8788}"
     printf '>>> [shim] launching on-demand Anthropic<->OpenAI shim 127.0.0.1:%s -> %s so Claude Code can drive this LOCAL model agentically (torn down after; nothing leaves your machine).\n' "$port" "$base" >&2
+    local KEYCARD_CMD=(); _keycard_vector shim "$model" || die "keycard: cannot launch shim"
     OSRC_SHIM_UPSTREAM="$base" OSRC_SHIM_PORT="$port" OSRC_SHIM_KEY="${OSRC_LOCAL_KEY:-local}" \
-      OSRC_SHIM_MODEL="$model" nohup python3 "$shimf" >/dev/null 2>&1 &   # force the local model upstream (claude sends its own id)
+      OSRC_SHIM_MODEL="$model" nohup "${KEYCARD_CMD[@]}" python3 -I "$shimf" >/dev/null 2>&1 &   # force the local model upstream (claude sends its own id)
     shim_pid=$!; aurl="http://127.0.0.1:$port"
     local i; for i in $(seq 1 20); do curl -s -m 1 "$aurl/health" >/dev/null 2>&1 && break; sleep 0.5; done
     curl -s -m 1 "$aurl/health" >/dev/null 2>&1 || { [ -n "$shim_pid" ] && kill "$shim_pid" 2>/dev/null; die "shim did not become healthy at $aurl (upstream $base). Check python3 + the server."; }
@@ -13749,7 +13743,7 @@ _local_agentic_shim() {
   _osrc_envrun -u CLAUDECODE -u CLAUDE_CODE_ENTRYPOINT -u CLAUDE_CODE_SESSION_ID -u CLAUDE_CODE_CHILD_SESSION -u CLAUDE_CODE_EXECPATH -u OSRC_JOB_DIR -u OSRC_JOB_TOKEN \
     "ANTHROPIC_BASE_URL=$aurl" "ANTHROPIC_AUTH_TOKEN=${OSRC_LOCAL_KEY:-local}" "ANTHROPIC_API_KEY=" \
     "ANTHROPIC_MODEL=$model" "ANTHROPIC_SMALL_FAST_MODEL=$model" \
-    claude -p --bare ${sfx[@]+"${sfx[@]}"} --allowedTools $tools --permission-mode "$(_perm_escalate "$mode" "$wrapped")" "$wrapped" || rc=$?
+    _keycard_exec bridge claude -p --bare ${sfx[@]+"${sfx[@]}"} --allowedTools $tools --permission-mode "$(_perm_escalate "$mode" "$wrapped")" "$wrapped" || rc=$?
   record_ledger local "$model" "$ttier" "$tier" "${REST[*]}" "0.000000"
   [ -n "$shim_pid" ] && kill "$shim_pid" 2>/dev/null
   [ "$rc" -ne 0 ] && printf '>>> [hint] agentic-local/shim exited %s. The local model must support tool-calling (qwen2.5-coder / llama3.1); small models often do not.\n' "$rc" >&2
@@ -13799,7 +13793,7 @@ delegate_tokenrouter() {
   local line data tok rc=0
   _curl_with_auth "$TOKENROUTER_API_KEY" -sN --fail-with-body -m "${OSRC_TOKENROUTER_TIMEOUT:-900}" "$(_tr_base_url)/chat/completions" \
        -H 'Content-Type: application/json' \
-       -d "$payload" 2>/dev/null | while IFS= read -r line; do
+       -d "$payload" | while IFS= read -r line; do
     case "$line" in
       data:*) data="${line#data:}"; data="${data# }"
         [ "$data" = "[DONE]" ] && continue
@@ -14025,7 +14019,7 @@ delegate_codex() {
     # ISOLATION (I1): the inline -c openrouter provider fully defines the lane, so don't load the
     # user's live ~/.codex config/MCP surface (avoids the interactive-MCP-auth wedge on a delegated
     # run). OPENROUTER_API_KEY comes from env, not config. Escape hatch: OSRC_CODEX_USER_CONFIG=1.
-    codex exec --skip-git-repo-check ${_or_iso[@]+"${_or_iso[@]}"} ${cmh[@]+"${cmh[@]}"} ${eff[@]+"${eff[@]}"} "${sflag[@]}" ${sfx[@]+"${sfx[@]}"} \
+    _keycard_exec or codex exec --skip-git-repo-check ${_or_iso[@]+"${_or_iso[@]}"} ${cmh[@]+"${cmh[@]}"} ${eff[@]+"${eff[@]}"} "${sflag[@]}" ${sfx[@]+"${sfx[@]}"} \
          -c model_provider=openrouter \
          -c 'model_providers.openrouter.name="OpenRouter"' \
          -c 'model_providers.openrouter.base_url="https://openrouter.ai/api/v1"' \
@@ -15345,6 +15339,7 @@ _session_control_relaunch() { # <pane> <provider> <model> <effort>
   tmux has-session -t "$pane" 2>/dev/null || return 1
   pid_before="$(tmux display-message -p -t "$pane" '#{pane_pid}' 2>/dev/null)" || return 1
   _cloud_disclose "$prov" "$model" "interactive session in $PWD" session
+  _keycard_restore_session "$pane" && launch="$(_keycard_pane "$prov" "$model" "$launch")" || return 1
   tmux respawn-pane -k -t "$pane" "$(_cloud_pane_env) $launch" || return 1
   pid_after=""
   i=0
@@ -15638,9 +15633,9 @@ _session_registry_append() { # <event> <provider> <model> <effort> <state> <rece
   fi
   case "$perm_profile" in safe|default) ;; *) perm_profile="" ;; esac
   now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-  record="$(jq -cn --arg event "$event" --arg session_id "$SESSION_NAME" --arg provider "$provider" \
+  record="$(jq -cn --arg grant "$_KEYCARD" --arg event "$event" --arg session_id "$SESSION_NAME" --arg provider "$provider" \
     --arg model "$model" --arg resolved_model "$resolved" --arg effort "$effort" --arg state "$state" --arg receipt "$receipt" --arg pid "$pid" --arg pid_start "$pid_start" --arg engine_pid "$engine_pid" --arg engine_pid_start "$engine_pid_start" --arg cc_session_id "$cc_session_id" --arg cc_pid "$cc_pid" --arg cwd "$physical_cwd" --arg ts "$now" --arg perm_profile "$perm_profile" --arg mcp_mode "$mcp_mode" --argjson generation "$generation" \
-    '{schema_version:"1",event:$event,session_id:$session_id,provider:$provider,model:$model,requested_model:$model,resolved_model:$resolved_model,model_generation:$generation,effort:$effort,state:$state,receipt:$receipt,perm_profile:(if $perm_profile=="" then null else $perm_profile end),mcp_mode:(if $mcp_mode=="" then null else $mcp_mode end),endpoint:("tmux:" + $session_id),harness_pid:(if $pid=="" then null else $pid end),pid_start:(if $pid_start=="" then null else $pid_start end),engine_pid:(if $engine_pid=="" then null else $engine_pid end),engine_pid_start:(if $engine_pid_start=="" then null else $engine_pid_start end),cc_session_id:(if $cc_session_id=="" then null else $cc_session_id end),cc_pid:(if $cc_pid=="" then null else ($cc_pid|tonumber) end),cwd:(if $cwd=="" then null else $cwd end),owner:"managed",ts:$ts}')" || return 1
+    '{schema_version:"1",event:$event,env_grant:$grant,session_id:$session_id,provider:$provider,model:$model,requested_model:$model,resolved_model:$resolved_model,model_generation:$generation,effort:$effort,state:$state,receipt:$receipt,perm_profile:(if $perm_profile=="" then null else $perm_profile end),mcp_mode:(if $mcp_mode=="" then null else $mcp_mode end),endpoint:("tmux:" + $session_id),harness_pid:(if $pid=="" then null else $pid end),pid_start:(if $pid_start=="" then null else $pid_start end),engine_pid:(if $engine_pid=="" then null else $engine_pid end),engine_pid_start:(if $engine_pid_start=="" then null else $engine_pid_start end),cc_session_id:(if $cc_session_id=="" then null else $cc_session_id end),cc_pid:(if $cc_pid=="" then null else ($cc_pid|tonumber) end),cwd:(if $cwd=="" then null else $cwd end),owner:"managed",ts:$ts}')" || return 1
   if [ "$lock_held" = 1 ]; then
     _state_append_locked "$OSRC_SESSION_REGISTRY" "$record"
   else
@@ -16100,6 +16095,7 @@ _winpty_session() {
       rm -rf "$sdir"
       _mkdir_private "$sdir" || die "cannot create session dir $sdir"
 
+      local KEYCARD_CMD=(); _keycard_vector "$PROVIDER" "$MODEL" || die "keycard: session refused"; LAUNCH=("${KEYCARD_CMD[@]}" "${LAUNCH[@]}")
       declare -p LAUNCH > "$sdir/launch.bash"
       chmod 600 "$sdir/launch.bash" 2>/dev/null || true
       _cloud_disclose "$PROVIDER" "$MODEL" "interactive session in $PWD" session
@@ -16312,7 +16308,7 @@ session() {
         echo "Session '$SESSION_NAME' already exists (name derives from \$PWD, so one session per directory). Use '$0 session stop' first, reattach with 'tmux attach -t $SESSION_NAME', or set OUTSOURCERER_TMUX=<name> to run a second isolated session here." >&2
         return 4
       fi
-      local pane_command="$launch"
+      local pane_command; pane_command="$(_keycard_pane "$PROVIDER" "$MODEL" "$launch")" || die "keycard: session refused"
       # Create the pane atomically before sending anything to its shell.
       if ! _session_create_pane 2>/dev/null; then
         echo "Session '$SESSION_NAME' was created concurrently (name derives from \$PWD + Claude session; a parallel 'session start' in this same context won the race). Reattach with 'tmux attach -t $SESSION_NAME', or set OUTSOURCERER_TMUX=<name> to run a second isolated session here." >&2
@@ -16926,7 +16922,7 @@ doctor() {
     if have codex && ! _model_excluded "$OSRC_CODEX_LUNA_ID"; then
       _ppt=""; _prc=0
       _codex_win_sandbox_args   # same Windows sandbox carry-over as the delegate paths
-      _ppt="$(_timeout "${OSRC_DOCTOR_PING_TIMEOUT:-30}" codex exec --ignore-user-config ${_CODEX_WIN_ARGS[@]+"${_CODEX_WIN_ARGS[@]}"} --skip-git-repo-check --sandbox read-only -m "$OSRC_CODEX_LUNA_ID" "reply PONG" 2>&1)" || _prc=$?
+      _ppt="$(_timeout "${OSRC_DOCTOR_PING_TIMEOUT:-30}" _keycard_exec codex codex exec --ignore-user-config ${_CODEX_WIN_ARGS[@]+"${_CODEX_WIN_ARGS[@]}"} --skip-git-repo-check --sandbox read-only -m "$OSRC_CODEX_LUNA_ID" "reply PONG" 2>&1)" || _prc=$?
       # The reply is captured, so match it via a here-string: a reply larger than the pipe buffer
       # would otherwise make `printf | grep -q` take SIGPIPE (141) under pipefail and read as "down".
       if [ "$_prc" -eq 0 ] && grep -qi 'pong' <<<"$_ppt"; then
@@ -16945,7 +16941,7 @@ doctor() {
     _model_excluded haiku && echo "      claude-native haiku: ping skipped (on your exclude list)"
     if have claude && ! _model_excluded haiku; then
       _ppt=""; _prc=0
-      _ppt="$(_timeout "${OSRC_DOCTOR_PING_TIMEOUT:-30}" _osrc_envrun -u CLAUDECODE -u CLAUDE_CODE_ENTRYPOINT -u CLAUDE_CODE_SESSION_ID -u CLAUDE_CODE_CHILD_SESSION -u CLAUDE_CODE_EXECPATH claude -p --strict-mcp-config --mcp-config <(printf '{"mcpServers":{}}') --model haiku "reply PONG" 2>&1)" || _prc=$?
+      _ppt="$(_timeout "${OSRC_DOCTOR_PING_TIMEOUT:-30}" _osrc_envrun -u CLAUDECODE -u CLAUDE_CODE_ENTRYPOINT -u CLAUDE_CODE_SESSION_ID -u CLAUDE_CODE_CHILD_SESSION -u CLAUDE_CODE_EXECPATH _keycard_exec claude claude -p --strict-mcp-config --mcp-config <(printf '{"mcpServers":{}}') --model haiku "reply PONG" 2>&1)" || _prc=$?
       if [ "$_prc" -eq 0 ] && grep -qi 'pong' <<<"$_ppt"; then
         echo "      claude-native haiku: READY (probed just now, answered)"
       else
@@ -16962,7 +16958,7 @@ doctor() {
     if have agy; then
       local _agtok; _agtok="$(_agy_model_token gemini-flash 2>/dev/null)"
       if [ -z "$_agtok" ]; then echo "      antigravity-agy: ping skipped (agy lists no flash-class model)"; elif _model_excluded gemini-flash || _model_excluded "$_agtok"; then echo "      antigravity-agy: ping skipped ($_agtok is on your exclude list)"
-      else env -u GEMINI_API_KEY -u GOOGLE_API_KEY agy -p "reply PONG" --model "$(_agy_model_token gemini-flash)" $(_agy_probe_effort "$_agtok") --print-timeout 60s >/dev/null 2>&1 && echo "      antigravity-agy (keyless): PONG (Antigravity login active)" || echo "      antigravity-agy: no reply (open Antigravity / sign in once so agy inherits your login)"; fi
+      else _keycard_exec agy env -u GEMINI_API_KEY -u GOOGLE_API_KEY agy -p "reply PONG" --model "$(_agy_model_token gemini-flash)" $(_agy_probe_effort "$_agtok") --print-timeout 60s >/dev/null 2>&1 && echo "      antigravity-agy (keyless): PONG (Antigravity login active)" || echo "      antigravity-agy: no reply (open Antigravity / sign in once so agy inherits your login)"; fi
     fi
     # gemini-cli is RETIRED (Antigravity `agy` is the only Gemini text vehicle) — no ping.
   else
@@ -17084,7 +17080,7 @@ doctor() {
     elif _model_excluded gemini-flash || _model_excluded "$_aglive"; then echo "    agy liveness: probe skipped ($_aglive is on your exclude list)"
     elif [ "${OSRC_DOCTOR_PROBE:-1}" = "1" ]; then
       local _pt _prc=0
-      _pt="$(env -u GEMINI_API_KEY -u GOOGLE_API_KEY agy -p "reply with the single word: ok" --model "$(_agy_model_token gemini-flash)" $(_agy_probe_effort "$_aglive") \
+      _pt="$(_keycard_exec agy env -u GEMINI_API_KEY -u GOOGLE_API_KEY agy -p "reply with the single word: ok" --model "$(_agy_model_token gemini-flash)" $(_agy_probe_effort "$_aglive") \
               --print-timeout "${OSRC_DOCTOR_PROBE_TIMEOUT:-25s}" 2>&1)" || _prc=$?
       case "$_pt" in
         *[Oo][Kk]*) echo "    agy liveness: RESPONDS (probed just now with a real request)" ;;
@@ -17257,7 +17253,7 @@ _loop_check() {
 
 cmd_loop() {
   local shape="${1:-}"; [ $# -gt 0 ] && shift; _osrc_take_spend_ok "$@" 2>/dev/null && set -- "${_OSRC_ARGS[@]+"${_OSRC_ARGS[@]}"}"
-  local resume=0 lid="" ldir="" _loop_owner="" _ladder_id=""
+  local _KEYCARD="" resume=0 lid="" ldir="" _loop_owner="" _ladder_id=""
   case "$shape" in
     status)   # is it moving, how far in, and what is still wrong
       local _l _st _at _mx _el _lf _now; _now=$(date +%s)
@@ -17329,6 +17325,7 @@ Recipes are composed from the existing verbs, not a workflow engine: see referen
   if [ "$resume" = "1" ]; then
     _loop_meta_whole "$ldir" ||
       die "loop resume: the saved settings of '$lid' are missing, unreadable, or hold a multi-line value an older version could not save whole. Start a new loop: loop verify --check \"<cmd>\" \"<task>\""
+    _keycard_loop_restore
     task="$(_loop_meta_get "$ldir" task)"; check="$(_loop_meta_get "$ldir" check)"
     model="$(_loop_meta_get "$ldir" model)"; max="$(_loop_meta_get "$ldir" max)"
     verb="$(_loop_meta_get "$ldir" verb)"; maxmin="$(_loop_meta_get "$ldir" max-minutes)"
@@ -17340,8 +17337,6 @@ Recipes are composed from the existing verbs, not a workflow engine: see referen
     [ "$_was" != interrupted ] || [ "$prior_attempt" -lt 1 ] || prior_attempt=$(( prior_attempt - 1 ))   # it never got a verdict: run it again
     [ -n "$task" ] && [ -n "$check" ] && [ -n "$max" ] && [ -n "$verb" ] ||
       die "loop resume: '$lid' has incomplete metadata and cannot be resumed safely"
-    # A resumed --worktree loop must run in the same worktree; the existing setup block below will
-    # restore the saved path/cd when this flag is set.
     [ -f "$ldir/worktree.json" ] && use_worktree=1
     [ "$(_loop_meta_get "$ldir" worktree)" = 1 ] && use_worktree=1
   fi
@@ -17349,6 +17344,7 @@ Recipes are composed from the existing verbs, not a workflow engine: see referen
   while [ $# -gt 0 ]; do case "$1" in
     -m|--model) [ "$resume" != "1" ] || die "loop resume: the model is fixed by the original loop"
                 [ -n "${2:-}" ] || die "loop verify: -m needs a model"; _exclude_refuse "$2" "loop verify"; model="$2"; shift 2 ;;
+    --with)     [ "$resume" != 1 ] || die "loop resume: environment grant is fixed"; _keycard_add "${2:-}"; shift 2 ;;
     --check)    [ "$resume" != "1" ] || die "loop resume: the check is fixed by the original loop"
                 [ -n "${2:-}" ] || die "loop verify: --check needs a command"; check="$2"; shift 2 ;;
     --max)      [ -n "${2:-}" ] || die "loop $shape: --max needs a number"; max="$2"; max_set=1; shift 2 ;;
@@ -17393,7 +17389,7 @@ Recipes are composed from the existing verbs, not a workflow engine: see referen
     lid="$(_new_job_id)"; ldir="$OSRC_HOME/loops/$lid"
     _mkdir_private "$ldir" || die "loop: cannot create loop dir under $OSRC_HOME/loops"
     type _osrc_created_record >/dev/null 2>&1 && _osrc_created_record "$ldir" loop "$lid" "" || true
-    _loop_meta_write "$ldir" task "$task" check "$check" model "${model:-<default>}" max "$max" max-minutes "$maxmin" \
+    _loop_meta_write "$ldir" env_grant "$_KEYCARD" task "$task" check "$check" model "${model:-<default>}" max "$max" max-minutes "$maxmin" \
       verb "$verb" worktree "$use_worktree" started "$(date +%s)" || die "loop: cannot write metadata"
   fi
   # --worktree: run the delegate AND the acceptance check inside an isolated git worktree, so the
@@ -17458,7 +17454,7 @@ Recipes are composed from the existing verbs, not a workflow engine: see referen
     # Every attempt would then see the same pre-edit failure, the stall guard would fire, and the loop
     # would report `blocked` while the real work landed in the background, unwatched. The loop is its
     # own supervisor and is the thing meant to be long-running, so it always waits in the foreground. Loop consent rides argv.
-    _loop_delegate $([ "${OSRC_SPEND_OK:-0}" = 1 ] && echo --spend-ok) "$verb" ${mflag:+$mflag "$model"} "$aprompt"
+    _loop_delegate $([ "${OSRC_SPEND_OK:-0}" = 1 ] && echo --spend-ok) "$verb" ${_KEYCARD:+--with "env=$_KEYCARD"} ${mflag:+$mflag "$model"} "$aprompt"
     _osrc_loop_needs_approval verify "$lid" "$ldir" "$attempt" "$0 --spend-ok loop resume $lid" && { state="needs-approval"; last_attempt=$(( attempt - 1 )); break; }
     # Defense in depth: if a delegate ever detaches anyway, the check below would silently grade stale
     # files. Refuse to grade rather than emit a confident wrong verdict.
@@ -17605,13 +17601,14 @@ EOF
 
 # The ladder checkpoint owns progress and receipts, including interrupted launches.
 cmd_loop_escalate() {
-  local ladder_arg="" model="" check="" max="${OSRC_LOOP_MAX:-6}" maxmin="${OSRC_LOOP_MAX_MINUTES:-0}"
+  local _KEYCARD="" ladder_arg="" model="" check="" max="${OSRC_LOOP_MAX:-6}" maxmin="${OSRC_LOOP_MAX_MINUTES:-0}"
   local pertier="${OSRC_ESCALATE_PER_TIER:-2}" verb=edit task="" _loop_owner="" _approved_rung=""
   local lid="${_ladder_id:-}" ldir="" _ladcsv _t0 _pending_attempt=0
   local -x OSRC_CASH_CAP="${OSRC_CASH_CAP:-}" OSRC_CAPS="${OSRC_CAPS:-}"
   if [ -n "$lid" ]; then ldir="$OSRC_HOME/loops/$lid"; _loop_ladder_resume "$@"; fi
   while [ $# -gt 0 ]; do case "$1" in
     -m|--model)  [ -n "${2:-}" ] || die "loop escalate: -m needs a model"; _exclude_refuse "$2" "loop escalate"; model="$2"; shift 2 ;;
+    --with)      _keycard_add "${2:-}"; shift 2 ;;
     --ladder)    [ -n "${2:-}" ] || die "loop escalate: --ladder needs a comma-separated model list, cheapest first"; _exclude_refuse "$2" "loop escalate --ladder"; ladder_arg="$2"; shift 2 ;;
     --check)     [ -n "${2:-}" ] || die "loop escalate: --check needs a command"; check="$2"; shift 2 ;;
     --max)       [ -n "${2:-}" ] || die "loop escalate: --max needs a number"; max="$2"; shift 2 ;;
@@ -17823,7 +17820,6 @@ main() {
   if [ "${1:-}" = machine ]; then _team_boundary "$@"; shift; cmd_machine "$@"; return; fi
   if [ "${1:-}" = room ]; then _team_boundary "$@"; shift; cmd_room "$@"; return; fi
   # Only a private argv sentinel exempts a supervised child from the blind-turn guard.
-  # OSRC_JOB_DIR is inherited by delegates that may invoke this script themselves.
   local _job_child=0
   # Consume leading internal sentinels in ANY order. Each emitter adds exactly one today, but a
   # caller composing both (or adding a third later) must not strand the second sentinel at $1,
@@ -17866,6 +17862,7 @@ main() {
   ! declare -F _osrc_name_resolve >/dev/null || { _osrc_name_resolve "$@"; set -- ${_OSRC_NAMED[@]+"${_OSRC_NAMED[@]}"}; }; local cmd="${1:-}"; shift || true   # aliases -> canonical verb first (lib/naming.sh)
   ! declare -F _osrc_help_only >/dev/null || ! _osrc_help_only "$cmd" "$@" || exit 0   # asking for help never launches
   _team_boundary "$cmd" "$@"
+  _keycard_endpoints "$cmd" || die "keycard: cannot validate endpoints"
   # Spend/cap add-on: the runnable NEXT a refusing spend/cap gate prints must be the refused
   # command verbatim + --spend-ok directly after the verb — _osrc_spend_next_build reads
   # the _OSRC_USER_ARGV snapshot so global flags (--cloud-ack, leading --provider/--cap)

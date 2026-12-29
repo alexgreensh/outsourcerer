@@ -15,7 +15,8 @@ _osrc_probe_tui_screen() {
   sock="${OSRC_PROBE_TMUX_PREFIX:-osrc-probe}-$id-$$"
   cwd="$(_osrc_probe_dir)/$id-cwd"; mkdir -p "$cwd" 2>/dev/null || return 1
   secs="${OSRC_PROBE_TUI_SECS:-25}"; case "$secs" in ''|*[!0-9]*) secs=25 ;; esac
-  TMUX='' tmux -u -L "$sock" -f /dev/null new-session -d -s plans -x 160 -y 60 -c "$cwd" "$@" 2>/dev/null || return 1
+  local KEYCARD_CMD=() _KEYCARD=""; _keycard_vector "$id" || return 1
+  TMUX='' tmux -u -L "$sock" -f /dev/null new-session -d -s plans -x 160 -y 60 -c "$cwd" "${KEYCARD_CMD[@]}" "$@" 2>/dev/null || return 1
   end=$(( $(date +%s) + secs ))
   while [ "$(date +%s)" -lt "$end" ]; do
     sleep 1

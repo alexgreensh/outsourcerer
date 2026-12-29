@@ -51,10 +51,10 @@ n_gate="$(grep -c 'OSRC_CODEX_USER_CONFIG:-0.*ignore-user-config' "$ENGINE")"
 # 3) run-or-codex.sh: headless `codex exec` gets IUC; interactive TUI (`exec codex "..."`, no `exec`
 #    subcommand) must NOT (–ignore-user-config is exec-only and would break the TUI).
 # (headless invocation + its flag continuation line span 2 lines; check the block with -A2)
-grep -A2 'exec codex exec --skip-git-repo-check' "$ORCODEX" | grep -q 'IUC\[@\]' \
+grep -FA2 'exec "${KEYCARD_CMD[@]}" codex exec --skip-git-repo-check' "$ORCODEX" | grep -q 'IUC\[@\]' \
   && ok "run-or-codex headless exec carries IUC" \
   || no "run-or-codex headless exec missing IUC"
-if grep -Eq '^\s*exec codex "\$\{OR\[@\]\}"' "$ORCODEX"; then
+if grep -Fq 'exec "${KEYCARD_CMD[@]}" codex "${OR[@]}"' "$ORCODEX"; then
   ok "run-or-codex interactive TUI does NOT pass the exec-only flag"
 else
   no "run-or-codex TUI line changed — verify it does not pass --ignore-user-config"

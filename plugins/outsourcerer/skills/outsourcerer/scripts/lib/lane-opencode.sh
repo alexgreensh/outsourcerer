@@ -289,7 +289,7 @@ delegate_opencode() {
   # A project opencode.json(c)/.opencode/ loads AFTER the inline config and its own policies
   # evaluate last, so every tier skips the project layer.
   pcenv=(OPENCODE_DISABLE_PROJECT_CONFIG=1)
-  _run_tee_stderr "$_lerr" env -u OPENCODE_CONFIG -u OPENCODE_CONFIG_DIR -u OPENCODE_PERMISSION OPENCODE_CONFIG_CONTENT="$oc_cfg" ${pcenv[@]+"${pcenv[@]}"} opencode ${sa[@]+"${sa[@]}"} run ${aflag[@]+"${aflag[@]}"} -m "$id" ${eff[@]+"${eff[@]}"} -- "$wrapped" </dev/null || rc=$?
+  _run_tee_stderr "$_lerr" _keycard_exec opencode env -u OPENCODE_CONFIG -u OPENCODE_CONFIG_DIR -u OPENCODE_PERMISSION OPENCODE_CONFIG_CONTENT="$oc_cfg" ${pcenv[@]+"${pcenv[@]}"} opencode ${sa[@]+"${sa[@]}"} run ${aflag[@]+"${aflag[@]}"} -m "$id" ${eff[@]+"${eff[@]}"} -- "$wrapped" </dev/null || rc=$?
   _opencode_classify "$_lerr" "$id" "$rc" || true
   [ -n "$_lerr" ] && rm -f "$_lerr" 2>/dev/null
   record_ledger opencode "$id" "$ttier" "$tier" "$task" "" opencode

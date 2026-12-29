@@ -744,11 +744,9 @@ _task_dispatch() {
   case "$brief" in /*) ;; *) brief="$(cd "$(dirname "$brief")" 2>/dev/null && pwd -P)/$(basename "$brief")" ;; esac
   prompt="$(_task_worker_prompt "$plan" "$tid" "$brief")"
 
-  # Save the base for crash recovery before the child creates its worktree.
   _task_update "$plan" "$tid" \
     'if .state != "running" or (.job // "") != "" or (.attempt_token // "") != $tok then error("claim lost")
      else .base_sha = $s end' --arg tok "$tok" --arg s "$base_sha" >/dev/null 2>&1 || return 1
-  # Last look before spending a worker: a cancel (or a scheduler reset) since the claim wins.
   now_st="$(_task_get "$plan" "$tid" 2>/dev/null | _ft_jq -r '.state // ""')"
   if [ "$now_st" != running ] || [ "$(_task_get "$plan" "$tid" | _ft_jq -r '.attempt_token // ""')" != "$tok" ]; then
     echo "outsourcerer: $tid was $now_st before its worker launched, so nothing was started." >&2
@@ -760,6 +758,7 @@ _task_dispatch() {
   args+=("$verb")
   _osrc_task_spend_own "$t" "$model" && args+=(--spend-ok)
   [ -n "$model" ] && args+=(-m "$model")
+  _keycard_task_args "$t" || { _task_dispatch_fail "$plan" "$tid" "invalid environment grant" "$tok"; return 1; }
   args+=("$prompt")
 
   errf="$(_task_dir "$plan" "$tid")/launch.log"
@@ -1067,7 +1066,6 @@ EOF
   _rules_relay_help
 }
 
-# _task_cli_args: pull --plan out of the argv; leaves the rest in _TASK_ARGV and the plan in _TASK_PLAN.
 _TASK_ARGV=(); _TASK_PLAN=""
 _task_cli_args() {
   _TASK_ARGV=(); _TASK_PLAN=""
@@ -1083,7 +1081,7 @@ _task_cli_args() {
 
 _task_cli_add() {
   _task_cli_args "$@"; set -- ${_TASK_ARGV[@]+"${_TASK_ARGV[@]}"}
-  local plan="$_TASK_PLAN" title="" prompt="" shape="" deps="" spec="" check="" verb="" model="" provider=""
+  local _KEYCARD="" plan="$_TASK_PLAN" title="" prompt="" shape="" deps="" spec="" check="" verb="" model="" provider=""
   local deliver="local" retries=1 hold="" flow="" stage="" files="" fields tid sok="${OSRC_SPEND_OK:-0}"
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -1095,6 +1093,7 @@ _task_cli_add() {
       --spec) _factory_optval "$1" $#; spec="$2"; shift 2 ;;
       --check) _factory_optval "$1" $#; check="$2"; shift 2 ;;
       --verb) _factory_optval "$1" $#; verb="$2"; shift 2 ;;
+      --with) _keycard_add "${2:-}"; shift 2 ;;
       -m|--model) _factory_optval "$1" $#; model="$2"
         # Exclude list (#45): refuse at add time, not when the task later fails to launch.
         if [ -n "$model" ] && declare -F _exclude_refuse >/dev/null 2>&1; then _exclude_refuse "$model" "task add"; fi
@@ -1126,14 +1125,14 @@ _task_cli_add() {
   local d; deps="$(printf '%s' "$deps" | tr ', ' '\n\n' | sed '/^$/d')"
   files="$(printf '%s' "$files" | tr ',' '\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | sed '/^$/d')"
   for d in $deps; do _task_id_ok "$d" || die "task add: '$d' is not a task id (they look like t1, t2)."; done
-  # The prompt (possibly a large --prompt-file) goes through stdin, not jq's argv.
   fields="$(printf '%s' "$prompt" | _ft_jq -Rsc --arg title "$title" --arg shape "$shape" --arg deps "$deps" --arg spec "$spec" \
-    --arg check "$check" --arg verb "$verb" --arg model "$model" --arg provider "$provider" --arg deliver "$deliver" \
+    --arg grant "$_KEYCARD" --arg check "$check" --arg verb "$verb" --arg model "$model" --arg provider "$provider" --arg deliver "$deliver" \
     --argjson retries "$retries" --arg hold "$hold" --argjson learn "${_rules_add_now:-true}" --arg flow "$flow" --arg stage "$stage" --arg files "$files" --argjson card "${_dc_plan_card:-null}" '
     . as $prompt | {title:$title,prompt:$prompt,shape:$shape,
      deps:($deps | split("\n") | map(select(. != "")) | reduce .[] as $d ([]; if any(.[]; . == $d) then . else . + [$d] end)),
      spec:$spec,check:$check,verb:$verb,model:$model,provider:$provider,deliver:$deliver,retries:$retries,
      flow:{name:$flow,stage:$stage}}
+    + (if $grant == "" then {} else {env_grant:$grant} end)
     + (if $card then {independent:true,difference_card:$card} else {} end)
     + (if $hold != "" then {state:"held",hold:{reason:$hold,until:"",answer:"",learn:$learn,pending_risk:($learn|not)}} else {} end)
     + (if $files != "" then {files:($files | split("\n") | map(gsub("^\\s+|\\s+$";"") | sub("^\\./+";"") | sub("/+$";"") | select(. != "")) | unique)} else {} end)')"

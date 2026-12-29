@@ -94,15 +94,15 @@ _src_code=$(grep -vE '^[[:space:]]*#' "$SRC")
 DVLIBS="$HERE/../lib/devin-mcp.sh $HERE/../lib/task-perm.sh"
 _dv_code=$(cat $DVLIBS | grep -vE '^[[:space:]]*#')
 grep -qF ': > "$_dverr"' "$SRC" && grep -qF '_osrc_dv_job "$_dverr"' "$SRC" \
-  && [ "$(grep -cF '_run_tee_stderr "$errf" devin' <<<"$_dv_code")" -ge 3 ] \
-  && [ "$(grep -cE '(^|[^_])devin --model "\$MODEL"' <<<"$_dv_code")" = "$(grep -cF '_run_tee_stderr "$errf" devin --model "$MODEL"' <<<"$_dv_code")" ] \
+  && [ "$(grep -cF '_run_tee_stderr "$errf" _keycard_exec devin devin' <<<"$_dv_code")" -ge 3 ] \
+  && [ "$(grep -cE '(^|[^_])devin --model "\$MODEL"' <<<"$_dv_code")" = "$(grep -cF '_run_tee_stderr "$errf" _keycard_exec devin devin --model "$MODEL"' <<<"$_dv_code")" ] \
   && ! grep -qF '> >(tee' <<<"$_src_code" && ! grep -qF '> >(tee' <<<"$_dv_code" \
   && ok "devin stderr capture unified (quota signal visible on both paths)" || bad "devin stderr capture not unified"
 # ...and running it: stderr lands in the capture file AND still reaches the terminal, stdout and rc untouched.
 . "$HERE/lib_devin_launch.sh"
 for m in lean full; do
   dv_launch_probe "$TMP/dv-$m" "$SRC" "$m"
-  [ "$(cat "$TMP/dv-$m/errf")" = "Error: stub stderr line" ] && grep -qx 'Error: stub stderr line' "$TMP/dv-$m/stderr" \
+  [ "$(grep -v '^\[keycard\] ' "$TMP/dv-$m/errf")" = "Error: stub stderr line" ] && grep -qx 'Error: stub stderr line' "$TMP/dv-$m/stderr" \
     && [ "$(cat "$TMP/dv-$m/stdout")" = "stub stdout" ] && [ "$(cat "$TMP/dv-$m/rc")" = 7 ] \
     && ok "devin launch ($m MCP): stderr captured for the quota detector and still shown; stdout and rc kept" \
     || bad "devin launch ($m MCP): errf=[$(cat "$TMP/dv-$m/errf")] rc=$(cat "$TMP/dv-$m/rc")"

@@ -5,6 +5,7 @@ orchestration rules that govern how you drive jobs once dispatched.
 
 ## Contents
 
+- [Give a worker only the logins it needs](keycards.md) with `--with env=NAME`
 - Liveness + background jobs
 - Post-hoc classification (`classify`)
 - Cloud gate + one-time consent

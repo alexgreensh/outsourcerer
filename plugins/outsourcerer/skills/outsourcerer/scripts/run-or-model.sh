@@ -8,6 +8,7 @@
 #
 # Key never appears here: it is sourced from ~/.env (OPENROUTER_API_KEY).
 
+. "$(dirname "${BASH_SOURCE[0]}")/lib/keycard.sh" || exit 1
 MODEL="${1:-}"
 if [ -z "$MODEL" ]; then
   . "$(dirname "${BASH_SOURCE[0]}")/lib/live-models.sh" 2>/dev/null
@@ -23,8 +24,11 @@ _nvm_bin="$(ls -d "$HOME"/.nvm/versions/node/*/bin 2>/dev/null | sort -V | tail 
 
 # Extract ONLY the OpenRouter key, never allexport the whole ~/.env into Claude Code's env.
 _l="$(grep -E '^[[:space:]]*(export[[:space:]]+)?OPENROUTER_API_KEY=' "$HOME/.env" 2>/dev/null | tail -n1)"
-OPENROUTER_API_KEY="${_l#*OPENROUTER_API_KEY=}"; OPENROUTER_API_KEY="${OPENROUTER_API_KEY%\"}"; OPENROUTER_API_KEY="${OPENROUTER_API_KEY#\"}"; OPENROUTER_API_KEY="${OPENROUTER_API_KEY%\'}"; OPENROUTER_API_KEY="${OPENROUTER_API_KEY#\'}"; export OPENROUTER_API_KEY
-if [ -z "$OPENROUTER_API_KEY" ]; then
+if [ -n "$_l" ]; then
+  OPENROUTER_API_KEY="${_l#*OPENROUTER_API_KEY=}"; OPENROUTER_API_KEY="${OPENROUTER_API_KEY%\"}"; OPENROUTER_API_KEY="${OPENROUTER_API_KEY#\"}"; OPENROUTER_API_KEY="${OPENROUTER_API_KEY%\'}"; OPENROUTER_API_KEY="${OPENROUTER_API_KEY#\'}"
+fi
+export OPENROUTER_API_KEY
+if [ -z "${OPENROUTER_API_KEY:-}" ]; then
   echo "ERROR: OPENROUTER_API_KEY not found in ~/.env" >&2
   exit 1
 fi
@@ -38,4 +42,5 @@ unset ANTHROPIC_API_KEY                        # avoid x-api-key conflicting wit
 cd "$WORKDIR" || exit 1
 echo "==> Claude Code on OpenRouter model: $MODEL"
 echo "==> Endpoint: $ANTHROPIC_BASE_URL/v1/messages   cwd: $WORKDIR"
-exec claude
+_keycard_vector or-claude "$MODEL" || exit 1
+exec "${KEYCARD_CMD[@]}" claude

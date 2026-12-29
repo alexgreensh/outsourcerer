@@ -69,7 +69,7 @@ _osrc_probe_fetch() {
   py="$(_osrc_probe_py)"; secs="${OSRC_PROBE_SECS:-15}"
   _osrc_probe_has python3 && [ -r "$py" ] || { printf '{"ok":false,"why":"python3 is needed for the plan probes"}\n'; return 0; }
   case "$id" in
-    codex) out="$(python3 -I "$py" codex "$secs" 2>/dev/null)" ;;
+    codex) out="$(_keycard_exec codex python3 -I "$py" codex "$secs" 2>/dev/null)" ;;
     agy)   out="$(_osrc_probe_agy_screen | python3 -I "$py" agy-parse 2>/dev/null)" ;;
     devin)
       local d m a; d="$(mktemp -d "$(_osrc_probe_dir)/.devin.XXXXXX" 2>/dev/null)" || d=""
@@ -173,7 +173,8 @@ _osrc_probe_agy_screen() {
   cwd="$(_osrc_probe_dir)/agy-cwd"; mkdir -p "$cwd" 2>/dev/null || return 1
   secs="${OSRC_PROBE_AGY_SECS:-25}"; case "$secs" in ''|*[!0-9]*) secs=25 ;; esac
   # -u: draw UTF-8 even under a C locale (CI, launchd), or the composer's rule reads as "____".
-  TMUX='' tmux -u -L "$sock" -f /dev/null new-session -d -s plans -x 120 -y 90 -c "$cwd" agy 2>/dev/null || return 1
+  local KEYCARD_CMD=() _KEYCARD=""; _keycard_vector agy || return 1
+  TMUX='' tmux -u -L "$sock" -f /dev/null new-session -d -s plans -x 120 -y 90 -c "$cwd" "${KEYCARD_CMD[@]}" agy 2>/dev/null || return 1
   end=$(( $(date +%s) + secs ))
   while [ "$(date +%s)" -lt "$end" ]; do
     sleep 1

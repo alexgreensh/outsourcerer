@@ -11,6 +11,7 @@
 #
 # Key is sourced from ~/.env (OPENROUTER_API_KEY), never inline.
 
+. "$(dirname "${BASH_SOURCE[0]}")/lib/keycard.sh" || exit 1
 MODEL="${1:-}"
 if [ -z "$MODEL" ]; then
   . "$(dirname "${BASH_SOURCE[0]}")/lib/live-models.sh" 2>/dev/null
@@ -35,8 +36,11 @@ case "$MODEL" in
 esac
 # Extract ONLY the OpenRouter key, never allexport the whole ~/.env into Codex's env.
 _l="$(grep -E '^[[:space:]]*(export[[:space:]]+)?OPENROUTER_API_KEY=' "$HOME/.env" 2>/dev/null | tail -n1)"
-OPENROUTER_API_KEY="${_l#*OPENROUTER_API_KEY=}"; OPENROUTER_API_KEY="${OPENROUTER_API_KEY%\"}"; OPENROUTER_API_KEY="${OPENROUTER_API_KEY#\"}"; OPENROUTER_API_KEY="${OPENROUTER_API_KEY%\'}"; OPENROUTER_API_KEY="${OPENROUTER_API_KEY#\'}"; export OPENROUTER_API_KEY
-if [ -z "$OPENROUTER_API_KEY" ]; then
+if [ -n "$_l" ]; then
+  OPENROUTER_API_KEY="${_l#*OPENROUTER_API_KEY=}"; OPENROUTER_API_KEY="${OPENROUTER_API_KEY%\"}"; OPENROUTER_API_KEY="${OPENROUTER_API_KEY#\"}"; OPENROUTER_API_KEY="${OPENROUTER_API_KEY%\'}"; OPENROUTER_API_KEY="${OPENROUTER_API_KEY#\'}"
+fi
+export OPENROUTER_API_KEY
+if [ -z "${OPENROUTER_API_KEY:-}" ]; then
   echo "ERROR: OPENROUTER_API_KEY not found in ~/.env" >&2
   exit 1
 fi
@@ -56,14 +60,15 @@ OR=(
   -c 'model_providers.openrouter.wire_api="responses"'
 )
 
+_keycard_vector or "$MODEL" || exit 1
 if [ "$MODE" = "exec" ]; then
   shift 2 2>/dev/null
   echo "==> Codex (headless) on OpenRouter model: $MODEL" >&2
-  exec codex exec --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox \
+  exec "${KEYCARD_CMD[@]}" codex exec --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox \
     ${IUC[@]+"${IUC[@]}"} "${OR[@]}" -m "$MODEL" "$@"
 else
   # NOTE: --ignore-user-config is an `exec`-only flag; the interactive TUI is human-driven (a human
   # can answer an MCP OAuth prompt), so the headless-only wedge doesn't apply here. Don't pass IUC.
   echo "==> Codex (interactive TUI) on OpenRouter model: $MODEL"
-  exec codex "${OR[@]}" -m "$MODEL"
+  exec "${KEYCARD_CMD[@]}" codex "${OR[@]}" -m "$MODEL"
 fi
