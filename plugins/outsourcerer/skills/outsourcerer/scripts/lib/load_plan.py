@@ -412,7 +412,7 @@ def memory_pressure():
                                stderr=subprocess.DEVNULL, timeout=.3)
             return p.returncode == 0 and int(p.stdout) >= 2
         fields = dict(re.findall(r"^(MemTotal|MemAvailable):\s+(\d+)",
-                                 Path("/proc/meminfo").read_text(), re.M))
+                                 Path("/proc/meminfo").read_text(encoding="utf-8"), re.M))
         return int(fields["MemAvailable"]) * 20 < int(fields["MemTotal"])
     except (OSError, KeyError, ValueError, subprocess.TimeoutExpired):
         return False
@@ -557,6 +557,7 @@ def main(op, *args):
 
 
 if __name__ == "__main__":
+    sys.stdin.reconfigure(encoding="utf-8")
     try:
         sys.exit(main(*sys.argv[1:]))
     except (OSError, ValueError, IndexError):

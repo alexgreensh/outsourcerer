@@ -461,6 +461,7 @@ def main():
 
 
 if __name__ == "__main__":
+    sys.stdin.reconfigure(encoding="utf-8")
     try:
         if len(sys.argv) == 5 and sys.argv[2] == "_report":
             print(Cards(sys.argv[1]).report(sys.argv[3], sys.argv[4], json.load(sys.stdin)))

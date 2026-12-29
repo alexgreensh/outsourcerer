@@ -4,7 +4,7 @@
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 src="${OSRC_TEST_SRC:-$here/..}/outsourcerer.sh"
-work="$(mktemp -d "$TMPDIR/.test-waitfor.XXXXXX")"
+work="$(mktemp -d "${TMPDIR%/}/.test-waitfor.XXXXXX")"
 trap 'rm -rf -- "$work"' EXIT
 trap 'echo "FAIL at line $LINENO" >&2' ERR
 export HOME="$work/home" OSRC_HOME="$work/state" PATH="$work/bin:$PATH"

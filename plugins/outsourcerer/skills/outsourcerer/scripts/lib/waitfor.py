@@ -169,7 +169,7 @@ def load(path, action):
     if not path.exists():
         return None
     try:
-        record = json.loads(path.read_text())
+        record = json.loads(path.read_text(encoding="utf-8"))
         if record["state"] not in ("waiting", "fired", "gave-up", "canceled"):
             raise ValueError("invalid state")
         if not re.fullmatch("[a-f0-9]{32}", record["event"]):

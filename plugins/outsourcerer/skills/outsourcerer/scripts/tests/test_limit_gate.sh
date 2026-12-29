@@ -469,7 +469,7 @@ fi
 # what tmux does after is the spy's problem, not the gate's).
 : > "$SPY"
 out="$( cd "$SFCWD" && TMUX_SPY="$SPY" PATH="$SFBIN:$FAKEBIN:$PATH" HOME="$HH8" OSRC_HOME="$H8" \
-    OSRC_SOURCED= OUTSOURCERER_TMUX=l7sess OSRC_NO_ADVISE=1 \
+    OSRC_SOURCED= OUTSOURCERER_TMUX=l7sess OSRC_NO_ADVISE=1 OSRC_CLOUD_ACK=1 \
     bash "$SRC" session start --force-lane -m terra 2>&1 )"
 grep -q 'new-session' "$SPY" 2>/dev/null \
   && ok "integration: --force-lane session start reaches tmux new-session (gate consented)" \

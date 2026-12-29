@@ -2,8 +2,8 @@
 # Offline task, scheduler, verdict and guard integration with a mocked local terminal.
 set -euo pipefail
 S="$(cd "$(dirname "$0")/.." && pwd -P)"
-. "$S/tests/lib_scratch.sh"
-scratch="$(mktemp -d "$PWD/.rules-test.XXXXXXXX")"
+. "$(dirname "${BASH_SOURCE[0]}")/lib_scratch.sh"
+scratch="$(mktemp -d "${TMPDIR%/}/.rules-test.XXXXXXXX")"
 trap 'rm -rf "$scratch"' EXIT
 export HOME="$scratch/home" OSRC_HOME="$scratch/state" TMPDIR="$scratch"
 export OSRC_HEARTBEAT_DISABLED=1 OSRC_FLEET_SUPERVISION=0 OSRC_BLIND_TURN_GUARD=0
@@ -186,7 +186,7 @@ PY
 answer "$(add "$q")" markdown
 [ -z "$(cmd_rules list)" ]
 answer "$(add "$q")" markdown
-cmd_rules list | grep -q "$rid draft"
+grep -q "$rid draft" <<<"$(cmd_rules list)"
 echo "PASS: 30-day deletion cooldown, two fresh answers needed after expiry"
 
 . "$S/lib/handover.sh"
@@ -225,7 +225,7 @@ grep -q -- '--said needs' "$scratch/refusal"
 deny chat cmd_rules accept "$rid" --said
 deny chat _task_cli_release "$staged" --plan p --answer no --by agent --said no
 check "$staged" '.state=="held" and .hold.answer==""'
-cmd_rules list | grep -q "$rid draft"
+grep -q "$rid draft" <<<"$(cmd_rules list)"
 echo "PASS: workers with inherited ownership, lanes, jobs, CI, unknown owners and blank quotes cannot relay"
 
 words=$'  No, "skip it".\nKeep $(false) as text.  '
@@ -246,7 +246,7 @@ check "$staged" '.state=="done" and (.hold.said|length)==500'
 echo "PASS: chat replies retain the session and first 500 characters in the task, display and event"
 
 chat bash "$S/outsourcerer.sh" rules accept "$rid" --said "Use markdown"
-cmd_rules list | grep -q "accept relayed by captain: 'Use markdown'"
+grep -q "accept relayed by captain: 'Use markdown'" <<<"$(cmd_rules list)"
 automatic="$(add "$q")"
 check "$automatic" '.hold.answered_by=="agent" and (.hold.rule_receipt | .answered_by=="person" and .relayed_by=="captain" and .said=="Use markdown")'
 grep -q 'Acceptance relayed by captain' "$scratch/add"
@@ -259,7 +259,7 @@ jq -es --arg id "$automatic" 'any(.[]; .task==$id and .to=="held" and .relayed_b
   "$OSRC_HOME/plans/p/events.jsonl" >/dev/null
 chat cmd_rules accept "$rid" --said "Keep markdown"
 chat cmd_rules pause "$rid" --said "Pause markdown"
-cmd_rules list | grep -q "pause relayed by captain: 'Pause markdown'"
+grep -q "pause relayed by captain: 'Pause markdown'" <<<"$(cmd_rules list)"
 for reply in "Use blue" "Blue again"; do
   chat _task_cli_release "$(add 'Which accent?')" --plan p --by person --answer blue --said "$reply"
 done
@@ -319,7 +319,7 @@ person cmd_rules literal "$gid" 'traceDebug(' <<<"$gid"
 chat cmd_rules literal "$gid" 'traceDebug(' --said 'Match this prefix'
 chat cmd_rules enforce "$gid" --said 'Block that'
 chat cmd_rules observe "$gid" --said 'Just warn'
-cmd_rules list | grep -q "observe relayed by captain: 'Just warn'"
+grep -q "observe relayed by captain: 'Just warn'" <<<"$(cmd_rules list)"
 cmd_guards run --base comparison --json >"$scratch/reverted" 2>"$scratch/log"
 jq -e '.passed' "$scratch/reverted" >/dev/null
 jq -e 'any(.failed[]; .mode=="observe" and .guard=="review-rules")' "$scratch/reverted" >/dev/null

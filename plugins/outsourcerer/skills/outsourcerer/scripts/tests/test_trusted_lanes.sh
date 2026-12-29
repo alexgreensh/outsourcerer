@@ -103,7 +103,8 @@ grep -q 'credential-file scan SKIPPED' "$SRC" "$GATE" \
 # pasted into a prompt — a different decision the operator never made.
 # Here-string, not a pipe: grep -q quits on the first match and, under pipefail, awk's SIGPIPE
 # would read as "missing".
-grep -q 'OSRC_SECRET_ALLOW_VALUE' <<<"$(awk '/^_secret_scan\(\)/,/^}/' "$GATE")" \
+grep -q 'OSRC_SECRET_ALLOW_VALUE' <<<"$(awk '/^_secret_scan_text\(\)/,/^}/' "$GATE")" \
+  && grep -q '_secret_scan_text "\$scan"' <<<"$(awk '/^_secret_scan\(\)/,/^}/' "$GATE")" \
   && ok "pasted-VALUE hard-block still present in _secret_scan (not covered by trust)" \
   || bad "value hard-block missing from _secret_scan"
 

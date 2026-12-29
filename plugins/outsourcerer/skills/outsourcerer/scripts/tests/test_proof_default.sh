@@ -76,7 +76,7 @@ cmd_proof mark 1 false-alarm || fail mark
 cmd_proof mark 2 real || fail mark
 expect '.would_stop==4 and .false_alarms==1 and .real==1 and .false_alarm_percent==50 and .unreviewed==2' "rate uses only reviewed flags"
 if OSRC_LANE=worker cmd_proof mark 2 false-alarm 2>/dev/null; then fail "lane self-review"; fi
-cmd_proof report | grep -q 'regression A' || fail "report missing incident"
+grep -q 'regression A' <<<"$(cmd_proof report)" || fail "report missing incident"
 ok "human report explains the stop and lanes cannot label their own work"
 
 osrc_proof_handin plain fp || fail "first hand-in blocked"

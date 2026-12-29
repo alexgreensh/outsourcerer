@@ -90,6 +90,7 @@ def receive(record):
 
 
 if __name__ == "__main__":
+    sys.stdin.reconfigure(encoding="utf-8")
     try:
         op = sys.argv[1]
         if op == "ssh":

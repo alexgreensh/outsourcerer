@@ -764,7 +764,7 @@ _task_dispatch() {
 
   errf="$(_task_dir "$plan" "$tid")/launch.log"
   out="$( export OSRC_WORKTREE="$wt" OSRC_TASK_REF="$plan/$tid" OSRC_TASK_ATTEMPT="$tok" OSRC_TASK_SHAPE="$shape"
-          case "$t" in *'"difference_card"'*) _dc_body="$(printf '%s' "$t" | _ft_jq -r '.difference_card.body // ""')" || exit 1 ;; esac
+          if [[ "$t" == *'"difference_card"'* ]]; then _dc_body="$(printf '%s' "$t" | _ft_jq -r '.difference_card.body // ""')" || exit 1; fi
           if [ "$wt" = 1 ]; then export OSRC_WORKTREE_BASE="$(_att_task_start "$plan" "$tid" "$repo" "$base_sha")" OSRC_WORKTREE_REQUIRED=1; else unset OSRC_WORKTREE_BASE OSRC_WORKTREE_REQUIRED; fi
           _task_bg_launch "$wd" "${args[@]}" 2>"$errf" )" || rc=$?
   jid="$(printf '%s\n' "$out" | grep -E '^[0-9]{8}-[0-9]{6}-[0-9A-Za-z]+$' | tail -n 1)"

@@ -347,7 +347,7 @@ xc() { bash "$SRC" exclude check "$1" >/dev/null 2>&1; }   # rc0 = excluded
   : > "$CALLS"; o="$(OSRC_EXCLUDE_MODELS=fable bash "$SRC" continue "next" 2>&1)"; rc=$?
   [ "$rc" != 0 ] && grep -q 'continue: without -m the conversation keeps its original model' <<<"$o" && [ ! -s "$CALLS" ] || { echo "  $o"; exit 1; }
   # with no list, continue without -m is unchanged (reaches devin)
-  o="$(OSRC_HOME="$(xh f5b)" OSRC_SOURCED=1 bash -c '. "$1" >/dev/null 2>&1; need_devin() { :; }; _devin_guard_before_delegation() { :; }; devin() { echo "RAN $*"; }; continue_turn "next"' bash "$SRC" 2>&1)"
+  o="$(OSRC_HOME="$(xh f5b)" OSRC_CLOUD_ACK=1 OSRC_SOURCED=1 bash -c '. "$1" >/dev/null 2>&1; need_devin() { :; }; _devin_guard_before_delegation() { :; }; devin() { echo "RAN $*"; }; continue_turn "next"' bash "$SRC" 2>&1)"
   grep -q '^RAN -c' <<<"$o" || { echo "  idle: $o"; exit 1; }
 ) && ok "F5: continue without -m is refused while a list is active, unchanged when nothing is excluded" || bad "F5 continue without -m"
 

@@ -6,7 +6,8 @@ if ! command -v node >/dev/null 2>&1 || ! node -e 'process.exit(+process.version
   echo 'SKIP: live rooms require Node.js 22 or later.'
   exit 0
 fi
-ROOT="$(mktemp -d "$HERE/.test-room.XXXXXXXX")"
+. "$(dirname "${BASH_SOURCE[0]}")/lib_scratch.sh"
+ROOT="$(mktemp -d "${TMPDIR%/}/.test-room.XXXXXXXX")"
 export HOME="$ROOT" OSRC_HOME="$ROOT/one" OSRC_MODELS_AUTO_REFRESH=0 OSRC_NOTIFY=0
 export OSRC_CODEX_MODELS_CACHE="$ROOT/no-cache"
 room() { bash "$HERE/../outsourcerer.sh" room "$@"; }

@@ -117,7 +117,7 @@ def git(repo, *args, missing=False, strict=False, stdin_bytes=None):
     result = subprocess.run(["git", "-C", str(repo), *args], env=env, input=stdin_bytes,
                             stdin=subprocess.DEVNULL if stdin_bytes is None else None,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE if strict else subprocess.DEVNULL,
-                            timeout=remaining(), text=stdin_bytes is None)
+                            timeout=remaining(), encoding="utf-8" if stdin_bytes is None else None)
     if strict and result.stderr:
         raise ValueError("git reported a problem checking " + args[0])
     if missing and result.returncode == 1:
@@ -593,6 +593,7 @@ def main():
 
 
 if __name__ == "__main__":
+    sys.stdin.reconfigure(encoding="utf-8")
     try:
         main()
     except (OSError, ValueError, KeyError, TypeError, OverflowError, RuntimeError,

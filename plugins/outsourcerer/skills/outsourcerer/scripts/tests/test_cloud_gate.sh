@@ -208,6 +208,8 @@ cmd_consent grant >/dev/null 2>&1
 cmd_consent revoke >/dev/null 2>&1
 [ ! -f "$OSRC_HOME/cloud-consent" ] && ok "consent revoke removes the consent file" || bad "consent revoke left the file"
 
+# Earlier scenarios leave fake credential files under $TMP.
+mkdir -p "$TMP/clean"
 # A fresh interpreter inherits only exported state, like __runjob or another
 # loop attempt. Keep this fixture offline and use the real gate and parser.
 cloud_child() {
@@ -220,7 +222,7 @@ cloud_child() {
 }
 
 (
-  cd "$TMP" || exit 1
+  cd "$TMP/clean" || exit 1
   cmd_consent grant || exit 1
   _bg_cloud_preack run -m glm task
   case "$(_cloud_pane_env)" in *OSRC_CLOUD_ACK=1*) exit 1 ;; *OSRC_CLOUD_CONSENT=granted*) ;; *) exit 1 ;; esac
@@ -231,7 +233,7 @@ cloud_child() {
 ) </dev/null >/dev/null 2>&1 && ok "revoke stops a remembered bg child and leaves no grant" || bad "bg child outlived revoke"
 
 (
-  cd "$TMP" || exit 1
+  cd "$TMP/clean" || exit 1
   cmd_consent grant || exit 1
   _cloud_disclose devin glm task
   [ "${OSRC_CLOUD_ACKED:-}" = 1 ] || exit 1
@@ -243,7 +245,7 @@ cloud_child() {
 ) </dev/null >/dev/null 2>&1 && ok "notice suppression cannot authorize a retry or fanout after revoke" || bad "cached notice defeated revoke"
 
 (
-  cd "$TMP" || exit 1
+  cd "$TMP/clean" || exit 1
   export OSRC_CLOUD_ACK=1
   _bg_cloud_preack run task
   case "$(_cloud_pane_env)" in *OSRC_CLOUD_ACK=1*OSRC_CLOUD_CONSENT=one-run*) ;; *) exit 1 ;; esac
@@ -258,7 +260,7 @@ cloud_child() {
 ) </dev/null >/dev/null 2>&1 && ok "explicit bg flag writes once, children can run after revoke without saving again" || bad "bg replay lost or renewed explicit consent"
 
 (
-  cd "$TMP" || exit 1
+  cd "$TMP/clean" || exit 1
   cmd_consent revoke || exit 1
   _consume_flags --cloud-ack task
   _cloud_disclose devin glm task
@@ -275,7 +277,7 @@ cloud_child() {
 ) </dev/null >/dev/null 2>&1 && ok "flag writes once and repeated grants keep the first granted-at" || bad "flag or replay replaced the first grant"
 
 (
-  cd "$TMP" || exit 1
+  cd "$TMP/clean" || exit 1
   cmd_consent grant || exit 1
   export OSRC_CLOUD_ACK=1
   _cloud_disclose devin glm task
@@ -290,7 +292,7 @@ cloud_child() {
 ) </dev/null >/dev/null 2>&1 && ok "zero beats an inherited yes, a flag and a grant, including sessions" || bad "zero did not block all cloud paths"
 
 (
-  cd "$TMP" || exit 1
+  cd "$TMP/clean" || exit 1
   cmd_consent revoke || exit 1
   export OSRC_CLOUD_ACKED=1
   ( _cloud_disclose devin glm task ) && exit 1

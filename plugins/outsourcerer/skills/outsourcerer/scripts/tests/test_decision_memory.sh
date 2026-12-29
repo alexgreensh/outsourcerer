@@ -2,8 +2,8 @@
 # Offline. Simulate the terminal and the lane registry, keep the actual release and rule gates.
 set -euo pipefail
 S="$(cd "$(dirname "$0")/.." && pwd -P)"
-. "$S/tests/lib_scratch.sh"
-scratch="$(mktemp -d "$PWD/.decisions-test.XXXXXXXX")"
+. "$(dirname "${BASH_SOURCE[0]}")/lib_scratch.sh"
+scratch="$(mktemp -d "${TMPDIR%/}/.decisions-test.XXXXXXXX")"
 trap 'rm -rf "$scratch"' EXIT
 export HOME="$scratch/home" OSRC_HOME="$scratch/state" TMPDIR="$scratch"
 export OSRC_HEARTBEAT_DISABLED=1 OSRC_FLEET_SUPERVISION=0 OSRC_BLIND_TURN_GUARD=0 OSRC_SPEND_OK=0

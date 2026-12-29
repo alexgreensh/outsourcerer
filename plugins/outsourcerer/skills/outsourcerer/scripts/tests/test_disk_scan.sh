@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Offline inventory checks. The captain runs this suite after the benchmark.
-. "$(dirname "$0")/lib_scratch.sh" || exit 1
+. "$(dirname "${BASH_SOURCE[0]}")/lib_scratch.sh" || exit 1
 set -uo pipefail
 scripts="$(cd "$(dirname "$0")/.." && pwd -P)" || exit 1
-scratch="$(mktemp -d "$TMPDIR/osrc-scan.XXXXXX")" || exit 1
+scratch="$(mktemp -d "${TMPDIR%/}/osrc-scan.XXXXXX")" || exit 1
 cd -P "$scratch" || exit 1
 export HOME="$PWD/home" OSRC_HOME="$PWD/osrc" XDG_CONFIG_HOME="$PWD/config"
 export OSRC_HEARTBEAT_DISABLED=1 OSRC_CATALOG_VALIDATE=0 OSRC_HUB_NO_OPEN=1

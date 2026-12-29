@@ -4,9 +4,9 @@
 # the request, cut the answer, or deliver an old request late.
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"; SRC="$HERE/../outsourcerer.sh"
-. "$HERE/lib_scratch.sh" || exit 1
+. "$(dirname "${BASH_SOURCE[0]}")/lib_scratch.sh" || exit 1
 command -v jq >/dev/null 2>&1 || { echo "SKIP: jq missing"; exit 0; }
-TMP="$(mktemp -d "$TMPDIR/machine.XXXXXX")" || exit 1
+TMP="$(mktemp -d "${TMPDIR%/}/machine.XXXXXX")" || exit 1
 export HOME="$TMP" OSRC_HOME="$TMP/here"; mkdir -p "$OSRC_HOME" "$TMP/there"
 trap 'rm -rf "$TMP"' EXIT
 OSRC_SOURCED=1 . "$SRC" >/dev/null 2>&1; set +e

@@ -3,7 +3,7 @@
 # and the switches that stop a test from opening a page or popping a notification.
 for _ce_v in $(compgen -v | grep -E '^(OSRC|OUTSOURCERER)_'); do
   case "$_ce_v" in
-    OSRC_TEST_*|OSRC_CONFORMANCE_*|OSRC_SUITE_TIMEOUT|OSRC_HOME|OSRC_HEARTBEAT_DISABLED) ;;
+    OSRC_TEST_*|OSRC_CONFORMANCE_*|OSRC_BASH_MODE_*|OSRC_SUITE_TIMEOUT|OSRC_HOME|OSRC_HEARTBEAT_DISABLED) ;;
     OSRC_NOTIFY|OSRC_WATCH_NOTIFY|OSRC_HUB_NO_OPEN|OSRC_MC_AUTO_OPEN) ;;
     OSRC_FACTORY_LOAD_MAX|OSRC_MODELS_AUTO_REFRESH|OSRC_CODEX_MODELS_CACHE) ;;
     *) unset "$_ce_v" ;;

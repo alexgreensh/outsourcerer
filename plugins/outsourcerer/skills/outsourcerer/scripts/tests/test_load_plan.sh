@@ -2,7 +2,8 @@
 # Offline. Stub room readings, keep real competing shells and the admission mutex.
 set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd -P)"
-. "$here/lib_scratch.sh" || exit 1
+. "$(dirname "${BASH_SOURCE[0]}")/lib_scratch.sh" || exit 1
+export HOME=/nonexistent
 export SCRIPT_ROOT="$here/.." OSRC_HEAVY_POLL=.06 OSRC_HEAVY_PROJECT=fixture
 unset CARGO_BUILD_JOBS RUST_TEST_THREADS VITEST_MAX_WORKERS PYTEST_ADDOPTS
 unset PYTEST_XDIST_AUTO_NUM_WORKERS OSRC_CONFORMANCE_JOBS
@@ -315,6 +316,8 @@ time.sleep(.5)
                     self.until(lambda: log.read_text() == "readyI")
                 finally:
                     job.send_signal(signal.SIGCONT)
+                # macOS keeps an exiting session leader until its terminal output is read.
+                self.assertIn(b"^C", os.read(master, 99))
             else:
                 job.send_signal(signal.SIGINT)
             self.assertEqual(job.wait(timeout=3), 0)

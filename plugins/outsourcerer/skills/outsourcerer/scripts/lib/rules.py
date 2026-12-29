@@ -501,6 +501,7 @@ def main(action, *args):
 
 if __name__ == "__main__":
     HOME = Path(sys.argv[1])
+    sys.stdin.reconfigure(encoding="utf-8")
     os.umask(0o077)
     try:
         sys.exit(main(*sys.argv[2:]))

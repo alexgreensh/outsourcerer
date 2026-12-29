@@ -2,10 +2,11 @@
 # Exercise independent CLI processes on a simulated two-core, four-GB machine.
 set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd -P)"
-. "$here/lib_scratch.sh" || exit 1
+. "$(dirname "${BASH_SOURCE[0]}")/lib_scratch.sh" || exit 1
 export SRC="$here/../outsourcerer.sh"
 work="$(mktemp -d "${TMPDIR%/}/.test-admit.XXXXXX")" || exit 1
-export work HOME="$work/home" OSRC_HOME="$work/state" OSRC_SOURCED=1
+export work
+export HOME="$work/home" OSRC_HOME="$work/state" OSRC_SOURCED=1
 export OSRC_HEAVY_POLL=0.1 OSRC_JOBS_POLL=0.1 OSRC_JOBS_MAX=1 OSRC_FACTORY_LANE_MB=768
 export OSRC_MAC_LOAD_MAX_PC=2 OSRC_MAC_SWAP_MAX_PCT=80 OSRC_HEAVY_SESSION=test
 export OSRC_HEAVY_RESERVE_GB=0

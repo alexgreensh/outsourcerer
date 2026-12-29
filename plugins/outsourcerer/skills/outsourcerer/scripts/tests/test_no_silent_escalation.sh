@@ -17,6 +17,7 @@ trap cleanup EXIT
 # Load the source so the functions are defined. main is not run.
 . "$SRC" >/dev/null 2>&1
 OSRC_SPEND_OK=1   # these cases drive delegate_* directly; consent stands in for route_delegate's spend gate
+OSRC_CLOUD_ACK=1  # and for its cloud gate, which retries check again
 
 pass=0; fail=0
 ok()  { echo PASS: $1; pass=$((pass+1)); }

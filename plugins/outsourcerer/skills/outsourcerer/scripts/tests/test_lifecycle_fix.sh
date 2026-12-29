@@ -100,7 +100,7 @@ SH
 # Relaunch must run the same bounded liveness proof and must not claim success after registry failure.
 (
   set --
-  export OSRC_HOME="$TMP/relaunch-home" OSRC_HEARTBEAT_DISABLED=1 OSRC_SESSION_LIVENESS_SECS=1 OSRC_SOURCED=1
+  export OSRC_HOME="$TMP/relaunch-home" OSRC_CLOUD_ACK=1 OSRC_HEARTBEAT_DISABLED=1 OSRC_SESSION_LIVENESS_SECS=1 OSRC_SOURCED=1
   mkdir -p "$OSRC_HOME/sessions"
   . "$SRC" >/dev/null 2>&1
   PANE=relaunch-live; PID_NOW=111; PANE_COMMAND=devin
@@ -130,7 +130,7 @@ SH
 
 (
   set --
-  export OSRC_HOME="$TMP/relaunch-dead-home" OSRC_HEARTBEAT_DISABLED=1 OSRC_SESSION_LIVENESS_SECS=1 OSRC_SOURCED=1
+  export OSRC_HOME="$TMP/relaunch-dead-home" OSRC_CLOUD_ACK=1 OSRC_HEARTBEAT_DISABLED=1 OSRC_SESSION_LIVENESS_SECS=1 OSRC_SOURCED=1
   mkdir -p "$OSRC_HOME/sessions"
   . "$SRC" >/dev/null 2>&1
   PANE=relaunch-dead; PID_NOW=111; PANE_COMMAND=bash
@@ -160,7 +160,7 @@ SH
 
 (
   set --
-  export OSRC_HOME="$TMP/relaunch-persist-home" OSRC_HEARTBEAT_DISABLED=1 OSRC_SESSION_LIVENESS_SECS=1 OSRC_SOURCED=1
+  export OSRC_HOME="$TMP/relaunch-persist-home" OSRC_CLOUD_ACK=1 OSRC_HEARTBEAT_DISABLED=1 OSRC_SESSION_LIVENESS_SECS=1 OSRC_SOURCED=1
   mkdir -p "$OSRC_HOME/sessions"
   . "$SRC" >/dev/null 2>&1
   PANE=relaunch-persist; PID_NOW=111; PANE_COMMAND=devin
@@ -194,7 +194,7 @@ SH
 # reap writes crash-reap over the live new engine.
 (
   set --
-  export OSRC_HOME="$TMP/effort-relaunch-home" OSRC_HEARTBEAT_DISABLED=1 OSRC_SOURCED=1
+  export OSRC_HOME="$TMP/effort-relaunch-home" OSRC_CLOUD_ACK=1 OSRC_HEARTBEAT_DISABLED=1 OSRC_SOURCED=1
   mkdir -p "$OSRC_HOME/sessions"
   . "$SRC" >/dev/null 2>&1
   SESSION_NAME=effort-relaunch
