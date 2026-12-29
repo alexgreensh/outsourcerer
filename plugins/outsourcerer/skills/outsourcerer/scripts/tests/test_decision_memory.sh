@@ -80,6 +80,44 @@ with sqlite3.connect(sys.argv[1]) as db:
 PY
 echo "PASS: failed upgrade rolls back, next lookup upgrades the original rules in place"
 
+python3 -I - "$S/lib" <<'PY'
+import sqlite3, sys
+sys.path.insert(0, sys.argv[1])
+import decision_memory as memory
+
+same = [
+    ("Which notes format?", "What format should we use for notes?"),
+    ("Notes format preference?", "Preferred notes format?"),
+    ("Which color for the checkout button?", "Checkout button colour?"),
+    ("How many days should we keep logs?", "How many days should we retain logs?"),
+    ("What is the default export format?", "Default export format?"),
+]
+different = [
+    ("Preferred notes font?", "Preferred notes format?"),
+    ("Preferred notes style?", "Preferred notes format?"),
+    ("Which notes format?", "Notes?"),
+    ("Which notes format?", "Which invoice format?"),
+    ("Which notes format?", "Which meeting notes format?"),
+    ("Release notes for desktop?", "Release notes for mobile?"),
+    ("Copy logs from staging to production?", "Copy logs from production to staging?"),
+    ("Keep build logs for 30 days?", "Keep build logs for 90 days?"),
+    ("Publish the release notes now?", "Do not publish the release notes now?"),
+    ("Who approves the release?", "When is the release approved?"),
+    ("Use Markdown or HTML?", "Use Markdown and HTML?"),
+    ("Indent width?", "Indent width in docs?"),
+]
+with sqlite3.connect(":memory:") as db:
+    memory.upgrade(db)
+    for i, (previous, query) in enumerate(same + different):
+        scope = str(i)
+        memory.record_decision(db, scope, previous, "Example", "fixture", "")
+        rows = memory.find(db, scope, query, current_only=True)
+        assert bool(rows) == (i < len(same)), (previous, query, rows)
+        if rows:
+            assert len(rows) == 1 and rows[0]["match"] == "partial" and not rows[0]["reusable"]
+print("PASS: reworded questions match, changes of subject, scope, direction or intent do not")
+PY
+
 q="Which notes format?"
 t="$(add "$q")"
 _task_update p "$t" '.hold.options=["Markdown","HTML"]'
@@ -162,7 +200,9 @@ cmd_rules decide 'Preferred notes font?' --said $'large\e[31m\nNEXT fake'
 cmd_rules decide 'Preferred notes style?' --said casual
 t="$(add 'Preferred notes format?')"
 _task_cli_show "$t" --plan p > shown
-[ "$(grep -c 'You decided before:' shown)" = 2 ]
+[ "$(grep -c 'You decided before:' shown)" = 1 ]
+grep -Fq -- '-> "html" (similar question' shown
+if grep -Eq 'Preferred notes (font|style)' shown; then die "unrelated decision shown"; fi
 grep -q 'similar question' shown
 _task_cli_show "$(add 'Preferred notes style?')" --plan p > exact
 [ "$(grep -c 'You decided before: "Preferred notes style?" -> "casual" (20' exact)" = 1 ]

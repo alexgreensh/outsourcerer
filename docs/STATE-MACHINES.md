@@ -100,9 +100,9 @@ One delegated run. State: `$OSRC_JOBS/<id>/status`. Words and readers: `lib/job_
 | stalled? | output again | running | `_supervise` |
 | exploring? | a write | running | `_supervise` |
 | no-progress-writes | a write | running | `_supervise` |
-| running | clean exit, last marker `OSRC::DONE` | done | `_supervise` |
+| running | clean exit, last trusted terminal marker is DONE | done | `_supervise` |
 | running | clean exit without the marker | done? | `_supervise` |
-| running | asks for input, or parked at its cash cap | blocked | `_supervise` |
+| running | trusted BLOCKED or NEED_INPUT (signed for this job, anchored for older unsigned jobs), or parked at its cash cap | blocked | `_supervise` |
 | running | an approval nobody can answer | permission-blocked | `_supervise` |
 | running | nonzero exit or empty output | failed | `_supervise` |
 | stalled? | silent past the kill floor | wedged | `_supervise` |
@@ -449,9 +449,25 @@ in the registry. Only manual release persists across changes to the evidence.
 | ended | Activity resumes or the condition no longer holds | claimed | `check` |
 | ended | Lost evidence or changed folder | kept | `check` |
 
+## Watched folder discovery
+
+`disk scan` saves the remaining directories, the position inside a wide
+directory and the marked paths already found. Only discovery resumes.
+Claims, protections and eligibility are checked afresh on each scan.
+
+<!-- machine: discovery; files: lib/disk_cursor.py; start: partial; final: complete -->
+
+| From | Event | To | Code |
+|---|---|---|---|
+| partial | Entry budget or timeout, save position and resume on the next scan | partial | `advance` |
+| partial | Cancel or failed write, retry from the last committed position | partial | `discover` |
+| partial | Watch list changes or a watched folder is replaced, restart discovery | partial | `advance` |
+| partial | All directories visited without discovery errors | complete | `advance` |
+| complete | Next scan starts a fresh walk | partial | `discover` |
+
 ## Disk inventory
 
-Each scan starts fresh. Only watch roots, claims and measurements persist.
+Each scan checks the discovered folders again.
 Cancel leaves the last complete snapshot available. Retry with `disk scan`.
 No result grants permission to remove a folder.
 
@@ -770,11 +786,50 @@ Closing admission comes before stopping workers.
 
 Resume never restarts a worker. The lead can request replacements within the original limits.
 
+## ACP chat sessions
+
+Each connection owns its sessions. A mode selection applies to the next prompt.
+Switching to read-only also cancels an active edit. Closing the connection
+requests a stop for active jobs and keeps their CLI records.
+
+The client can force-kill the agent seconds after asking it to quit. Two exits cover
+that without the agent: closing sends each running job a cancel in its own process, and
+a launch whose reader is gone cancels the job it just made. A paid route is refused
+unless the agent's environment sets `OSRC_ACP_ALLOW_PAID=1`, because the client may
+answer permission questions by itself.
+
+<!-- machine: acp_session; files: lib/acp.py lib/acp_jobs.py; start: idle; final: closed -->
+
+| From | Event | To | Function |
+|---|---|---|---|
+| idle | Select mode | idle | `dispatch` |
+| idle | Prompt or follow-up with saved job context | routing | `dispatch` |
+| routing | Route refused or unavailable, retry allowed | idle | `finish` |
+| routing | Approval needed | permission | `authorize` |
+| permission | Denial, timeout or unknown reply | idle | `finish` |
+| permission | Approved | launching | `launch` |
+| routing | No approval needed | launching | `launch` |
+| launching | Start failed | idle | `finish` |
+| launching | Job recorded | running | `launch` |
+| running | Job ends asking for input | question | `watch` |
+| question | Return the question, next prompt supplies the answer | idle | `finish` |
+| running | Result or failure | idle | `finish` |
+| routing | Cancel or disconnect | stopping | `stop` |
+| permission | Cancel or disconnect | stopping | `stop` |
+| launching | Cancel or disconnect | stopping | `stop` |
+| running | Cancel, disconnect or tracking failure | stopping | `stop` |
+| question | Cancel or disconnect | stopping | `stop` |
+| stopping | End confirmed | idle | `finish` |
+| stopping | Stop failed, report and refuse further turns | uncertain | `finish` |
+| launching | Could not establish job identity | uncertain | `finish` |
+| uncertain | Disconnect | closed | `close` |
+| idle | Disconnect | closed | `close` |
+
 ## Open gaps
 
 | Gap | Effect | Status |
 |---|---|---|
 | A killed worker guard can leave its group alive | The slot stays occupied and shutdown reports the survivor | Confirm ownership before manual cleanup. A stale record cannot authorize a signal. |
 | On Windows a loop stops everything it started, shared helpers included | Mission Control may need a restart there | open: needs a real Windows check |
-| A hosted worker that dies leaves its job `running` or `canceling` there | the sender waits for an ending that never comes | open: the worker must tie the record to its bg job before `--on` ships |
-| A job the other computer accepted and then lost the record of | stays `unknown`; `cancel` closes it, but cannot prove nothing still runs there | open |
+| A background job started by a loop attempt shares its group | it stops with the attempt; workers cannot start jobs today, team leads will | open: fix with team leads |
+| Someone deletes the job record on the other computer | stays `unknown`, nothing there deletes it by itself; `cancel` closes it but cannot prove nothing still runs | accepted limit |

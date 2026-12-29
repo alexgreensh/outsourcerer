@@ -9,17 +9,17 @@
 # tier banners (for every tier), and stderr diagnostics never initialize a job.
 _delegate_has_model_output() { # <out.log> <progress>
   local log="$1" progress="${2:-}"
-  [ -s "$progress" ] && grep -aqE '^OSRC::(PROGRESS|PLAN|BLOCKED|NEED_INPUT|DONE)' "$progress" 2>/dev/null && return 0
+  local dir; dir="$(dirname "$log")"
+  [ -s "$progress" ] && [ -n "$(_job_marker "$dir" name "$progress")" ] && return 0
   [ -f "$log" ] || return 1
+  if grep -aqF 'OSRC::' "$log" && [ -n "$(_job_marker "$dir" name "$log")" ]; then return 0; fi
   awk '
     /^[[:space:]]*$/ { next }
-    # POSITIVE 1: our own orchestrator progress markers (same set the progress-file check accepts)
-    /OSRC::(PROGRESS|PLAN|BLOCKED|NEED_INPUT|DONE)/ { found=1; exit }
     # POSITIVE 2: explicit assistant role provenance
     /"role"[[:space:]]*:[[:space:]]*"assistant"/ { found=1; exit }
     # POSITIVE 3: real token/content stream event TYPES (NOT bare "message", NOT lifecycle)
     /"type"[[:space:]]*:[[:space:]]*"(content_block_delta|content_block_start|output_text|output_text_delta|assistant_message|agent_message|model_output|item\.completed)"/ { found=1; exit }
-    # From here down: definitely-not-output. Skip diagnostics/lifecycle/chatter, never set found.
+    /OSRC::/ { next }
     /^>>>[[:space:]]/ { next }
     /^[[:space:]]*tier=[^,[:space:]]+([,[:space:]]|$)/ { next }
     /^[[:space:]]*(ERROR|ERR|FATAL|WARN|WARNING)(:|[[:space:]])/ { next }
@@ -107,6 +107,9 @@ _supervise_run() {
   # because it can contain tool output. The chmod is best-effort for the same reason as the
   # directory mode: a filesystem without permission bits cannot be made to express one.
   _mkdir_private "$jd"
+  if [ -n "${OSRC_MARK:-}" ]; then
+    printf '%s\n' "$OSRC_MARK" > "$jd/mark" || { echo failed > "$jd/status"; return 1; }
+  fi
   : > "$jd/out.log"; chmod 600 "$jd/out.log" 2>/dev/null || true
   # One cap for the whole machine (lib/job_slots.sh): may wait here, before the clock of this job starts.
   _osrc_slots_wait "$jd" || true
@@ -269,7 +272,7 @@ _supervise_run() {
     if declare -F _osrc_cashcap_poll >/dev/null; then _osrc_cashcap_poll "$jd" "$pid" || return $?; fi
     if [ "$size" -gt "$last_size" ]; then
       last_size=$size; last_change=$now
-      grep -a -E 'OSRC::(PROGRESS|PLAN|BLOCKED|NEED_INPUT|DONE)' "$jd/out.log" 2>/dev/null | tail -1 > "$jd/progress"
+      _job_marker "$jd" > "$jd/progress"
       case "$(cat "$jd/status" 2>/dev/null)" in
         stalled?) echo running > "$jd/status" ;;
         # A WRITE clears exploring? for edit/yolo (their deliverable IS a file write, so a write-free
@@ -586,7 +589,9 @@ _supervise_run() {
   # sentence, so a delegate that finishes and then echoes that reminder would be graded on the echo and
   # its completed work reported as blocked. Same class as the print-mode and truncation scans: a
   # signature matched anywhere in a log is one the delegate can forge just by quoting it.
-  local last; last="$(_last_marker "$jd/out.log")"
+  local last terminal
+  terminal="$(_job_marker "$jd" terminal)"
+  last="${terminal#OSRC::}"; last="OSRC::${last%%[!A-Z_]*}"
   case "$last" in
     OSRC::BLOCKED|OSRC::NEED_INPUT)
       echo blocked > "$jd/status"
@@ -594,8 +599,7 @@ _supervise_run() {
       # `blocked` verdict carries its reason. Bounded + best-effort: fall back to a marker token
       # if no trailing text is extractable. The reason file is private to the job dir (600).
       local _btxt
-      _btxt="$(grep -aoE 'OSRC::(BLOCKED|NEED_INPUT)(#[0-9A-Fa-f]+)?[[:space:]].+' "$jd/out.log" 2>/dev/null | tail -1 \
-              | sed -E 's/^OSRC::(BLOCKED|NEED_INPUT)(#[0-9A-Fa-f]+)?[[:space:]]*//' | cut -c1-200)"
+      _btxt="$(printf '%s\n' "$terminal" | sed -E 's/^[^[:space:]]+[[:space:]]*//' | cut -c1-200)"
       [ -n "$_btxt" ] || _btxt='blocked:delegate-marker'
       printf '%s\n' "$_btxt" > "$jd/reason" 2>/dev/null || true
       return 3 ;;

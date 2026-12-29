@@ -67,6 +67,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, sys.argv[1])
 import disk_scan as scan
+import disk_cursor as cursor
 import disk_discovery as discovery
 import disk_space as space
 import disk_sweep as claims
@@ -275,6 +276,59 @@ assert rows[free]["group"] == "unclaimed"
 with patch.object(claims, "git", side_effect=subprocess.TimeoutExpired("git", 1)):
     assert inventory()[target]["group"] == "kept"
 print("PASS: ignored Cargo and worktree caches qualify, tracked, nested or mixed output stays kept")
+
+home = Path(os.environ["OSRC_HOME"]).with_name("sliced")
+wide = Path.home() / "wide"
+expected = {mark(wide / str(i) / "cache") for i in range(7)}
+mark(wide / "node_modules" / "private")
+(wide / "alias").symlink_to(Path.home() / "outside")
+discovery.watch(home, wide)
+with patch.object(cursor, "ENTRY_LIMIT", 3), patch.object(space, "start_worker"):
+    seen, count = set(), 0
+    for step in range(12):
+        report = scan.scan(home)
+        progress = report["discovery"]
+        assert count <= progress["entries"] <= count + 3
+        count = progress["entries"]
+        paths = {Path(r["path"]) for r in report["items"]}
+        assert seen <= paths <= expected, report
+        seen = paths
+        if not report["partial"]:
+            assert progress["state"] == "complete" and progress["next"] is None
+            break
+        if progress["entries"] > 9:
+            (wide / "busy").touch()   # ordinary activity must not restart the walk
+        assert progress["state"] == "partial" and progress["next"] and report["warnings"]
+        assert space.status(home)["partial"]
+    else:
+        raise AssertionError("discovery never finished")
+    assert step > 1 and seen == expected and count == 16, report
+    assert scan.scan(home)["discovery"]["entries"] == 3
+    with patch.object(cursor, "visit", side_effect=KeyboardInterrupt):
+        try:
+            scan.scan(home)
+        except KeyboardInterrupt:
+            pass
+        else:
+            raise AssertionError("did not interrupt discovery")
+    assert scan.scan(home)["discovery"]["entries"] == 6
+    problems = discovery.Problems()
+    expired = discovery.discover(discovery.watched(home, problems), {}, problems, 0, home=home)
+    assert expired["entries"] == 6 and expired["state"] == "partial" and problems.warnings
+    (wide / "0" / ".DO-NOT-DELETE").touch()
+    for step in range(12):
+        report = scan.scan(home)
+        assert str(wide / "0" / "cache") not in [r["path"] for r in report["items"]]
+        if not report["partial"]:
+            break
+    assert not report["partial"]
+    assert scan.scan(home)["partial"]
+    discovery.watch(home, wide, unwatch=True)
+    other = mark(Path.home() / "replacement")
+    discovery.watch(home, other)
+    report = scan.scan(home)
+    assert not report["partial"] and [r["path"] for r in report["items"]] == [str(other)]
+print("PASS: bounded discovery resumes inside a wide folder, keeps earlier hits and resets on watch changes")
 PY
 
 disk scan --json | jq -e --arg p "$cache" 'any(.items[]; .path==$p and .size_kb==1024)' >/dev/null || exit 1

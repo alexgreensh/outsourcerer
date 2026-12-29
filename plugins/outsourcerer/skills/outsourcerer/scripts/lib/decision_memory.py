@@ -6,6 +6,8 @@ import re
 import unicodedata
 import uuid
 
+from decision_match import hint_key
+
 
 HEDGE = re.compile(
     r"\b(?:for now|maybe|i guess|probably|perhaps|not sure|i think|might|this time|"
@@ -14,7 +16,6 @@ HEDGE = re.compile(
 APPROVAL = re.compile(
     r"^(?:please[:,]? )?(?:y(?:es|ep|up)?|ok(?:ay)?|sure|fine|go ahead|do it|proceed|allow|approved?|"
     r"i approve|sounds good|agreed|confirmed|go for it|please do|let.s do it|you can)\b", re.I)
-STOP = set("a an and are be can do for how i in is it of on or should the to we what which with you".split())
 
 
 def upgrade(db):
@@ -120,14 +121,10 @@ def forget_decision(db, project, did):
                 raise ValueError("could not clear dependent rule")
 
 
-def words(text):
-    return set(re.findall(r"[^\W_]+", normalize(text))) - STOP
-
-
 def find(db, project, query, current_only=False):
     if not normalize(query):
         raise ValueError("provide a question")
-    key, terms = topic(query), words(query)
+    key, wording = topic(query), hint_key(query)
     found = []
     rows = db.execute("""SELECT id, topic, state, replaces, data FROM decisions
                          WHERE scope=? AND state!='forgotten' ORDER BY rowid DESC""", (project,))
@@ -136,16 +133,13 @@ def find(db, project, query, current_only=False):
             continue
         data = json.loads(raw)
         exact = key == qkey
-        other = words(data["question"])
-        common = terms & other
-        if not exact and not common:
+        if not exact and (not wording or wording != hint_key(data["question"])):
             continue
-        score = 1 if exact else len(common) / len(terms | other)
         row = {k: display(v) if isinstance(v, str) else v for k, v in data.items()}
         row.update(id=did, scope=display(project), state=state, replaces=replaces,
                    options=[display(v) for v in data["options"]], reusable=exact and state == "current",
                    match="exact" if exact else "partial")
-        found.append(((exact, score, state != "superseded"), row))
+        found.append(((exact, state != "superseded"), row))
     return [row for _, row in sorted(found, key=lambda pair: pair[0], reverse=True)]
 
 

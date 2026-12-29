@@ -391,7 +391,9 @@ SH
   set --
   export OSRC_HOME="$TMP/stale-guard-home" OSRC_SOURCED=1
   . "$SRC" >/dev/null 2>&1
-  mkdir -p "$OSRC_HOME"
+  export CLAUDE_CODE_SESSION_ID=stale-owner
+  mkdir -p "$OSRC_HOME/owners/stale-owner"
+  : > "$OSRC_HOME/owners/stale-owner/old-job"
   jq -cn '{schema_version:"1",generation:"old",captured_at:"2020-01-01T00:00:00Z",items:[{owner:"managed",job_id:"old-job",state:"blocked",display_name:"old",waiting_for:"old",cwd:"/old"}]}' > "$OSRC_FLEET_SNAPSHOT"
   set +e
   out="$(_blind_turn_guard 2>&1)"

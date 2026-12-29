@@ -39,6 +39,11 @@ bad() { echo "FAIL: $1"; fail=$((fail+1)); }
 set --; . "$SRC" >/dev/null 2>&1
 
 SNAP="$OSRC_FLEET_SNAPSHOT"
+export CLAUDE_CODE_SESSION_ID=caller-sess
+mine="$OSRC_HOME/owners/caller-sess"
+mkdir -p "$mine" "$OSRC_HOME/owners/some-other-sess"
+for target in job-7 job-8 job-9 job-1 sess-42 caller-sess; do : > "$mine/$target"; done
+: > "$OSRC_HOME/owners/some-other-sess/caller-sess"
 write_snapshot() { # <items-json-array>
   ( umask 077; printf '%s\n' "$1" > "$SNAP" ) 2>/dev/null
 }
@@ -130,6 +135,7 @@ out="$(_blind_turn_guard 2>&1)"; rc=$?
 # These cases drive the REAL path (job dir -> _fleet_snapshot_collect -> _fleet_snapshot_write ->
 # _blind_turn_guard) because the behaviour lives in collection, not in the guard's selection.
 newjob() { # <id> - minimal managed-job dir for collection
+  : > "$mine/$1"
   local jd="$OSRC_JOBS/$1"; mkdir -p -m 700 "$jd"
   jq -cn --arg id "$1" '{id:$id,provider:"devin",verb:"run",model:"swe-2-high",lane:"dv"}' > "$jd/meta.json"
   : > "$jd/.startmark"; : > "$jd/.fsmark"; : > "$jd/out.log"
@@ -450,7 +456,17 @@ out="$(CLAUDE_CODE_SESSION_ID=sess-me _blind_turn_guard 2>&1)"; rc=$?
 [ "$rc" = 7 ] && grep -q 'job-other' <<<"$out" && ok "a run owned by both sessions still shows" || bad "a co-owned run was hidden (rc=$rc)"
 write_snapshot "$(snapshot_with "$managed_blocked")"
 out="$(CLAUDE_CODE_SESSION_ID=sess-me _blind_turn_guard 2>&1)"; rc=$?
-[ "$rc" = 7 ] && grep -q 'job-7' <<<"$out" && ok "a run with no owner record still shows (gaps never silence a wait)" || bad "an unowned run was hidden (rc=$rc)"
+[ "$rc" = 0 ] && [ -z "$out" ] && ok "no ownership record stays silent" || bad "unowned job: $out"
+out="$(unset CLAUDE_CODE_SESSION_ID; _blind_turn_guard 2>&1)"; rc=$?
+[ "$rc" = 0 ] && [ -z "$out" ] && ok "unknown caller stays silent" || bad "unknown caller: $out"
+write_snapshot "$(snapshot_with \
+  '{"owner":"cc-peer","session_id":"sess-42","kind":"interactive","cc_status":"busy","state":"unresponsive?"}' \
+  '{"owner":"cc-peer","session_id":"sess-4","state":"blocked?"}' \
+  '{"owner":"managed","session_id":"adopted","state":"unresponsive?"}')"
+: > "$mine/adopted"
+out="$(_blind_turn_guard 2>&1)"; rc=$?
+[ "$rc" = 7 ] && grep -q 'adopted' <<<"$out" && ! grep -q 'sess-4' <<<"$out" \
+  && ok "only the adopted session shows, not a busy person or an ID prefix" || bad "wrong sessions: $out"
 rm -rf "$OSRC_HOME/owners"
 
 echo

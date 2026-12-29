@@ -84,7 +84,11 @@ outsourcerer rules decide "Which format for notes?" --said "Use Markdown."
 outsourcerer rules forget ID
 ```
 
-`find` lists exact matches first, then questions with words in common. It works locally,
+`find` lists exact matches first. A similar question must keep the same terms
+in order after common wording changes, with at least two words or numbers.
+For example, “Preferred notes format?” matches “Which format for notes?”
+and skips “Preferred notes font?” and “Which meeting notes format?”
+Similar matches are hints only. The lookup works locally,
 without a model or network. Each result includes the original question, words, date,
 source and ID. JSON also includes the scope, known options and relay session. No matches
 prints `Nothing found.` or `[]`. A new answer to the same question says which ID it

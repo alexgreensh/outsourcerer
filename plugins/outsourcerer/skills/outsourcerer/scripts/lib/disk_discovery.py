@@ -1,11 +1,9 @@
 """Find marked folders only within the existing manifest, claims and approved roots."""
-from collections import deque
 import json
 import os
 from pathlib import Path
 import re
 import stat
-import time
 
 import disk_sweep as claims
 from disk_space import ERRORS, read_bytes
@@ -292,46 +290,6 @@ def recorded(home, found, problems):
             problems.journals[file.name] = reason
 
 
-def discover(roots, found, problems, stop):
-    warnings = problems.warnings
-    # Breadth first so a deep checkout cannot hide all its neighbours.
-    pending = deque((path, identity[0]) for path, identity in roots.items())
-    seen = set()
-    count = 0
-    while pending:
-        path, device = pending.popleft()
-        if path in seen:
-            continue
-        seen.add(path)
-        if time.monotonic() >= stop:
-            warnings.append("discovery time limit reached, results are partial")
-            return
-        try:
-            if problems.roots and str(path).casefold() in problems.roots:
-                continue
-            identity = claims.folder(path)
-            if path in roots and identity != roots[path]:
-                problems.hold_root(path, "watched root changed during scan")
-                continue
-            if (identity[0] != device or metadata(path / ".DO-NOT-DELETE")
-                    or path.resolve(strict=True) != path):
-                continue
-            try:
-                kind, marker = identify(path)
-            except ERRORS as exc:
-                found.setdefault(path, {})["error"] = str(exc)
-                continue
-            if kind:
-                found.setdefault(path, {})["watched"] = True
-                if kind == "build" or marker == "bare repository":
-                    continue
-            with os.scandir(path) as entries:
-                for entry in entries:
-                    count += 1
-                    if count > 100000 or time.monotonic() >= stop:
-                        warnings.append("discovery limit reached, results are partial")
-                        return
-                    if not protected(entry.name) and entry.is_dir(follow_symlinks=False):
-                        pending.append((Path(entry.path), device))
-        except ERRORS as exc:
-            warnings.append(f"{path}: {exc}")
+def discover(roots, found, problems, stop, *, home):
+    from disk_cursor import discover as resume
+    return resume(home, roots, found, problems, stop)

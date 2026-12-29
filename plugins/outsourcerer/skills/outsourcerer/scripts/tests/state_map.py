@@ -12,6 +12,8 @@ JSON_STATE = r'(?<!check)\.state *= *\\?"' + WORD + r'\\?"'
 WRITES = {
     "team": r'team\["state"\] = "' + WORD + '"',
     "team_worker": r'worker\["state"\] = "' + WORD + '"',
+    "acp_session": r'\bsession\.state = "' + WORD + r'"',
+    "discovery": r'\bresult\["state"\] = "' + WORD + r'"',
     "hub_answer": r'\breturn "' + WORD + r'"',
     "difference": r'coverage\["assignment"\] = "' + WORD + r'"',
     "room_lifetime": r"\broomState = '" + WORD + "'",

@@ -284,8 +284,6 @@ unset OSRC_SPEND_OK OSRC_SPEND_GATE OSRC_CAP_GATE _OSRC_DISK_OVERRIDE_OK _OSRC_S
 # catalog. Every id here must exist: a retired one costs a wasted round trip on each delegation.
 OR_CHAIN_DEFAULT="z-ai/glm-5.2,deepseek/deepseek-v4-pro"
 
-# Absolute path to THIS script (for the reverse bridge / parity-codex AGENTS.md snippet).
-# Resolve via command -v first to handle PATH-invoked usage (bare `outsourcerer bg run ...`).
 SCRIPT_PATH="$(command -v -- "$0" 2>/dev/null || printf '%s' "$0")"
 # A Windows drive path (`C:/...` or `C:\...`, what Git Bash callers and the skill itself pass) is
 # absolute too: prefixing $PWD to it yields `$PWD/C:/...`, which breaks the lib/*.sh load below
@@ -296,7 +294,9 @@ case "$SCRIPT_PATH" in
   *)  SCRIPT_PATH="$PWD/$SCRIPT_PATH" ;;
 esac
 SCRIPT_DIR="$(dirname "$SCRIPT_PATH")"
-# ---- durable state home (jobs, model cache, ledger). NEVER /tmp. ----
+if [ "${OSRC_SOURCED:-}" != 1 ] && [ "${1:-}" = acp ]; then
+  _acp="$(python3 -I -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$SCRIPT_PATH")" || exit 1
+  exec python3 -I -B "$(dirname "$_acp")/lib/acp.py" "$_acp" "$OSRC_VERSION"; fi
 OSRC_HOME="${OSRC_HOME:-$HOME/.outsourcerer}"
 OSRC_JOBS="$OSRC_HOME/jobs"
 for _osrc_lib in "$SCRIPT_DIR"/lib/*.sh; do [ -r "$_osrc_lib" ] && . "$_osrc_lib"; done; unset _osrc_lib; declare -F _osrc_provider_alias >/dev/null || _osrc_provider_alias() { printf '%s' "${1:-}"; }; _osrc_spend_failclosed() { _osrc_spend_libs_ok 2>/dev/null && return 0; for _osrc_lib in ${_OSRC_SPEND_GATE_FNS:-_osrc_spend_gate _osrc_session_spend_gate _osrc_spend_ok _osrc_lane_spendable _osrc_dv_launch_prepare _osrc_dv_launch_id _osrc_session_relaunch_gated _osrc_session_model_gate _osrc_or_member_gate _osrc_cap_gate _osrc_session_cap_gate}; do eval "$_osrc_lib() { echo \"ERROR: a spend/cap gate library under \$SCRIPT_DIR/lib is missing or damaged; refusing to launch anything. Reinstall outsourcerer.\" >&2; exit 70; }"; done; unset _osrc_lib; }; _osrc_spend_failclosed  # re-run after the last lib load (line ~18616)
@@ -10951,8 +10951,7 @@ _status_line() {
   started="$(_job_field "$id" '.started')"; case "$started" in ''|'?'|*[!0-9]*) started="$(cat "$jd/started_at" 2>/dev/null)" ;; esac
   local agetxt agenum=0
   case "$started" in ''|*[!0-9]*) agetxt="?" ;; *) agenum=$(( now - started )); agetxt="${agenum}s" ;; esac
-  prog="$(tail -1 "$jd/progress" 2>/dev/null)"
-  case "$prog" in *OSRC::*) prog="OSRC::$(printf '%s' "${prog##*OSRC::}" | tr -d '"\\' )" ;; esac
+  prog="$(_job_progress "$jd")"
   acts="$(_job_acts "$jd" 2>/dev/null)"
   verb="$(_job_field "$id" '.verb')"
   case "$verb" in edit|research|yolo)
@@ -11002,7 +11001,7 @@ _job_json() {
     w=$(grep -aco '"name":"\(Write\|Edit\|MultiEdit\|NotebookEdit\)"' "$L" 2>/dev/null); w=${w:-0}
     b=$(grep -aco '"name":"Bash"' "$L" 2>/dev/null); b=${b:-0}
   fi
-  last="$(grep -aoE 'OSRC::(PROGRESS|PLAN|BLOCKED|NEED_INPUT|DONE)' "$L" 2>/dev/null | tail -1)"
+  last="$(_job_marker "$jd" name)"
   [ -s "$jd/last.txt" ] && rp="$jd/last.txt"
   jq -n --rawfile m "$jd/meta.json" --arg id "$id" --argjson team "$team_json" \
     --arg status "$st" --argjson exit "${exitc:-null}" \
@@ -11308,7 +11307,7 @@ _explain_evidence() {
 
 # cmd_explain <job-id> -> human-readable diagnosis of a job's terminal state.
 # Composes EXISTING helpers only (no new detection logic): _job_field for verb/model/provider,
-# _reconcile_status for the live state, _last_marker for the genuine terminal marker, _classify_job
+# _reconcile_status for the live state, _job_marker for the genuine terminal marker, _classify_job
 # for the routing verdict. Degrades gracefully: missing jq/meta.json/out.log/reason -> prints
 # "(not recorded)" / "(none)" rather than erroring. Reconciles READ-ONLY so a read never mutates
 # the job dir. rc 0 on success, non-zero only for a missing job id (die).
@@ -11336,7 +11335,7 @@ cmd_explain() {
   # run them through the secret redactor before printing — an injected key must not leak via explain.
   reason="$(_explain_redact < "$jd/reason" 2>/dev/null || printf '')"
   error="$(_explain_redact < "$jd/error" 2>/dev/null || printf '')"
-  local last; last="$(_last_marker "$jd/out.log" 2>/dev/null || printf '')"
+  local last; last="$(_job_marker "$jd" terminal | sed -E 's/^(OSRC::[A-Z_]+).*/\1/')"
   local verdict; verdict="$(_classify_job "$id" 2>/dev/null || printf '')"
   printf 'job:       %s\n' "$id"
   printf 'verb:      %s\n' "$verb"
@@ -11517,7 +11516,7 @@ cmd_wait() {
     # HEARTBEAT (to stderr so a caller's captured stdout stays clean): print on a state change
     # or when a NEW OSRC::PROGRESS marker lands, exactly like cmd_watch. The return code, not
     # the heartbeat, is what callers contract on.
-    prog="$(tail -1 "$jd/progress" 2>/dev/null)"
+    prog="$(_job_progress "$jd")"
     if [ "$st" != "$last" ] || { [ -n "$prog" ] && [ "$prog" != "$lastprog" ]; }; then
       _status_line "$id" >&2; last="$st"; lastprog="$prog"
     fi
@@ -11690,9 +11689,7 @@ _fanout_status() {
     # start time: meta.started -> started_at sentinel -> unknown (never epoch 0 => no meaningless huge age from an epoch-0 fallback).
     started="$(_job_field "$jid" '.started')"; case "$started" in ''|'?'|*[!0-9]*) started="$(cat "$jd/started_at" 2>/dev/null)" ;; esac
     now=$(date +%s); local agetxt; case "$started" in ''|*[!0-9]*) age=0; agetxt="?" ;; *) age=$(( now - started )); agetxt="${age}s" ;; esac
-    prog="$(tail -1 "$jd/progress" 2>/dev/null)"
-    # stream-json out.log makes progress a raw JSON blob; surface the human OSRC:: line and truncate.
-    case "$prog" in *OSRC::*) prog="OSRC::$(printf '%s' "${prog##*OSRC::}" | tr -d '"\\')" ;; esac
+    prog="$(_job_progress "$jd")"
     prog="$(printf '%s' "$prog" | cut -c1-72)"
     printf '%-24s %-9s %-7s %-22s %s\n' "$jid" "$st" "$agetxt" "$label" "$prog"
   done < "$gd/members.tsv"
@@ -16472,18 +16469,12 @@ session() {
 # A blocked delegate is reported DISTINCTLY from a working one (silence) and from a stalled one
 # (maybe-stuck). A quiet pane with a live process is NOT healthy when it is parked on a prompt.
 #
-# BACKSTOP, not the only mechanism: the heartbeat watches on a cadence, _warn_unwatched nags at next
-# contact, and wait/watch/rundown exist for active supervision. This is the one that fires at the
-# exact moment of walking away. Silence when everything is genuinely working. OSRC_BLIND_TURN_GUARD=0
-# disables it (escape hatch for tests / headless pipelines that don't want a turn-end refusal).
-#
-# Reads the snapshot AS-IS. It does NOT re-collect: it assumes the heartbeat (and the registry fix
-# on fix/0.10.1-hb that records end events and filters dead PIDs) keeps the fleet view fresh. This
-# guard never touches the registry writer. Returns 0 (healthy / no view / disabled) or 7 (refuse).
+# Read the heartbeat snapshot once. Only owned targets can cause a refusal (7).
 _blind_turn_guard() {
   [ "${OSRC_BLIND_TURN_GUARD:-1}" = "0" ] && return 0
   have jq || return 0
-  local snapshot needs
+  local snapshot needs targets; targets="$(_osrc_guard_targets)" || return 0
+  [ -n "$targets" ] || return 0
   snapshot="$(_fleet_snapshot_read 2>/dev/null)" || return 0   # no view yet -> heartbeat owns collection
   if ! _fleet_snapshot_fresh "$snapshot"; then
     printf '>>> [outsourcerer] blind-turn guard: fleet snapshot freshness is UNKNOWN, so stale blocked state was not used. Refresh supervision before relying on this view.\n' >&2
@@ -16506,8 +16497,8 @@ _blind_turn_guard() {
     # row's pid; there the sid match alone must keep excluding, as before.
     [ "$(printf '%s' "$self_anc" | wc -w | tr -d ' ')" -ge 2 ] 2>/dev/null && self_anc_usable=true ;;
   esac
-  # One bounded pass over the snapshot. Tab-separated: class \t owner \t id \t name \t waiting_for \t cwd
-  needs="$(printf '%s' "$snapshot" | jq -r --arg self_sid "$self_sid" --arg self_anc "$self_anc" --argjson self_anc_usable "$self_anc_usable" --arg others "$(_osrc_owned_by_others 2>/dev/null)" '
+  # Match complete IDs. An interactive peer may be busy for longer than the stall window.
+  needs="$(printf '%s' "$snapshot" | jq -r --arg self_sid "$self_sid" --arg self_anc "$self_anc" --argjson self_anc_usable "$self_anc_usable" --arg targets "$targets" '
     def clean(v): (v // "") | tostring | gsub("[[:cntrl:]]"; " ") | gsub(" +"; " ") | .[0:80];
     def caller: (.pid // null) as $p | .owner == "cc-peer"
       and (($p != null and ($self_anc | contains(" " + ($p | tostring) + " ")))
@@ -16515,18 +16506,23 @@ _blind_turn_guard() {
                and ($self_anc_usable == false
                     or $p == null
                     or ($self_anc | contains(" " + ($p | tostring) + " ")))));
-    .items[]
-    | select(caller | not) | select(((.job_id // .session_id // "") | tostring) as $i | $i == "" or ($others | contains(" " + $i + " ") | not))   # lib/owner_scope.sh
+    ($targets | split("\n")) as $owned
+    | .items[]
+    | select(caller | not)
+    | (.job_id // .session_id // "") as $id
+    | select(($id | type) == "string" and ($owned | index($id)) != null)
+    | select(.state != "unresponsive?" or
+        (((.owner == "cc-peer" or .owner == "external" or .kind == "interactive")
+          and (.cc_status == "busy" or .cc_status == "working")) | not))
     | select(.state == "blocked?" or .state == "blocked" or .state == "unresponsive?")
     | (if (.state == "blocked?" or .state == "blocked") then "needs-you" else "maybe-stuck" end) + "\t"
       + (.owner // "unknown") + "\t"
-      + ((.job_id // .session_id // "unknown") | tostring) + "\t"
+      + $id + "\t"
       + clean(.display_name // .task_summary // "(unnamed)") + "\t"
       + clean(.waiting_for // "") + "\t"
       + clean(.cwd // "-")' 2>/dev/null)" || return 0
   [ -n "$needs" ] || return 0
-  local n
-  n="$(printf '%s\n' "$needs" | grep -c .)"
+  local n; n="$(printf '%s\n' "$needs" | grep -c .)"
   printf '>>> [outsourcerer] blind-turn guard: %s live delegate(s) need you before you walk away:\n' "$n" >&2
   local cls owner id name why cwd
   while IFS=$'\t' read -r cls owner id name why cwd; do
