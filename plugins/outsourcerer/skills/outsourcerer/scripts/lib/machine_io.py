@@ -32,12 +32,12 @@ def run(argv, timeout, **opts):
             raise SystemExit(proc.returncode)
 
 
-def ssh(target):
+def ssh(target, mode=""):
     if not re.fullmatch(TARGET, target):
         raise SystemExit("machine: invalid ssh destination")
     # Inherit stdin, including for binary bundle responses. Discard even a
     # complete answer if SSH loses the channel before confirming its exit.
-    run(SSH + ["--", target, REMOTE], 30)
+    run(SSH + ["--", target, REMOTE], 2 if mode == "probe" else 30)
 
 
 def active(root):
@@ -94,7 +94,7 @@ if __name__ == "__main__":
     try:
         op = sys.argv[1]
         if op == "ssh":
-            ssh(sys.argv[2])
+            ssh(*sys.argv[2:])
         elif op == "hash":
             print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())
         elif op == "clone":

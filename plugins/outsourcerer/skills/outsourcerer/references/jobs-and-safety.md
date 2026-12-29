@@ -77,8 +77,8 @@ moved stays quiet.
 
 ### Queue a local heavy command
 
-Use `heavy where` to preview the size and queue decision without starting a command or
-writing files. Use the same `OSRC_HOME` in each session to share one queue per machine.
+Use `heavy where` to preview the size and queue decision without running the command
+or taking a ticket. Use the same `OSRC_HOME` in each session to share one queue per machine.
 
 ```bash
 outsourcerer heavy where -- cargo test
@@ -91,6 +91,24 @@ outsourcerer heavy status
 outsourcerer heavy quiet 15m
 outsourcerer heavy resume
 ```
+
+**Compare places.** With [registered computers](machines.md), `heavy where -- cargo test`
+shows the local decision, one reason per worker and the preferred place. A local
+start wins, including a smaller worker count. Remote comparisons use the full
+request. Only numeric capacity answers are cached, for five seconds. Without
+registered computers the preview and queue keep their local behavior.
+
+**A waiting command stays here.** On its first wait, `heavy run` can print one
+alternative for a clean committed checkout. Cancel the local wait and confirm
+the command has not started before using it. A named computer receives a
+`bg --on NAME run` agent brief only if you run the printed command.
+
+**Cloud needs approval.** A suggestion requires a matching local origin branch
+at HEAD, permission to share, hosted-session consent, a usable subscription or
+free vehicle and no conflicting lane. `OSRC_HEAVY_LOCAL=1` suppresses cloud.
+Only a waiting command can prepare a pinned brief. The printed `cloud start`
+command checks the live branch, consent and spending again when you run it.
+The planner never starts a hosted session or grants spending permission.
 
 **Size.** Each explicit value wins independently. Use positive whole cores and GB
 (1024 MB per GB). These are estimates. Defaults in cores/GB are 6/6 for builds,

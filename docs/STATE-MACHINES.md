@@ -256,6 +256,7 @@ One delegated run. State: `$OSRC_JOBS/<id>/status`. Words and readers: `lib/job_
 
 | From | Event | To | Code |
 |---|---|---|---|
+| launching | auto stayed here, retry while the local planner reports too little room | launching | `_osrc_slots_wait` |
 | launching | a machine-wide slot is free and the delegate is about to start | running | `_supervise` |
 | launching | refused launch, or no process within the launch grace | failed | `_reconcile_status` |
 | launching | `cancel` | canceled | `_osrc_job_mark_canceled` |
@@ -321,6 +322,7 @@ read reclaims abandoned places. A quiet reservation survives its owner until exp
 |---|---|---|---|
 | absent | join in arrival order within priority | waiting | `_osrc_admit_step` |
 | waiting | earlier request, quiet time or insufficient room, retry | waiting | `_osrc_admit_step` |
+| waiting | first wait, suggest an eligible agent destination once and keep the local ticket | waiting | `_osrc_admit` |
 | waiting | at the front or first eligible light job beside a solo holder | running | `_osrc_admit_step` |
 | waiting | canceled, loop lock timeout or waiter died | absent | `_osrc_admit_step` |
 | running | exit, failed launch, signal or dead holder | absent | `_osrc_admit_step` |
@@ -344,6 +346,7 @@ keeps other heavy jobs out until exit.
 | From | Event | To | Code |
 |---|---|---|---|
 | sized | take a place in the queue | waiting | `_osrc_admit_step` |
+| waiting | compare places once, keep waiting locally even if a probe fails or times out | waiting | `_osrc_place_hint` |
 | waiting | quiet window ends at its deadline or on resume | waiting | `_osrc_admit_step` |
 | waiting | behind another waiter until it starts, leaves or loses priority | waiting | `_osrc_admit_step` |
 | waiting | exclusive loop check, solo startup or another heavy job blocks sharing | waiting | `decide` |
@@ -754,11 +757,15 @@ state the other side confirmed; answers that arrive late never move it back. **O
 the work may run somewhere else.** `bg --on` saves the destination before sending. A finished job
 stays unknown here until its branch arrives and Git verifies its head and base.
 
-<!-- machine: sent; files: lib/machine.sh; start: offered; final: refused done failed blocked canceled -->
+<!-- machine: sent; files: lib/machine.sh lib/load-places.sh lib/machine-cli.sh; start: choosing; final: local refused done failed blocked canceled; derived: choosing -->
 
 | From | Event | To | Code |
 |---|---|---|---|
+| choosing | auto fits here, checkout cannot move or no worker qualifies before timeout | local | `_machine_route` |
+| choosing | named worker or best eligible worker, save destination before sending | offered | `_machine_offer` |
 | offered | the other computer saved the job | accepted | `_machine_apply` |
+| offered | confirmed loss of room, auto can fall back locally under a new id | refused | `_machine_apply` |
+| unknown | same id retried, host confirms it refused the offer | refused | `_machine_sync` |
 | offered | no answer, or an answer that makes no sense | unknown | `_machine_unsure` |
 | offered | withdrawn before it arrived: the id is reserved there, so a late offer is refused | refused | `_machine_reclaim` |
 | accepted | a worker started | running | `_machine_apply` |
@@ -793,6 +800,7 @@ so two offers, or an offer and a withdrawal, cannot both win. An unreadable reco
 | From | Event | To | Code |
 |---|---|---|---|
 | absent | offer | accepted | `_mhost_offer` |
+| absent | fresh check finds no room, save the reason and reserve this id against retries | refused | `_mhost_offer` |
 | absent | withdrawal: reserves the id | refused | `_mhost_withdraw` |
 | absent | cancel: reserves the id | canceled | `_mhost_cancel` |
 | accepted | one worker takes it | running | `_mhost_start` |

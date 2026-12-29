@@ -12,7 +12,7 @@ _machine_target() {
 }
 
 _machine_probe() {
-  printf '%s\n' '{"v":1,"op":"doctor","id":"probe"}' | _machine_transport "$1" |
+  printf '%s\n' '{"v":1,"op":"doctor","id":"probe"}' | _machine_transport "$@" |
     jq -cse 'select(length==1) | .[0] | select(.v==1 and .id=="probe" and
       (.room | type=="number" and .>=0 and .<=100000 and floor==.) and
       (.gaps | type=="array" and all(type=="string" and test("^(fixable|needs-you) [ -~]+\\z"))))'
@@ -30,20 +30,11 @@ _machine_doctor() {
     echo "fixable check the remote Outsourcerer installation and jq on PATH"
     return 1
   fi
-  jq -r '.gaps[], "free job slots: \(.room)"' <<<"$probe"
+  jq -r '.gaps[], "free job slots: \(.room)",
+    (if (.load|type)!="object" then "load readings: unknown" else empty end),
+    (.load // {} | to_entries[] | select(.key | test("^[a-z_]+\\z")) |
+     select(.value|type=="number") | "\(.key): \(.value)")' <<<"$probe"
   jq -e '.gaps==[] and .room>0' <<<"$probe" >/dev/null
-}
-
-_machine_pick() {
-  local f name probe room best="" max=0
-  for f in "$OSRC_HOME"/machines/hosts/*; do
-    [ -f "$f" ] || continue
-    name="${f##*/}"
-    probe="$(_machine_probe "$(_machine_target "$name")" 2>/dev/null)" || continue
-    room="$(jq -er 'select(.gaps==[]) | .room' <<<"$probe")" || continue
-    if [ "$room" -gt "$max" ]; then best="$name"; max="$room"; fi
-  done
-  [ -n "$best" ] && printf '%s' "$best"
 }
 
 cmd_machine() {
@@ -71,7 +62,7 @@ cmd_machine() {
 }
 
 _machine_bg() {
-  local name="$1" verb="$2" root repo base dirty job target id hash brief account=""
+  local name="$1" verb="$2" root repo base dirty job target id hash brief account="" start_dir="$PWD"
   local OSRC_CAPS="${OSRC_CAPS:-}" OSRC_ACCOUNT="${OSRC_ACCOUNT:-}" OSRC_ACCOUNT_DIR=""
   shift 2
   case "$verb" in run|edit) ;; *) die "machine: use run or edit" ;; esac
@@ -108,15 +99,25 @@ $dirty"
     die "machine: need a credential-free HTTPS or Git SSH origin, a valid route and a brief below 64 KB"
   _secret_scan "$brief" "$_OSRC_PIN_DISP" hosted || die "machine: secret check failed"
   [ "${OSRC_SECRET_HIT_COUNT:-0}" = 0 ] || die "machine: remove possible secrets from the brief"
-  if [ "$name" = auto ]; then name="$(_machine_pick)" || die "machine: no registered worker has room, check machine doctor NAME"; fi
   target="$(_machine_target "$name")" || die "machine: unknown computer $name"
   id="m-$(_new_job_id)"
   _machine_reserve "$id" "$verb" "$brief" || die "machine: could not reserve plan usage"
-  _machine_offer "$id" "$name" "$job" "$target" "$root" || {
+  if ! _machine_offer "$id" "$name" "$job" "$target" "$root"; then
     _machine_exists "$id" || die "machine: could not save the offer"
     echo "machine: can't check whether it started. Use status $id, do not resubmit." >&2
-  }
+  elif [ "${_bg_on:-}" = auto ] && jq -e '
+       .state=="refused" and .known=="refused" and (.cancel|not) and (.withdraw|not)
+     ' "$(_machine_file "$id")" >/dev/null; then
+    cd "$start_dir" || return 1
+    printf 'machine: %s refused %s (%s), joining the local background queue.\n' "$name" "$id" \
+      "$(jq -r '.reason | gsub("[[:cntrl:]]";" ") | .[:160]' "$(_machine_file "$id")")" >&2
+    _bg_on=""
+    return 0
+  fi
   echo "$id"
+  if [ "$(_machine_get "$id" state)" = refused ]; then
+    jq -r '"machine: refused, " + (.reason | gsub("[[:cntrl:]]";" ") | .[:160])' "$(_machine_file "$id")" >&2
+  fi
   echo "machine: $name, $(_machine_get "$id" state). Use wait $id or cancel $id." >&2
 }
 

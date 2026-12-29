@@ -115,6 +115,98 @@ date +%s > "$TMP/there/jobs/queued/started_at"
 ( OSRC_JOBS="$TMP/there/jobs"; _machine_cancel pending )
 eq "cancel reaches the normal bg job" "$(st pending) $(cat "$TMP/there/jobs/queued/status")" "canceled canceled"
 
+# The previous host accepted after the last core disappeared. Exercise both
+# sides of the durable decision, including a replay after conditions reverse.
+room_fixture() (
+  export OSRC_HOME="$TMP/room"
+  mkdir -p "$OSRC_HOME/machine-host" "$OSRC_HOME/heavy-admission"
+  jq -cn '{cap:1,time:now}' > "$OSRC_HOME/machine-host/worker.json"
+  _osrc_admit_capacity() { max_cpu=8; max_mb=32768; }
+  _osrc_disk_readings() { echo '99999999 10000 5000 1000'; }
+  osrc_mac_load() { echo "idle_cores=$idle available_mb=32000 memory_pressure=0 load_per_core=0"; }
+  idle=8
+  echo "$(( $(date +%s) + 60 )) private-owner" > "$OSRC_HOME/heavy-admission/quiet"
+  _mhost_doctor probe | jq -e '.room==1 and .load.quiet_s>0 and .load.idle_cores==8 and
+    .load.available_mb==32000 and .load.disk_kb==99999999 and (.load|all(type=="number")) and
+    (tostring|contains("private-owner")|not)' >/dev/null || exit 1
+  echo '1 expired' > "$OSRC_HOME/heavy-admission/quiet"
+  routed="$(jq -c --arg hash "$(printf hello | _machine_hash)" '.+{brief:"hello",hash:$hash,verb:"run",
+    route:{provider:"codex",model:"luna",disp:"codex"}}' <<<"$JOB")"
+  idle=0
+  _mhost_offer gone "$routed" | jq -e '.state=="refused" and (.reason|contains("cores"))' >/dev/null || exit 1
+  idle=8
+  _mhost_offer gone "$routed" | jq -e '.state=="refused"' >/dev/null || exit 1
+  _mhost_offer first "$routed" | jq -e '.state=="accepted"' >/dev/null || exit 1
+  _mhost_offer first "$routed" | jq -e '.state=="accepted"' >/dev/null || exit 1
+  _mhost_offer second "$routed" | jq -e '.state=="refused" and (.reason|contains("slot"))' >/dev/null
+)
+room_fixture && ok "numeric doctor, fresh check, refusal and acceptance survive replay" || bad "room recheck"
+
+# Old auto always contacted every worker, in sequence, even when this computer fit.
+probe_fixture() (
+  export OSRC_HOME="$TMP/probes"
+  mkdir -p "$OSRC_HOME/machines/hosts"
+  for name in a b; do echo "$name" > "$OSRC_HOME/machines/hosts/$name"; done
+  _osrc_admit_capacity() { max_cpu=8; max_mb=32768; }
+  _osrc_disk_readings() { echo '99999999 10000 5000 1000'; }
+  osrc_mac_load() { echo "idle_cores=$idle available_mb=32000 memory_pressure=0 load_per_core=0"; }
+  _osrc_checkout_ready() { return 0; }
+  _machine_transport() {
+    local i
+    cat >/dev/null
+    echo "$1" >> "$OSRC_HOME/count"
+    : > "$OSRC_HOME/$1"
+    for i in 1 2 3 4 5 6 7 8 9 10; do
+      [ -e "$OSRC_HOME/a" ] && [ -e "$OSRC_HOME/b" ] && break
+      sleep .05
+    done
+    [ -e "$OSRC_HOME/a" ] && [ -e "$OSRC_HOME/b" ] || return 255
+    if [ "$1" = b ]; then echo '{"v":1,"id":"probe","room":99,"gaps":[]}'; return; fi
+    idle=8 _mhost_doctor probe here
+  }
+  idle=8
+  [ -z "$(_machine_pick)" ] && [ ! -f "$OSRC_HOME/count" ] || exit 1
+  idle=0
+  [ "$(_machine_pick)" = a ] && [ "$(_machine_pick)" = a ] || exit 1
+  [ "$(wc -l < "$OSRC_HOME/count")" -eq 2 ] || exit 1
+  : > "$OSRC_HOME/plan-here"
+  _osrc_place_slot "$OSRC_HOME" && exit 1
+  idle=8 _osrc_place_slot "$OSRC_HOME"
+)
+probe_fixture && ok "local fast path, parallel doctors, cache and local retry" || bad "placement probes"
+
+# Previously a refusal was terminal even in auto mode. Lose the SSH exit on
+# the same answer and the local launch path must stay closed.
+fallback_fixture() (
+  export OSRC_HOME="$TMP/fallback"
+  mkdir -p "$OSRC_HOME/machines/hosts"
+  echo fixture > "$OSRC_HOME/machines/hosts/desk"
+  _machine_pick() { echo desk; }
+  _machine_reserve() { return 0; }
+  _secret_scan() { OSRC_SECRET_HIT_COUNT=0; }
+  _new_job_id() { echo "$trial"; }
+  git() {
+    case "$1" in
+      rev-parse) if [ "$2" = --verify ]; then printf '%040d\n' 1; else pwd; fi ;;
+      status) return 0 ;;
+      config) echo https://example.invalid/demo.git ;;
+      *) return 1 ;;
+    esac
+  }
+  _machine_transport() {
+    jq -c '{v:1,id,state:"refused",reason:"memory pressure"}'
+    [ "$trial" = confirmed ]
+  }
+  PROVIDER=codex; _OSRC_PIN_MODEL=luna; _OSRC_PIN_DISP=codex
+  trial=confirmed; _bg_on=auto
+  _machine_route run -m luna 'check' >/dev/null 2>&1 || exit 1
+  [ -z "$_bg_on" ] && [ "$(st m-confirmed)" = refused ] || exit 1
+  trial=lost; _bg_on=auto
+  _machine_route run -m luna 'check' >/dev/null 2>&1 || exit 1
+  [ "$_bg_on" = auto ] && [ "$(st m-lost)" = unknown ]
+)
+fallback_fixture && ok "only confirmed refusal returns auto to the local queue" || bad "unsafe fallback"
+
 # Separate state, login and checkout on each side, a real detached supervisor
 # and a real incremental bundle. Only the network and the model are fixtures.
 export REAL_GIT="$(command -v git)" ENGINE="$SRC" FIXTURE="$TMP"
@@ -129,7 +221,7 @@ done
 while [ "$1" != -- ]; do shift; done
 [ "$#" = 3 ] && [ "$3" = 'PATH="/opt/homebrew/bin:/usr/local/bin:$PATH" "$HOME/.outsourcerer/bin/outsourcerer.sh" machine rpc' ] || exit 98
 case "$2" in
-  busy) cat >/dev/null; echo '{"v":1,"id":"probe","room":0,"gaps":[]}'; exit ;;
+  busy) cat >/dev/null; echo '{"v":1,"id":"probe","room":99,"gaps":[]}'; exit ;;
   offline) exit 255 ;;
   user@desk) ;;
   *) exit 97 ;;
@@ -143,7 +235,12 @@ if [ "$op" = bundle ] && mkdir "$FIXTURE/first-transfer" 2>/dev/null; then
   bash "$ENGINE" machine rpc <<<"$req"
   exit 255
 fi
-exec bash "$ENGINE" machine rpc <<<"$req"
+exec bash -c '
+  OSRC_SOURCED=1 . "$0" >/dev/null 2>&1
+  _osrc_admit_capacity() { max_cpu=8; max_mb=32768; }
+  _osrc_disk_readings() { echo "99999999 10000 5000 1000"; }
+  osrc_mac_load() { echo "idle_cores=8 available_mb=32000 memory_pressure=0 load_per_core=0"; }
+  cmd_machine rpc' "$ENGINE" <<<"$req"
 SSH
 cat > "$TMP/bin/git" <<'GIT'
 #!/bin/bash
@@ -192,6 +289,7 @@ desktop() { ( cd "$TMP/desktop" && fixture desktop bash "$SRC" "$@" ); }
 cd "$TMP/origin" || exit 1
 fixture client git init -q && echo ignored.txt > .gitignore && fixture client git add .gitignore &&
   fixture client git commit -qm base && fixture client git remote add origin https://example.invalid/project.git || exit 1
+fixture client git update-ref refs/remotes/origin/main HEAD || exit 1
 echo private > ignored.txt
 client machine add desk user@desk && client machine add busy && client machine add gone offline || exit 1
 eq "list registered name and target" "$(client machine ls | grep desk)" $'desk\tuser@desk'
@@ -214,6 +312,7 @@ refusal="$(client bg --on desk edit -m luna 'test exclusion' 2>&1)"
 case "$refusal" in *exclud*) ok "sender checks exclusions" ;; *) bad "no exclusion: $refusal" ;; esac
 client exclude rm luna >/dev/null || exit 1
 eq "exclusion happens before transport" "$(wc -l < "$TMP/ssh.log")" "$before"
+client heavy quiet 2m >/dev/null || exit 1
 jobid="$(client bg --on auto edit -m luna 'Write answer, preserve $(touch injected) as data')" || bad "dispatch"
 if [ -n "$jobid" ]; then
   record="$TMP/client/state/machines/jobs/$jobid.json"

@@ -214,10 +214,20 @@ def read_ticket(path):
                   int(stamp), int(scalable), int(path.suffix[1:]), cs, gs, mode == "alone")
 
 
-def decide(job, running, cpu, mb, sample, sampled, pressure):
+def resources(running, cpu, mb, sample, sampled):
     cap, memory = budget(cpu, mb)
     available = number(sample, "available_mb")
     free = number(sample, "idle_cores")
+    fresh = [r for r in running if r.stamp >= sampled - FRESH]
+    promised = sum(r.cores for r in fresh)
+    room = cap if free is None else min(cpu, free) - (cpu - cap)
+    ram = None if available is None else min(mb or available, available) - (mb - memory) - sum(r.gb for r in fresh) * 1024
+    return available, free, promised, max(0, math.floor(room) - promised), ram
+
+
+def decide(job, running, cpu, mb, sample, sampled, pressure):
+    cap, memory = budget(cpu, mb)
+    available, free, promised, room, ram = resources(running, cpu, mb, sample, sampled)
     state = "waiting"
     if any(not r.cores for r in running) or (not job.cores and running):
         return state, 0, "exclusive loop check"
@@ -240,12 +250,8 @@ def decide(job, running, cpu, mb, sample, sampled, pressure):
         return state, 0, "needs to run alone"
     if (not mb or available is None or free is None) and running:
         return state, 0, "unknown readings, running one at a time"
-    fresh = [r for r in running if r.stamp >= sampled - FRESH]
-    room = cap if free is None else min(cpu, free) - (cpu - cap)
-    room = max(0, math.floor(room) - sum(r.cores for r in fresh))
     short_mem = False
     if available is not None:
-        ram = min(mb or available, available) - (mb - memory) - sum(r.gb for r in fresh) * 1024
         short_mem = ram < job.gb * 1024
         if short_mem and (running or not auto_mem):
             if available < job.gb * 1024:
@@ -253,7 +259,7 @@ def decide(job, running, cpu, mb, sample, sampled, pressure):
             return state, 0, f"memory {max(0, ram):g} MB after reserve, need {job.gb * 1024} MB"
     short_cpu = room < job.cores
     if short_cpu and not (job.scalable and room >= 2) and (running or not auto_cpu):
-        return state, 0, f"cores {sum(r.cores for r in fresh)}/{cpu} reserved, {room} usable, need {job.cores}"
+        return state, 0, f"cores {promised}/{cpu} reserved, {room} usable, need {job.cores}"
     # A new solo claim still needs an empty machine.
     if fills or short_mem or (short_cpu and not running):
         workers = 0
@@ -263,6 +269,114 @@ def decide(job, running, cpu, mb, sample, sampled, pressure):
     if short_cpu:
         return "reduced", room, ""
     return "full", 0, ""
+
+
+def snapshot(running, waiting, cpu, mb, sample, sampled, pressure, quiet):
+    """Only counters cross the wire. Unknown is -1, never a guessed capacity."""
+    available, free, promised, room, ram = resources(running, cpu, mb, sample, sampled)
+    def reading(key):
+        value = number(sample, key)
+        return int(value) if value is not None else -1
+    level = reading("memory_pressure")
+    if level == -1:
+        level = int(memory_pressure(unknown=-1))
+    return dict(idle_cores=reading("idle_cores"), available_mb=reading("available_mb"),
+                memory_pressure=level, disk_kb=reading("disk_kb"), floor_kb=reading("floor_kb"),
+                promised_cores=promised, queue=len(waiting), quiet_s=int(quiet or 0),
+                busy=int(bool(pressure)), exclusive=int(any(r.alone or not r.cores for r in running)),
+                usable_cores=room if free is not None else -1,
+                usable_mb=max(0, int(ram)) if mb and available is not None else -1)
+
+
+def fit(reply, cores, need):
+    """Compare only validated numbers. Never quote a peer's reason in a suggestion."""
+    if not isinstance(reply, dict):
+        return "no answer", ()
+    slots = reply.get("room")
+    if type(slots) is not int or not 0 <= slots <= 100000:
+        return "unknown job slots", ()
+    if not slots:
+        return "no free job slot", ()
+    if reply.get("gaps") != []:
+        return "worker needs attention", ()
+    data = reply.get("load")
+    fields = ("idle_cores", "available_mb", "memory_pressure", "disk_kb", "floor_kb",
+              "promised_cores", "queue", "quiet_s", "busy", "exclusive", "usable_cores", "usable_mb",
+              "lane_mb", "pending")
+    if not isinstance(data, dict) or not all(type(data.get(k)) is int and 0 <= data[k] < 10**12 for k in fields):
+        return "unknown load readings", ()
+    if data["quiet_s"]:
+        return f'quiet for {data["quiet_s"]}s', ()
+    if data["busy"]:
+        return "load or swap above limit", ()
+    if data["memory_pressure"]:
+        return "memory pressure", ()
+    if data["disk_kb"] < data["floor_kb"]:
+        return "disk below launch limit", ()
+    if data["exclusive"]:
+        return "exclusive job running", ()
+    if data["queue"]:
+        return "heavy work waiting", ()
+    # The worker launches an agent even when the suggested task is a heavy check.
+    lane = max(1, data["lane_mb"])
+    free = min(data["idle_cores"], data["usable_cores"]) - data["pending"]
+    ram = min(data["available_mb"], data["usable_mb"]) - data["pending"] * lane
+    if free < cores:
+        return f"{max(0, free)} usable cores, need {cores}", ()
+    if ram < max(need, lane):
+        return f"{max(0, ram)} MB usable, need {max(need, lane)} MB", ()
+    return f"{free} usable cores and {ram} MB free", (free, ram, slots)
+
+
+def rank(local, peers, cores, need, move, cloud):
+    """Local admission has already applied queue order and worker scaling."""
+    reasons, candidates = {}, []
+    for name, reply in sorted(peers.items()):
+        reason, score = fit(reply, cores, need)
+        reasons[name] = move or reason
+        if score and not move:
+            candidates.append((name, score))
+    if local:
+        return "here", "", reasons
+    if candidates:
+        return "on", max(candidates, key=lambda item: item[1])[0], reasons
+    return ("cloud" if cloud and not move else "wait"), "", reasons
+
+
+def places(mode, spec, move, cloud):
+    here = json.loads(sys.stdin.readline())
+    peers = {}
+    for line in sys.stdin:
+        name, value = line.rstrip("\n").split("\t", 1)
+        if not re.fullmatch(r"[a-z0-9][a-zA-Z0-9._-]{0,63}", name) or name == "auto":
+            continue
+        peers[name] = json.loads(value)
+    if mode in ("check", "auto"):
+        cores, need = 1, 0
+        reason, score = fit(here, cores, need)
+        if mode == "check":
+            if not score:
+                print(reason)
+            return
+        local = bool(score)
+    else:
+        cores, gb = spec.split()[:2]
+        cores, need = int(cores), int(gb) * 1024
+        local = here["fits"]
+    pick, name, reasons = rank(local, peers, cores, need, move, cloud)
+    if mode == "auto":
+        if name:
+            print(name)
+    elif mode == "hint":
+        print(pick, name)
+    else:
+        print("here:", here["description"])
+        for host, why in reasons.items():
+            print(f"on {host}: {why}")
+        if cloud:
+            print(f"cloud: {cloud} available with approval")
+        print("pick:", {"here": "here", "on": f"on {name} (agent job)",
+                        "cloud": "offer cloud", "wait": "wait here"}[pick])
 
 
 def plan(directory, action, me, owner, project, cpu, mb, sample, sampled, pressure, quiet, spec):
@@ -279,10 +393,13 @@ def plan(directory, action, me, owner, project, cpu, mb, sample, sampled, pressu
         try:
             ticket = read_ticket(directory / name)
         except FileNotFoundError:
-            if action == "where":
+            if action in ("where", "compare", "room"):
                 continue
             raise
         (running if name.startswith("running.") else waiting).append(ticket)
+    if action == "room":
+        print(json.dumps(snapshot(running, waiting, cpu, mb, sample, int(sampled), pressure, quiet)))
+        return 0
     current = None
     if action != "status":
         cores, gb, kind, key, scalable, cs, gs = spec.split()
@@ -342,8 +459,9 @@ def plan(directory, action, me, owner, project, cpu, mb, sample, sampled, pressu
             verdict += f" alongside {solo.owner} pid={solo.pid} running for {solo.elapsed(now)}"
         if action == "status":
             print(f"waiting {w.summary()} for {w.elapsed(now)}: {verdict}")
-        elif action == "where":
-            print(f"{kind} project={project}, {cores} cores ({cs}), {gb} GB ({gs}): {verdict}")
+        elif action in ("where", "compare"):
+            description = f"{kind} project={project}, {cores} cores ({cs}), {gb} GB ({gs}): {verdict}"
+            print(description if action == "where" else json.dumps(dict(fits=not reason, description=description)))
         else:
             print(state, f"{w.seq:012d}", workers, reason)
     return 0
@@ -437,18 +555,18 @@ class Sampler:
         return self.peak
 
 
-def memory_pressure():
+def memory_pressure(unknown=False):
     try:
         if sys.platform == "darwin":
             p = subprocess.run(["sysctl", "-n", "kern.memorystatus_vm_pressure_level"],
                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                stderr=subprocess.DEVNULL, timeout=.3)
-            return p.returncode == 0 and int(p.stdout) >= 2
+            return int(p.stdout) >= 2 if p.returncode == 0 else unknown
         fields = dict(re.findall(r"^(MemTotal|MemAvailable):\s+(\d+)",
                                  Path("/proc/meminfo").read_text(encoding="utf-8"), re.M))
         return int(fields["MemAvailable"]) * 20 < int(fields["MemTotal"])
     except (OSError, KeyError, ValueError, subprocess.TimeoutExpired):
-        return False
+        return unknown
 
 
 def save(directory, row):
@@ -631,6 +749,9 @@ def execute(directory, spec, workers, argv):
 
 
 def main(op, *args):
+    if op == "places":
+        places(*args)
+        return 0
     if op == "idle":
         print(idle(int(args[0])))
         return 0

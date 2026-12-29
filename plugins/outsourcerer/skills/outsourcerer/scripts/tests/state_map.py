@@ -85,7 +85,7 @@ WRITES = {
     "rules": r'\["state"\] = "' + WORD + r'"',
     "decision_memory": r'\bstate = "' + WORD + r'"',
     "review": JSON_STATE,
-    "sent": JSON_STATE,
+    "sent": JSON_STATE + r'|(?P<local>_bg_on="")',
     "hosted": JSON_STATE + r'|_mhost_end "\$id" ' + WORD,
     "lane": r"printf (live|ready|done|failed|gone)\b",
 }

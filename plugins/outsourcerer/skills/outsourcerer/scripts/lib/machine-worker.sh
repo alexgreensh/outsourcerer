@@ -5,30 +5,42 @@ _mhost_active() { python3 -I "$_OSRC_FACTORY_DIR/lib/machine_io.py" active "$OSR
 
 _mhost_doctor() {
   local root="$OSRC_HOME/machine-host" room=0 cap age tool f queued=0 gaps="" _OSRC_SLOTS_N=0
+  local load lane="${OSRC_FACTORY_LANE_MB:-768}" pending=0 active
   for tool in git python3; do
     command -v "$tool" >/dev/null || gaps="$gaps
 fixable install $tool on the worker"
   done
   [ ! -d "$OSRC_HOME" ] || [ -w "$OSRC_HOME" ] || gaps="$gaps
 needs-you make the worker state folder writable"
-  age="$(jq -er 'now-.time|floor' "$root/worker.json" 2>/dev/null)"
+  if [ "${2:-}" = here ]; then
+    age=0; cap="$(_osrc_slots_max)" || return 1
+  else
+    age="$(jq -er 'now-.time|floor' "$root/worker.json" 2>/dev/null)" || age=""
+  fi
   if [ -z "$age" ] || [ "$age" -gt 45 ]; then
     gaps="$gaps
 needs-you sign in and run machine worker in Terminal"
   else
-    cap="$(jq -er '.cap' "$root/worker.json")" || return 1
+    [ "${2:-}" = here ] || cap="$(jq -er '.cap' "$root/worker.json")" || return 1
+    [[ "$cap" =~ ^[0-9]{1,8}$ ]] || return 1
     [ "$cap" != 0 ] || cap=100000
-    _osrc_slots_count "$OSRC_HOME"/job-slots/run.*
-    for f in "$OSRC_HOME"/job-slots/wait.*; do [ ! -f "$f" ] || queued=$((queued+1)); done
+    _osrc_slots_count --preview "$OSRC_HOME"/job-slots/run.* "$OSRC_HOME"/job-slots/wait.* >/dev/null
+    active="$(_mhost_active)" || return 1
     while read -r _ f; do
+      [ -n "$f" ] || continue
       [ -f "$OSRC_HOME/job-slots/run.$f" ] || _osrc_slots_queued "$f" || queued=$((queued+1))
-    done < <(_mhost_active)
+      [ -f "$OSRC_HOME/job-slots/run.$f" ] || pending=$((pending+1))
+    done <<< "$active"
     room=$((cap - _OSRC_SLOTS_N - queued))
     if [ "$room" -le 0 ]; then room=0; gaps="$gaps
 fixable wait for a free job slot"; fi
   fi
-  jq -cn --arg id "$1" --argjson room "$room" --arg gaps "$gaps" \
-    '{v:1,id:$id,room:$room,gaps:($gaps|split("\n")|map(select(length>0)))}'
+  _osrc_admit_number "$lane" || lane=768
+  load="$(_osrc_load_room)" || load='{}'
+  jq -cn --arg id "$1" --argjson room "$room" --arg gaps "$gaps" --argjson load "$load" \
+    --argjson lane "$lane" --argjson pending "$pending" \
+    '{v:1,id:$id,room:$room,gaps:($gaps|split("\n")|map(select(length>0))),
+      load:($load + {lane_mb:$lane,pending:$pending})}'
 }
 
 _mhost_bundle() {

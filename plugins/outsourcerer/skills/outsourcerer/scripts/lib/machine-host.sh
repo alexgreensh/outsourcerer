@@ -23,7 +23,8 @@ _mhost_create() {
   local f tmp rc; f="$(_mhost_file "$1")"
   ( umask 077; mkdir -p "${f%/*}" ) 2>/dev/null || return 2
   tmp="$(umask 077; mktemp "${f%/*}/.new.XXXXXX")" || return 2
-  jq -cn --arg id "$1" --argjson job "$3" "{id:\$id,job:\$job,created:(now|floor)} | $2" > "$tmp" 2>/dev/null || { rm -f "$tmp"; return 2; }
+  jq -cn --arg id "$1" --argjson job "$3" --arg why "${4:-}" \
+    "{id:\$id,job:\$job,created:(now|floor)} | $2" > "$tmp" 2>/dev/null || { rm -f "$tmp"; return 2; }
   ln "$tmp" "$f" 2>/dev/null; rc=$?   # fails when the name exists: two offers cannot both win
   rm -f "$tmp"
   [ "$rc" = 0 ] && return 0
@@ -52,13 +53,31 @@ _machine_valid_job() {
       (.hash | type=="string" and test("^[0-9a-f]{64}\\z")) else true end)' >/dev/null 2>&1
 }
 
+# Serialize the fresh reading with creation. A duplicate must see the original
+# receipt even if the job itself now takes the last slot.
+_mhost_admit() (
+  local lock="$OSRC_HOME/machine-host/admission" why
+  _osrc_guarded_mutex_acquire "$lock" || return 2
+  trap '_osrc_guarded_mutex_release "$lock"' EXIT
+  [ ! -e "$(_mhost_file "$1")" ] || return 1
+  why="$(_mhost_doctor probe | _osrc_load_py places check '' '' '')" || why="cannot check room"
+  if [ -n "$why" ]; then
+    _mhost_create "$1" '.state="refused" | .reason=$why' "$2" "$why"
+  else
+    _mhost_create "$1" '.state="accepted"' "$2"
+  fi
+)
+
 _mhost_offer() {   # <id> <job-json>
   local rc
   printf '%s' "$2" | _machine_valid_job || { _mhost_error "bad job"; return 1; }
   if jq -e 'has("route")' <<<"$2" >/dev/null; then
     [ "$(jq -j .brief <<<"$2" | _machine_hash)" = "$(jq -r .hash <<<"$2")" ] || { _mhost_error "brief mismatch"; return 1; }
+    _mhost_admit "$1" "$2"; rc=$?
+  else
+    # Old receipts without a pinned route cannot launch a worker.
+    _mhost_create "$1" '.state="accepted"' "$2"; rc=$?
   fi
-  _mhost_create "$1" '.state="accepted"' "$2"; rc=$?
   [ "$rc" != 2 ] || { _mhost_error "cannot save the job"; return 1; }
   # Sent twice is fine; the same id for other work is not. A withdrawn id has no job and stays refused.
   if [ "$rc" = 1 ] && ! jq -e --argjson job "$2" '.job == null or .job == $job' "$(_mhost_file "$1")" >/dev/null 2>&1; then

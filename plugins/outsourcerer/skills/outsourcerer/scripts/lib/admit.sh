@@ -57,7 +57,7 @@ _osrc_admit_step() {
   if [ -f "$d/quiet" ]; then
     read -r until_ts reserved < "$d/quiet" && [[ "$until_ts" =~ ^[1-9][0-9]{0,11}$ && "$reserved" =~ ^[a-zA-Z0-9._:@+-]+$ ]] || return 1
     if [ "$until_ts" -le "$ts" ] || [ "$action" = resume ]; then
-      [ "$action" = where ] || rm -f "$d/quiet" || return 1
+      case "$action" in where|compare|room) ;; *) rm -f "$d/quiet" || return 1 ;; esac
       until_ts=0
     fi
   fi
@@ -67,6 +67,7 @@ _osrc_admit_step() {
   fi
   [ "$until_ts" = 0 ] || quiet="quiet for $((until_ts - ts))s ($reserved)"
   case "$action" in
+    room) [ "$until_ts" = 0 ] || quiet=$((until_ts - ts)) ;;
     quiet|status|resume)
       [ "$until_ts" = 0 ] || printf 'quiet %s for %ss\n' "$reserved" "$((until_ts - ts))"
       [ "$action" != resume ] || echo 'quiet reservation cleared'
@@ -94,7 +95,7 @@ _osrc_admit() {
   local action="$1" cpu="$2" gb="$3" duration="$4" timeout="$5" started="$SECONDS"
   local d="$OSRC_HOME/heavy-admission" owner me=0 max_cpu=1 max_mb=0 sample="" reason="" previous="" rc
   local sampled=0 pressure="" spec="0 0 loop - 0 exclusive exclusive" scalable=0 kind="$6" key sources="exclusive exclusive"
-  local project="${OSRC_HEAVY_PROJECT:-${PWD##*/}}" workers=0
+  local project="${OSRC_HEAVY_PROJECT:-${PWD##*/}}" workers=0 preview
   shift 6
   if [ "$action" = first ]; then project="$1"; fi
   if ! [[ "$project" =~ ^[a-zA-Z0-9._:@+-]{1,80}$ ]]; then
@@ -118,7 +119,11 @@ _osrc_admit() {
   fi
   while :; do
     case "$action" in run|status|where) _osrc_load_readings || return 1 ;; esac
-    if [ "$action" = where ]; then _osrc_admit_step; return; fi
+    if [ "$action" = where ]; then
+      if ! _osrc_has_machines; then _osrc_admit_step; return; fi
+      preview="$(action=compare _osrc_admit_step)" || return 1
+      _osrc_compare_places where "$preview" "$@"; return
+    fi
     _osrc_guarded_mutex_acquire "$d/queue" || { echo 'heavy: cannot lock the queue' >&2; return 1; }
     rc=0; _osrc_admit_step || rc=$?
     _osrc_guarded_mutex_release "$d/queue" || return 1
@@ -128,7 +133,13 @@ _osrc_admit() {
       [ "$cpu" != 0 ] || return 0
       _osrc_load_exec "$@"; return
     fi
-    if [ "$previous" != "${reason%% *}" ]; then echo "heavy: waiting: $reason" >&2; previous="${reason%% *}"; fi
+    if [ "$previous" != "${reason%% *}" ]; then echo "heavy: waiting: $reason" >&2; fi
+    if [ -z "$previous" ] && [ "$cpu" != 0 ] && _osrc_has_machines; then
+      previous="${reason%% *}"
+      _osrc_place_hint "$@" >&2 || :
+      continue  # Check again immediately after probing, outside the mutex.
+    fi
+    previous="${reason%% *}"
     sleep "${OSRC_HEAVY_POLL:-2}" || return 1
   done
 }

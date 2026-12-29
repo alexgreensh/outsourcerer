@@ -11,6 +11,7 @@ exec python3 -I - <<'PY'
 import contextlib
 import importlib.util
 import io
+import json
 import os
 from pathlib import Path
 import signal
@@ -106,6 +107,75 @@ class Planner(unittest.TestCase):
         before = {f: f.read_bytes() for f in self.d.iterdir()}
         self.assertIn(": run", self.preview("true"))
         self.assertEqual(before, {f: f.read_bytes() for f in self.d.iterdir()})
+
+    # Before placement, doctor has no load counters and auto takes the most slots.
+    def test_room_and_ranking(self):
+        holder = p.Ticket(123, 2, 3, "private", "hidden", 98, 0, 1)
+        sample = "idle_cores=8 available_mb=32768 disk_kb=500 floor_kb=10 memory_pressure=0"
+        with patch.dict(os.environ, OSRC_HEAVY_RESERVE_CORES="2", OSRC_HEAVY_RESERVE_GB="8"):
+            load = p.snapshot([holder], [], 8, 32768, sample, 100, "", "0")
+        self.assertTrue(all(type(x) is int for x in load.values()))
+        self.assertEqual((load["promised_cores"], load["usable_cores"], load["usable_mb"]), (2, 4, 21504))
+        load.update(lane_mb=768, pending=0)
+        desk = dict(room=1, gaps=[], load=load)
+        peers = dict(old=dict(room=99, gaps=[]), desk=desk, asleep=None)
+        for field, value in (("memory_pressure", 1), ("busy", 1), ("quiet_s", 60), ("disk_kb", 9),
+                             ("queue", 1), ("usable_mb", 4095), ("usable_cores", 3), ("pending", 1),
+                             ("idle_cores", True), ("exclusive", 1), ("available_mb", "unsafe")):
+            peers["busy"] = dict(desk, room=100, load={**load, field: value})
+            pick, name, reasons = p.rank(False, peers, 4, 4096, "", "codex")
+            self.assertEqual((pick, name), ("on", "desk"), field)
+            self.assertNotIn("unsafe", str(reasons))
+            self.assertFalse(p.fit(peers["busy"], 4, 4096)[1], field)
+        self.assertEqual(p.rank(True, peers, 4, 4096, "", "codex")[0], "here")
+        self.assertEqual(p.rank(False, peers, 4, 4096, "dirty", "codex")[0], "wait")
+        self.assertEqual(p.rank(False, peers, 5, 4096, "", "codex")[0], "cloud")
+        self.assertEqual(p.rank(False, peers, 5, 4096, "", "")[0], "wait")
+
+    # Original where prints just the local verdict. Original run never suggests a handoff.
+    def test_where_and_first_wait(self):
+        hosts = self.home / "machines/hosts"
+        hosts.mkdir(parents=True)
+        (hosts / "desk").touch()
+        fixture = shell.replace('cmd_heavy "$@"', r'''
+        for part in load-places heavy cloudrun where; do . "$SCRIPT_ROOT/lib/$part.sh"; done
+        _osrc_checkout_ready() { repo=https://example.invalid/a/b; sha=abc; [ "$FIX" != dirty ]; }
+        _secret_scan() { OSRC_SECRET_HIT_COUNT=0; }
+        _cloudrun_consent_ok() { [ "$FIX" != denied ]; }
+        _osrc_spend_libs_ok() { return 0; }
+        _cloudrun_repo_match() { return 0; }
+        _cloudrun_pick_vehicle() { echo codex; }
+        osrc_lane_billing() { if [ "$FIX" = paid ]; then echo metered; else echo subscription; fi; }
+        git() { case "$1" in symbolic-ref) echo main ;; rev-list) echo 0 ;;
+          rev-parse) if [ "$2" = --verify ]; then echo abc; fi ;; esac; }
+        _machine_probes() { printf 'desk\t%s\n' "$DESK"; }
+        osrc_mac_load() { echo "load_per_core=0 available_mb=$RAM idle_cores=$IDLE"; }
+        _osrc_load_exec() { echo admitted; }
+        polls=0
+        sleep() { polls=$((polls+1)); if [ "$polls" = 2 ]; then IDLE=8; fi; }
+        cmd_heavy "$@"
+        ''')
+        def call(mode, fix, desk="null", idle="0"):
+            out = sp.run(["bash", "-c", fixture, "_", mode, "--cores", "4", "--", "touch", "never"],
+                         cwd=self.base, env=dict(self.env, IDLE=idle, FIX=fix, DESK=desk),
+                         capture_output=True, text=True, timeout=6)
+            self.assertEqual(out.returncode, 0, out.stderr)
+            self.assertFalse((self.base / "never").exists())
+            return out.stdout + out.stderr
+        sample = "idle_cores=8 available_mb=32768 disk_kb=500 floor_kb=10 memory_pressure=0"
+        load = p.snapshot([], [], 8, 32768, sample, 100, "", "")
+        desk = json.dumps(dict(room=2, gaps=[], load=dict(load, lane_mb=768, pending=0)))
+        self.assertIn("pick: here", call("where", "denied", desk, "8"))
+        self.assertIn("pick: on desk", call("where", "denied", desk))
+        self.assertIn("clean committed checkout", call("where", "dirty", desk))
+        for fix in ("denied", "paid"):
+            self.assertNotIn("cloud", call("where", fix))
+        self.assertIn("pick: offer cloud", call("where", "ok"))
+        self.assertFalse((self.home / "cloud").exists())
+        out = call("run", "ok")
+        self.assertEqual(out.count("cloud start heavy-"), 1, out)
+        self.assertIn("--vehicle codex --sha abc", out)
+        self.assertEqual(call("run", "denied", desk).count("bg --on desk run"), 1)
 
     def test_last_50_and_peaks(self):
         self.d.mkdir(parents=True)

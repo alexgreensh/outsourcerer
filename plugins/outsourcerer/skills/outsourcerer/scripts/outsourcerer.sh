@@ -301,7 +301,7 @@ if [ "${OSRC_SOURCED:-}" != 1 ] && [ "${1:-}" = acp ]; then
 OSRC_HOME="${OSRC_HOME:-$HOME/.outsourcerer}"
 OSRC_JOBS="$OSRC_HOME/jobs"
 for _osrc_lib in "$SCRIPT_DIR"/lib/*.sh; do [ -r "$_osrc_lib" ] && . "$_osrc_lib"; done; unset _osrc_lib; declare -F _osrc_provider_alias >/dev/null || _osrc_provider_alias() { printf '%s' "${1:-}"; }; _osrc_spend_failclosed() { _osrc_spend_libs_ok 2>/dev/null && return 0; for _osrc_lib in ${_OSRC_SPEND_GATE_FNS:-_osrc_spend_gate _osrc_session_spend_gate _osrc_spend_ok _osrc_lane_spendable _osrc_dv_launch_prepare _osrc_dv_launch_id _osrc_session_relaunch_gated _osrc_session_model_gate _osrc_or_member_gate _osrc_cap_gate _osrc_session_cap_gate}; do eval "$_osrc_lib() { echo \"ERROR: a spend/cap gate library under \$SCRIPT_DIR/lib is missing or damaged; refusing to launch anything. Reinstall outsourcerer.\" >&2; exit 70; }"; done; unset _osrc_lib; }; _osrc_spend_failclosed  # re-run after the last lib load (line ~18616)
-if [ "${OSRC_SOURCED:-}" != 1 ] && [ "${1:-}" = heavy ] && declare -F cmd_heavy >/dev/null; then
+if [ "${OSRC_SOURCED:-}" != 1 ] && [ "${1:-}" = heavy ] && declare -F cmd_heavy >/dev/null && ! _osrc_has_machines; then
   _OSRC_FACTORY_DIR="$SCRIPT_DIR"; shift; cmd_heavy "$@"; exit $?
 fi
 OSRC_MODELS_JSON="$OSRC_HOME/models.json"
@@ -9870,6 +9870,7 @@ _bg_launch() {
     [ "$tries" -ge 8 ] && { echo "bg: could not allocate a unique job dir under $OSRC_JOBS" >&2; return 1; }
   done
   chmod 700 "$jd" 2>/dev/null
+  [ "${_bg_plan_here:-0}" != 1 ] || : > "$jd/plan-here" || return 1
   [ -z "${_dc_body:-}${OSRC_CASHCAP_RESUME_FROM:-}" ] || _difference_save_job "$jd" || die "cannot save difference card"
   type _osrc_created_record >/dev/null 2>&1 && _osrc_created_record "$jd" job "$id" "$(git rev-parse --show-toplevel 2>/dev/null)" || true
   if [ "$PROVIDER" = t3 ]; then : > "$jd/t3-job" || return 1; fi
@@ -10035,7 +10036,7 @@ _bg_capture_provider() {
 # machinery — rebuilds NEXT as the refused command + --spend-ok after the verb).
 
 cmd_bg() {
-  local _bg_on="" _team_limit="" _team_total="" _team_seconds="" _team_old="" _team_paid=0
+  local _bg_on="" _bg_plan_here=0 _team_limit="" _team_total="" _team_seconds="" _team_old="" _team_paid=0
   while :; do case "${1:-}" in
     --lead|--team-total|--team-seconds|--resume-lead)
       [ -n "${2:-}" ] || die "bg: $1 requires a value"
@@ -10056,7 +10057,6 @@ cmd_bg() {
   # matching the main parser's documented "before OR after the subcommand" rule (see line ~2016). See
   # _bg_capture_provider for why cmd_bg must PRE-CAPTURE the provider rather than leave it to the leaf.
   _bg_capture_provider "$@"; set -- ${_BG_ARGV[@]+"${_BG_ARGV[@]}"}
-  # Validate before minting an id so a bad invocation cannot leave a phantom job.
   # An unexpanded shell variable is a CALLER bug, never a task: a wrong quoting pattern can emit a
   # whole run of these, each one a phantom job with an id.
   case "${1:-}" in
@@ -10174,12 +10174,11 @@ cmd_bg() {
   local -a _CLOUD_CHILD_ARGV=("$@")
   _bg_cloud_preack "$@"   # refuse in the parent before minting a job
   set -- "${_CLOUD_CHILD_ARGV[@]}"
-  if [ -n "$_bg_on" ]; then _machine_bg "$_bg_on" "$@"; return; fi
+  if [ -n "$_bg_on" ]; then _machine_route "$@" || return $?; [ -z "$_bg_on" ] || return 0; fi
   [ -z "${_mhost_claim:-}" ] || _mhost_pin "$_mhost_claim" || die "machine: worker route differs from the approved route"
   local id; id="$(_bg_launch "$@")"
   [ -n "$id" ] || die "bg: launch failed -- no job id was minted (nothing was started)."
   echo "$id"
-  # PROVIDER/_OSRC_PIN_MODEL are the preflight's pinned route; the child refuses to dispatch any other.
   echo "[outsourcerer] job $id launched on lane $PROVIDER, model $_OSRC_PIN_MODEL ('$0 status $id' shows what it ran)." >&2
   echo "[outsourcerer] NOW WATCH IT: $0 watch $id     (it runs unobserved until you do; status/result: $0 status $id | $0 result $id)" >&2
   _wake_on_finish_hint "$id" "$@"; _async_supervision_notice

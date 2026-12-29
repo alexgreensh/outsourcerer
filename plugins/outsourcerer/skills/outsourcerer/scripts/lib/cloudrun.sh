@@ -176,7 +176,14 @@ _cloudrun_path_generic() {
 }
 
 _cloudrun_private_check() {
-  local f="$1" pf="$OSRC_HOME/cloud-private-names.txt" line pat hits=0 tok bad
+  local content
+  content="$(cat "$1")" || return 1
+  _cloudrun_private_text "$content"
+}
+
+# Also check suggestions in memory, before there is a pack or a lane.
+_cloudrun_private_text() {
+  local content="$1" pf="$OSRC_HOME/cloud-private-names.txt" line pat hits=0 tok bad
   while IFS= read -r line; do
     [ -n "$line" ] || continue
     bad=0
@@ -191,11 +198,11 @@ _cloudrun_private_check() {
       printf 'PRIVATE PATH: pack contains a machine-local path the cloud box cannot see: %s\n' "$(printf '%s' "$line" | cut -c1-160)" >&2
       hits=1
     fi
-  done < "$f"
+  done <<< "$content"
   if [ -f "$pf" ] && [ ! -L "$pf" ]; then
     while IFS= read -r pat; do
       case "$pat" in ''|\#*) continue ;; esac
-      if grep -qiF -- "$pat" "$f" 2>/dev/null; then
+      if grep -qiF -- "$pat" <<< "$content" 2>/dev/null; then
         printf 'PRIVATE NAME: pack contains denylisted name (from %s): %s\n' "$pf" "$pat" >&2
         hits=1
       fi

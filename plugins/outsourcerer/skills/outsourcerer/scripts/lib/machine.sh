@@ -8,7 +8,7 @@
 _machine_file() { printf '%s/machines/jobs/%s.json' "$OSRC_HOME" "$1"; }
 _machine_get() { jq -r --arg k "$2" '.[$k] // ""' "$(_machine_file "$1")" 2>/dev/null; }
 
-_machine_transport() { python3 -I "$_OSRC_FACTORY_DIR/lib/machine_io.py" ssh "$1" | head -c 65537; }
+_machine_transport() { python3 -I "$_OSRC_FACTORY_DIR/lib/machine_io.py" ssh "$@" | head -c 65537; }
 _machine_exists() { _osrc_id_ok "${1:-}" && [ -f "$(_machine_file "$1")" ]; }
 
 _machine_update() {   # <id> <jq args...>, under the record's lock
