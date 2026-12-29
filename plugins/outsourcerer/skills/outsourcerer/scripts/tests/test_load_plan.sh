@@ -325,11 +325,9 @@ class Planner(unittest.TestCase):
             check("setup-unset", suites=suites)
 
     @unittest.skipUnless(os.name == "posix", "requires a controlling terminal")
-    def test_terminal_interrupt_once_and_direct_interrupt_without_tty(self):
+    def test_terminal_and_direct_interrupts_arrive_once(self):
         import pty
-        master, slave = pty.openpty()
-        self.addCleanup(os.close, master)
-        self.addCleanup(os.close, slave)
+        import select
         self.d.mkdir(parents=True)
         launcher = """
 import fcntl, os, signal, sys, termios
@@ -353,8 +351,13 @@ while log.read_text() == "ready":
     time.sleep(.02)
 time.sleep(.5)
 """
-        for tty in (False, True):
-            log = self.base / str(tty)
+        for mode in ("no-tty", "foreground-direct", "ctrl-c"):
+            tty = mode != "no-tty"
+            if tty:
+                master, slave = pty.openpty()
+                self.addCleanup(os.close, master)
+                self.addCleanup(os.close, slave)
+            log = self.base / mode
             job = sp.Popen([sys.executable, "-I", "-c", launcher, p.__file__, "exec", str(self.d),
                             "2 2 other - 0 default default", "0", sys.executable, "-I", "-c", child, str(log)],
                            stdin=slave if tty else sp.DEVNULL, start_new_session=True, stderr=sp.PIPE)
@@ -362,7 +365,7 @@ time.sleep(.5)
             if tty:
                 os.write(master, b"read\n")
             self.until(lambda: log.exists() and log.read_text() == "ready")
-            if tty:
+            if mode == "ctrl-c":
                 # Prevent two deliveries from coalescing into one pending signal.
                 job.send_signal(signal.SIGSTOP)
                 try:
@@ -371,12 +374,20 @@ time.sleep(.5)
                     self.until(lambda: log.read_text() == "readyI")
                 finally:
                     job.send_signal(signal.SIGCONT)
-                # macOS keeps an exiting session leader until its terminal output is read.
-                self.assertIn(b"^C", os.read(master, 99))
             else:
                 job.send_signal(signal.SIGINT)
+            if tty:
+                # Drain echo before waiting for the macOS session leader.
+                echo = b""
+                while select.select([master], [], [], .05)[0]:
+                    chunk = os.read(master, 99)
+                    if not chunk:
+                        break
+                    echo += chunk
+                if mode == "ctrl-c":
+                    self.assertIn(b"^C", echo)
             self.assertEqual(job.wait(timeout=3), 0)
-            self.assertEqual(log.read_text(), "readyI")
+            self.assertEqual(log.read_text(), "readyI", mode)
 
     def test_mutex_and_signal(self):
         jobs = {name: self.start(name) for name in ("alpha", "beta")}

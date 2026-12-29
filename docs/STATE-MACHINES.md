@@ -198,6 +198,8 @@ keeps other heavy jobs out until exit.
 | reduced | worker limits set and command starts | running | `_osrc_load_exec` |
 | full | launch fails, skip history | failed | `_osrc_load_exec` |
 | reduced | launch fails, skip history | failed | `_osrc_load_exec` |
+| running | terminal broadcasts Ctrl-C to the group, let the command handle its copy | running | `execute` |
+| running | SIGINT reaches only the supervisor, forward it and wait for the command's exit | running | `execute` |
 | running | exits zero | finished | `_osrc_load_exec` |
 | running | nonzero exit or signal | failed | `_osrc_load_exec` |
 | running | exit 137 under memory pressure, raise next estimate without retry | memory_kill | `_osrc_load_exec` |

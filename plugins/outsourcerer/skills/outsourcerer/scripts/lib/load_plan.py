@@ -5,6 +5,7 @@ import math
 import os
 from pathlib import Path
 import re
+import select
 import signal
 import subprocess
 import sys
@@ -503,6 +504,54 @@ def shares_foreground(pid):
         return False
 
 
+class GroupInterrupt:
+    """Ask a tty group member whether it also received the interrupt."""
+
+    def __init__(self):
+        self.peer = None
+        if not shares_foreground(os.getpid()) or signal.getsignal(signal.SIGINT) == signal.SIG_IGN:
+            return
+        try:
+            self.peer = subprocess.Popen(
+                [sys.executable, "-I", str(Path(__file__).with_name("load_interrupt.py"))],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0)
+            if self.read(1) != b"R":
+                self.close()
+        except (OSError, ValueError):
+            self.close()
+
+    def read(self, timeout):
+        stream = self.peer.stdout
+        if select.select([stream], [], [], timeout)[0]:
+            return os.read(stream.fileno(), 1)
+        return b""
+
+    def broadcast(self):
+        if self.peer is None:
+            return False
+        try:
+            os.write(self.peer.stdin.fileno(), b"?")
+            reply = self.read(.2)
+            if reply in (b"G", b"D"):
+                return reply == b"G"
+        except (OSError, ValueError):
+            pass
+        # A lost or stopped peer must never swallow a direct cancellation.
+        self.close()
+        return False
+
+    def close(self):
+        peer, self.peer = self.peer, None
+        if peer is not None:
+            peer.stdin.close()
+            peer.stdout.close()
+            try:
+                peer.wait(timeout=.2)
+            except subprocess.TimeoutExpired:
+                peer.kill()
+                peer.wait()
+
+
 def execute(directory, spec, workers, argv):
     env = os.environ.copy()
     if workers:
@@ -512,15 +561,14 @@ def execute(directory, spec, workers, argv):
         env["OSRC_CONFORMANCE_ADMITTED"] = "1"
     child = None
     pending = []
-    terminal_signals = (signal.SIGINT, getattr(signal, "SIGQUIT", None))
 
     def forward(sig, frame):
         if child is None:
             pending.append(sig)
         elif child.returncode is None:
-            # Python handlers cannot distinguish a direct kill from a tty
-            # broadcast. Favor one Ctrl-C over interrupting cleanup twice.
-            if sig in terminal_signals and shares_foreground(child.pid):
+            if sig == signal.SIGINT and interrupts.broadcast() and shares_foreground(child.pid):
+                return
+            if sig == getattr(signal, "SIGQUIT", None) and shares_foreground(child.pid):
                 return
             try:
                 os.kill(child.pid, sig)
@@ -531,10 +579,16 @@ def execute(directory, spec, workers, argv):
         sig = getattr(signal, name, None)
         if sig and signal.getsignal(sig) != signal.SIG_IGN:
             signal.signal(sig, forward)
+    interrupts = GroupInterrupt()
+    if signal.SIGINT in pending:
+        # A broadcast during helper startup could not have reached the
+        # command yet. Consume that observation before replaying the signal.
+        interrupts.broadcast()
     start = time.monotonic()
     try:
         child = subprocess.Popen(argv, env=env, close_fds=False)
     except OSError as exc:
+        interrupts.close()
         print("heavy: cannot start command:", exc.strerror, file=sys.stderr)
         return 127 if isinstance(exc, FileNotFoundError) else 126
     for sig in pending:
@@ -552,6 +606,7 @@ def execute(directory, spec, workers, argv):
         child.wait()
     elapsed = time.monotonic() - start
     c, mb = sampler.finish()
+    interrupts.close()
     # Very short runs can finish before the first snapshot.
     if usage:
         unit = 1048576 if sys.platform == "darwin" else 1024

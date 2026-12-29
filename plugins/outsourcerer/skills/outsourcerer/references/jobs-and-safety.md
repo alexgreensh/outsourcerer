@@ -125,8 +125,11 @@ Set `OSRC_HEAVY_SESSION` for a short session label. `heavy status` shows the pro
 sessions, PIDs, claims, idle cores, available MB and reasons for waiting.
 
 **History and cancellation.** A supervisor passes through stdin, output, termination
-signals and exit status. The command has its own PID. Ctrl-C cancels a wait. A status
-read or the next poll (`OSRC_HEAVY_POLL`, default 2 seconds) reclaims dead tickets.
+signals and exit status. The command has its own PID. Ctrl-C cancels a wait.
+During a foreground run, Ctrl-C goes to the terminal group once. Sending
+`kill -INT <supervisor-pid>` directly also interrupts the command. The supervisor
+waits for the command to finish handling the signal and preserves its exit status.
+A status read or the next poll (`OSRC_HEAVY_POLL`, default 2 seconds) reclaims dead tickets.
 Every five seconds one process snapshot estimates total CPU and resident memory across
 the command tree. Short spikes can fall between samples. The local file
 `heavy-admission/history.jsonl` holds at most 2,000 records with a command hash, kind,
