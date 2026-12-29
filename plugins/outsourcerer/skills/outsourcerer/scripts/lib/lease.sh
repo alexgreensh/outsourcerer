@@ -102,7 +102,13 @@ _osrc_lease_overlap() {
 _osrc_lease_live() { # <now>
   local f; f="$(_osrc_lease_file)"
   [ ! -L "$f" ] && { [ ! -s "$f" ] && printf '[]' && return 0
-    jq -ce --argjson now "$1" 'if type == "array" then [ .[] | select(type == "object" and (.until // 0) > $now) ] else error("not an array") end' "$f" 2>/dev/null; } && return 0
+    # A missing expiry is damage, not permission to hand the path to a second holder.
+    jq -cse --argjson now "$1" '
+      def text: type == "string" and length > 0;
+      def valid: type == "object" and (.repo | text) and (.path | text) and (.holder | text)
+        and (.ttl | type == "number" and . > 0) and (.until | type == "number");
+      select(length == 1) | .[0] | arrays | select(all(.[]; valid))
+      | map(select(.until > $now))' "$f" 2>/dev/null; } && return 0
   printf 'lease: the ledger %s is unreadable, so nothing was changed; move it aside to start over\n' "$f" >&2
   return 1
 }

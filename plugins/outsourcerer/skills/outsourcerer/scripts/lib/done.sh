@@ -245,23 +245,22 @@ _osrc_done_check_run() { # <name> <cwd> <cmd> <spec> — background body: run, c
   fi
 }
 
-# Try to take $OSRC_HOME/done/<name>.checklock. rc0 = this caller holds it. A lock whose epoch is
-# missing or older than the check bound + 60 s is dead (runner killed/rebooted) and is broken by
-# atomic rename — only one breaker can win the mv, so two pollers cannot both retake it.
-_osrc_done_check_lock_inner() { # <name>, caller owns recovery mutex
-  local name="$1" dir lock now le stale_dir age
-  dir="$(_osrc_done_dir)"; lock="$dir/$name.checklock"; now="$(date +%s)"
-  if _osrc_atomic_mkdir "$lock"; then return 0; fi
+# Admission must ignore the same stale locks that recovery can reclaim.
+_osrc_done_check_stale() { # <lock> <now>
+  local lock="$1" now="$2" le
   le=""; read -r le 2>/dev/null < "$lock/epoch" || le=""
   case "$le" in ''|*[!0-9]*)
-    age="$(_mtime "$lock" 2>/dev/null || echo 0)"
-    case "$age" in ''|*[!0-9]*) return 1 ;; esac
-    [ "$age" -gt 0 ] && [ $((now - age)) -gt $(( ${OSRC_DONE_CHECK_SECS:-300} + 60 )) ] || return 1
-    stale_dir=1 ;;
-  *)
-    [ $((now - le)) -gt $(( ${OSRC_DONE_CHECK_SECS:-300} + 60 )) ] && stale_dir=1 || stale_dir=0 ;;
+    le="$(_mtime "$lock" 2>/dev/null)" || return 1
+    case "$le" in ''|*[!0-9]*|0) return 1 ;; esac ;;
   esac
-  [ "$stale_dir" = 1 ] || return 1
+  [ $((now - 10#$le)) -gt $(( ${OSRC_DONE_CHECK_SECS:-300} + 60 )) ]
+}
+
+_osrc_done_check_lock_inner() { # <name>, caller owns recovery mutex
+  local lock stale_dir
+  lock="$(_osrc_done_dir)/$1.checklock"
+  if _osrc_atomic_mkdir "$lock"; then return 0; fi
+  _osrc_done_check_stale "$lock" "$(date +%s)" || return 1
   stale_dir="$lock.stale.$$.$RANDOM"
   mv "$lock" "$stale_dir" 2>/dev/null || return 1
   rm -rf "$stale_dir" 2>/dev/null
@@ -315,8 +314,12 @@ _osrc_done_check() { # <name> <cwd> <cmd> <spec>
   last="$(_osrc_done_cache_peek "$name")"
   # Cap in-flight probes: a hub export asking about ~100 contracts at once must not fork a
   # hundred eval runs. Callers still answer from the last verdict; the next poll retries.
-  local d inflight=0
-  for d in "$(_osrc_done_dir)"/*.checklock; do [ -d "$d" ] && inflight=$((inflight + 1)); done
+  local d inflight=0 now=""
+  for d in "$(_osrc_done_dir)"/*.checklock; do
+    [ -d "$d" ] || continue
+    [ -n "$now" ] || now="$(date +%s)"
+    _osrc_done_check_stale "$d" "$now" || inflight=$((inflight + 1))
+  done
   [ "$inflight" -lt "${OSRC_DONE_CHECK_MAX_INFLIGHT:-4}" ] \
     && _osrc_done_check_lock "$name" && _osrc_done_check_spawn "$name" "$cwd" "$cmd" "$spec"
   echo "${last:-not-done}"

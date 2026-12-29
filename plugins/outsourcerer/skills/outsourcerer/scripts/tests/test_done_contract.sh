@@ -168,6 +168,14 @@ bad() { echo "FAIL: $1"; fail=$((fail+1)); }
     && ok "OSRC_DONE_CACHE_SECS=0 bypasses the cache" || bad "cache bypass: counter=$(wc -l < "$CNT")"
 
   # A dead runner's lock (epoch older than bound+60 s) is broken; the check still runs once.
+  ( export OSRC_HOME="$TMP/full-cap" OSRC_DONE_CHECK_MAX_INFLIGHT=1
+    mkdir -p "$OSRC_HOME/done/lost.checklock"
+    echo 1 > "$OSRC_HOME/done/lost.checklock/epoch"
+    _osrc_done_check_lock() { return 0; }
+    _osrc_done_check_spawn() { touch "$OSRC_HOME/started"; }
+    _osrc_done_check other "$WORK" true check:true >/dev/null
+    [ -f "$OSRC_HOME/started" ]
+  ) && ok "a dead runner cannot occupy the last slot" || bad "stale lock blocked another lane"
   CNT2="$TMP/count2"; : > "$CNT2"
   osrc_done_set lane-stale "check:echo y >> '$CNT2'" "$WORK" || exit 1
   mkdir -p "$OSRC_HOME/done/lane-stale.checklock"

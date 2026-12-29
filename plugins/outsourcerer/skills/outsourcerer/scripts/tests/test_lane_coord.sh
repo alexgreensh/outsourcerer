@@ -154,6 +154,12 @@ as laneA osrc_lease claim new/file >/dev/null 2>"$TMP/corrupt.err"; rc=$?
 as laneA osrc_lease release --all >/dev/null 2>&1; as laneA osrc_lane_inbox >/dev/null 2>&1
 [ "$rc" != 0 ] && cmp -s "$OSRC_HOME/leases.json" "$TMP/bad.json" && grep -q unreadable "$TMP/corrupt.err" \
   && ok "a corrupt ledger is refused, not wiped" || bad "corrupt ledger: rc=$rc err=$(cat "$TMP/corrupt.err") now=$(cat "$OSRC_HOME/leases.json")"
+for broken in '[{"repo":"r","path":"x","holder":"a","ttl":30}]' '[] []'; do
+  printf '%s' "$broken" > "$OSRC_HOME/leases.json"
+  _osrc_lease_claim b r x 30 >/dev/null 2>&1; rc=$?
+  [ "$rc" = 1 ] && [ "$(cat "$OSRC_HOME/leases.json")" = "$broken" ] \
+    && ok "invalid lease data preserved: $broken" || bad "claim replaced invalid leases: $broken"
+done
 cp "$TMP/good.json" "$OSRC_HOME/leases.json"
 
 # lane msg renews the sender's leases; the CLI exits 3 on a refused claim; in-repo dot segments; [ is a name.

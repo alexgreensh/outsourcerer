@@ -290,6 +290,9 @@ out="$( cd "$WORK" && PATH="$STUB:$PATH" bash -c '
   cmd_cloud consent grant >/dev/null && cmd_cloud consent status
 ' 2>&1 )"
 grep -q 'GRANTED' <<<"$out" && ok "consent: cloud consent grant/status works" || bad "consent: grant subcommand failed: $out"
+out="$(rm() { return 1; }; cmd_cloud consent revoke 2>&1)"; rc=$?
+[ "$rc" != 0 ] && _cloudrun_consent_ok && grep -q 'could not revoke' <<<"$out" \
+  && ok "failed revoke reports the grant still present" || bad "false revoke: rc=$rc $out"
 
 out="$(FAKE_HELP_ONLY=1 start_cloud t-help --repo "$WORK" --base main --brief "$BRIEF" --vehicle devin --spend-ok 2>&1)"; rc=$?
 [ "$rc" -ne 0 ] && grep -q 'support.example.invalid/help' "$(_cloudrun_cdir)/t-help.launch.log" && [ ! -e "$OSRC_HOME/remote/t-help.json" ] && grep -q 'did not start' <<<"$out" \
@@ -658,6 +661,9 @@ out="$( cd "$WORK" && OSRC_CLOUD_ACK=1 OSRC_CLOUD_LAUNCH_WAIT=8 bash -c '
 out="$(cmd_lane() { echo 'fixture registry failure' >&2; return 1; }; _cloudrun_register t-l2fail devin cloud/t-l2fail git "$BARE" "$WORK" main "$BRIEF" '' '' '' 2>&1)"; rc=$?
 [ "$rc" -ne 0 ] && grep -q 'fixture registry failure' <<<"$out" && [ ! -e "$OSRC_HOME/remote/t-l2fail.json" ] \
   && ok "register: real helper failure is surfaced without fallback" || bad "register: helper failure concealed (rc=$rc): $out"
+out="$(start_cloud t-l2fail --repo "$WORK" --base main --brief "$BRIEF" --vehicle devin --spend-ok 2>&1)"; rc=$?
+[ "$rc" -ne 0 ] && grep -q 'unresolved launch' <<<"$out" && grep -q 'registration failed' "$OSRC_HOME/cloud/t-l2fail.orphan" \
+  && ok "a registration failure warns and prevents a duplicate launch" || bad "untracked launch retry: $out"
 ( unset -f cmd_lane; _cloudrun_register t-nomodel devin cloud/t-nomodel git "$BARE" "$WORK" main "$BRIEF" '' '' '' ) >/dev/null 2>&1
 [ "$(jq -r '.model // empty' "$OSRC_HOME/remote/t-nomodel.json" 2>/dev/null)" = "devin default" ] \
   && ok "register: no --model records the vehicle default" || bad "register: default model not recorded"

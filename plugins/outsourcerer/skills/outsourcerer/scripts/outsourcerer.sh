@@ -6677,12 +6677,12 @@ _external_reply() { # <session-id> <message> [allow-effort]
   # obviously busy composer.  It grants no authority, the locked final probe below does.
   composer="$(_external_composer_state "$pane" 2>/dev/null)"
   [ "$composer" = "empty" ] || { echo "external composer is unverified; no terminal input was sent" >&2; return 1; }
-  _obligation_admit "$oid" "$id" || { echo "obligation $oid is pending; automatic replay is disabled" >&2; return 1; }
   _endpoint_mutation_lock "$pane" || return 1
   key="$(printf '%s' "$pane" | cksum | awk '{print $1}')"
   # Resolve the pane PID and prove its start marker at the exact mutation endpoint,
   # then make the composer check the final operation before typing.
   _claimed_endpoint_live "$pane" "$pid" "$start" || { _endpoint_mutation_unlock "$key"; return 1; }
+  _obligation_admit "$oid" "$id" || { _endpoint_mutation_unlock "$key"; echo "obligation $oid refused; automatic replay is disabled" >&2; return 1; }
   _obligation_append "$oid" "$id" typing_started "" || { _endpoint_mutation_unlock "$key"; return 1; }
   _obligation_guard_begin "$oid" "$id"
   # The final composer proof is deliberately the operation immediately before
@@ -7431,59 +7431,6 @@ _heartbeat_line() {
       ) | join("")'
 }
 
-_wake_append() {
-  local event="$1" now
-  have jq || return 1
-  printf '%s' "$event" | jq -e '.event_id | type == "string" and test("^[A-Za-z0-9._-]+$")' >/dev/null 2>&1 || return 1
-  now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-  event="$(printf '%s' "$event" | jq -c --arg created_at "$now" '. + {schema_version:"1",created_at:$created_at}')" || return 1
-  _state_append "$OSRC_WAKE_QUEUE" "$event"
-}
-
-_wake_ack() {
-  local event_id="$1" now record
-  case "$event_id" in ''|*[!A-Za-z0-9._-]*) return 1 ;; esac
-  now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-  record="$(jq -cn --arg id "$event_id" --arg acked_at "$now" '{schema_version:"1",event_id:$id,acked_at:$acked_at}')" || return 1
-  _state_append "$OSRC_WAKE_ACK" "$record"
-}
-
-_wake_drain() {
-  have jq || return 1
-  local acks line id
-  acks="$(_state_jsonl_read "$OSRC_WAKE_ACK" 2>/dev/null | jq -r '.event_id // empty' 2>/dev/null)"
-  while IFS= read -r line; do
-    id="$(printf '%s' "$line" | jq -r '.event_id // empty')"
-    [ -n "$id" ] || continue
-    case "
-$acks
-" in *"
-$id
-"*) ;; *) printf '%s\n' "$line" ;; esac
-  done < <(_state_jsonl_read "$OSRC_WAKE_QUEUE")
-}
-
-# _wake_pending <event_id> -> 0 if an UNACKED event with this id is already in the wake queue.
-# Used by the stale-signature wake pass (generation-independent event ids): one pending alarm per
-# (session, state) -- the event stays queued until delivered, and re-fires after ack if the session
-# is still stale on a later generation. Same queue/ack read pattern as _wake_drain; bash 3.2-safe.
-_wake_pending() {
-  local event_id="$1" acks line id
-  case "$event_id" in ''|*[!A-Za-z0-9._-]*) return 1 ;; esac
-  acks="$(_state_jsonl_read "$OSRC_WAKE_ACK" 2>/dev/null | jq -r '.event_id // empty' 2>/dev/null)"
-  while IFS= read -r line; do
-    [ -n "$line" ] || continue
-    id="$(printf '%s' "$line" | jq -r '.event_id // empty')"
-    [ "$id" = "$event_id" ] || continue
-    case "
-$acks
-" in *"
-$event_id
-"*) ;; *) return 0 ;; esac
-  done < <(_state_jsonl_read "$OSRC_WAKE_QUEUE")
-  return 1
-}
-
 _wake_consume() {
   # The durable log is the authority sink.  Attached output is best-effort but
   # unacknowledged on failure, so its next heartbeat retries the same wake.
@@ -7497,48 +7444,6 @@ _wake_consume() {
     _heartbeat_emit_attached "$line" || continue
     _wake_ack "$id" || return 1
   done < <(_wake_drain)
-}
-
-# _wake_rearm_id <event_id>: retire the delivered (acked) traces of a generation-independent stale
-# event id so a fresh alarm under the SAME id is deliverable and deduped correctly. Ack records are
-# per-id -- one logical event per id -- so a re-arm CONSUMES the ack: without this, _wake_drain
-# would suppress the fresh event by id for as long as the delivered copies linger in the queue
-# (compaction is threshold-gated), and every tick would append another undeliverable copy. Other
-# events' queue lines and acks are untouched. Crash-safe ordering: the ack is dropped BEFORE the
-# queue lines, so an interrupted re-arm can only lose an ack (re-delivery), never trap an event
-# behind a dead ack. Same locked-rewrite pattern as _wake_queue_compact: the QUEUE snapshot and
-# its rewrite BOTH run under the WAKE_QUEUE lock -- reading the queue before the lock
-# let a concurrently appended wake land between snapshot and rewrite and be clobbered by the
-# stale-snapshot rewrite, silently dropping a live alarm. Under the lock, an append either lands
-# before the drain (included in the kept set) or after the rename (appended to the new file).
-_wake_rearm_id() {
-  local event_id="$1" kept_q="" kept_a="" id line rc=0
-  have jq || return 1
-  case "$event_id" in ''|*[!A-Za-z0-9._-]*) return 1 ;; esac
-  [ -f "$OSRC_WAKE_QUEUE" ] && [ ! -L "$OSRC_WAKE_QUEUE" ] || return 0
-  if [ -f "$OSRC_WAKE_ACK" ] && [ ! -L "$OSRC_WAKE_ACK" ]; then
-    # F3.1: read INSIDE the lock (mirrors the queue path below) so a concurrent _wake_ack
-    # landing between read and rewrite is not clobbered.
-    _state_lock_acquire "$OSRC_WAKE_ACK" || return 1
-    while IFS= read -r line; do
-      [ -n "$line" ] || continue
-      id="$(printf '%s' "$line" | jq -r '.event_id // empty' 2>/dev/null)"
-      [ "$id" = "$event_id" ] || kept_a="${kept_a:+$kept_a
-}$line"
-    done < <(_state_jsonl_read "$OSRC_WAKE_ACK" 2>/dev/null)
-    _state_file_rewrite_locked "$OSRC_WAKE_ACK" "$kept_a" || rc=1
-    _state_lock_release "$OSRC_WAKE_ACK" || rc=1
-  fi
-  _state_lock_acquire "$OSRC_WAKE_QUEUE" || return 1
-  while IFS= read -r line; do
-    [ -n "$line" ] || continue
-    id="$(printf '%s' "$line" | jq -r '.event_id // empty' 2>/dev/null)"
-    [ "$id" = "$event_id" ] || kept_q="${kept_q:+$kept_q
-}$line"
-  done < <(_state_jsonl_read "$OSRC_WAKE_QUEUE" 2>/dev/null)
-  _state_file_rewrite_locked "$OSRC_WAKE_QUEUE" "$kept_q" || rc=1
-  _state_lock_release "$OSRC_WAKE_QUEUE" || rc=1
-  return "$rc"
 }
 
 _pid_start_valid() {
@@ -15763,38 +15668,6 @@ _session_registry_compact() {
   [ "$rc" -eq 0 ]
 }
 
-# Compact the wake queues: rewrite wake-queue.jsonl to only UNACKNOWLEDGED wakes (the durable log
-# is the authority sink — an unacked wake must survive), and clear wake-acks.jsonl (every acked
-# event is now consumed). Re-delivery of an in-flight ack is safe (idempotent delivery); an unacked
-# wake is never lost. The queue lock is held across drain+rewrite so a concurrent _wake_append
-# either lands before the drain (included) or after the rename (appended to the compacted file).
-_wake_queue_compact() {
-  have jq || return 1
-  [ -f "$OSRC_WAKE_QUEUE" ] || return 0
-  [ ! -L "$OSRC_WAKE_QUEUE" ] || return 1
-  local count threshold="${OSRC_WAKE_COMPACT_LINES:-200}"
-  case "$threshold" in ''|*[!0-9]*|0) threshold=200 ;; esac
-  count="$(wc -l < "$OSRC_WAKE_QUEUE" 2>/dev/null | tr -d ' ')"
-  case "$count" in ''|*[!0-9]*) return 1 ;; esac
-  [ "$count" -gt "$threshold" ] || return 0
-  _state_lock_acquire "$OSRC_WAKE_QUEUE" || return 1
-  local pending rc=0
-  pending="$(_wake_drain 2>/dev/null)" || rc=1
-  [ "$rc" -eq 0 ] || { _state_lock_release "$OSRC_WAKE_QUEUE"; return 1; }
-  _state_file_rewrite_locked "$OSRC_WAKE_QUEUE" "$pending" || rc=1
-  _state_lock_release "$OSRC_WAKE_QUEUE"
-  [ "$rc" -eq 0 ] || return 1
-  # Clear the ack log under its own lock. Safe even under a concurrent _wake_ack: the compacted
-  # queue already holds every unacked wake, so a lost ack just re-delivers its (still-present) wake.
-  [ -f "$OSRC_WAKE_ACK" ] || return 0
-  [ ! -L "$OSRC_WAKE_ACK" ] || return 1
-  _state_lock_acquire "$OSRC_WAKE_ACK" || return 1
-  rc=0
-  _state_file_rewrite_locked "$OSRC_WAKE_ACK" "" || rc=1
-  _state_lock_release "$OSRC_WAKE_ACK"
-  [ "$rc" -eq 0 ]
-}
-
 # Rotate heartbeat.log: keep only the last N lines so it does not grow unbounded (it reached 3.4MB
 # with no rotation). Crash-safe (temp + fsync + rename under the log lock); a concurrent appender
 # blocks on the lock, so no pulse line is lost mid-rotation. No-op below the line threshold.
@@ -15934,10 +15807,10 @@ _session_model_restore() { # <lane> <endpoint> <requested> <restore-id> <session
   case "$endpoint" in tmux:*) pane="${endpoint#tmux:}" ;; *) return 1 ;; esac
   _managed_endpoint_live "$session_id" "$pane" || return 1
   latest="$(_obligation_latest_state "$restore_id")"; [ "$latest" != typing_started ] || { _obligation_delivery_unknown "$restore_id" "$session_id"; return 1; }
-  _obligation_admit "$restore_id" "$session_id" || return 1
   _endpoint_mutation_lock "$pane" || return 1
   key="$(printf '%s' "$pane" | cksum | awk '{print $1}')"
   _managed_endpoint_live "$session_id" "$pane" || { _endpoint_mutation_unlock "$key"; return 1; }
+  _obligation_admit "$restore_id" "$session_id" || { _endpoint_mutation_unlock "$key"; return 1; }
   _obligation_append "$restore_id" "$session_id" typing_started "" || { _endpoint_mutation_unlock "$key"; return 1; }
   _obligation_guard_begin "$restore_id" "$session_id"
   case "$lane" in

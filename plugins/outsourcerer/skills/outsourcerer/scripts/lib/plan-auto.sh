@@ -35,7 +35,10 @@ _pa_file() { printf '%s/auto.json' "$(_plan_dir "$1")"; }
 _pa_get() { _ff_jq -r --arg k "$2" '.[$k] // "" | tostring' "$(_pa_file "$1")" 2>/dev/null; }
 _pa_set() { # <plan> <jq filter> [jq args...]
   local f cur new p="$1" flt="$2"; shift 2
-  f="$(_pa_file "$p")"; cur="$(cat "$f" 2>/dev/null)"; [ -n "$cur" ] || cur='{}'
+  f="$(_pa_file "$p")"; cur='{}'
+  if [ -e "$f" ]; then
+    cur="$(_ff_jq -cse 'select(length == 1) | .[0] | objects' "$f")" || return 1
+  fi
   new="$(printf '%s' "$cur" | _ff_jq -c "$@" "$flt")" && [ -n "$new" ] && _factory_write_json "$f" "$new"
 }
 _pa_owner() { # <plan> -> the session that owns it now (`adopt` moves the marker), else the recorded one
@@ -54,7 +57,7 @@ _pa_enroll() {
   local prov=""; [ "${PROVIDER_EXPLICIT:-0}" != 1 ] || prov="${PROVIDER:-}"
   _pa_set "$1" '{mode:$m, finished:false, owner:$o, cwd:$c, depth:$d, max:$x, auto_land:($l == "1"), setup:$s, provider:$p}' \
     --arg m "$2" --arg o "$(_owner_sid)" --arg c "$PWD" --arg d "${OUTSOURCERER_DEPTH:-0}" --arg x "${3:-}" --arg l "${4:-0}" \
-    --arg s "${5:-}" --arg p "$prov" || return 0
+    --arg s "${5:-}" --arg p "$prov" || return 1
   _pa_disown "$1"; _pa_own "$1"
 }
 
@@ -309,10 +312,15 @@ cmd_plan_auto() { # [status|on|off] [plan]
   [ -d "$(_plan_dir "$plan")" ] || die "no plan named '$plan' (see: plan ls)"
   case "$sub" in
     on)
-      if [ -f "$(_pa_file "$plan")" ]; then _pa_set "$plan" '.mode = "on" | .finished = false'; _pa_own "$plan"; else _pa_enroll "$plan" on; fi
       _pa_enabled || { echo "$plan: automatic advancing is switched off here (OSRC_PLAN_AUTO, OSRC_HEARTBEAT_DISABLED, OSRC_FLEET_SUPERVISION, or Windows); use: outsourcerer plan run $plan" >&2; return 1; }
+      if [ -f "$(_pa_file "$plan")" ]; then
+        _pa_set "$plan" '.mode = "on" | .finished = false' && _pa_own "$plan"
+      else
+        _pa_enroll "$plan" on
+      fi || { echo "$plan: cannot save automatic advancing or its owner, check $(_pa_file "$plan")" >&2; return 1; }
       _pa_ensure "$plan"; echo "$plan advances by itself." ;;
-    off) _pa_set "$plan" '.mode = "off"'; _pa_disown "$plan"; echo "$plan no longer advances by itself; running jobs keep going. Resume with: outsourcerer plan run $plan" ;;
+    off) _pa_set "$plan" '.mode = "off"' || { echo "$plan: cannot disable advancing, check $(_pa_file "$plan")" >&2; return 1; }
+      _pa_disown "$plan"; echo "$plan no longer advances by itself; running jobs keep going. Resume with: outsourcerer plan run $plan" ;;
     *) mode="$(_pa_get "$plan" mode)"; _pa_eval "$plan"
        printf '%s: %s, %s%s%s\n' "$plan" "${mode:-never started}" "$PA_ST" "$(_pa_alive "$(_plan_dir "$plan")" && printf ', driver running')" "${PA_D:+
   $PA_D

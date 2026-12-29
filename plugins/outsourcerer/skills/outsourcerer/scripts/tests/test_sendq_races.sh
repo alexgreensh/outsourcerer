@@ -15,6 +15,12 @@ OSRC_SOURCED=1; export OSRC_SOURCED; set --; . "$SRC" >/dev/null 2>&1
 type osrc_sendq_put >/dev/null 2>&1 || { echo "FAIL: lib/composer_menu.sh not loaded"; exit 1; }
 export OSRC_COMPOSER_CLEAR_SLEEP=0 OSRC_MENU_SETTLE_POLLS=0 OSRC_MENU_CLOSE_POLLS=2
 
+# Stop the old infinite loop on its second attempt.
+( ln() { [ ! -e "$TMP/link-failed" ] || exit 77; : > "$TMP/link-failed"; return 1; }
+  osrc_sendq_put unavailable message ); rc=$?
+[ "$rc" = 1 ] && [ -f "$TMP/link-failed" ] && [ -z "$(ls -A "$OSRC_HOME/sendq/unavailable")" ] \
+  && ok "a failed link returns without a message" || bad "queue retried a permanent link failure: $rc"
+
 # ---- 1. parallel puts: every message is kept ------------------------------------------------------
 for i in 1 2 3 4 5 6 7 8 9 10 11 12; do osrc_sendq_put lane-p "msg $i" 2>/dev/null & done; wait
 n="$(osrc_sendq_count lane-p)"; got="$(cat "$OSRC_HOME"/sendq/lane-p/*.msg 2>/dev/null | tr -d '\n' | grep -o 'msg [0-9]*' | sort -u | wc -l | tr -d ' ')"
