@@ -856,13 +856,13 @@ _osrc_spend_next_build() {
   if [ "${_OSRC_USER_ARGV+set}" = "set" ] && [ "${#_OSRC_USER_ARGV[@]}" -gt 0 ]; then
     for a in "${_OSRC_USER_ARGV[@]}"; do [ "$a" = "--spend-ok" ] && had=1; done
     for a in "${_OSRC_USER_ARGV[@]}"; do
-      out="$out $(printf '%q' "$a")"
+      out="$out $(_osrc_q "$a")"
       [ "$had" = 0 ] && [ "$seen" = 0 ] && [ "$a" = "$verb" ] && { out="$out --spend-ok"; seen=1; }
     done
     [ "$seen" = 0 ] && [ "$had" = 0 ] && out="$out --spend-ok"
   else
     out="$out $verb --spend-ok"
-    for a in "$@"; do out="$out $(printf '%q' "$a")"; done
+    for a in "$@"; do out="$out $(_osrc_q "$a")"; done
   fi
   OSRC_SPEND_NEXT="$out"
 }

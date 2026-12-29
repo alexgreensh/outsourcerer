@@ -312,7 +312,7 @@ def compact_sessions(home):
     ends = {}
     for line in sys.stdin:
         row = json.loads(line)
-        if (isinstance(row, dict) and row.get("event") == "end" and row.get("state") == "ended"
+        if (isinstance(row, dict) and not row.get("main") and row.get("event") == "end" and row.get("state") == "ended"
                 and isinstance(row.get("session_id"), str) and row["session_id"]):
             ends["session:" + row["session_id"]] = ["ended", row.get("ts")]
         else:

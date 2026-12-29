@@ -12,6 +12,34 @@ A `derived` state is inferred from a reading, file or process. The checker looks
 writes in shell, Python and JavaScript. Computed field names and new machines in already listed
 files still need review.
 
+## Fleet main sessions
+
+Each opening gets a fresh identity. Retry a failed, stopped or lost session by opening
+the name again. A new opening never inherits the previous one's messages.
+
+<!-- machine: fleet_main; files: lib/fleet_main.sh; start: opening; final: gone stopped failed -->
+
+| From | Event | To | Code |
+|---|---|---|---|
+| opening | Pane verified, brief landed or waiting behind a startup question | open | `_main_open` |
+| opening | Launch failed, timed out or cancelled | failed | `_main_abort` |
+| opening | Interrupted opening reconciled | failed | `_main_reconcile` |
+| open | Resume with matching pane, refuse unsafe stop, or tmux cannot be asked | open | `_main_sweep` |
+| open | Original pane disappeared | gone | `_main_reconcile` |
+| open | Program exited or person forced stop | stopped | `_main_stop` |
+
+## Fleet messages
+
+<!-- machine: fleet_message; files: lib/fleet_main.sh; start: queued; final: landed undelivered -->
+
+| From | Event | To | Code |
+|---|---|---|---|
+| queued | Busy or blocked, retry after resume | queued | `_main_flush` |
+| queued | Claimed for one attempt | sending | `_main_flush` |
+| queued | Cancel, timeout or target lost | undelivered | `_main_retire` |
+| sending | Landing confirmed | landed | `_main_flush` |
+| sending | Failure or interrupted attempt, never replay | undelivered | `_main_retire` |
+
 ## How the machines connect
 
 [Plans](#automatic-plans) · [Landing](#landing-evidence) · [Proof](#proof-rounds) ·

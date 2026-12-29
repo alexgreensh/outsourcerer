@@ -760,7 +760,7 @@ _cloudrun_start() {
   # addition, never instead. Interface agreed in CONTRACT.md.
   local _sp_lane spendnext
   case "$veh" in claude) _sp_lane=cc ;; devin) _sp_lane=dv ;; codex) _sp_lane=cx ;; *) _sp_lane="$veh" ;; esac
-  spendnext="\"${SCRIPT_PATH:-$0}\" cloud start $id --repo $(printf '%q' "$repo") --base $(printf '%q' "$base") --brief $(printf '%q' "$brief") --vehicle $veh --where cloud"
+  spendnext="\"${SCRIPT_PATH:-$0}\" cloud start $id --repo $(printf '%q' "$repo") --base $(printf '%q' "$base") --brief $(_osrc_q "$brief") --vehicle $veh --where cloud"
   [ -n "$env" ] && spendnext="$spendnext --env $(printf '%q' "$env")"
   [ -n "$claudeenv" ] && spendnext="$spendnext --claude-env $(printf '%q' "$claudeenv")"
   [ -n "$model" ] && spendnext="$spendnext --model $(printf '%q' "$model")"

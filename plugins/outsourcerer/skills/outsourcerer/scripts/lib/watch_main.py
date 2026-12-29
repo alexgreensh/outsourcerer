@@ -45,7 +45,8 @@ def delegated(home, sid):
                 row = json.loads(line)
             except ValueError:
                 continue
-            if isinstance(row, dict) and row.get("event") == "start" and row.get("cc_session_id") == sid:
+            if (isinstance(row, dict) and not row.get("main") and row.get("event") == "start"
+                    and row.get("cc_session_id") == sid):
                 return True
     return False
 

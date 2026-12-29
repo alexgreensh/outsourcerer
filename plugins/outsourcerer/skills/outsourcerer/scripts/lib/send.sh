@@ -212,7 +212,7 @@ _osrc_send_verify_screen() { # <pane> <engine> <snippet> [base_state] [base_hist
     elif [ "$OSRC_SCR_COMPOSER_FOUND" = 1 ] && [ -n "$OSRC_SCR_COMPOSER" ]; then
       run=0
       # Text still sitting in the composer (or a "[Pasted text ...]" chip). One more Enter, once.
-      if [ "$retried" = 0 ] && [ "$i" -ge 6 ]; then
+      if [ "${_fleet_strict:-0}" != 1 ] && [ "$retried" = 0 ] && [ "$i" -ge 6 ]; then
         tmux send-keys -t "$pane" Enter 2>/dev/null; retried=1; seen=1
       elif [ "$retried" = 1 ] && [ "$i" -ge 14 ]; then
         OSRC_SEND_EVIDENCE="text still in the composer after Enter x2: $(printf '%s' "$OSRC_SCR_COMPOSER" | cut -c1-80)"
@@ -227,7 +227,7 @@ _osrc_send_verify_screen() { # <pane> <engine> <snippet> [base_state] [base_hist
       if [ "$OSRC_SCR_COMPOSER_FOUND" = 1 ] && [ "$(_osrc_scr_history_count "$snip")" -gt "$bhist" ]; then
         OSRC_SEND_EVIDENCE="new history row with the text above the composer"; return 0
       fi
-      if [ "$seen" = 1 ] && [ "$run" -ge 2 ]; then
+      if [ "${_fleet_strict:-0}" != 1 ] && [ "$seen" = 1 ] && [ "$run" -ge 2 ]; then
         OSRC_SEND_EVIDENCE="text seen in the composer, composer empty after Enter (now $OSRC_SCR_STATE)"; return 0
       fi
     fi
@@ -257,25 +257,36 @@ _osrc_send_menu_requeue() { # <session-id> <pane> <engine> <message> <when>
 # left the composer) but no reaction was observed, or only the legacy check could run; 1 = genuine
 # failure (nothing typed, send failed, or the text never left the composer). OSRC_SEND_EVIDENCE holds
 # the reason for the caller. The obligation log records `submitted` with a "screen:" receipt on rc 0.
-_managed_session_send() { # <session-id> <message>
+_managed_session_send() { # <session-id> <message> [pinned fleet pane]
+  local _fleet_strict=0 lock_target="$1"
   local session_id="$1" message="$2" pane="$1" oid key composer receipt generation typed_tail sub_rc tail_rc eng snip spilled spillf="" base bhist seen cap
   OSRC_SEND_EVIDENCE=""
-  _managed_endpoint_live "$session_id" "$pane" || { OSRC_SEND_EVIDENCE="session endpoint not provably live"; return 1; }
+  if [ -n "${3:-}" ]; then
+    pane="$3"; _fleet_strict=1
+    [ -z "$_peer" ] || lock_target="$pane"
+    [ "$pane" = "$_pane" ] && [ "$session_id" = "$_mid" ] && _main_live || return 1
+  else
+    _managed_endpoint_live "$session_id" "$pane" || { OSRC_SEND_EVIDENCE="session endpoint not provably live"; return 1; }
+  fi
   # E6: one obligation per send. A repeated identical message is a new send, not a replay.
   oid="send.$session_id.$(printf '%s' "$message" | cksum | awk '{print $1}').$(date +%s).$$$RANDOM"
   _obligation_admit "$oid" "$session_id" || { OSRC_SEND_EVIDENCE="obligation ledger refused the send"; return 1; }
   # Long message: spill only once the send is admitted; a refusal before typing removes the file.
-  if [ "${#message}" -gt "${OSRC_SEND_MAX_CHARS:-1500}" ]; then
+  if [ "$_fleet_strict" = 0 ] && [ "${#message}" -gt "${OSRC_SEND_MAX_CHARS:-1500}" ]; then
     spilled="$(_osrc_send_spill "$pane" "$message")" && { message="$spilled"; spillf="$(printf '%s' "$spilled" | sed 's/^Read the file \([^ ]*\) .*/\1/')"; }
   fi
-  _endpoint_mutation_lock "$pane" || { OSRC_SEND_EVIDENCE="endpoint lock busy"; [ -n "$spillf" ] && rm -f "$spillf"; return 1; }
-  key="$(printf '%s' "$pane" | cksum | awk '{print $1}')"
-  _managed_endpoint_live "$session_id" "$pane" || { _endpoint_mutation_unlock "$key"; [ -n "$spillf" ] && rm -f "$spillf"; OSRC_SEND_EVIDENCE="session endpoint not provably live"; return 1; }
+  _endpoint_mutation_lock "$lock_target" || { OSRC_SEND_EVIDENCE="endpoint lock busy"; [ -n "$spillf" ] && rm -f "$spillf"; return 1; }
+  key="$(printf '%s' "$lock_target" | cksum | awk '{print $1}')"
+  if [ "$_fleet_strict" = 1 ]; then
+    _main_live && _main_ready || { _endpoint_mutation_unlock "$key"; return 3; }
+  else
+    _managed_endpoint_live "$session_id" "$pane" || { _endpoint_mutation_unlock "$key"; [ -n "$spillf" ] && rm -f "$spillf"; OSRC_SEND_EVIDENCE="session endpoint not provably live"; return 1; }
+  fi
   # One read, under the lock, BEFORE any key (round-2 review finding 1). It is both the modal guard
   # and the send baseline (round-1 finding 8: what is on screen now proves nothing about this send).
   # An open approval/question with no composer gets zero keys, not even C-u: on Devin a typed `e`
   # opens edit mode and the text lands in the pending command.
-  eng="$(_osrc_screen_engine_of "$pane")"
+  if [ "$_fleet_strict" = 1 ]; then eng=cc; else eng="$(_osrc_screen_engine_of "$pane")"; fi
   snip="$(printf '%s' "$message" | tr -s ' \t\n' '   ' | cut -c1-24)"
   base="unknown"; bhist=""; OSRC_SEND_MODAL=0; OSRC_SEND_QUEUED=0
   if cap="$(_osrc_screen_capture "$pane")"; then
@@ -285,12 +296,23 @@ _managed_session_send() { # <session-id> <message>
       [ -n "$spillf" ] && rm -f "$spillf"; _endpoint_mutation_unlock "$key"; return 1
     fi
   fi
-  _tmux_reset_input "$pane"
+  [ "$_fleet_strict" = 1 ] || _tmux_reset_input "$pane"
   _obligation_append "$oid" "$session_id" typing_started "" || { _endpoint_mutation_unlock "$key"; [ -n "$spillf" ] && rm -f "$spillf"; return 1; }
   _obligation_guard_begin "$oid" "$session_id"
-  composer="$(_managed_composer_state "$session_id" "$pane" 2>/dev/null)"
+  if [ "$_fleet_strict" = 1 ]; then
+    composer=unknown
+    _main_live && _main_ready && composer=empty
+  else
+    composer="$(_managed_composer_state "$session_id" "$pane" 2>/dev/null)"
+  fi
   [ "$composer" = empty ] || { OSRC_SEND_EVIDENCE="composer not empty before typing (unsent text or unreadable)"; [ -n "$spillf" ] && rm -f "$spillf"; _obligation_delivery_unknown "$oid" "$session_id"; _obligation_guard_end; _endpoint_mutation_unlock "$key"; return 1; }
-  tmux send-keys -t "$pane" -l -- "$message" || { _obligation_delivery_unknown "$oid" "$session_id"; _obligation_guard_end; _endpoint_mutation_unlock "$key"; return 1; }
+  if [ "$_fleet_strict" = 1 ]; then
+    _main_paste "$message" && _main_composed "$message" || {
+      _obligation_delivery_unknown "$oid" "$session_id"; _obligation_guard_end; _endpoint_mutation_unlock "$key"; return 1
+    }
+  else
+    tmux send-keys -t "$pane" -l -- "$message" || { _obligation_delivery_unknown "$oid" "$session_id"; _obligation_guard_end; _endpoint_mutation_unlock "$key"; return 1; }
+  fi
   # Before Enter: did the text land in the composer, or did a prompt open and take the keys?
   seen=0
   if cap="$(_osrc_screen_capture "$pane")"; then
@@ -302,7 +324,7 @@ _managed_session_send() { # <session-id> <message>
     # D21: a menu opened while typing and the text sits in the composer UNDER it. Enter would send it
     # AND pick the highlighted row (approve). Never press it: clear the text, queue the message.
     if [ "$OSRC_SCR_STATE" = menu-unsent ]; then
-      _osrc_send_menu_requeue "$session_id" "$pane" "$eng" "$message" "while typing"
+      [ "$_fleet_strict" = 1 ] || _osrc_send_menu_requeue "$session_id" "$pane" "$eng" "$message" "while typing"
       _obligation_delivery_unknown "$oid" "$session_id"; _obligation_guard_end; _endpoint_mutation_unlock "$key"; return 1
     fi
     case "$(printf '%s' "$OSRC_SCR_COMPOSER" | tr -s ' \t\n' '   ')" in
@@ -315,6 +337,9 @@ _managed_session_send() { # <session-id> <message>
   if [ "$tail_rc" -eq 2 ]; then
     OSRC_SEND_EVIDENCE="pane unreadable before Enter"; _obligation_delivery_unknown "$oid" "$session_id"; _obligation_guard_end; _endpoint_mutation_unlock "$key"; return 1
   fi
+  if [ "$_fleet_strict" = 1 ] && ! _main_composed "$message"; then
+    _obligation_delivery_unknown "$oid" "$session_id"; _obligation_guard_end; _endpoint_mutation_unlock "$key"; return 1
+  fi
   tmux send-keys -t "$pane" Enter || { _obligation_delivery_unknown "$oid" "$session_id"; _obligation_guard_end; _endpoint_mutation_unlock "$key"; return 1; }
   _osrc_send_verify_screen "$pane" "$eng" "$snip" "$base" "$bhist" "$seen"; sub_rc=$?
   if [ "$sub_rc" -eq 3 ]; then
@@ -325,12 +350,18 @@ _managed_session_send() { # <session-id> <message>
       *) OSRC_SEND_EVIDENCE="legacy check: pane never changed after Enter" ;;
     esac
   fi
-  [ "$sub_rc" -ne 5 ] || _osrc_send_menu_requeue "$session_id" "$pane" "$eng" "$message" "before the message was submitted"
+  [ "$_fleet_strict" = 1 ] || [ "$sub_rc" -ne 5 ] || _osrc_send_menu_requeue "$session_id" "$pane" "$eng" "$message" "before the message was submitted"
   case "$sub_rc" in
     0|2) : ;;
     4) OSRC_SEND_EVIDENCE="pane unreadable after Enter"; _obligation_delivery_unknown "$oid" "$session_id"; _obligation_guard_end; _endpoint_mutation_unlock "$key"; return 1 ;;
     *) _obligation_delivery_unknown "$oid" "$session_id"; _obligation_guard_end; _endpoint_mutation_unlock "$key"; return 1 ;;
   esac
+  if [ "$_fleet_strict" = 1 ]; then
+    if [ "$sub_rc" = 0 ] && _main_live && _obligation_append "$oid" "$session_id" submitted "screen: fleet landing verified"; then
+      _obligation_guard_end; _endpoint_mutation_unlock "$key"; return 0
+    fi
+    _obligation_delivery_unknown "$oid" "$session_id"; _obligation_guard_end; _endpoint_mutation_unlock "$key"; return 1
+  fi
   generation="$(_state_jsonl_read "$OSRC_SESSION_REGISTRY" 2>/dev/null | jq -r --arg id "$session_id" 'select(.event=="start" and .session_id==$id) | .model_generation // empty' | tail -1)"
   [ -n "$generation" ] || generation=1
   case "$(_external_probe_configured "${OSRC_EXTERNAL_RECEIPT_PROBE:-}"; echo $?)" in

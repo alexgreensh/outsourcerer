@@ -107,6 +107,7 @@ _ALL_SUITES="$_ALL_SUITES test_proof"
 _ALL_SUITES="$_ALL_SUITES test_proof_default"
 _ALL_SUITES="$_ALL_SUITES test_proof_detect"   # proof finds the repo's check by default (lib/proof-detect.sh)
 _ALL_SUITES="$_ALL_SUITES test_fleet_names"
+_ALL_SUITES="$_ALL_SUITES test_main_sessions"
 _ALL_SUITES="$_ALL_SUITES test_devin_free_guard"
 _ALL_SUITES="$_ALL_SUITES test_fg_guard_forgery test_fanout_json test_version_gate test_version_parity test_explain"
 _ALL_SUITES="$_ALL_SUITES test_tap_statusline"

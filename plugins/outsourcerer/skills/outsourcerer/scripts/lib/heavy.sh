@@ -412,7 +412,7 @@ _osrc_heavy_stall() {
   brief="$(_osrc_heavy_brief "$id" "$check" "$repo" "$base" "$sha" 2>/dev/null)"
   self="${SCRIPT_PATH:-${BASH_SOURCE[1]:-$0}}"
   if [ -n "$repo" ] && [ -n "$base" ] && [ -n "$brief" ]; then
-    next="\"$self\" cloud start $id --repo $(printf '%q' "$repo") --base $(printf '%q' "$base") --brief $(printf '%q' "$brief") --vehicle auto"
+    next="\"$self\" cloud start $id --repo $(printf '%q' "$repo") --base $(printf '%q' "$base") --brief $(_osrc_q "$brief") --vehicle auto"
   else
     next="(no git origin/base in $dir — rerun manually with: cloud start <id> --repo <owner/name> --base <branch> --brief <file>)"
   fi
@@ -521,7 +521,7 @@ _osrc_heavy_gate() {
             # never a drifting HEAD); devin's metered lane needs the per-launch --spend-ok.
             local spendflag="" evf evhits dup=0
             [ "$veh" = "devin" ] && spendflag=" --spend-ok"
-            next="\"$self\" cloud start $id --repo $(printf '%q' "$repo") --base $(printf '%q' "$base") --brief $(printf '%q' "$brief") --vehicle $veh$spendflag --sha $sha"
+            next="\"$self\" cloud start $id --repo $(printf '%q' "$repo") --base $(printf '%q' "$base") --brief $(_osrc_q "$brief") --vehicle $veh$spendflag --sha $sha"
             # one approval EVENT per lane id — repeats of the same offer do not re-ask
             evf="$OSRC_HOME/lanes/events.jsonl"
             if [ -f "$evf" ]; then

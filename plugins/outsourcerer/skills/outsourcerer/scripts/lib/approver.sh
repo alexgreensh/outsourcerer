@@ -24,6 +24,8 @@ _osrc_approver_dir() { printf '%s/approver' "$OSRC_HOME"; }
 
 _osrc_approver_policy_get() { # <session> -> safe|off
   local d f v
+  # A main session never inherits a worker's permission policy.
+  if [[ "$1" =~ ^main-[0-9a-f]{32}$ ]]; then printf off; return 0; fi
   d="$(_osrc_approver_dir)/policy"
   for f in "$d/$1" "$d/_default"; do
     [ -f "$f" ] || continue

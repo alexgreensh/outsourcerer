@@ -11,6 +11,8 @@ WORD = r"([a-z][a-z_-]*\??)"
 JSON_STATE = r'(?<!check)\.state *= *\\?"' + WORD + r'\\?"'
 # How each machine writes its state in the code.
 WRITES = {
+    "fleet_main": r'_main_state ' + WORD,
+    "fleet_message": r'_main_receipt ' + WORD,
     "main_wait": r'wait\["phase"\] = "' + WORD + '"',
     "watcher": r'\b_ws_state=' + WORD + r'\b',
     "screen_cache": (r'(?P<fresh>mv -f "\$pf\.\$\$" "\$pf")'
