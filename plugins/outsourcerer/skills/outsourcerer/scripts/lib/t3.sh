@@ -153,7 +153,7 @@ _t3_resume_or_cashcap() {
 _t3_receipt() {
   local jd="$1" id="${1##*/}" m t
   [ -s "$jd/t3.json" ] || return 0
-  mkdir "$jd/t3-receipt" 2>/dev/null || return 0
+  _osrc_atomic_mkdir "$jd/t3-receipt" || return 0
   m="$(_job_field "$id" .model)"; t="$(_job_field "$id" .tier)"
   OSRC_LEDGER_FORCE=1 OSRC_JOB_DIR="$jd" OSRC_RUN_ID="$id" OSRC_LOOP_RUN_ID="" record_ledger t3 "$m" "$t" yolo "job:$id" "" t3
 }

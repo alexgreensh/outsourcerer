@@ -122,7 +122,8 @@ for n in $_ALL_SUITES $_PYTHON_SUITES; do _suite_file "$T" "$n" >/dev/null || go
 if [ -z "$gone" ]; then echo "ok   every registered suite has a file"; else echo "FAIL registered in tests/conformance.sh but the file is missing:$gone"; fail=1; fi
 
 stage "2. static lints"
-for l in test_no_pipe_grep_q test_sandbox_guard test_no_real_browser test_python_utf8 test_no_dead_pid_scan test_tests_set_home; do
+for l in test_no_pipe_grep_q test_sandbox_guard test_no_real_browser test_python_utf8 test_no_dead_pid_scan test_tests_set_home \
+         test_safe_claims test_state_map test_tool_boundaries; do
   run "$l" bash "$T/$l.sh"
 done
 # Whole-repo lints scan every file, so no changed-file mapping can pick them: always run them here.
