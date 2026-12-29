@@ -1,0 +1,7 @@
+--- a/lib/hub-assets/hub-plans.js
++++ b/lib/hub-assets/hub-plans.js
+@@ -87,3 +87,3 @@
+       const line = el('span', 'lwin'); line.append(el('span', 'lwl', short(w.label || SHORT[w.k] || w.k)));
+-      if (typeof w.left === 'number') { const t = when(w); line.append(el('span', 'lwv', Math.round(w.left) + '% left'), bar(w, pace(w))); if (t) line.append(el('span', 'lwr', 'Resets ' + t)); }
++      if (typeof w.left === 'number') { const t = when(w); line.append(el('span', 'lwv', Math.round(w.left) + '% left'), bar(w, pace(w))); if (!t) line.append(el('span', 'lwr', 'Resets ' + t)); }
+       else { line.append(el('span', 'lwv lwn', /paused/i.test(w.note || '') ? 'Paused' : (w.note || ''))); if (w.note) line.title = w.note; }

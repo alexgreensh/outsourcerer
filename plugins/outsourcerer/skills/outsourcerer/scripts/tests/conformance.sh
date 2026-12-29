@@ -104,6 +104,7 @@ _ALL_SUITES="$_ALL_SUITES test_tokenrouter_lane"
 _ALL_SUITES="$_ALL_SUITES test_fleet_cc_peers"
 _ALL_SUITES="$_ALL_SUITES test_fleet_states"
 _ALL_SUITES="$_ALL_SUITES test_proof"
+_ALL_SUITES="$_ALL_SUITES test_drive"
 _ALL_SUITES="$_ALL_SUITES test_proof_default"
 _ALL_SUITES="$_ALL_SUITES test_proof_detect"   # proof finds the repo's check by default (lib/proof-detect.sh)
 _ALL_SUITES="$_ALL_SUITES test_fleet_names"

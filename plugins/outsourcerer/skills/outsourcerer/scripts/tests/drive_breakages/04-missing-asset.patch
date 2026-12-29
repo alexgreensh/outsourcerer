@@ -1,0 +1,7 @@
+--- a/lib/hub.html
++++ b/lib/hub.html
+@@ -362,3 +362,3 @@
+ <script src="assets/hub-alive.js"></script><script src="assets/hub-queue.js"></script><script src="assets/hub-work.js"></script><script src="assets/hub-away.js"></script><script src="assets/hub-home.js"></script><script src="assets/hub-history.js"></script><script src="assets/hub-plans.js"></script>
+-<script src="assets/hub-decide.js"></script><script src="assets/hub-proof.js"></script><script src="assets/hub-attn.js"></script>
++<script src="assets/hub-decision.js"></script><script src="assets/hub-proof.js"></script><script src="assets/hub-attn.js"></script>
+ <script>

@@ -4879,10 +4879,9 @@ _build_prompt() {
   local id="$1" task="$2" ttier="${3:-}" tier pre disc
   task="$(_effort_prompt "$task")"
   tier="$(resolve_tier "$id" "$ttier")"
-  # Reuse the preamble the DELEGATE already rendered in-process (its dies fire in the delegate's own
-  # shell, not inside this $(...) capture). Render here only when the caller skipped that step.
+  # Render here only if the delegate skipped its in-process check.
   [ "${WITH_PRE_RENDERED_FOR:-}" = "${WITH_SPEC:-}|${4:-inline}" ] || _with_preamble_render "${4:-}"
-  pre="$WITH_PRE_OUT"; disc="$(_build_discipline)"; hvy=""
+  pre="$WITH_PRE_OUT"; disc="$(_build_discipline; if declare -F _osrc_drive_hint >/dev/null; then _osrc_drive_hint "$PWD" HEAD "$task"; fi)"; hvy=""
   declare -F _osrc_heavy_prompt >/dev/null 2>&1 && hvy="$(_osrc_heavy_prompt)"
   { [ -n "$pre" ] && printf '%s\n\n' "$pre"; [ -n "$disc" ] && printf '%s\n' "$disc"; [ -n "$hvy" ] && printf '%s\n' "$hvy"; wrap_prompt "$tier" "$task"; }
 }
@@ -17803,6 +17802,7 @@ main() {
     disk)        _osrc_disk_dispatch "$@" ;;
     gc)          cmd_gc "$@" ;;                            # remove old completed job dirs (gc --older-than DAYS)
     hub)         cmd_hub "$@" ;;
+    drive)       cmd_drive "$@" ;;
     mc|mission-control) cmd_hub_mc "$@" ;;                             # mission control: export (SCHEMA json) | serve (local page, 127.0.0.1+token)
     tab)         cmd_tab "$@" ;;                           # the Tab: ledger / savings summary
     sanitize)    cmd_sanitize "$@" ;;                      # scrub fallback-trigger vocab from prose/state/commit files (--write applies)

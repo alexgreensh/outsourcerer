@@ -473,10 +473,10 @@ _task_brief() {
     [ -n "$goal" ] && printf 'Plan goal: %s\n' "$goal"
     if [ -n "$repo" ]; then
       printf 'Repository: %s%s\n' "$repo" "${base:+ (base branch: $base)}"
+      if declare -F _osrc_drive_hint >/dev/null; then _osrc_drive_hint "$repo" "$base"; fi
     fi
     printf 'Task type: %s\n\n' "$( [ "$shape" = ship ] && echo 'ship (you change code and commit it)' || echo 'scout (you investigate and write up; you change nothing)')"
     printf '## Your task\n\n%s\n\n' "$prompt"
-
     if [ -n "$spec" ]; then
       printf '## Spec\n\n'
       if [ -f "$spec" ]; then

@@ -1,0 +1,8 @@
+--- a/lib/hub-assets/hub-mc4.css
++++ b/lib/hub-assets/hub-mc4.css
+@@ -30,3 +30,4 @@
+ .qitem.is-open > .qrow .chev, .mc-fold[open] > summary .chev { transform: rotate(90deg); }
+-.qbody { padding: 0 18px 18px; display: flex; flex-direction: column; gap: 8px; }
++.qbody { padding: 0 18px 18px; display: flex; flex-direction: column; gap: 8px; position: relative; }
++.qbody::after { content: ''; position: absolute; inset: 0; background: transparent; }
+ /* the card's own frame and question line are already drawn by the row it opened from */
