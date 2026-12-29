@@ -430,8 +430,19 @@ _osrc_lane_check_collect() { # <id> <json> <now>   (called under the lane lock)
   head="$(jq -r '.check.head' "$f")"; sha7="${head:0:7}"; rcfile="$OSRC_HOME/remote/$id-$sha7.rc"; pid="$(jq -r '.check.pid // 0' "$f")"
   if [ ! -s "$rcfile" ]; then
     # runner gone without a result (killed, reaped by a sandbox)? say so instead of waiting forever
-    if [ "$pid" -gt 0 ] 2>/dev/null && ! kill -0 "$pid" 2>/dev/null && [ ! -s "$rcfile" ]; then
-      _osrc_jq_set "$f" '.check.state="done" | .check.rc=125 | .check.why="check runner died before writing a result"'
+    local why="check runner died before writing a result" limit="${OSRC_CHECK_TIMEOUT:-900}"
+    if [ "$pid" -gt 0 ] 2>/dev/null; then
+      kill -0 "$pid" 2>/dev/null && return 0
+    else
+      # The poller may have died between publishing running and linking the child.
+      case "$limit" in ''|*[!0-9]*) limit=900 ;; esac
+      if jq -e --arg now "$3" --arg limit "$limit" '
+        .check.ts | numbers | select(. <= ($now|tonumber))
+        | . + ($limit|tonumber) + 60 > ($now|tonumber)' "$f" >/dev/null; then return 0; fi
+      why="check runner pid missing and no result recorded"
+    fi
+    if [ ! -s "$rcfile" ]; then
+      _osrc_jq_set "$f" --arg why "$why" '.check.state="done" | .check.rc=125 | .check.why=$why'
       ! declare -F osrc_proof_observe >/dev/null || osrc_proof_observe ready "$id" "" "$head" "" cancelled
     fi
     return 0

@@ -10,6 +10,7 @@ WORD = r"([a-z][a-z_-]*\??)"
 JSON_STATE = r'(?<!check)\.state *= *\\?"' + WORD + r'\\?"'
 # How each machine writes its state in the code.
 WRITES = {
+    "remote_check": r'\.check(?:\.state=|=\{[^}]*?state:)"' + WORD + '"',
     "owner": r'\bowner_state="?' + WORD,
     "owner_view": r"(?:printf '|_OLS_ST=)" + WORD + r"\b",
     "stop_guard": r'decision:"' + WORD + '"',

@@ -370,6 +370,23 @@ that record, without the network.
 | failed | a new push | live | `_osrc_remote_state_rec` |
 | ready | `lane rm` | gone | `osrc_remote_state` |
 
+## Remote check
+
+The lane lock serializes collection of `check.state`. A lost pid leaves room for a late
+result for the check timeout (default 900 seconds) plus 60 seconds. Expiry records a failure
+without signaling or relaunching an unidentified process. Only a current passing head queues review.
+
+<!-- machine: remote_check; files: lib/remote.sh; start: absent; final: done; derived: absent -->
+
+| From | Event | To | Code |
+|---|---|---|---|
+| absent | READY needs a check | running | `_osrc_lane_check_start` |
+| absent | Cannot fetch branch, record 125 | done | `_osrc_lane_check_start` |
+| running | Resume polling without result, runner live or within grace | running | `_osrc_lane_check_collect` |
+| running | Pass, failure, timeout, canceled runner or invalid result | done | `_osrc_lane_check_collect` |
+| running | Crash before pid saved, missing result past grace or damaged timestamp without pid | done | `_osrc_lane_check_collect` |
+| done | Retry on a new READY head | running | `_osrc_lane_check_start` |
+
 ## Sent job
 
 A job this computer sent to another one. Record: `$OSRC_HOME/machines/jobs/<id>.json`. `known` keeps the last
