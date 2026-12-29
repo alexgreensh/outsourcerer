@@ -18,7 +18,7 @@ Replace JOB with the printed job id. Mission Control (`outsourcerer mc`) shows w
 |---|---|
 | `--lead 3` | Up to 3 workers at once, excluding the lead. Required to delegate. Range 1 to 32. |
 | `--team-total 8` | At most 8 worker starts across all attempts. Default 12, maximum 500. |
-| `--team-seconds 1800` | Absolute deadline from launch, including queue and parked time. Default 1800 seconds, maximum 999999. The job watchdog can stop the job earlier. |
+| `--team-seconds 1800` | Running time across attempts. Queueing and parking pause the clock. Default 1800 seconds, maximum 999999. The job watchdog can stop the job earlier. |
 | `--cash-cap 5` | One USD cap including lead and workers. Subscription teams spend no cash. Paid teams also require explicit spend consent. |
 
 Put these flags before `run`, `research` or `edit`. Give one quoted task. Workers use the exact pinned model, lane and headless verb, with the launch exclusions plus any current exclusions. Interactive permission profiles do not change headless permissions. No per-worker overrides, remote machines, account switches, recursive leads or automatic lane changes. Raising `OUTSOURCERER_MAX_DEPTH` no longer enables nested launches. Setting it to 0 still disables launches.
@@ -46,7 +46,9 @@ Workers use `team ask work "Which fixture?"` and `team inbox` for routine questi
 
 ## Stop and resume
 
-Cancel, timeout, lead exit, death or parking stop the workers. A failed or blocked subscription lead can continue with `outsourcerer bg --resume-lead JOB edit -m sol "Continue from the last report"`. Use the original model, lane and verb. A cash-cap park uses `outsourcerer resume JOB --cash-cap 10 --spend-ok`. The new cap includes prior spend. Resume keeps used launches, exclusions and the original deadline. It cannot reopen a canceled, completed, expired or already resumed leg. Workers do not restart automatically.
+After asking the user, the lead finishes independent work and ends with `OSRC::NEED_INPUT` and the question. The job becomes blocked. The captain includes the answer in the next task, for example `outsourcerer bg --resume-lead JOB edit -m sol "Use CSV. Continue the export."`
+
+Cancel, timeout, lead exit, death or parking stop the workers. A failed or blocked team can resume with the original model, lane and verb. A cash-cap park uses `outsourcerer resume JOB --cash-cap 10 --spend-ok`. The new cap includes prior spend. Resume keeps used launches, exclusions and the seconds left. Parked teams do not expire. A canceled, completed, expired or already resumed leg cannot reopen. Workers do not restart automatically.
 
 ## Trust boundary
 

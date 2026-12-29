@@ -65,7 +65,8 @@
       if (sub) main.append(el('span', 'w-sub', sub));
       if (l.team && Array.isArray(l.team.workers)) {
         const t = l.team;
-        main.append(el('span', 'w-sub', 'Team · ' + t.used + '/' + t.total + ' started · ' + t.limit + ' at once · $' + t.spent + '/$' + t.cap));
+        const cash = Number(t.cap) > 0 ? ' · $' + t.spent + '/$' + t.cap : '';
+        main.append(el('span', 'w-sub', 'Team · ' + t.used + '/' + t.total + ' started · ' + t.limit + ' at once' + cash));
         t.workers.forEach((w) => main.append(el('span', 'w-sub',
           '↳ ' + [w.name, w.model, w.state, w.exit == null ? '' : 'exit ' + w.exit].filter(Boolean).join(' · '))));
       }

@@ -9,7 +9,7 @@ import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from team import active, claim, close_team, guard, locked, reconcile, require, stamp, summary
+from team import active, claim, close_team, guard, locked, reconcile, require, running, save, stamp, summary
 
 
 def own_group(worker):
@@ -61,7 +61,10 @@ def prompt(team, script, name=None):
             f"files in this checkout. Poll {cli} team list and {cli} team inbox. Answer work "
             f"questions with {cli} team reply NAME 'answer'. Read {cli} team result NAME, verify "
             "the work and report the combined result. Wait for workers before finishing. "
-            "Your own questions go to the user through hub report --ask." + common)
+            "Your own questions go to the user through hub report --ask. After asking the user, "
+            "finish independent work, then end with OSRC::NEED_INPUT and the question using "
+            "the live run id. This parks the team. The captain resumes it with the answer "
+            "in the new task." + common)
 
 
 def launch(argv, jd, team, name=None):
@@ -88,7 +91,7 @@ def work(jd, name, nonce, argv):
     try:
         while not stop:
             try:
-                rc = child.wait(timeout=.3)
+                rc = child.wait(timeout=1)
                 with locked(jd) as current:
                     row = current["workers"][name]
                     require(row["guard"] == me and row["nonce"] == nonce)
@@ -99,7 +102,7 @@ def work(jd, name, nonce, argv):
             current = json.loads((jd / "team.json").read_bytes())
             row = current["workers"][name]
             if (os.getppid() != team["broker"][0] or current["broker"] != team["broker"]
-                    or row["guard"] != me or row["nonce"] != nonce or not active(jd, current)):
+                    or row["guard"] != me or row["nonce"] != nonce or not running(jd, current)):
                 break
         return 125
     finally:
@@ -131,7 +134,8 @@ def serve(jd, argv):
             require("broker" not in team and team["state"] == "active", "lead already launched")
             team["broker"] = stamp(os.getpid())
             team["nonce"] = nonce
-            if time.time() >= team["deadline"] or (jd / "cancel-requested").exists():
+            team["deadline"] = time.time() + team["remaining"]
+            if (jd / "cancel-requested").exists():
                 close_team(jd, team)
                 return 124
             child = launch(argv, jd, team)
@@ -145,10 +149,13 @@ def serve(jd, argv):
             if os.name == "nt" and guard.identity(owner[0]) != owner[1]:
                 break
             try:
-                return child.wait(timeout=.25)
+                rc = child.wait(timeout=.25)
+                # Draining a background descendant can kill this broker too.
+                save(jd / "lead.exit", rc if rc >= 0 else 128 - rc)
+                return rc
             except subprocess.TimeoutExpired:
                 pass
-            if time.time() >= team["deadline"]:
+            if team["deadline"] is None or time.time() >= team["deadline"]:
                 return 124
             if (jd / "cancel-requested").exists():
                 break

@@ -132,11 +132,18 @@ _team_cash "$OSRC_JOBS/lead1" _osrc_cashcap_one''')
             with self.assertRaisesRegex(ValueError, "cash cap"):
                 team.reserve(self.jd, self.read(), "again", "task")
 
-    def test_resume_keeps_deadline_count_and_spend_once(self):
+    def test_park_longer_than_limit_and_resume_once(self):
         self.create(True)
+        self.assertIsNone(self.read()["deadline"])
         with team.locked(self.jd) as record:
-            record.update(used=1, spent="4")
+            record.update(used=1, spent="4", deadline=150)
         (self.jd / "status").write_text("blocked")
+        with patch.object(time, "time", return_value=110):
+            team.main("finish", str(self.jd.parent), self.jd.name)
+        with patch.object(time, "time", return_value=600):
+            team.main("show", str(self.jd.parent), self.jd.name)
+        self.assertEqual(self.read()["state"], "parked")
+        self.assertIn("$4/$5", team.summary(self.read()))
         new = self.jd.parent / "next"
         new.mkdir()
         args = ("", "", "", "lead1", "owner", "or", "example", "ccor", "edit", "8")
@@ -144,8 +151,8 @@ _team_cash "$OSRC_JOBS/lead1" _osrc_cashcap_one''')
             team.create(new, *args, "0", "1")
         team.create(new, *args, "4", "1")
         resumed = json.loads((new / "team.json").read_bytes())
-        self.assertEqual((resumed["used"], resumed["deadline"], resumed["spent"]),
-                         (1, self.read()["deadline"], "4"))
+        self.assertEqual((resumed["used"], resumed["remaining"], resumed["deadline"], resumed["spent"]),
+                         (1, 40, None, "4"))
         with self.assertRaisesRegex(ValueError, "already resumed"):
             team.create(new, *args, "4", "1")
 
@@ -192,6 +199,54 @@ _team_command ask "$1" "question"'''.replace("$1role", role), kind)
             signal_group.assert_not_called()
             self.assertNotIn("stop", self.read())
 
+    def test_missing_guard_with_survivor_keeps_slot_and_reports(self):
+        with team.locked(self.jd) as state:
+            state.update(broker=[555, "gone"], nonce="request")
+            state["workers"]["scan"] = dict(state="running", guard=[444, "gone"], model="example")
+        with patch.object(team, "alive", return_value=False), \
+                patch.object(team.guard, "survivors", return_value=True), \
+                patch.object(time, "monotonic", side_effect=[0, 6]):
+            team.main("show", str(self.jd.parent), self.jd.name)
+            team.main("finish", str(self.jd.parent), self.jd.name)
+            self.assertEqual(self.read()["workers"]["scan"]["state"], "running")
+            with self.assertRaisesRegex(ValueError, "worker scan"):
+                team.request_stop(self.jd, "555")
+
+    @unittest.skipIf(os.name == "nt", "Unix process-group fixture")
+    def test_watchdog_uses_lead_exit_and_parks_on_need_input(self):
+        for marker, expected, rc in (("DONE", "done", 0), ("NEED_INPUT", "blocked", 3)):
+            jd = self.jd.parent / marker
+            jd.mkdir()
+            route = ("cc", "example", "ccnative", "edit", "0", "0", "0")
+            team.create(jd, "1", "2", "60", "", "owner", *route)
+            fake = jd / "engine"
+            fake.write_text("""#!/bin/bash
+[[ "$*" == *"OSRC::NEED_INPUT"* ]] || exit 9
+sleep 15 &
+echo "OSRC::$MARKER#abcd report"
+exit 0
+""")
+            fake.chmod(0o700)
+            self.env.update(OSRC_MARK="abcd", MARKER=marker, OSRC_JOB_VERB="edit", OSRC_JOB_LANE="cc",
+                            OSRC_POLL="1", OSRC_SOURCED="1")
+            result = self.shell('''. "$LIB/../outsourcerer.sh"
+_OSRC_PIN_MODEL=example
+_OSRC_PIN_DISP=ccnative
+_osrc_slots_wait(){ :; }
+_osrc_slots_release(){ :; }
+_osrc_cashcap_arm(){ :; }
+_supervise "$1" 30 60 90 -- "$1/engine" task''', str(jd))
+            self.assertEqual(result.returncode, rc, result.stderr)
+            self.assertEqual((jd / "exit").read_text().strip(), "0")
+            self.assertEqual((jd / "status").read_text().strip(), expected)
+            if marker == "NEED_INPUT":
+                new = self.jd.parent / "answered"
+                new.mkdir()
+                team.create(new, "", "", "", marker, "owner", *route)
+                resumed = json.loads((new / "team.json").read_bytes())
+                self.assertEqual(resumed["state"], "active")
+                self.assertGreater(resumed["remaining"], 0)
+
     def test_status_and_mission_control(self):
         with team.locked(self.jd) as record:
             record["workers"]["notes"] = dict(state="finished", model="example", exit=0, nonce="private")
@@ -205,6 +260,9 @@ _osrc_hub_paused(){ return 1; }
 _osrc_hub_lane_job lead1''')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("notes  example  finished", result.stdout)
+        self.assertNotIn("$0/$0", result.stdout)
+        js = (LIB / "hub-assets/hub-work.js").read_text()
+        self.assertIn("Number(t.cap) > 0", js)
         self.assertIn('"team":', result.stdout)
         self.assertIn('"name":"notes"', result.stdout)
         self.assertNotIn("private", result.stdout)
@@ -216,7 +274,7 @@ _osrc_hub_lane_job lead1''')
                 jd = self.jd.parent / event
                 jd.mkdir()
                 (jd / "status").write_text("running")
-                team.create(jd, "1", "2", "30", "", "", "cx", "example", "cxnative", "run", "0", "0", "0")
+                team.create(jd, "1", "2", "30", "", "", "cc", "example", "ccnative", "edit", "0", "0", "0")
                 fake = jd / "engine"
                 fake.write_text('''#!/bin/bash
 set -e

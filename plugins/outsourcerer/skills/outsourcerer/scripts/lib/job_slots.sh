@@ -120,7 +120,7 @@ _osrc_slots_try() {
 # _osrc_slots_wait <job-dir> -> 0 when the job may start, 1 when it was canceled while it waited.
 # A folder that cannot be used never holds a job back; the job's own error output says the cap is off.
 _osrc_slots_wait() {
-  local _OSRC_SLOTS_PRESSURE="" note="" previous="" deadline=""
+  local _OSRC_SLOTS_PRESSURE="" note="" previous=""
   local jd="$1" id="${1##*/}" d="$OSRC_HOME/job-slots" cap t said=0 _OSRC_SLOTS_N=0 _OSRC_SLOTS_BUSY="" _OSRC_SLOTS_MISS=0 _OSRC_SLOTS_LOOK=0
   cap="$(_osrc_slots_max)"
   [ "$cap" -gt 0 ] || return 0
@@ -130,12 +130,10 @@ _osrc_slots_wait() {
   _osrc_slots_count "$d/run.$id"; [ "$_OSRC_SLOTS_N" = 0 ] || return 0   # a second attempt of the same job
   t="$d/wait.$(date +%s).$id"
   _osrc_slots_mark "$$" > "$t" 2>/dev/null || return 0
-  [ ! -f "$jd/team.json" ] || deadline="$(jq -r .deadline "$jd/team.json")"
   while ! _osrc_slots_try "$d" "$t" "$id" "$cap"; do
     # Our ticket was cleared: take the same place again. Only a folder that is gone lets the job go.
     [ -f "$t" ] || { [ -d "$d" ] && _osrc_slots_mark "$$" > "$t"; } 2>/dev/null || return 0
     if _osrc_job_cancel_requested "$jd"; then rm -f "$t"; [ "$said" = 0 ] || : > "$jd/progress"; return 1; fi
-    if [ -n "$deadline" ] && [ "$(date +%s)" -ge "$deadline" ]; then rm -f "$t"; return 124; fi
     # A fresh start time keeps a waiting job from being called stillborn, and lets a killed one be.
     date +%s > "$jd/started_at" 2>/dev/null
     if [ -n "${_OSRC_SLOTS_BUSY:-}" ]; then

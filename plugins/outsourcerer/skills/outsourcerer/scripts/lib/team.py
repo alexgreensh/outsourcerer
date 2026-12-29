@@ -121,12 +121,15 @@ def boundary(home, action):
             require(pair[0] == pid and not alive(pair), "a delegate cannot launch another job")
 
 
-def active(jd, team):
-    return (team["state"] == "active" and not team.get("stop") and time.time() < team["deadline"]
+def running(jd, team):
+    return (team["state"] == "active" and not team.get("stop") and time.time() < (team["deadline"] or 0)
             and status(jd) in WORKING
             and not any((jd / key).exists() for key in
-                        ("cancel-requested", "WRAPUP_NOW", ".cashcap.req", "disk-paused"))
-            and alive(team.get("broker")) and alive(team.get("lead")))
+                        ("cancel-requested", "WRAPUP_NOW", ".cashcap.req", "disk-paused")))
+
+
+def active(jd, team):
+    return running(jd, team) and alive(team.get("broker")) and alive(team.get("lead"))
 
 
 def caller(jd, team):
@@ -147,7 +150,8 @@ def reconcile(team):
             if team["state"] != "active" or time.time() >= worker["until"]:
                 worker["state"] = "abandoned"
         elif worker["state"] == "running" and not alive(worker["guard"]):
-            require(not guard.survivors(worker["guard"][0]), "worker group has no proven leader")
+            if guard.survivors(worker["guard"][0]):
+                continue
             if "exit" in worker:
                 worker["state"] = "finished"
             else:
@@ -159,7 +163,10 @@ def close_team(jd, team):
     if team["state"] in ("closed", "expired"):
         reconcile(team)
         return
-    if state == "timeout" or time.time() >= team["deadline"]:
+    if team["deadline"] is not None:
+        team["remaining"] = max(0, team["deadline"] - time.time())
+        team["deadline"] = None
+    if state == "timeout" or not team["remaining"]:
         team["state"] = "expired"
     elif state in ("done", "done?", "canceled") or (jd / "cancel-requested").exists():
         team["state"] = "closed"
@@ -188,7 +195,11 @@ def request_stop(jd, pid):
             if not alive(broker) and not any(w["state"] == "running" for w in current["workers"].values()):
                 require(not guard.survivors(broker[0]), "lead group still alive without a proven leader")
                 return
-        require(time.monotonic() < end, "team did not acknowledge shutdown")
+        if time.monotonic() >= end:
+            for name, worker in current["workers"].items():
+                if worker["state"] == "running" and not alive(worker["guard"]):
+                    raise ValueError(f"worker {name} still has a group without a proven leader")
+            raise ValueError("team did not acknowledge shutdown")
         time.sleep(.1)
 
 
@@ -203,7 +214,7 @@ def resume(jd, old, team):
         require(Decimal(team["carry"]) >= Decimal(prior["spent"]), "missing previous spend")
         require(Decimal(team["cap"]) >= Decimal(prior["cap"]), "cannot discard the old cap")
         team.update(limit=prior["limit"], total=prior["total"], used=prior["used"],
-                    deadline=prior["deadline"], previous=old.name, owner=prior["owner"],
+                    remaining=prior["remaining"], deadline=None, previous=old.name, owner=prior["owner"],
                     exclude=prior["exclude"] + "," + team["exclude"])
         team["state"] = "active"
         prior["successor"] = jd.name
@@ -227,7 +238,7 @@ def create(jd, limit, total, seconds, old, owner, lane, model, dispatch, verb, c
         require(all(re.fullmatch("[1-9][0-9]{0,5}", n) for n in (limit, total, seconds)),
                 "team limits must be positive integers")
         require(int(limit) <= 32 and int(total) <= 500, "maximum 32 at once and 500 total")
-        team.update(limit=int(limit), total=int(total), deadline=int(time.time()) + int(seconds))
+        team.update(limit=int(limit), total=int(total), remaining=int(seconds), deadline=None)
         save(jd / "team.json", team)
     print(summary(team), file=sys.stderr)
 
@@ -267,14 +278,22 @@ def claim(jd, team, name, nonce):
     return worker["guard"]
 
 
+def remaining(team):
+    if team["deadline"] is not None:
+        return max(0, team["deadline"] - time.time())
+    return team["remaining"]
+
+
 def summary(team):
+    money = f" | ${team['spent']}/${team['cap']}" if Decimal(team["cap"]) > 0 else ""
     return (f"Team {team['id']} {team['state']} | {team['limit']} at once | "
-            f"{team['used']}/{team['total']} launched | deadline {time.strftime('%Y-%m-%d %H:%M:%S UTC', time.gmtime(team['deadline']))}"
-            f" | ${team['spent']}/${team['cap']} | {team['route'][0]} {team['route'][1]} {team['route'][3]}")
+            f"{team['used']}/{team['total']} launched | {int(remaining(team))}s left"
+            f"{money} | {team['route'][0]} {team['route'][1]} {team['route'][3]}")
 
 
 def public(team):
     view = {k: team[k] for k in ("state", "limit", "used", "total", "deadline", "spent", "cap")}
+    view["remaining"] = remaining(team)
     view["workers"] = [dict(name=n, model=w["model"], state=w["state"], exit=w.get("exit"))
                        for n, w in team["workers"].items()]
     return view
@@ -341,7 +360,7 @@ def main(op, jobs, name, *args):
             if op == "list":
                 caller(jd, team)
             if (status(jd) not in WORKING + ("launching", "queued", "")
-                    or time.time() >= team["deadline"] or
+                    or not remaining(team) or
                     (team.get("broker") and not alive(team["broker"]))):
                 close_team(jd, team)
             reconcile(team)

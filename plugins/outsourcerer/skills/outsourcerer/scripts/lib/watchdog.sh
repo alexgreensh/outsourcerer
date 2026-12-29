@@ -109,11 +109,7 @@ _supervise_run() {
   _mkdir_private "$jd"
   : > "$jd/out.log"; chmod 600 "$jd/out.log" 2>/dev/null || true
   # One cap for the whole machine (lib/job_slots.sh): may wait here, before the clock of this job starts.
-  local slot_rc=0
-  _osrc_slots_wait "$jd" || slot_rc=$?
-  if [ "$slot_rc" = 124 ]; then
-    echo timeout > "$jd/status"; echo team-deadline > "$jd/reason"; echo 124 > "$jd/exit"; return 124
-  fi
+  _osrc_slots_wait "$jd" || true
   if _osrc_job_cancel_requested "$jd"; then _osrc_job_mark_canceled "$jd"; echo 130 > "$jd/exit"; return 130; fi
   echo running > "$jd/status"
   # Launch the delegate as its OWN process-group leader so a wedged descendant that
@@ -555,7 +551,10 @@ _supervise_run() {
       echo "[outsourcerer] WARN job $(basename "$jd"): no output for ${idle}s (kill at ${kill_after}s)" >&2
     fi
   done
-  wait "$pid"; local rc=$?; echo "$rc" > "$jd/exit"
+  local rc=0
+  wait "$pid" || rc=$?
+  if [ -f "$jd/team.json" ] && [ -s "$jd/lead.exit" ]; then rc="$(cat "$jd/lead.exit")"; fi
+  echo "$rc" > "$jd/exit"
   # `cancel` kills the delegate out of band and writes `canceled` as the authoritative terminal state.
   # When the loop above exits on that kill, don't overwrite it with a post-mortem verdict (`failed`/
   # `done?`) — that would misreport a user cancel as a provider failure in the outcome ledger.

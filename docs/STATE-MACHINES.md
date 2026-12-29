@@ -741,19 +741,20 @@ shell can close it. A missing, closed or linked door, a worker, a job or CI is r
 
 ## Team leads
 
-The launcher owns one budget across attempts. Closing admission comes before stopping workers.
+The launcher owns one budget across attempts. Only time with a running broker counts.
+Closing admission comes before stopping workers.
 
 <!-- machine: team; files: lib/team.py; start: active; final: closed expired -->
 
 | From | Event | To | Function |
 |---|---|---|---|
+| active | Broker starts after queueing, set deadline from seconds left | active | `serve` |
 | active | Worker starts or finishes, retry within budget | active | `reserve` |
-| active | Lead parks, fails or disappears | parked | `close_team` |
+| active | Lead asks for input, parks, fails or disappears, freeze seconds left | parked | `close_team` |
 | active | Lead finishes or is canceled | closed | `close_team` |
 | active | Deadline passes or lead times out | expired | `close_team` |
 | parked | Watchdog confirms completion or cancellation | closed | `close_team` |
 | parked | Resume with remaining budget | active | `resume` |
-| parked | Deadline passes | expired | `close_team` |
 
 ## Team workers
 
@@ -763,6 +764,7 @@ The launcher owns one budget across attempts. Closing admission comes before sto
 |---|---|---|---|
 | reserved | Supervisor proves ownership | running | `claim` |
 | reserved | Failed start, crash, cancel or lease timeout, retry with fresh reservation | abandoned | `reconcile` |
+| running | Guard gone, group still occupied, keep slot | running | `reconcile` |
 | running | Worker completes or fails | finished | `reconcile` |
 | running | Lead ends, parks, cancels or times out | stopped | `reconcile` |
 
@@ -772,6 +774,7 @@ Resume never restarts a worker. The lead can request replacements within the ori
 
 | Gap | Effect | Status |
 |---|---|---|
+| A killed worker guard can leave its group alive | The slot stays occupied and shutdown reports the survivor | Confirm ownership before manual cleanup. A stale record cannot authorize a signal. |
 | On Windows a loop stops everything it started, shared helpers included | Mission Control may need a restart there | open: needs a real Windows check |
 | A hosted worker that dies leaves its job `running` or `canceling` there | the sender waits for an ending that never comes | open: the worker must tie the record to its bg job before `--on` ships |
 | A job the other computer accepted and then lost the record of | stays `unknown`; `cancel` closes it, but cannot prove nothing still runs there | open |
