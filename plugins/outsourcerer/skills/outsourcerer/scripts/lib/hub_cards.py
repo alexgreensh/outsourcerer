@@ -471,6 +471,8 @@ class Cards:
             if not isinstance(words, str) or not clean(words)[:4000].strip():
                 raise ValueError("Give the person's exact words with --said")
             scan_words(words, choice, note)
+            # A line break becomes a space, or two lines would arrive as one glued word.
+            words, choice, note = (re.sub(r"[ \t]*[\r\n\t]+[ \t]*", " ", x) for x in (words, choice, note))
             choice, note = (clean(x)[:4000].strip() for x in (choice, note))
             if not choice and not note:
                 raise ValueError("Empty answer")

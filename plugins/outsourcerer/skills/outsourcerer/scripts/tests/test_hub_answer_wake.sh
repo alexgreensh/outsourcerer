@@ -108,10 +108,27 @@ class Wake(unittest.TestCase):
         words = '  Wait!\n\t' + "é" * 4100
         self.assertIn(QUESTION, self.send(words))
         saved = json.loads(self.file.read_text())
-        self.assertEqual(saved["said"], "  Wait!" + "é" * 3993)
+        self.assertEqual(saved["said"], "  Wait! " + "é" * 3992)
         self.assertEqual(saved["relayed_by"], "relay")
         if os.name != "nt":
             self.assertEqual(self.file.stat().st_mode & 0o777, 0o600)
+
+    def test_door(self):
+        door = dict(owner="", OSRC_DOOR="chat")
+        self.assertIn("not open", self.send(fail=True, **door))
+        self.assertIn("needs a person", self.cli("door", "open", "chat", fail=True))
+        folder = self.home / "hub/doors"
+        folder.mkdir()
+        (folder / "chat").write_text("today")
+        for extra in (dict(CI="true"), dict(OSRC_JOB_TOKEN="x"), dict(OSRC_LANE="1"), dict(WORKER="1"),
+                      dict(owner="relay"), dict(OSRC_DOOR="../doors/chat"), dict(OSRC_DOOR="other")):
+            self.send(fail=True, **dict(door, **extra))
+        self.assertFalse(self.file.exists())
+        self.assertIn("chat opened today", self.cli("door", "ls"))
+        self.assertIn("Saved", self.send(**door))
+        self.assertEqual(json.loads(self.file.read_text())["relayed_by"], "door.chat")
+        self.cli("door", "close", "chat")
+        self.assertIn("not open", self.send(fail=True, **door))
 
     def test_terminal_and_board(self):
         self.send(owner="", TERMINAL="1", WORKER="1", fail=True)
@@ -161,7 +178,8 @@ class Wake(unittest.TestCase):
         out = self.cli("supervise", "--once")
         self.assertEqual(len(out.splitlines()), 2)
         self.assertIn('NEXT engine hub answers #', out)
-        self.assertIn("$(touch nope)NEXT fake", out)
+        self.assertIn("$(touch nope) NEXT fake", out)
+        self.assertNotIn("\nNEXT fake", out)
         self.assertNotIn("touch nope", (self.home / "lanes/events.jsonl").read_text())
         self.assertNotIn("EVENT answer", self.cli("supervise", "--once"))
 

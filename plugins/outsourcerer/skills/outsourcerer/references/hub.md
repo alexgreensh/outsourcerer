@@ -232,6 +232,21 @@ the reply and keeps the old one in the same file's `history`. After delivery
 ask the owner to repost the question for a new revision. A stale revision
 shows the current question. A closed question refuses replies.
 
+### Let your own chat assistant pass answers on
+
+A chat assistant's background service is not a coding session, so its replies are
+refused until you open a door for it. Run this once in a terminal:
+
+```sh
+outsourcerer hub door open my-assistant
+```
+
+The assistant then sets `OSRC_DOOR=my-assistant` when it runs `hub answer`. Answers
+are recorded as `door.my-assistant`. Doors never work inside workers, jobs or CI.
+A door is a permission, not a secret: any program running as you could use its name,
+so the assistant must check who wrote each message. `hub door ls` lists open doors,
+`hub door close my-assistant` shuts one.
+
 ### JSON for chat assistants
 
 `hub waiting --json` returns an array ordered by `askedAt`, owner and ID.

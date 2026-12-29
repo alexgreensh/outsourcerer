@@ -691,6 +691,10 @@ Each revision has its own life. Only a successful print by the owner's waiter co
 | delivered | Owner closes the question | handled | `answer_state` |
 | delivered | Question changes | superseded | `answer_state` |
 
+A program that is not a session, such as a chat assistant, can relay answers only through an open
+door: `hub/doors/NAME` exists. A person in a terminal opens it (`_osrc_door`) and anyone at the
+shell can close it. A missing, closed or linked door, a worker, a job or CI is refused and the question stays asked.
+
 ## Open gaps
 
 | Gap | Effect | Status |
