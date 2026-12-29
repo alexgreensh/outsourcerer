@@ -17649,9 +17649,7 @@ $feedback"
 }
 
 # ---- software factory (0.14.0): plan/task graph, done contract + land gate, flows ----
-# Load the factory files from THIS script's real folder. $SCRIPT_DIR comes from $0, which is wrong
-# both through a PATH launcher symlink and when this file is sourced (tests, OSRC_SOURCED=1, where $0
-# is the caller), so resolve BASH_SOURCE with symlinks followed and fall back to $SCRIPT_DIR.
+# Resolve BASH_SOURCE since $0 can name a symlink or the caller when sourced.
 _OSRC_FACTORY_DIR="$(_osrc_realpath "${BASH_SOURCE[0]:-$0}" 2>/dev/null)" && _OSRC_FACTORY_DIR="$(dirname "$_OSRC_FACTORY_DIR")" || _OSRC_FACTORY_DIR="$SCRIPT_DIR"
 for _f in factory-tasks factory-land factory-flow; do [ -f "$_OSRC_FACTORY_DIR/$_f.sh" ] && . "$_OSRC_FACTORY_DIR/$_f.sh"; done; unset _f
 [ "$_OSRC_FACTORY_DIR" = "$SCRIPT_DIR" ] || { unset _OSRC_LIBEND_SPEND _OSRC_LIBEND_SPENDPATHS _OSRC_LIBEND_JOBSTATE _OSRC_LIBEND_DEVINFREE _OSRC_LIBEND_CAPS; for _osrc_lib in "$_OSRC_FACTORY_DIR"/lib/*.sh; do [ -r "$_osrc_lib" ] && . "$_osrc_lib"; done; _osrc_spend_failclosed; if declare -F _codex_names_apply >/dev/null; then _codex_names_apply; fi; _live_glm_load; _OSRC_LT_KEY=stale; _lane_table; }; unset _osrc_lib   # libs loaded late: rebuild the lane table so lib-defined lanes (opencode) are in it
@@ -17795,6 +17793,7 @@ main() {
     gc)          cmd_gc "$@" ;;                            # remove old completed job dirs (gc --older-than DAYS)
     hub)         cmd_hub "$@" ;;
     drive)       cmd_drive "$@" ;;
+    repro)       cmd_repro "$@" ;;
     mc|mission-control) cmd_hub_mc "$@" ;;                             # mission control: export (SCHEMA json) | serve (local page, 127.0.0.1+token)
     tab)         cmd_tab "$@" ;;                           # the Tab: ledger / savings summary
     outcomes)    _survival report "$@" ;;

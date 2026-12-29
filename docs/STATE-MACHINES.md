@@ -1769,6 +1769,35 @@ The checker accepts these lines only with a reason. A passing mention of a filen
 | could_not_check | Stop owned processes even after partial startup | stopped | `run` |
 | stopped | Retry or resume by running selected ids again with fresh state | starting | `run` |
 
+## Reproduce a bug report
+
+<!-- machine: repro; files: lib/repro.py; start: reading; final: recorded -->
+
+| From | Event | To | Code |
+|---|---|---|---|
+| reading | Pin the base and read a file or issue once, with a separate id even for identical reports | selecting | `run` |
+| reading | Source, pin or admission failed, timeout or cancel | incomplete | `run` |
+| selecting | Worker identifies a matching trusted check | replaying | `run` |
+| selecting | Report lacks details | questions | `run` |
+| selecting | Worker or setup failed, timeout or cancel | incomplete | `run` |
+| replaying | Matching failure on at least one of two clean base attempts | reproduced | `run` |
+| replaying | Both base attempts pass and reported version fails the same check | fixed | `run` |
+| replaying | All applicable attempts pass | unseen | `run` |
+| replaying | Unrelated failure, broken setup, timeout or cancel | incomplete | `run` |
+| reproduced | Save attempts and pinned check | recorded | `run` |
+| fixed | Save comparison and release evidence | recorded | `run` |
+| unseen | Save attempts and system | recorded | `run` |
+| questions | Save up to three drafts locally | recorded | `run` |
+| reproduced | Base moved before publication | incomplete | `run` |
+| fixed | Base moved before publication | incomplete | `run` |
+| unseen | Base moved before publication | incomplete | `run` |
+| questions | Base moved before publication | incomplete | `run` |
+| incomplete | Save could not check | recorded | `run` |
+| reading | Crash then resume with fresh inputs and id | reading | `run` |
+| selecting | Crash then resume from source | reading | `run` |
+| replaying | Crash then resume from source without reusing partial proof | reading | `run` |
+| recorded | Retry or resume with fresh id and current base | reading | `run` |
+
 ## Open gaps
 
 | Gap | Effect | Status |
