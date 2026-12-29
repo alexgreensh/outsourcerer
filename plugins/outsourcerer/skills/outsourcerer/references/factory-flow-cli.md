@@ -8,7 +8,7 @@ The one entry from a list of tasks to a running plan. One task per line; blank l
 
 ```
 <key> | <what to do> [| after=k1,k2] [| files=a/b.sh,docs/] [| shape=ship|scout] [| verb=...] [| model=...]
-      [| provider=...] [| check="cmd"] [| retries=N] [| hold=question [| default=answer | until=+2h] [| risk=paid]]
+      [| provider=...] [| judge=true|false] [| check="cmd"] [| retries=N] [| hold=question [| default=answer | until=+2h] [| risk=paid]]
 ```
 
 - For independent opinions, `plan start opinions questions.txt --differ=plan --dry-run` previews
@@ -29,6 +29,36 @@ The one entry from a list of tasks to a running plan. One task per line; blank l
 - It prints, per task, `starts now` or `after X (declared)`, creates the plan in the
   current repo, adds every task through `task add`, then runs one `plan run --once` pass so the first wave starts in
   parallel. `--run` drives the plan to the end instead; `--dry-run` prints the order and creates nothing.
+
+## Give the reviewer a different model family
+
+```text
+build | Implement the parser and check its output | files=src/parser.sh
+review | Inspect the parser changes and report defects | after=build
+```
+
+Run `outsourcerer plan start parser tasks.txt --run` with those rows in `tasks.txt`.
+Plain scout tasks named exactly `review`, `reviewer` or `judge` with dependencies get this
+preference automatically. Use `judge=true` for another key, or `judge=false` to opt that
+row out. The equivalent flag on `task add` is `--judge true`. This adds no verdict requirement.
+
+At launch the reviewer takes the first eligible model in the existing `advise` ranking
+outside **every** input family. The lane needs an installed, signed-in engine, quota and
+cap headroom, and proven subscription or free billing. Exclusions apply even with spend
+consent. The model must meet or exceed the reviewer's tier. With no model or tier yet,
+the first recommendation sets the minimum. If evidence is missing or no candidate
+qualifies, the current choice stands and the scheduler says why.
+
+An explicit `model=sol` or `task add -m sol` stays pinned. Normal launch restrictions still
+apply. A flow with a primary **and alternatives** authorizes the existing ordered selection
+within that list. A single flow model stays pinned. Set `OSRC_REVIEW_OTHER_FAMILY=0` to
+disable automatic selection and queue suggestions. Explicit lists and reporting still work.
+
+`outsourcerer task show t2 --plan parser` reports **independent**, **same family** or **unknown**.
+The JSON view exposes `builder_family` (space-separated for multiple inputs), `reviewer_family`
+and `review_family`. The comparison uses the model dispatched on each job's latest attempt,
+including hops. A legacy request alone cannot establish independence. A single known
+overlap establishes the same family even if another input is unknown.
 
 ## Repo profile (optional): `<repo>/.outsourcerer.toml`
 
@@ -243,9 +273,9 @@ excluded the task gets no model and the router picks (which also respects the li
   Copies from one flow run cannot `lane msg` each other (a direct message is refused, a broadcast skips them) until a
   stage that depends on them starts, and their brief says not to read each other's branches or worktrees. Every lane
   runs as the same OS user, so the worktree rule is an instruction, not a lock. Orchestrator messages always go through.
-- `judge: true` (and every `verdict: true` reviewer): at dispatch the stage moves to the first allowed candidate in
-  its `model`/`fallback` list whose model family none of its inputs ran on (`judge_family_note` says why). When none
-  qualifies it keeps its pick and the scheduler prints that the judge shares a family with its inputs.
+- `judge: true` and every `verdict: true` reviewer use the [review family preference](#give-the-reviewer-a-different-model-family).
+  A flow with alternatives keeps its pick if already outside the input families, or moves to the first
+  allowed outsider in its list. `judge_family_note` records the choice.
 - `land: "<stage>"`: no worker runs; when its deps are done the scheduler lands that stage's task through `land`.
   The target must be one non-repeated build (ship) stage, landed by only this stage. Each try is counted
   (`land_attempts`); a failed land holds the stage. Resolve the build's landing error first, then

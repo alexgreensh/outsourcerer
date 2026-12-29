@@ -103,12 +103,14 @@ _osrc_review_enqueue() {
     branch="${_OSRC_RV_BRANCH:-$lane}"; url="${_OSRC_RV_URL:-}"; transport="${_OSRC_RV_TRANSPORT:-git}"; base="${_OSRC_RV_BASE:-main}"
   fi
   jq -n --arg id "$id" --arg lane "$lane" --arg head "$head" --arg branch "$branch" --arg url "$url" --arg tr "$transport" \
+    --arg families "$(_swarm_enqueue_fields "$lane" "$head" "$branch" 2>/dev/null)" \
     --arg base "$base" --arg brief "$brief" --arg src "$src" --argjson now "$now" --argjson rer "$rer" \
     --arg proof "$(type osrc_proof_stamp_for >/dev/null 2>&1 && osrc_proof_stamp_for "$lane" "$head")" \
     --argjson hon "$(_osrc_review_honesty "$lane" "$head")" '
     {id:$id, lane:$lane, proof:$proof, honesty:$hon, branch:$branch, url:$url, transport:$tr, base:$base, brief:$brief, source:$src,
      sha_at_ready:$head, sha_reviewed:"", head:$head, state:"queued", enq_ts:$now, sent_ts:0, rereview:$rer,
-     verdict:"", verdict_ts:0, findings:"", stale:false, stale_by:"", acked:false, invalid_first_line:""}' > "$f.new" \
+     verdict:"", verdict_ts:0, findings:"", stale:false, stale_by:"", acked:false, invalid_first_line:""}
+     + (try ($families|fromjson) catch {review_family:"unknown"})' > "$f.new" \
     && mv -f "$f.new" "$f" || { rm -f "$f" "$f.new"; return 1; }
   return 0
 }
@@ -368,6 +370,9 @@ _osrc_review_write_brief() { # <item-id> [final] -> writes review/<id>.md
   if [ "$tr" = gh ]; then fetch="https://github.com/$url.git"; else fetch="$url"; fi
   {
     printf '# Review request: %s @ %s\n\n' "$lane" "${head:0:7}"
+    # Only the fact. The command after it is for the operator, not for the reviewer reading this.
+    local family="${3:-Review family: unknown}"
+    printf '%s\n\n' "${family%%. *}"
     printf -- '- Lane: %s\n- Branch: %s\n- Head sha (review exactly this): %s\n- Remote: %s\n- Base to diff against: %s\n' "$lane" "$branch" "$head" "$fetch" "$base"
     ! type osrc_proof_stamp_for >/dev/null 2>&1 || printf -- '- Proof: %s\n' "$(osrc_proof_stamp_for "$lane" "$head")"
     ! type osrc_proof_review_note >/dev/null 2>&1 || osrc_proof_review_note "$lane" "$head" | sed 's/^/- Reviewer must check: /'
@@ -575,8 +580,9 @@ _osrc_review_queue_ls() {
   printf '%-34s %-10s %-8s %-7s %s\n' ITEM STATE VERDICT AGE NOTE
   for p in $(_osrc_review_items); do
     any=1
-    printf '%-34s %-10s %-8s %-7s %s\n' "$(jq -r .id "$p")" "$(jq -r .state "$p")" "$(jq -r '.verdict // ""' "$p")" \
+    printf '%-34s %-10s %-8s %-7s [Review family: %s] %s\n' "$(jq -r .id "$p")" "$(jq -r .state "$p")" "$(jq -r '.verdict // ""' "$p")" \
       "$(( (now - $(jq -r .enq_ts "$p")) / ${OSRC_TIME_UNIT:-60} ))m" \
+      "$(jq -r '.review_family // "unknown"' "$p")" \
       "$( [ "$(jq -r .stale "$p")" = true ] && printf 'STALE (lane at %s)' "$(jq -r '.stale_by[0:7]' "$p")"; [ "$(jq -r .rereview "$p")" = true ] && printf ' re-review'; [ -z "$(jq -r '.proof // ""' "$p")" ] || printf ' [%s]' "$(jq -r .proof "$p")")"
   done
   [ "$any" = 1 ] || echo "(queue empty)"
@@ -610,12 +616,14 @@ _osrc_review_next() {
     target="$2"; head="$3"; shift 3
   fi
   while [ "$#" -gt 0 ]; do case "$1" in --force) force=1 ;; --final) final=final ;; *) echo "review next: unknown option $1" >&2; return 2 ;; esac; shift; done
-  s="$(_osrc_review_reviewer)"; [ -n "$s" ] || { echo "no reviewer set: review reviewer <tmux-session>" >&2; return 2; }
-  tmux has-session -t "=$s" 2>/dev/null || { echo "reviewer session '$s' is gone: $(_osrc_self) review rotate" >&2; return 2; }
+  local family_line="" missing=""
+  s="$(_osrc_review_reviewer)" || s=""
+  if [ -z "$s" ]; then missing="no reviewer set: review reviewer <tmux-session>"
+  elif ! tmux has-session -t "=$s" 2>/dev/null; then missing="reviewer session '$s' is gone: $(_osrc_self) review rotate"; fi
   mkdir -p "$OSRC_HOME/review"; lk="$OSRC_HOME/review/.next.lock"
   _osrc_lock "$lk" || { echo "another review next is running" >&2; return 3; }
   now="$(_osrc_now)"
-  _osrc_review_ingest
+  [ -n "$missing" ] || _osrc_review_ingest
   # oldest queued first (the items list is name-sorted, so order explicitly by enqueue time)
   for p in "$OSRC_HOME"/review/items/*.json; do
     [ -f "$p" ] || continue
@@ -629,15 +637,23 @@ _osrc_review_next() {
     esac
     if [ -z "$chosen" ] || [ "$(jq -r .enq_ts "$p")" -lt "$(jq -r .enq_ts "$chosen")" ]; then chosen="$p"; fi
   done
+  if [ -n "$missing" ]; then
+    _osrc_unlock "$lk"
+    if [ -n "$chosen" ]; then _swarm_review_next_line "$chosen" "" 2>/dev/null || printf 'Review family: unknown'; echo; fi
+    echo "$missing" >&2; return 2
+  fi
   if [ -n "$inflight" ]; then _osrc_unlock "$lk"; echo "one review in flight already: $inflight (never more than one). Verdict goes to $OSRC_HOME/review/$inflight.VERDICT"; return 3; fi
   if [ -z "$chosen" ]; then _osrc_unlock "$lk"; echo "queue empty"; [ -z "$target" ] || return 1; return 0; fi
+  # Probe before the idle check so a slow model lookup cannot age a clear screen.
+  family_line="$(_swarm_review_next_line "$chosen" "$s" 2>/dev/null)" || family_line="Review family: unknown"
+  printf '%s\n' "$family_line"
   scr="$(_osrc_review_screen "$s")"
   if [ "$scr" != idle ]; then _osrc_unlock "$lk"; echo "reviewer $s is $scr, not idle: not sending" >&2; return 4; fi
   if [ -z "$force" ] && rot="$(_osrc_review_rotation_due "$s")"; then
     _osrc_unlock "$lk"; echo "reviewer rotation due ($rot): $(_osrc_self) review rotate   (or --force to send anyway)" >&2; return 5
   fi
   id="$(jq -r .id "$chosen")"
-  brief="$(_osrc_review_write_brief "$id" "$final")" || { _osrc_unlock "$lk"; echo "could not write the review brief" >&2; return 1; }
+  brief="$(_osrc_review_write_brief "$id" "$final" "$family_line")" || { _osrc_unlock "$lk"; echo "could not write the review brief" >&2; return 1; }
   vf="$OSRC_HOME/review/$id.VERDICT"; rm -f "$vf"
   msg="Review request $id: read $brief and follow it. Write your verdict to $vf ($(_osrc_sev_format | sed 's/"//g')). One review at a time."
   if _osrc_review_send "$s" "$msg"; then

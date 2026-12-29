@@ -110,9 +110,8 @@ _osrc_hub_lane_job() { # <id> -> lane json or nothing
   local st meta verb prov model lane cwd wt br task_ref reason note ds
   st="$(_osrc_hub_job_state "$id")"
   meta="$jd/meta.json"
-  # One read of the launch record, not one per field (six forks per job, a hundred jobs per export).
   IFS=$'\x1f' read -r prov model lane verb wt br <<EOF
-$(jq -r '[(.provider // ""), (.model // ""), (.lane // .provider // ""), (.verb // ""), (.worktree // ""), (.branch // "")] | map(tostring | gsub("[\n\r\u001f]"; " ")) | join("\u001f")' "$meta" 2>/dev/null)
+$(jq -r '[(.provider // ""), (.actual_model // .model // ""), (.lane // .provider // ""), (.verb // ""), (.worktree // ""), (.branch // "")] | map(tostring | gsub("[\n\r\u001f]"; " ")) | join("\u001f")' "$meta" 2>/dev/null)
 EOF
   _OSRC_LL=""; type _osrc_hub_lane_label >/dev/null 2>&1 && _osrc_hub_lane_label "$lane"
   task_ref=""; [ ! -f "$jd/task_ref" ] || IFS= read -r task_ref < "$jd/task_ref"
@@ -126,6 +125,7 @@ EOF
   note="$(_osrc_hub_note "$note")"
   case "$mstat" in Building|Paused) local pn; pn="$(_osrc_disk_paused_note "$id" 2>/dev/null)" && { mstat=Paused; note="$pn"; } ;; esac   # the exact floor, never a generic "paused; paused"
   local short="${task_ref:-}" team=null
+  note="$note$(_swarm_hub_note "$id" "" "$task_ref" 2>/dev/null)"
   [ ! -f "$jd/team.json" ] || team="$(_team_view "$id" json)"
   [ -n "$short" ] || short="${lane:-$prov} ${verb:-run} ${id##*-}"
   jq -cn --arg id "$id" --arg short "$short" --arg status "$mstat" --arg pct "$mpct" --argjson team "$team" \
@@ -183,12 +183,11 @@ _osrc_hub_lane_remote() { # <id> -> lane json or nothing
   # One jq for the five fields (was five). \037 separates; tabs/newlines become spaces as the note does.
   local url veh model perr
   IFS=$'\037' read -r branch head msg repo url veh model perr < <(jq -r 'def c: (if type == "string" then . else tojson end) | sub("\n+$"; "") | gsub("[\t\n\u001f]"; " ");
-    [(.branch // "" | c), (.head // "" | c), (.head_msg // "" | c), (.repo // "" | c), (.url // "" | c), (.vehicle // "" | c), (.model // "" | c),
+    [(.branch // "" | c), (.head // "" | c), (.head_msg // "" | c), (.repo // "" | c), (.url // "" | c), (.vehicle // "" | c), (.actual_model // .resolved_model // .model // "" | c),
      (if (.err_count // 0) > 0 then "\(.err_kind // "net"): \(.err_msg // "")" else "" end | c)] | join("\u001f")' "$f" 2>/dev/null)
   _OSRC_LL=""; type _osrc_hub_lane_label >/dev/null 2>&1 && _osrc_hub_lane_label remote "$veh"
   head7="${head:0:7}"; msg="$(_osrc_hub_note "$msg")"
   repo="$(_osrc_hub_repo_name "$repo" "$url")"
-  # Verdict from the review queue when present; ready+verdict refines the state.
   rv=""
   if type _osrc_review_verdict_for >/dev/null 2>&1 && [ -n "$head" ]; then
     rv="$(_osrc_review_verdict_for "$id" "$head" 2>/dev/null)"
@@ -200,7 +199,7 @@ _osrc_hub_lane_remote() { # <id> -> lane json or nothing
   # the last poll failed: what the card shows is stale, say so instead of Building
   [ "$st" != live ] || [ -z "$perr" ] || mapped="Can't check||can't check the branch: $perr"
   mstat="${mapped%%|*}"; mapped="${mapped#*|}"; mpct="${mapped%%|*}"; note="${mapped#*|}"
-  note="$(_osrc_hub_note "$note")"
+  note="$(_osrc_hub_note "$note")$(_swarm_hub_note "$id" "$head" 2>/dev/null)"
   jq -cn --arg id "$id" --arg short "$id" --arg status "$mstat" --arg pct "$mpct" \
     --arg note "$note" --arg br "$branch" --arg repo "$repo" --arg ll "${_OSRC_LL:-}" --arg model "$model" \
     '{id:$id, short:$short, status:$status}
