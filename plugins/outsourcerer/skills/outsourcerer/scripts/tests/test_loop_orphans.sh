@@ -117,7 +117,7 @@ for source in [scripts / "outsourcerer.sh", *sorted((scripts / "lib").glob("*.sh
     lines = source.read_text(encoding="utf-8").splitlines()
     for n, line in enumerate(lines):
         code = line.split(" #")[0]
-        if not code.lstrip().startswith("#") and "nohup " in code and "&" in code and not any(x in line for x in not_shared):
+        if not code.lstrip().startswith("#") and "nohup " in code and ("&" in code or code.endswith("\\")) and not any(x in line for x in not_shared):
             assert "set -m" in "\n".join(lines[max(0, n - 3):n + 1]), (source.name, n + 1, line)
 ok("every shared helper starts in its own process group")
 
