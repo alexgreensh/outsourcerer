@@ -918,6 +918,37 @@ background shell returns at once with what happened in between, including runs t
 pruned (the guard logs a finished run's event before it removes the marker). A started plan is a target too,
 `plan.<name>`: it advances by itself and raises an event when it needs you (`factory-flow-cli.md`). Poll cadence: `OSRC_SUPERVISE_POLL` (10 s).
 
+**Watch main sessions and lanes.** Run `outsourcerer.sh watcher install` once from the installed
+plugin. It refuses a Git checkout or delegate worktree. Installation is always explicit.
+`brief` and `doctor` share one reminder per local calendar day while it is missing.
+
+Open Mission Control or run `outsourcerer.sh hub waiting`. After **5 minutes** the next watcher
+tick shows one read-only notice naming the Claude session to open. A relay using an open
+`hub door` sees the same notice in `hub waiting --json` (`mainWait` is `permission`, `question`
+or `idle`). **Respond in the original session.** Neither the page nor `hub answer` can reply
+to these notices. The watcher sends no keys or pop-ups for them. Answering, canceling, starting
+a new turn or ending the session clears the notice. Other hub questions stay in place.
+
+Claude Code must have the plugin hooks loaded. Permission requests and `AskUserQuestion`
+start the clock. An idle notification counts only when Claude's session record also says it
+is waiting for input. Finished turns, ordinary idle time and active work stay quiet. The
+watcher uses fixed descriptions and checks the session id for secrets. It saves no command,
+question text or answer. Without a session record or identifiable process, cleanup depends
+on the next activity or session-end hook.
+
+Set `OSRC_WATCH_GRACE=120 outsourcerer.sh watcher install` for a 2-minute grace period.
+The service saves this setting on install. Zero means the next tick. The default tick interval
+is 30 seconds. The watcher also observes owned lanes, wakes reachable owners through tmux or
+`OSRC_WATCH_DELIVER_CMD`, and can resume eligible lanes after a provider limit resets.
+
+`outsourcerer.sh watcher status` prints one line. Exit 0 and `coverage=active` mean a live loop
+with a recent successful tick. Check any pending delivery warnings on that line. Exit 3 means
+coverage is missing or unconfirmed. After sleep or a plugin update, allow a successful tick.
+On macOS launchd restarts the loop, on Linux systemd does so when available. The fallback
+(including Git Bash) restarts on the next ordinary call such as `brief`. If status stays stale
+or broken, check state-folder permissions and reinstall from the current plugin.
+`outsourcerer.sh watcher uninstall` stops the service and withdraws its notices.
+
 **You can be told too** (lib/notify.sh). Desktop notifications are off by default: the orchestrating session
 gets every event from `supervise`, and Mission Control and the log have them too. `outsourcerer notify on` turns
 them on, `notify off` turns them off and `notify status` says which. The switch lives in

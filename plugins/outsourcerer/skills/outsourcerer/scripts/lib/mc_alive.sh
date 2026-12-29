@@ -23,6 +23,7 @@ osrc_mc_cmd_hook() { # <cmd> [args...]
   local cmd="${1:-}" sub="${2:-}"
   case "${OUTSOURCERER_DEPTH:-0}" in ''|0) ;; *) return 0 ;; esac
   case "$cmd" in
+    brief|doctor) _ws_daily_hint ;;
     session|review|hub|mc|mission-control)
       [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] && type osrc_watcher_warn >/dev/null 2>&1 && osrc_watcher_warn ;;
   esac

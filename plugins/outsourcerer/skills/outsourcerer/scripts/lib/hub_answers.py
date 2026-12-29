@@ -69,7 +69,7 @@ def waiting(cards):
                                question=text(row["q"]), why=text(row.get("why")), recommendation=text(row.get("rec")),
                                options=[text(x) for x in options] if isinstance(options, list) else [],
                                risk=text(row.get("risk")) or None, askedAt=text(row.get("askedAt")),
-                               state=status))
+                               state=status, **({"mainWait": row["mainWait"]} if row.get("mainWait") else {})))
     warn(bad)
     return sorted(result, key=lambda r: (epoch(r["askedAt"]), r["owner"], r["id"]))
 

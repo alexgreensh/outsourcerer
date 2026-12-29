@@ -10,6 +10,8 @@ WORD = r"([a-z][a-z_-]*\??)"
 JSON_STATE = r'(?<!check)\.state *= *\\?"' + WORD + r'\\?"'
 # How each machine writes its state in the code.
 WRITES = {
+    "main_wait": r'wait\["phase"\] = "' + WORD + '"',
+    "watcher": r'\b_ws_state=' + WORD + r'\b',
     "team": r'team\["state"\] = "' + WORD + '"',
     "team_worker": r'worker\["state"\] = "' + WORD + '"',
     "acp_session": r'\bsession\.state = "' + WORD + r'"',

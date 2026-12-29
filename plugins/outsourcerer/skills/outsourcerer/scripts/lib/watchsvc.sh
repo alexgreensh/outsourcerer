@@ -7,7 +7,8 @@
 # nothing watches that session's lanes (a watcher died at 02:36 and nine finished lanes waited
 # 4-6 h). The watcher is one shell loop per user that does, every OSRC_WATCH_INTERVAL seconds
 # (default 30), what supervise does for one session, for every owner:
-#   1. observe every owned lane (_sv_observe_all): finished, idle, stalled, question/approval,
+#   1. flag main-session prompts in hub waiting after OSRC_WATCH_GRACE (300 seconds) and
+#      observe every owned lane (_sv_observe_all): finished, idle, stalled, question/approval,
 #      limit-hit rows land in lanes/events.jsonl. Files and screens only: zero model tokens.
 #   2. installed only: send ONE `continue` to a lane parked on a provider limit once that limit's
 #      reset time has passed, once per reset, and only while the lane still shows that limit. Each
@@ -37,10 +38,19 @@
 
 _ws_root() { printf '%s/watchsvc' "$OSRC_HOME"; }
 _ws_stale() { _sv_num "${OSRC_WATCH_STALE:-}" 360; }   # > tick timeout + interval, so a slow tick gets no rival
-_ws_alive() { [ $(( $(_sv_now) - $(_sv_num "$(cat "$(_ws_root)/alive" 2>/dev/null)" 0) )) -le "$(_ws_stale)" ]; }
+_ws_alive() {
+  local r; r="$(_ws_root)"
+  [ ! -e "$r/stopping" ] || return 1
+  if [ -f "$r/run.lock/script" ]; then _ws_recent "$r/run.lock/ok"
+  else _ws_recent "$r/alive"; fi   # older loop during a plugin update
+}
 _ws_log() { printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >> "$(_ws_root)/service.log" 2>/dev/null; }
 # Git Bash `ps` has no -o: a live pid then counts only while the loop's alive stamp is fresh.
-_ws_pid_ok() { kill -0 "$1" 2>/dev/null && case "$(ps -o command= -p "$1" 2>/dev/null)" in '') _ws_alive ;; *" watcher run"*) true ;; *) false ;; esac; }
+_ws_pid_ok() {
+  case "$1" in ''|0|1|*[!0-9]*) return 1 ;; esac
+  kill -0 "$1" 2>/dev/null && case "$(ps -o command= -p "$1" 2>/dev/null)" in
+    '') _ws_recent "$(_ws_root)/alive" ;; *" watcher run"*) true ;; *) false ;; esac
+}
 # <pid> was forked by this loop: same command line as $$ (nothing to compare without `ps -o`: not provable).
 _ws_ours() { local c; c="$(ps -o command= -p "$1" 2>/dev/null)"; [ -n "$c" ] && [ "$c" = "$(ps -o command= -p "$$" 2>/dev/null)" ]; }
 _ws_daemon_pid() { local p; p="$(cat "$(_ws_root)/run.lock/pid" 2>/dev/null)"; [ -n "$p" ] && _ws_pid_ok "$p" && printf '%s' "$p"; }
@@ -58,6 +68,7 @@ _ws_mine() { local p; p="$(cat "$1/pid" 2>/dev/null)"; [ "$p" = "$$" ] && return
   [ -z "$p" ] && [ -d "$1" ] && { sleep 0.3; [ "$(cat "$1/pid" 2>/dev/null)" = "$$" ]; }; }
 _ws_run() {
   local iv tmo l
+  [ ! -e "$(_ws_root)/stopping" ] || return 1
   _ws_env
   mkdir -p "$(_ws_root)" 2>/dev/null || return 1
   l="$(_ws_root)/run.lock"
@@ -74,36 +85,41 @@ _ws_run() {
     fi
   fi
   ( set -C; printf '%s\n' "$$" > "$l/pid" ) 2>/dev/null || { echo "outsourcerer: watcher already starting" >&2; return 0; }   # O_EXCL: one owner
-  _sv_now > "$(_ws_root)/alive"   # known as alive from its first second (no `ps -o`)
   trap '_sv_bounded_kill; [ "$(cat "$(_ws_root)/run.lock/pid" 2>/dev/null)" = "$$" ] && rm -rf "$(_ws_root)/run.lock"' EXIT
   trap 'exit 0' INT TERM HUP
+  rm -f "$l/ok" || return 1
+  printf '%s\n' "$SCRIPT_PATH" > "$l/script" && _sv_now > "$(_ws_root)/alive" || return 1
   iv="$(_sv_num "${OSRC_WATCH_INTERVAL:-}" 30)"; [ "$iv" -ge 1 ] || iv=30
   tmo="$(_sv_num "${OSRC_WATCH_TICK_TIMEOUT:-}" 300)"
   _ws_log "watcher run pid $$ every ${iv}s"
   # The lock is re-checked every pass: a loop whose lock was taken over (or removed by uninstall) exits.
   # One whose launcher now names another plugin copy re-runs itself from there, on every backend.
-  while [ -d "$OSRC_HOME" ] && _ws_mine "$l" \
+  while [ -d "$OSRC_HOME" ] && [ ! -e "$(_ws_root)/stopping" ] && _ws_mine "$l" \
         && { [ ! -f "$(_ws_root)/launch" ] || grep -qxF "# script: $SCRIPT_PATH" "$(_ws_root)/launch"; }; do
-    _sv_bounded "$tmo" _ws_tick || _ws_log "tick failed or timed out (rc $?)"   # a hung probe never stops the loop
+    _ws_cycle "$tmo" || return 1
     sleep "$iv" & wait "$!" 2>/dev/null
   done
-  [ -f "$(_ws_root)/installed" ] && [ -f "$(_ws_root)/launch" ] && [ "$(cat "$l/pid" 2>/dev/null)" = "$$" ] && { rm -rf "$l"; trap - EXIT; exec "$BASH" "$(_ws_root)/launch"; }
+  [ ! -e "$(_ws_root)/stopping" ] && [ -f "$(_ws_root)/installed" ] && [ -f "$(_ws_root)/launch" ] && [ "$(cat "$l/pid" 2>/dev/null)" = "$$" ] && { rm -rf "$l"; trap - EXIT; exec "$BASH" "$(_ws_root)/launch"; }
 }
 
 _ws_tick() {
-  local sid r f; r="$(_ws_root)"; _sv_now > "$r/alive" 2>/dev/null   # stamped as it starts: a long tick is still a live loop
+  local sid r f rc=0; r="$(_ws_root)"
+  [ ! -e "$r/stopping" ] || return 1
+  _ws_main tick || rc=1
   # A session seen for the first time starts here: rows logged from this tick on are owed a wake.
   _WS_T0="$(_sv_num "$({ wc -c < "$(_sv_lanes)/events.jsonl"; } 2>/dev/null | tr -d ' ')" 0)"
-  _sv_observe_all watcher >/dev/null 2>&1 || true
-  _ws_limits || true
+  _sv_observe_all watcher >/dev/null 2>&1 || rc=1
+  [ ! -e "$r/stopping" ] || return 1
+  _ws_limits || rc=1
   for sid in $({ ls -1 "$OSRC_HOME/owners"; ls -1 "$r"; } 2>/dev/null | sort -u); do
     case "$sid" in run.lock|limits) continue ;; esac
     [ -d "$OSRC_HOME/owners/$sid" ] || [ -d "$r/$sid" ] || continue
-    _ws_owner "$sid" || true
+    [ ! -e "$r/stopping" ] || return 1
+    _ws_owner "$sid" || rc=1
   done
   f="$r/service.log"
   [ "$(_sv_num "$({ wc -c < "$f"; } 2>/dev/null | tr -d ' ')" 0)" -le 262144 ] || { tail -c 65536 "$f" > "$f.1" && mv -f "$f.1" "$f"; }
-  return 0
+  return "$rc"
 }
 
 # ---- per owner -----------------------------------------------------------------------------------
@@ -353,7 +369,7 @@ _ws_limits() {
   done < <({ [ -z "$older" ] || tail -c +"$((cur + 1))" "$older"; tail -c +"$((c2 + 1))" "$f" | head -c "$((size - c2))"; } 2>/dev/null \
     | jq -r 'select(type == "object" and .kind == "limit" and ((.detail // "") | tostring | startswith("still unresolved, waiting ") | not))
              | [.target, .detail, (.ts | tostring)] | map(tostring | gsub("[\t\n]"; " ")) | join("\t")' 2>/dev/null)
-  printf '%s %s\n' "$size" "$gen" > "$d/.cursor"
+  printf '%s %s\n' "$size" "$gen" > "$d/.cursor" || return 1
   for f in "$d"/*; do
     [ -f "$f" ] || continue
     t="${f##*/}"; case "$t" in *.done|*.try|*.sending) continue ;; esac
@@ -388,6 +404,7 @@ _ws_limits() {
     elif [ "$rc" != 0 ]; then
       rm -f "$f.sending"; _ws_log "continue to $t held: $why (attempt $(_ws_backoff "$f.try")), re-reading with backoff"; continue
     fi
+    [ ! -e "$(_ws_root)/stopping" ] || return 1
     OUTSOURCERER_TMUX="$t" OSRC_STREAM=1 "$SCRIPT_PATH" session send "continue" >/dev/null 2>&1 </dev/null; rc=$?
     # rc 0 verified, rc 2 submitted but unverified (never resend: that would be a second continue).
     case "$rc" in 0|2) ;; *) rm -f "$f.sending"; _ws_log "continue to $t after its limit reset failed (rc $rc; attempt $(_ws_backoff "$f.try")), retrying with backoff"; continue ;; esac
@@ -424,40 +441,45 @@ osrc_watcher_hint() {
 
 # ---- install -------------------------------------------------------------------------------------
 _ws_spawn() { # start the detached loop unless one runs; never blocks the caller
+  local l target; l="$(_ws_root)/launch"
+  [ ! -e "$(_ws_root)/stopping" ] || return 1
   [ -n "$(_ws_daemon_pid)" ] && return 0
-  mkdir -p "$(_ws_root)" 2>/dev/null || return 1
+  target="$(sed -n 's/^# script: //p' "$l" 2>/dev/null)"
+  [ -f "$target" ] && _ws_follows "$target" || return 1
   if command -v setsid >/dev/null 2>&1; then
-    setsid nohup "$SCRIPT_PATH" watcher run </dev/null >>"$(_ws_root)/service.log" 2>&1 7>&- 8>&- 9>&- &
+    setsid nohup "$BASH" "$l" </dev/null >>"$(_ws_root)/service.log" 2>&1 7>&- 8>&- 9>&- &
   else
-    ( set -m; nohup "$SCRIPT_PATH" watcher run </dev/null >>"$(_ws_root)/service.log" 2>&1 7>&- 8>&- 9>&- & )
+    ( set -m; nohup "$BASH" "$l" </dev/null >>"$(_ws_root)/service.log" 2>&1 7>&- 8>&- 9>&- & )
   fi
   return 0
 }
 _ws_stop_loop() { local p i=0; p="$(_ws_daemon_pid)" || return 0
-  kill "$p" 2>/dev/null; while kill -0 "$p" 2>/dev/null && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done; }
+  kill "$p" 2>/dev/null; while kill -0 "$p" 2>/dev/null && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+  [ "$(cat "$(_ws_root)/run.lock/pid" 2>/dev/null)" != "$p" ] || ! kill -0 "$p" 2>/dev/null; }
 # The unit runs this launcher, never a versioned plugin path: a plugin update moves SCRIPT_PATH, and
 # every outsourcerer call repoints the launcher at the copy it runs from (_ws_refresh).
 _ws_launcher() {
   local l sp="$SCRIPT_PATH"; l="$(_ws_root)/launch"   # SCRIPT_PATH is absolute (outsourcerer.sh)
   grep -qxF "# script: $sp" "$l" 2>/dev/null && return 0
   _ws_follows "$sp" || return 1
-  printf '#!%s\n# script: %s\nexec %q %q watcher run\n' "$BASH" "$sp" "$BASH" "$sp" > "$l.tmp" && chmod +x "$l.tmp" && mv -f "$l.tmp" "$l"
+  printf '#!%s\n# script: %s\nexec %q %q watcher run\n' "$BASH" "$sp" "$BASH" "$sp" > "$l.tmp.$$" && chmod +x "$l.tmp.$$" && mv -f "$l.tmp.$$" "$l"
 }
 # The launcher may name only an installed copy: one under the Claude Code plugin dir (a plugin update), or
 # the copy `watcher install` ran from (watchsvc/pinned). A dev checkout or a delegate's worktree that runs
 # with the real OSRC_HOME must never become the code a user-level daemon runs (security F2).
 _ws_follows() { # <script-path>
-  case "$1" in */.outsourcerer/worktrees/*) return 1 ;; esac
+  _ws_install_path "$1" || return 1
   [ "$1" = "$(cat "$(_ws_root)/pinned" 2>/dev/null)" ] && return 0
   case "$1" in "$HOME"/.claude/plugins/*) return 0 ;; esac
   return 1
 }
 _ws_refresh() { # any outsourcerer call: keep an INSTALLED watcher pointed at the installed copy, and its fallback loop alive
   local be n; be="$(cat "$(_ws_root)/installed" 2>/dev/null)" || return 0
+  [ ! -e "$(_ws_root)/stopping" ] || return 0
   if ! grep -qxF "# script: $SCRIPT_PATH" "$(_ws_root)/launch" 2>/dev/null && ! _ws_follows "$SCRIPT_PATH"; then
     n="$(_ws_root)/devnote"   # once per copy: this one is not installed, the watcher stays where it is
     [ "$(cat "$n" 2>/dev/null)" = "$SCRIPT_PATH" ] || { printf '%s\n' "$SCRIPT_PATH" > "$n" 2>/dev/null
-      printf '[outsourcerer] the installed watcher keeps running %s; this copy is not an installed plugin, so it does not repoint it (run `watcher install` from here to switch)\n' \
+      printf '[outsourcerer] the installed watcher keeps running %s; this copy is not an installed plugin, so it does not repoint it\n' \
         "$(sed -n 's/^# script: //p' "$(_ws_root)/launch" 2>/dev/null)" >&2; }
   fi
   _ws_launcher
@@ -496,16 +518,20 @@ _ws_unit_rm() { # <backend>: unload and delete its unit, if one is on disk
 _ws_xml() { printf '%s' "$1" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g'; }
 
 _ws_install() {
-  local be u v l; be="$(_ws_backend)"; u="$(_ws_unit "$be")"; l="$(_ws_root)/launch"
+  local be u v l
+  _ws_install_path "$SCRIPT_PATH" || { echo "outsourcerer: watcher install needs the installed plugin outside any checkout or worktree" >&2; return 1; }
+  be="$(_ws_backend)"; u="$(_ws_unit "$be")"; l="$(_ws_root)/launch"
   mkdir -p "$(_ws_root)" || return 1
+  [ ! -e "$(_ws_root)/stopping" ] || { echo "outsourcerer: finish watcher uninstall first" >&2; return 1; }
   # launchd/systemd start with a bare PATH and none of the user's knobs: capture them now.
   { printf 'export PATH=%q\n' "$PATH"
     [ -z "${TMUX:-}" ] || printf 'export TMUX=%q\n' "${TMUX%%,*}"   # the user's tmux server (-L/-S), socket only
     [ -z "${TMUX_TMPDIR:-}" ] || printf 'export TMUX_TMPDIR=%q\n' "$TMUX_TMPDIR"
-    for v in $(env | sed -n 's/^\(OSRC_WATCH_[A-Z_]*\)=.*/\1/p'); do printf 'export %s=%q\n' "$v" "${!v}"; done; } > "$(_ws_root)/env"
-  printf '%s\n' "$SCRIPT_PATH" > "$(_ws_root)/pinned"   # the copy the user chose to install from
+    for v in $(env | sed -n 's/^\(OSRC_WATCH_[A-Z_]*\)=.*/\1/p'); do printf 'export %s=%q\n' "$v" "${!v}"; done; } > "$(_ws_root)/env.tmp.$$" &&
+    mv -f "$(_ws_root)/env.tmp.$$" "$(_ws_root)/env" || return 1
+  printf '%s\n' "$SCRIPT_PATH" > "$(_ws_root)/pinned" || return 1
   _ws_launcher || { echo "outsourcerer: watcher install: refusing to run the watcher from $SCRIPT_PATH (a delegate worktree); install from the plugin copy" >&2; return 1; }
-  _ws_stop_loop   # a loop already holding the lock would make the new unit exit and respawn forever
+  _ws_stop_loop || return 1
   case "$be" in
     systemd)
       { mkdir -p "${u%/*}" && printf '[Unit]\nDescription=Outsourcerer lane watcher\n\n[Service]\nExecStart="%s" "%s"\nEnvironment="OSRC_HOME=%s"\nRestart=always\nRestartSec=10\nNice=10\n\n[Install]\nWantedBy=default.target\n' \
@@ -520,34 +546,35 @@ _ws_install() {
              launchctl bootstrap "gui/$(id -u)" "$u" || { sleep 1; launchctl bootstrap "gui/$(id -u)" "$u"; }; }; } \
         || { echo "outsourcerer: launchctl bootstrap failed (no GUI login session?); using the fallback loop instead" >&2; _ws_unit_rm launchd; be=fallback; } ;;
   esac
+  printf '%s\n' "$be" > "$(_ws_root)/installed" || { _ws_unit_rm "$be"; return 1; }
   if [ "$be" = fallback ]; then u=""; _ws_spawn || return 1; fi
-  printf '%s\n' "$be" > "$(_ws_root)/installed"
-  echo "outsourcerer: watcher installed ($be${u:+, $u}). It watches every session's lanes, wakes the owning session (inside tmux, or through OSRC_WATCH_DELIVER_CMD), and continues limit-parked lanes after the reset. Remove: $SCRIPT_PATH watcher uninstall"
+  echo "outsourcerer: watcher installed ($be${u:+, $u}). It flags main-session prompts in hub waiting, watches lanes, wakes reachable owners and continues eligible lanes after a limit reset. Remove: $SCRIPT_PATH watcher uninstall"
 }
 
 _ws_uninstall() {
   local be; be="$(cat "$(_ws_root)/installed" 2>/dev/null)"
+  if [ -d "$(_ws_root)" ]; then : > "$(_ws_root)/stopping" || return 1; fi
   _ws_unit_rm systemd; _ws_unit_rm launchd   # both, whatever `installed` says: a failed install leaves no unit behind
-  _ws_stop_loop
-  rm -rf "$(_ws_root)"
+  _ws_stop_loop && _ws_main uninstall && rm -rf "$(_ws_root)" || {
+    echo "outsourcerer: watcher cleanup incomplete, retry watcher uninstall" >&2; return 1; }
   echo "outsourcerer: watcher uninstalled${be:+ ($be)}; its unit and state are gone."
 }
 
 _ws_status() {
-  local p d sid n=0 rc=0
+  local p d sid rc=3 coverage=NONE _ws_state last
   p="$(_ws_daemon_pid)"
-  d="$(_sv_num "$(cat "$(_ws_root)/alive" 2>/dev/null)" 0)"
-  printf 'watcher: installed=%s daemon=%s last_tick=%s\n' "$(cat "$(_ws_root)/installed" 2>/dev/null || echo no)" "${p:-not-running}" \
-    "$([ "$d" -gt 0 ] && printf '%ss ago' $(( $(_sv_now) - d )) || printf never)"
-  d="$(sed -n 's/^# script: //p' "$(_ws_root)/launch" 2>/dev/null)"
-  [ -z "$d" ] || [ -f "$d" ] || { echo "launcher: BROKEN, it names $d, which is gone. Repair: $SCRIPT_PATH watcher install"; rc=3; }
-  _ws_alive || { echo "coverage: NONE (no tick within $(_ws_stale)s). Install: $SCRIPT_PATH watcher install"; rc=3; }
+  [ ! -f "$(_ws_root)/installed" ] || _ws_env
+  _ws_health "$p"
+  if [ "$_ws_state" = running ]; then coverage=active; rc=0; fi
+  last="$(_sv_num "$(cat "$(_ws_root)/run.lock/ok" 2>/dev/null)" never)"
+  printf 'watcher: coverage=%s state=%s last_success=%s installed=%s daemon=%s' "$coverage" "$_ws_state" "$last" \
+    "$(cat "$(_ws_root)/installed" 2>/dev/null || echo no)" "${p:-not-running}"
   for d in "$(_ws_root)"/*/; do
-    [ -f "$d/pending" ] || continue; sid="$(basename "$d")"; n=$((n + 1))
-    printf '  %s: %s event(s) pending, channel=%s%s\n' "$sid" "$(cat "$d/pending")" "$(_ws_channel "$sid" 2>/dev/null || echo none)" \
+    [ -f "$d/pending" ] || continue; sid="$(basename "$d")"
+    printf '  %s: %s event(s) pending, channel=%s%s' "$sid" "$(cat "$d/pending")" "$(_ws_channel "$sid" 2>/dev/null || echo none)" \
       "$( [ -s "$OSRC_HOME/owners/$sid/.wakefail" ] || [ -s "$d/wakefail" ] && echo ', DELIVERY FAILING')"
   done
-  [ "$n" -gt 0 ] || echo "  no undelivered events"
+  printf '\n'
   return "$rc"
 }
 

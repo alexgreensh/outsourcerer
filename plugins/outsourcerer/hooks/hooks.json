@@ -1,6 +1,13 @@
 {
-  "description": "Outsourcerer stop guard: keeps a Claude Code turn from ending while runs it launched are still going with nothing waiting on them, so the agent gets woken when they finish.",
+  "description": "The stop guard keeps delegated runs watched. The optional watcher flags unanswered prompts in main sessions.",
   "hooks": {
+    "PermissionRequest": [{"hooks": [{"type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/skills/outsourcerer/scripts/lib/watch_hook.sh\" || exit 0", "timeout": 5}]}],
+    "PreToolUse": [{"matcher": "AskUserQuestion", "hooks": [{"type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/skills/outsourcerer/scripts/lib/watch_hook.sh\" || exit 0", "timeout": 5}]}],
+    "Notification": [{"matcher": "permission_prompt|idle_prompt", "hooks": [{"type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/skills/outsourcerer/scripts/lib/watch_hook.sh\" || exit 0", "timeout": 5}]}],
+    "PostToolUse": [{"hooks": [{"type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/skills/outsourcerer/scripts/lib/watch_hook.sh\" clear || exit 0", "timeout": 5}]}],
+    "PostToolUseFailure": [{"hooks": [{"type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/skills/outsourcerer/scripts/lib/watch_hook.sh\" clear || exit 0", "timeout": 5}]}],
+    "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/skills/outsourcerer/scripts/lib/watch_hook.sh\" || exit 0", "timeout": 5}]}],
+    "SessionEnd": [{"hooks": [{"type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/skills/outsourcerer/scripts/lib/watch_hook.sh\" || exit 0", "timeout": 5}]}],
     "Stop": [
       {
         "hooks": [
@@ -8,7 +15,8 @@
             "type": "command",
             "command": "s=\"${CLAUDE_PLUGIN_ROOT}/skills/outsourcerer/scripts/outsourcerer.sh\"; [ -x \"$s\" ] || exit 0; p=\"${s%/*}/lib/stopguard_pre.sh\"; if [ -r \"$p\" ]; then bash \"$p\" \"$s\" || exit 0; else \"$s\" stop-guard || exit 0; fi",
             "timeout": 15
-          }
+          },
+          {"type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/skills/outsourcerer/scripts/lib/watch_hook.sh\" || exit 0", "timeout": 5}
         ]
       }
     ]

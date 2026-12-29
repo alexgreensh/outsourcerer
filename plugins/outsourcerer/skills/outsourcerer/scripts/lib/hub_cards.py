@@ -193,6 +193,8 @@ def save_answer(cards, body, rec, save, relay):
         if not isinstance(old, dict) or (old and (old.get("project", owner), old.get("decision", key)) != (owner, key)):
             raise ValueError("Ambiguous answer id")
         row = cards.questions(owner).get(key)
+        if (row and row.get("mainWait")) or re.fullmatch(r"watch-main-[0-9a-f]{32}", key):
+            raise ValueError("Open the original Claude session to respond. This notice is read-only.")
         if not row:
             # Legacy clients can POST a standalone note. It can never answer a future question.
             if "revision" in body or relay or (old and not old.get("unbound")):
@@ -275,6 +277,8 @@ class Cards:
                 self.questions(owner, sources)
                 if close not in sources:
                     raise ValueError("No question '%s' on this session's card" % close)
+                if current.get(close, {}).get("mainWait"):
+                    raise ValueError("Respond in the original Claude session.")
                 if close in current:
                     current[close].update(status="done", doneAt=stamp(now))
                 if sources[close]:
@@ -288,7 +292,7 @@ class Cards:
                     ask["cardProject"] = project["project"]
                 matches = []
                 for key, old in current.items():
-                    if not SLUG.fullmatch(key) or old.get("cardProject") != ask.get("cardProject"):
+                    if old.get("mainWait") or not SLUG.fullmatch(key) or old.get("cardProject") != ask.get("cardProject"):
                         continue
                     score = similarity(question(old), ask["q"])
                     if not score or state(old) == "note":
@@ -388,6 +392,8 @@ class Cards:
         owner, key = valid(body.get("owner")), valid(body.get("id"))
         with self.lock(owner):
             row = self.lookup(owner, key)
+            if row.get("mainWait"):
+                raise ValueError("Respond in the original Claude session.")
             if (body.get("q", row["q"]) != row["q"] or body.get("revision", row.get("revision")) != row.get("revision")
                     or state(row) != "wait" or self.answered(owner, row)):
                 raise ValueError("Question changed or closed. Refresh first.")
@@ -499,6 +505,14 @@ class Cards:
                     row.pop("owner")
                 owner = row.get("owner") or project["id"]
                 key = row.get("id")
+                if row.get("mainWait"):
+                    # A cached export can outlive a prompt cleared by a hook.
+                    try:
+                        current = self.questions(owner).get(key, {})
+                    except (OSError, ValueError):
+                        continue
+                    if not current.get("mainWait") or current.get("revision") != row.get("revision"):
+                        continue
                 # Only the local reminder file may take something out of the queue.
                 row.pop("snooze", None)
                 if state(row) == "wait" and isinstance(key, str) and isinstance(owner, str):
@@ -531,6 +545,8 @@ def fold(cards):
                     key=lambda r: (bool(r.get("snooze")), epoch(r.get("askedAt"))), reverse=True)
     visible, folded = [], set()
     for row in active + [r for r in cards if state(r) == "done"]:
+        if row.get("mainWait"):
+            continue
         ended = epoch(row.get("doneAt"))
         options = [(similarity(question(r), question(row)), i) for i, r in enumerate(visible)
                    if r.get("cardProject") == row.get("cardProject")

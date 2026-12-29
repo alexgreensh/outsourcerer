@@ -102,6 +102,7 @@
       const asked = Date.parse(d.askedAt || ''), mins = isNaN(asked) ? -1 : Math.round((Date.now() - asked) / 60000);
       const meta = [d.when ? (/^(before|by|after|now|today|when|once|at|on|until)\b/i.test(d.when) ? 'Needed ' : 'Needed by ') + d.when : '', mins >= 0 ? 'Asked ' + (mins < 60 ? mins + ' min' : mins < 2880 ? Math.floor(mins / 60) + ' h' : Math.floor(mins / 1440) + ' days') + ' ago' : ''].filter(Boolean).join(' · ');
       if (meta) c.append(el('span', 'mono', meta));
+      if (d.mainWait) return c;
       const dsi = window.OSRC_HUB_CLEAN && window.OSRC_HUB_CLEAN.decStale ? window.OSRC_HUB_CLEAN.decStale(p, d) : null;
       if (dsi) { c.classList.add('stale'); c.append(el('p', 'dec-stale', dsi.text)); }
       const a = el('div', 'ans'); const opts = el('div', 'opts');

@@ -29,12 +29,13 @@ _osrc_waiting() {
     (.[1:] | from_entries) as $owners | .[0] | map(. + $owners[.owner])
     | if $mode=="--json" then .
       elif length==0 then "No waiting questions."
-      else .[] | "\(.project) [\(.session)] \(.owner) \(.id) --revision \(.revision) \(.askedAt)"
+      else .[] | if .mainWait then "\(.question) (read-only, since \(.askedAt))"
+      else "\(.project) [\(.session)] \(.owner) \(.id) --revision \(.revision) \(.askedAt)"
         + (if .risk then " [\(.risk)]" else "" end)
         + "\n  \(.question)\n  Why: \(.why)\n  Recommendation: \(.recommendation)\n  Options: \(.options|join(" / "))"
         + (if .state=="answered" then "\n  Saved, not yet seen." else "" end)
         + (if .waiter then "" else "\n  No live waiter." end)
-      end'
+      end end'
 }
 
 # A door is a named program the user lets pass on their own words, such as a chat assistant. Only a

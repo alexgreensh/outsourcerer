@@ -729,6 +729,48 @@ Each listener starts fresh and observes the agent messages it can read on replay
 Claude requires consent before attachment. A refused start creates no listener.
 Restarting creates a fresh listener. Replay restores the loop brake and skips old questions.
 
+## Main session wait
+
+One wait per main session. Only an explicit request for input starts the clock.
+An ordinary idle notification after a completed turn never opens a question.
+
+<!-- machine: main_wait; files: lib/watch_main.py; start: quiet; final: gone; derived: quiet -->
+
+| From | Event | To | Function |
+|---|---|---|---|
+| quiet | Permission or question hook | waiting | `signal_wait` |
+| waiting | Repeat of same prompt | waiting | `signal_wait` |
+| waiting | Grace still running or publish failed, retry next tick | waiting | `publish` |
+| waiting | Grace elapsed and read-only question saved | alerted | `publish` |
+| alerted | Same prompt repeats | alerted | `signal_wait` |
+| waiting | Activity, answer, cancel or stop | cleared | `clear_wait` |
+| alerted | Activity, answer, cancel or stop removes the question | cleared | `clear_wait` |
+| cleared | A new prompt arrives | waiting | `signal_wait` |
+| waiting | Session ends or process disappears | gone | `clear_wait` |
+| alerted | Session ends or process disappears | gone | `clear_wait` |
+| cleared | Session ends | gone | `clear_wait` |
+
+## Watcher service
+
+Status is derived from installation, process ownership and the last successful tick.
+
+<!-- machine: watcher; files: lib/watch_health.sh lib/watchsvc.sh; start: absent; final: uninstalled -->
+
+| From | Event | To | Function |
+|---|---|---|---|
+| absent | Explicit install or foreground start, first tick pending | stale | `_ws_run` |
+| absent | Cannot write service state | broken | `_ws_install` |
+| stale | First or resumed tick succeeds | running | `_ws_run` |
+| stale | Restart or retry still pending | stale | `_ws_cycle` |
+| running | Loop dies, tick times out, clock jumps or plugin changes | stale | `_ws_health` |
+| running | Launcher or state inaccessible | broken | `_ws_health` |
+| stale | Launcher or state inaccessible | broken | `_ws_health` |
+| broken | Repair and restart | stale | `_ws_install` |
+| broken | Uninstall | uninstalled | `_ws_uninstall` |
+| stale | Uninstall | uninstalled | `_ws_uninstall` |
+| running | Uninstall cancels the tick | uninstalled | `_ws_uninstall` |
+| uninstalled | Explicit reinstall | stale | `_ws_install` |
+
 ## Hub question and answer
 
 Each revision has its own life. Only a successful print by the owner's waiter counts as delivery.
