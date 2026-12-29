@@ -284,8 +284,6 @@ unset OSRC_SPEND_OK OSRC_SPEND_GATE OSRC_CAP_GATE _OSRC_DISK_OVERRIDE_OK _OSRC_S
 # catalog. Every id here must exist: a retired one costs a wasted round trip on each delegation.
 OR_CHAIN_DEFAULT="z-ai/glm-5.2,deepseek/deepseek-v4-pro"
 
-# Absolute path to THIS script (for the reverse bridge / parity-codex AGENTS.md snippet).
-# Resolve via command -v first to handle PATH-invoked usage (bare `outsourcerer bg run ...`).
 SCRIPT_PATH="$(command -v -- "$0" 2>/dev/null || printf '%s' "$0")"
 # A Windows drive path (`C:/...` or `C:\...`, what Git Bash callers and the skill itself pass) is
 # absolute too: prefixing $PWD to it yields `$PWD/C:/...`, which breaks the lib/*.sh load below
@@ -296,7 +294,9 @@ case "$SCRIPT_PATH" in
   *)  SCRIPT_PATH="$PWD/$SCRIPT_PATH" ;;
 esac
 SCRIPT_DIR="$(dirname "$SCRIPT_PATH")"
-# ---- durable state home (jobs, model cache, ledger). NEVER /tmp. ----
+if [ "${OSRC_SOURCED:-}" != 1 ] && [ "${1:-}" = acp ]; then
+  _acp="$(python3 -I -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$SCRIPT_PATH")" || exit 1
+  exec python3 -I -B "$(dirname "$_acp")/lib/acp.py" "$_acp" "$OSRC_VERSION"; fi
 OSRC_HOME="${OSRC_HOME:-$HOME/.outsourcerer}"
 OSRC_JOBS="$OSRC_HOME/jobs"
 for _osrc_lib in "$SCRIPT_DIR"/lib/*.sh; do [ -r "$_osrc_lib" ] && . "$_osrc_lib"; done; unset _osrc_lib; declare -F _osrc_provider_alias >/dev/null || _osrc_provider_alias() { printf '%s' "${1:-}"; }; _osrc_spend_failclosed() { _osrc_spend_libs_ok 2>/dev/null && return 0; for _osrc_lib in ${_OSRC_SPEND_GATE_FNS:-_osrc_spend_gate _osrc_session_spend_gate _osrc_spend_ok _osrc_lane_spendable _osrc_dv_launch_prepare _osrc_dv_launch_id _osrc_session_relaunch_gated _osrc_session_model_gate _osrc_or_member_gate _osrc_cap_gate _osrc_session_cap_gate}; do eval "$_osrc_lib() { echo \"ERROR: a spend/cap gate library under \$SCRIPT_DIR/lib is missing or damaged; refusing to launch anything. Reinstall outsourcerer.\" >&2; exit 70; }"; done; unset _osrc_lib; }; _osrc_spend_failclosed  # re-run after the last lib load (line ~18616)

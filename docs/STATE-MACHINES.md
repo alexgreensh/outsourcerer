@@ -755,6 +755,39 @@ A program that is not a session, such as a chat assistant, can relay answers onl
 door: `hub/doors/NAME` exists. A person in a terminal opens it (`_osrc_door`) and anyone at the
 shell can close it. A missing, closed or linked door, a worker, a job or CI is refused and the question stays asked.
 
+## ACP chat sessions
+
+Each connection owns its sessions. A mode selection applies to the next prompt.
+Switching to read-only also cancels an active edit. Closing the connection
+requests a stop for active jobs and keeps their CLI records.
+
+<!-- machine: acp_session; files: lib/acp.py lib/acp_jobs.py; start: idle; final: closed -->
+
+| From | Event | To | Function |
+|---|---|---|---|
+| idle | Select mode | idle | `dispatch` |
+| idle | Prompt or follow-up with saved job context | routing | `dispatch` |
+| routing | Route refused or unavailable, retry allowed | idle | `finish` |
+| routing | Approval needed | permission | `authorize` |
+| permission | Denial, timeout or unknown reply | idle | `finish` |
+| permission | Approved | launching | `launch` |
+| routing | No approval needed | launching | `launch` |
+| launching | Start failed | idle | `finish` |
+| launching | Job recorded | running | `launch` |
+| running | Job ends asking for input | question | `watch` |
+| question | Return the question, next prompt supplies the answer | idle | `finish` |
+| running | Result or failure | idle | `finish` |
+| routing | Cancel or disconnect | stopping | `stop` |
+| permission | Cancel or disconnect | stopping | `stop` |
+| launching | Cancel or disconnect | stopping | `stop` |
+| running | Cancel, disconnect or tracking failure | stopping | `stop` |
+| question | Cancel or disconnect | stopping | `stop` |
+| stopping | End confirmed | idle | `finish` |
+| stopping | Stop failed, report and refuse further turns | uncertain | `finish` |
+| launching | Could not establish job identity | uncertain | `finish` |
+| uncertain | Disconnect | closed | `close` |
+| idle | Disconnect | closed | `close` |
+
 ## Open gaps
 
 | Gap | Effect | Status |
