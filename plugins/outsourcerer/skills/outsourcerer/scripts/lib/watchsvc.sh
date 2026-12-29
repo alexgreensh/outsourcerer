@@ -462,7 +462,7 @@ _ws_launcher() {
   local l sp="$SCRIPT_PATH"; l="$(_ws_root)/launch"   # SCRIPT_PATH is absolute (outsourcerer.sh)
   grep -qxF "# script: $sp" "$l" 2>/dev/null && return 0
   _ws_follows "$sp" || return 1
-  printf '#!%s\n# script: %s\nexec %q %q watcher run\n' "$BASH" "$sp" "$BASH" "$sp" > "$l.tmp.$$" && chmod +x "$l.tmp.$$" && mv -f "$l.tmp.$$" "$l"
+  printf '#!%s\n# script: %s\nexec %s %s watcher run\n' "$BASH" "$sp" "$(_osrc_q "$BASH")" "$(_osrc_q "$sp")" > "$l.tmp.$$" && chmod +x "$l.tmp.$$" && mv -f "$l.tmp.$$" "$l"
 }
 # The launcher may name only an installed copy: one under the Claude Code plugin dir (a plugin update), or
 # the copy `watcher install` ran from (watchsvc/pinned). A dev checkout or a delegate's worktree that runs
@@ -524,10 +524,10 @@ _ws_install() {
   mkdir -p "$(_ws_root)" || return 1
   [ ! -e "$(_ws_root)/stopping" ] || { echo "outsourcerer: finish watcher uninstall first" >&2; return 1; }
   # launchd/systemd start with a bare PATH and none of the user's knobs: capture them now.
-  { printf 'export PATH=%q\n' "$PATH"
-    [ -z "${TMUX:-}" ] || printf 'export TMUX=%q\n' "${TMUX%%,*}"   # the user's tmux server (-L/-S), socket only
-    [ -z "${TMUX_TMPDIR:-}" ] || printf 'export TMUX_TMPDIR=%q\n' "$TMUX_TMPDIR"
-    for v in $(env | sed -n 's/^\(OSRC_WATCH_[A-Z_]*\)=.*/\1/p'); do printf 'export %s=%q\n' "$v" "${!v}"; done; } > "$(_ws_root)/env.tmp.$$" &&
+  { printf 'export PATH=%s\n' "$(_osrc_q "$PATH")"
+    [ -z "${TMUX:-}" ] || printf 'export TMUX=%s\n' "$(_osrc_q "${TMUX%%,*}")"   # the user's tmux server (-L/-S), socket only
+    [ -z "${TMUX_TMPDIR:-}" ] || printf 'export TMUX_TMPDIR=%s\n' "$(_osrc_q "$TMUX_TMPDIR")"
+    for v in $(env | sed -n 's/^\(OSRC_WATCH_[A-Z_]*\)=.*/\1/p'); do printf 'export %s=%s\n' "$v" "$(_osrc_q "${!v}")"; done; } > "$(_ws_root)/env.tmp.$$" &&
     mv -f "$(_ws_root)/env.tmp.$$" "$(_ws_root)/env" || return 1
   printf '%s\n' "$SCRIPT_PATH" > "$(_ws_root)/pinned" || return 1
   _ws_launcher || { echo "outsourcerer: watcher install: refusing to run the watcher from $SCRIPT_PATH (a delegate worktree); install from the plugin copy" >&2; return 1; }

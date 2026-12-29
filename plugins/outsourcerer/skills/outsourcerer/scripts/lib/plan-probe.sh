@@ -26,6 +26,18 @@
 _osrc_probe_dir() { printf '%s/hub/probes' "$OSRC_HOME"; }
 _osrc_probe_py() { printf '%s/plan_probe.py' "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; }
 _osrc_probe_has() { command -v "$1" >/dev/null 2>&1; }
+
+# Keep status text out of argv. A timeout can leave a complete-looking first line.
+_osrc_login_status() {
+  local reply rc=0
+  reply="$(_timeout "$@" 2>&1)" || rc=$?
+  case "$rc" in 0) ;; 124) printf 'timeout\n'; return 1 ;; *) printf 'unknown\n'; return 1 ;; esac
+  python3 -I "$(_osrc_probe_py)" login-status <<<"$reply"
+}
+
+_osrc_logged_in() {
+  _osrc_login_status "$@" >/dev/null
+}
 _osrc_probe_mt() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null || printf '0'; }
 
 # _osrc_probe_ttl <id> -> seconds a cached answer stays fresh.
@@ -77,7 +89,9 @@ _osrc_probe_fetch() {
         m="$d/models"; a="$d/auth"
         python3 -I "$py" run "$secs" devin models > "$m" 2>/dev/null
         # Only the plan and login lines leave the probe; names, emails and ids never do.
-        python3 -I "$py" run "$secs" devin auth status 2>/dev/null | grep -E '^[[:space:]]*(Plan|Tier):|[Ll]ogged in' > "$a"
+        local reply
+        reply="$(python3 -I "$py" run "$secs" devin auth status 2>/dev/null)" || reply=""
+        grep -Ei '^[[:space:]]*(Plan|Tier):|(logged|signed)[[:space:]]+(in|out)' <<<"$reply" > "$a" || :
         type _osrc_probe_devin_screen >/dev/null 2>&1 && _osrc_probe_devin_screen > "$d/usage" 2>/dev/null
         out="$(python3 -I "$py" devin-parse "$m" "$a" "$d/usage" 2>/dev/null)"
         rm -rf "$d"

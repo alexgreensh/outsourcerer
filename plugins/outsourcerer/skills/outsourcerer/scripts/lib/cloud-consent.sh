@@ -68,8 +68,8 @@ _cloud_ack_recheck() {
 
 # tmux may have kept a different environment since its server started.
 _cloud_pane_env() {
-  printf 'OSRC_HOME=%q OSRC_CLOUD_ACK=%q OSRC_CLOUD_CONSENT=%q OSRC_CLOUD_ACKED=%q' \
-    "$OSRC_HOME" "${OSRC_CLOUD_ACK:-}" "${OSRC_CLOUD_CONSENT:-}" "${OSRC_CLOUD_ACKED:-}"
+  printf 'OSRC_HOME=%s OSRC_CLOUD_ACK=%s OSRC_CLOUD_CONSENT=%s OSRC_CLOUD_ACKED=%s' \
+    "$(_osrc_q "$OSRC_HOME")" "$(_osrc_q "${OSRC_CLOUD_ACK:-}")" "$(_osrc_q "${OSRC_CLOUD_CONSENT:-}")" "$(_osrc_q "${OSRC_CLOUD_ACKED:-}")"
 }
 
 cmd_consent() {

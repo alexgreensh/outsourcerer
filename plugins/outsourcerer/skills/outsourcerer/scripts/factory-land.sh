@@ -513,7 +513,7 @@ _land_assert_current() {
   current="$(_task_get "$1" "$2")" || die "land: task $1/$2 disappeared"
   refusal="$(_land_state_refusal "$2" "$current" "$3" "$1")" && die "land: $refusal"
   [ "$(printf '%s' "$current" | _land_attempt)" = "$_LAND_ATTEMPT" ] \
-    || die "land: $1/$2 changed attempts while landing; run outsourcerer land $2 --plan $(printf %q "$1") again"
+    || die "land: $1/$2 changed attempts while landing; run outsourcerer land $2 --plan $(_osrc_q "$1") again"
   _land_reviews_current "$1" "$2" "$4" "$3"   # lib/land-guards.sh
 }
 
@@ -528,7 +528,7 @@ _land_error() {
 # _land_state_refusal <tid> <task-json> <force> -> rc0 + prints a plain refusal when the state forbids landing.
 _land_state_refusal() {
   local tid="$1" tj="$2" force="$3" st p
-  printf -v p '%q' "${4:-${plan:-<plan>}}"
+  p="$(_osrc_q "${4:-${plan:-<plan>}}")"
   st="$(_fl_jq -r '.state // ""' <<<"$tj")"
   case "$st" in
     running|verifying|done) return 1 ;;
@@ -599,7 +599,7 @@ _land_run() {
   case "$target" in
     t[0-9]*) mode=task ;;
     *) case "$target" in */*|*..*) die "land: '$target' is not a task or job id" ;; esac
-       [ -d "$OSRC_JOBS/$target" ] || die "land: no task or job named '$target' (tasks look like t3; see: outsourcerer task ls --plan $(printf %q "${plan_arg:-<plan>}"))"
+       [ -d "$OSRC_JOBS/$target" ] || die "land: no task or job named '$target' (tasks look like t3; see: outsourcerer task ls --plan $(_osrc_q "${plan_arg:-<plan>}"))"
        mode=job ;;
   esac
 
@@ -608,13 +608,13 @@ _land_run() {
     plan="$(_plan_resolve ${plan_arg:+"$plan_arg"})" || exit 1
     [ -n "$plan" ] || die "land: no plan given and no current plan set (use --plan or: outsourcerer plan use <name>)"
     tid="$target"
-    tj="$(_task_get "$plan" "$tid" 2>/dev/null)" || die "land: there is no task $tid in plan $plan (see: outsourcerer task ls --plan $(printf %q "$plan"))"
+    tj="$(_task_get "$plan" "$tid" 2>/dev/null)" || die "land: there is no task $tid in plan $plan (see: outsourcerer task ls --plan $(_osrc_q "$plan"))"
     _LAND_ATTEMPT="$(printf '%s' "$tj" | _land_attempt)"
     deliver="$(_fl_jq -r '.deliver // "local"' <<<"$tj")"
     [ "$deliver" = pr ] && pr=1
     [ "$pr" = 1 ] && deliver=pr
     intent="$(_fl_jq -c '.land_intent // empty' <<<"$tj")"
-    retry_hint="outsourcerer land $tid --plan $(printf %q "$plan")"
+    retry_hint="outsourcerer land $tid --plan $(_osrc_q "$plan")"
     pd="$(_plan_dir "$plan")"; ev_dir="$pd/tasks/$tid"; evf="$ev_dir/evidence.json"
     local shape landed refusal
     shape="$(_fl_jq -r '.shape // "ship"' <<<"$tj")"
@@ -631,7 +631,7 @@ _land_run() {
     [ "$force" = 1 ] && die "land: --force only applies to a plan task marked failed, not to a bare job"
     [ "$check_set" = 1 ] || die "land: a bare job has no check of its own. Pass --check \"<cmd>\" to verify it (or --no-check to land it unverified, on purpose)."
     jid="$target"; ev_dir="$OSRC_JOBS/$jid"; evf="$ev_dir/evidence.json"
-    retry_hint="outsourcerer land $(printf %q "$jid") --check $(printf %q "$check")"
+    retry_hint="outsourcerer land $(printf %q "$jid") --check $(_osrc_q "$check")"
     local wj="$OSRC_JOBS/$jid/worktree.json"
     [ -f "$wj" ] || die "land: job $jid did not run in its own worktree, so there is no branch to land (launch it with --worktree)"
     title="$(_fl_jq -r '.task_summary // .task // ""' "$OSRC_JOBS/$jid/meta.json" 2>/dev/null | head -1 | cut -c1-72)"
@@ -782,7 +782,7 @@ _land_run() {
   local before; before="$(git -C "$root" rev-parse "refs/heads/$into")"
   if git -C "$root" merge-base --is-ancestor "$head" "$before" 2>/dev/null; then
     if ! _land_contained_via_land "$prev_land" "$into" "$head" "$root" "$plan"; then
-      die "land: not landing $label. Its commit ${head:0:12} is already in $into, but it did not get there through land, so the merged result was never checked by the gate. Check $into yourself; if it is good, mark the task with: outsourcerer task done ${tid:-<task>} --plan $(printf %q "${plan:-<plan>}") --force. Nothing was changed."
+      die "land: not landing $label. Its commit ${head:0:12} is already in $into, but it did not get there through land, so the merged result was never checked by the gate. Check $into yourself; if it is good, mark the task with: outsourcerer task done ${tid:-<task>} --plan $(_osrc_q "${plan:-<plan>}") --force. Nothing was changed."
     fi
     echo "$label is already contained in $into (${before:0:12}) by an earlier land; nothing to merge."
     if [ "$mode" = task ] && [ "$dry" = 0 ] && [ "$pr" = 0 ]; then

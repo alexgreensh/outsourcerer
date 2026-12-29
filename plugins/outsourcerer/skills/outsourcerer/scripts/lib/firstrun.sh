@@ -41,7 +41,7 @@ _osrc_first_run_hello() {
   if pick="$(_osrc_first_run_lane "${1:-}")"; then
     label="${pick%|*}"; prov="${pick#*|}"
     printf 'free first job: want %s to map this repo while we talk? Read-only, $0 cash, a few minutes.\n' "$label"
-    printf 'AGENT: offer this first job BEFORE the driving-mode question. On yes run: %s bg --provider %s explore %q\n' "$0" "$prov" "$task"
+    printf 'AGENT: offer this first job BEFORE the driving-mode question. On yes run: %s bg --provider %s explore %s\n' "$(_osrc_q "$0")" "$prov" "$(_osrc_q "$task")"
     printf '  then arm `%s supervise` and show the map when it lands. No --spend-ok: a lane that would bill cash refuses instead of charging.\n' "$0"
   else
     printf 'no free helper found yet. Codex (ChatGPT plan) or Gemini (Antigravity) unlock free handoffs; `%s doctor` shows what to add.\n' "$0"

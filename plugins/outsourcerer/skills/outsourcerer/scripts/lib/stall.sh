@@ -52,7 +52,7 @@ _SV_NUDGE_BG='You are idle while waiting on a background task. Check its output 
 _SV_NUDGE_QUIET='You have been idle with no hand-in for a while. If your brief is finished, write its hand-in now; if you are waiting on something, check it now; otherwise continue your brief.'
 _sv_nudge_text() { case "$1" in quiet) printf '%s' "$_SV_NUDGE_QUIET" ;; *) printf '%s' "$_SV_NUDGE_BG" ;; esac; }
 _sv_nudge_cmd() { # <id> <why> -> the shell command that nudges (a NEXT)
-  printf 'OUTSOURCERER_TMUX=%s %s session send %q' "$1" "$SCRIPT_PATH" "$(_sv_nudge_text "$2")"
+  printf 'OUTSOURCERER_TMUX=%s %s session send %s' "$(_osrc_q "$1")" "$(_osrc_q "$SCRIPT_PATH")" "$(_osrc_q "$(_sv_nudge_text "$2")")"
 }
 _sv_nudge_send() { # <id> <why>: through session send, which refuses to type into a menu and verifies
   # the text was submitted. OSRC_NUDGE_SEND_CMD (tests) receives <id> <text> instead.

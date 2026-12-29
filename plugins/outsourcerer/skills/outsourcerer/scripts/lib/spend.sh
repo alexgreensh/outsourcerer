@@ -311,6 +311,35 @@ _osrc_claude_settings_metered() {
   return 1
 }
 
+# The summary can reuse its own probe. Launch gates always probe independently.
+# Per-use evidence beats a stale plan token, including a custom provider.
+_osrc_codex_billing() {
+  if _osrc_billing_key OPENAI_API_KEY || _osrc_billing_key CODEX_API_KEY \
+     || [ -n "${OPENAI_BASE_URL:-}" ] || _osrc_codex_custom_provider; then printf 'metered\n'; return; fi
+  local _cs="${1:-}" _cxj="${CODEX_HOME:-$HOME/.codex}/auth.json"
+  if [ -z "$_cs" ] && have codex; then
+    _cs="$(_osrc_login_status "${OSRC_BRIEF_TIMEOUT:-5}" codex login status)" || [ "$_cs" = timeout ] || _cs=unknown
+  fi
+  if [ "$_cs" = key ]; then printf 'metered\n'; return; fi
+  if [ -f "$_cxj" ] && have jq \
+     && jq -e '.OPENAI_API_KEY // empty' "$_cxj" >/dev/null 2>&1; then
+    printf 'metered\n'; return
+  fi
+  # A stored token alone is evidence only when the CLI isn't installed or a busy computer
+  # kept it from answering. Any answer it does give wins.
+  case "$_cs" in
+    chatgpt) printf 'subscription\n'; return ;;
+    ''|timeout) ;;
+    *) printf 'unknown\n'; return ;;
+  esac
+  if [ -f "$_cxj" ] && have jq \
+     && jq -e '.tokens.access_token | select(type == "string" and length > 0)' \
+          "$_cxj" >/dev/null 2>&1; then
+    printf 'subscription\n'; return
+  fi
+  printf 'unknown\n'
+}
+
 # osrc_lane_billing <lane|disp|provider|alias> [model] [disp] -> subscription|free|metered|unknown
 # Evidence-based: `subscription` requires PROOF of a plan login AND the absence of every
 # per-use redirect. For cc the only proof is `claude auth status` JSON carrying
@@ -356,35 +385,7 @@ osrc_lane_billing() {
       elif _osrc_claude_plan_login; then printf 'subscription\n'
       elif [ -n "${OSRC_ACCOUNT_DIR:-}" ] && _osrc_account_console; then printf 'metered\n'
       else printf 'unknown\n'; fi; return ;;
-    cx|ci)   # ci rides the same codex-native auth as cx
-      # Native Codex: OPENAI_API_KEY/CODEX_API_KEY (env) or an api-key auth.json bills cash;
-      # OPENAI_BASE_URL or a custom model_provider in config.toml redirects billing. Per-use evidence wins over any plan proof: the
-      # CLI's "using an API key" answer or an OPENAI_API_KEY field beats a stale token
-      # file. Plan proof is the CLI's "logged in using ChatGPT" or an OAuth access_token.
-      # auth.json lives at ${CODEX_HOME:-$HOME/.codex} — the engine honours CODEX_HOME
-      # elsewhere (parity-codex writes there), so billing must too. A definitive "not
-      # logged in" beats a stale token file; {} / garbage / tokenless shapes are evidence
-      # of NEITHER and fall through, never guessed subscription.
-      if _osrc_billing_key OPENAI_API_KEY || _osrc_billing_key CODEX_API_KEY \
-         || [ -n "${OPENAI_BASE_URL:-}" ] || _osrc_codex_custom_provider; then printf 'metered\n'; return; fi
-      local _cs="" _cxj="${CODEX_HOME:-$HOME/.codex}/auth.json"
-      if have codex; then
-        # codex may print the status on stderr; capture both.
-        _cs="$(_timeout "${OSRC_BRIEF_TIMEOUT:-5}" codex login status 2>&1)"
-        if grep -qi "api key" <<<"$_cs"; then printf 'metered\n'; return; fi
-      fi
-      if [ -f "$_cxj" ] && have jq \
-         && jq -e '.OPENAI_API_KEY // empty' "$_cxj" >/dev/null 2>&1; then
-        printf 'metered\n'; return
-      fi
-      if grep -qi "not logged in" <<<"$_cs"; then printf 'unknown\n'; return; fi
-      if grep -qi "logged in using chatgpt" <<<"$_cs"; then printf 'subscription\n'; return; fi
-      if [ -f "$_cxj" ] && have jq \
-         && jq -e '.tokens.access_token | select(type == "string" and length > 0)' \
-              "$_cxj" >/dev/null 2>&1; then
-        printf 'subscription\n'; return
-      fi
-      printf 'unknown\n'; return ;;
+    cx|ci) _osrc_codex_billing; return ;;
     gm)
       # Stored Antigravity keys still count. Keyless dispatch removes ambient API keys.
       if _osrc_dir_key_material "$HOME/.antigravity"; then printf 'metered\n'
@@ -845,7 +846,7 @@ _osrc_session_spend_gate() {
 # NEXT that routed to a different lane or model than the EVENT named. The verb is
 # the first argv token equal to <verb> in main()'s _OSRC_USER_ARGV snapshot
 # (sentinels stripped, global flags intact, original order preserved); an existing
-# --spend-ok token is left alone rather than doubled. %q keeps it copy-paste safe.
+# --spend-ok token is left alone rather than doubled. _osrc_q keeps it copy-paste safe.
 # With no snapshot (direct internal calls) it falls back to "$0 <verb> --spend-ok
 # <args>". Lives here (not the engine) for the engine-size budget; callers: main(),
 # cmd_bg, _osrc_session_spend_gate.

@@ -199,6 +199,27 @@ def agy_parse(text, now=None):
     return {"ok": True, "source": "agy /usage", "groups": groups}
 
 
+def login_status(text):
+    """Recognize status lines only. A conflicting sign-out always wins."""
+    text = re.sub(r"\x1b\[[0-9;]*m", "", text).casefold()
+    if re.search(r"\b(?:not\s+(?:logged|signed)\s+in|(?:logged|signed)\s+out)\b", text):
+        return "out"
+    found = set()
+    for line in text.splitlines():
+        line = " ".join(line.lstrip(" \t✓✔✅").split()).rstrip(".")
+        match = re.fullmatch(r"(?:logged|signed) in(?: (.*))?", line)
+        if not match:
+            continue
+        detail = match[1] or ""
+        if detail == "using chatgpt":
+            found.add("chatgpt")
+        elif re.fullmatch(r"using (?:an? )?api key(?: - .+)?", detail):
+            found.add("key")
+        elif detail in ("", "(via devin)") or re.fullmatch(r"as .+", detail):
+            found.add("in")
+    return found.pop() if len(found) == 1 else "unknown"
+
+
 # ---- devin ------------------------------------------------------------------------------------
 def devin_parse(models_txt, auth_txt):
     free = re.findall(r"^\s+([a-z0-9][a-z0-9.-]+)\s+.*?\[(?:[^\]]*,)?\s*Free\s*(?:,[^\]]*)?\]\s*$", models_txt, re.M)
@@ -209,7 +230,7 @@ def devin_parse(models_txt, auth_txt):
             plan = m.group(2)
         if m and m.group(1) == "Plan":
             plan = m.group(2)
-    logged = bool(re.search(r"\blogged in\b", auth_txt, re.I))
+    logged = login_status(auth_txt) == "in"
     if not free and not logged:
         return {"ok": False, "why": "devin models listed no models and auth status showed no login"}
     return {"ok": True, "source": "devin models", "plan": plan[:40], "free": free[:40], "logged_in": logged}
@@ -289,6 +310,10 @@ def main(argv):
     if len(argv) < 2:
         return fail("usage")
     cmd = argv[1]
+    if cmd == "login-status":
+        answer = login_status(sys.stdin.buffer.read().decode("utf-8", "replace"))
+        print(answer)
+        return 0 if answer in ("in", "chatgpt", "key") else 1
     if cmd == "codex":
         return probe_codex(argv[2] if len(argv) > 2 else 15)
     if cmd == "run":

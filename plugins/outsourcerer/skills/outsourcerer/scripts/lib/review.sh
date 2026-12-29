@@ -364,7 +364,7 @@ _osrc_review_write_brief() { # <item-id> [final] -> writes review/<id>.md
   report=""; [ -n "$brief" ] && report="$(dirname "$brief")/../out/$lane-REPORT.md"
   if [ -f "$report" ] && [ ! -L "$report" ]; then
     session_root="$(cd "$(dirname "$brief")/.." 2>/dev/null && pwd -P)"
-    resolved="$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$report")"
+    resolved="$(python3 -I -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$report")"
     case "$resolved" in "$session_root"/out/*) report="$resolved" ;; *) report="" ;; esac
   fi
   if [ "$tr" = gh ]; then fetch="https://github.com/$url.git"; else fetch="$url"; fi
@@ -377,7 +377,7 @@ _osrc_review_write_brief() { # <item-id> [final] -> writes review/<id>.md
     ! type osrc_proof_stamp_for >/dev/null 2>&1 || printf -- '- Proof: %s\n' "$(osrc_proof_stamp_for "$lane" "$head")"
     ! type osrc_proof_review_note >/dev/null 2>&1 || osrc_proof_review_note "$lane" "$head" | sed 's/^/- Reviewer must check: /'
     printf '\n'
-    printf '## Get the change\n\n```\ngit fetch %q %q && git log --oneline FETCH_HEAD -20\n' "$fetch" "$branch"
+    printf '## Get the change\n\n```\ngit fetch %s %s && git log --oneline FETCH_HEAD -20\n' "$(_osrc_q "$fetch")" "$(_osrc_q "$branch")"
     if [ -n "$prev" ] && [ "$final" != final ]; then
       printf 'git diff %s FETCH_HEAD   # changes since the last reviewed commit\n' "$sha"
     else

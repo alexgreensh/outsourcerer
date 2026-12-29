@@ -37,7 +37,7 @@ _osrc_proof_detect() { # <git-dir-or-checkout> <ref>
     [ -z "${v//[[:space:]]/}" ] || { _osrc_pd_hit "$v" .outsourcerer.toml ".outsourcerer.toml [factory] check"; return 0; }
   fi
   if _osrc_pd_has package.json; then
-    v="$(_osrc_pd_cat package.json | python3 -c 'import json,sys
+    v="$(_osrc_pd_cat package.json | python3 -I -c 'import json,sys
 try: t = (json.load(sys.stdin.buffer).get("scripts") or {}).get("test") or ""
 except Exception: t = ""
 print(t if isinstance(t, str) else "")' 2>/dev/null)"
@@ -58,7 +58,7 @@ print(t if isinstance(t, str) else "")' 2>/dev/null)"
      || { _osrc_pd_has pytest.ini && f=pytest.ini; } \
      || { _osrc_pd_has setup.cfg && _osrc_pd_cat setup.cfg | grep -q '^\[tool:pytest\]' && f=setup.cfg; } \
      || { _osrc_pd_has tox.ini && _osrc_pd_cat tox.ini | grep -q '^\[pytest\]' && f=tox.ini; }; then
-    _osrc_pd_hit "python3 -m pytest -q" "$f" "$f (pytest)" "python3 -c 'import pytest'" && return 0
+    _osrc_pd_hit "python3 -m pytest -q" "$f" "$f (pytest)" "python3 -c 'import sys; sys.path[:] = [p for p in sys.path if p]; import pytest'" && return 0
   fi
   if _osrc_pd_has Cargo.toml; then _osrc_pd_hit "cargo test" Cargo.toml Cargo.toml "command -v cargo" && return 0; fi
   for f in tests/conformance.sh tests/run.sh scripts/test.sh test.sh; do

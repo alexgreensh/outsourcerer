@@ -128,8 +128,8 @@ EOF
         [ -z "$existing" ] || [ "$existing" = "$dir" ] || die "accounts: name belongs to a different Hats directory"
         case "$dir" in *$'\n'*|*$'\t'*|*$'\r'*) die "accounts: invalid directory" ;; esac
         [ "$dir" != "$HOME/.claude" ] || die "accounts: cannot register the default directory"
-        local physical source; physical="$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$dir")" || die "accounts: cannot resolve directory"
-        source="$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$HOME/.claude")" || die "accounts: cannot resolve default directory"
+        local physical source; physical="$(python3 -I -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$dir")" || die "accounts: cannot resolve directory"
+        source="$(python3 -I -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$HOME/.claude")" || die "accounts: cannot resolve default directory"
         case "$physical" in "$source"|"$source"/*) die "accounts: cannot share into the default directory or its descendants" ;; esac
         mkdir -p "$dir" || die "accounts: cannot create directory"
         _mkdir_private "$OSRC_HOME" || die "accounts: cannot create state directory"
@@ -148,7 +148,7 @@ EOF
       mv -f "$tmp" "$file" || { rm -f "$tmp"; [ "$action" != add ] || _osrc_account_links_remove "$name" "$dir"; die "accounts: cannot update registry"; }
       if [ "$action" = rm ]; then _osrc_account_links_remove "$name" "$dir"; fi
       printf 'accounts: %s %s\n' "$action" "$name"
-      [ "$action" != add ] || printf 'Run CLAUDE_CONFIG_DIR=%q claude once and use /login yourself.\n' "$dir"
+      [ "$action" != add ] || printf 'Run CLAUDE_CONFIG_DIR=%s claude once and use /login yourself.\n' "$(_osrc_q "$dir")"
       ;;
     *) die "usage: accounts [list|add <name> [absolute-dir]|check <name>|rm <name>]" ;;
   esac

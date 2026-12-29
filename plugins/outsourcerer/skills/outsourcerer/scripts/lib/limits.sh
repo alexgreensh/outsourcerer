@@ -617,14 +617,14 @@ _osrc_harness_auth() {
       have claude && _timeout "${OSRC_BRIEF_TIMEOUT:-5}" claude auth status 2>/dev/null \
         | grep -q '"loggedIn" *: *true' ;;
     codex)
-      [ -f "$HOME/.codex/auth.json" ] && return 0
       _osrc_billing_key OPENAI_API_KEY && return 0
-      _osrc_dir_auth "$HOME/.codex" && return 0
-      have codex && _timeout "${OSRC_BRIEF_TIMEOUT:-5}" codex login status 2>/dev/null \
-        | grep -qi "logged in" ;;
+      _osrc_billing_key CODEX_API_KEY && return 0
+      local kind
+      have codex && kind="$(_osrc_login_status "${OSRC_BRIEF_TIMEOUT:-5}" codex login status)" ||
+        { [ "${kind:-}" = timeout ] && [ -f "${CODEX_HOME:-$HOME/.codex}/auth.json" ]; } || return 1
+      [ "${2:-}" != summary ] || _summary_cx="$kind" ;;
     agy)     [ -d "$HOME/.antigravity" ] || [ -s "${GEMINI_DIR:-$HOME/.gemini}/antigravity-cli/antigravity-oauth-token" ] ;;
-    devin)   have devin && _timeout "${OSRC_DEVIN_AUTH_SECS:-5}" devin auth status 2>/dev/null \
-               | grep -qi "logged in" ;;
+    devin)   have devin && _osrc_logged_in "${OSRC_DEVIN_AUTH_SECS:-5}" devin auth status ;;
     droid)   _osrc_dir_auth "$HOME/.factory" ;;
     warp)    _osrc_dir_auth "$HOME/.warp" ;;
     cursor)  _osrc_billing_key CURSOR_API_KEY && return 0; _osrc_dir_auth "$HOME/.cursor" ;;
@@ -663,7 +663,7 @@ _osrc_harness_detected() {
     local)   _ready_probe_local >/dev/null 2>&1 ;;        # endpoint detection, no auth
     *)
       cli="$(printf '%s\n' "$OSRC_HARNESS_TABLE" | awk -F'|' -v i="$id" '$1==i{print $3}')"
-      [ -n "$cli" ] && [ "$cli" != "-" ] && have "$cli" && _osrc_harness_auth "$id" ;;
+      [ -n "$cli" ] && [ "$cli" != "-" ] && have "$cli" && _osrc_harness_auth "$id" "${2:-}" ;;
   esac
 }
 
@@ -697,10 +697,10 @@ EOF
   local cf; cf="$(_lane_caps_file)"
   local checked; checked="$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || echo 0)"
   local rows=""
-  local hid hname hcli hlane horder
+  local hid hname hcli hlane horder _summary_cx=""
   while IFS='|' read -r hid hname hcli hlane horder; do
     [ -n "$hid" ] || continue
-    _osrc_harness_detected "$hid" || continue
+    _osrc_harness_detected "$hid" summary || continue
     # caps for the backing lane: standing (lane-caps) + this invocation's --cap specs that bind.
     local caps="" cl cs ocw captripped=false
     if [ -f "$cf" ]; then
@@ -745,7 +745,12 @@ EOF
     fi
     [ "$captripped" = true ] && [ "$state" != unknown ] && state=out
     local bill paid
-    bill="$(osrc_lane_billing "$hlane" 2>/dev/null)"; bill="${bill:-unknown}"
+    if [ "$hid" = codex ] && [ -n "$_summary_cx" ]; then
+      bill="$(_osrc_codex_billing "$_summary_cx" 2>/dev/null)"
+    else
+      bill="$(osrc_lane_billing "$hlane" 2>/dev/null)"
+    fi
+    bill="${bill:-unknown}"
     case "$bill" in subscription|free) paid=false ;; *) paid=true ;; esac
     rows="$rows$hid|$hname|$hlane|$horder|$state|$left|$renews_at|${renews:-}|$caps|$captripped|$bill|$paid|$win|$used|$checked
 "

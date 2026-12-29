@@ -86,7 +86,7 @@ _sv_observe_waitfor() { # id, source, owner, optional creation sample
   esac
   [ ! -f "$sent" ] || IFS= read -r old < "$sent"
   if [ "$old" != "$event" ]; then
-    next="$(printf '%q' "$SCRIPT_PATH") waitfor --status $id"
+    next="$(_osrc_q "$SCRIPT_PATH") waitfor --status $id"
     # A crash between append and receipt can replay this row. Its ledger id stays fixed.
     _sv_append "$kind" "$id" "$detail" "$next" "$src" "$owner" "waitfor/$id/$event" || return 1
     ( set -C; printf '%s\n' "$event" > "$sent.$$" ) && mv -f -- "$sent.$$" "$sent" || return 1

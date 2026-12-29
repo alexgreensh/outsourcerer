@@ -610,7 +610,7 @@ _sv_auto_filter() { # <rows> <owner state dir>: only consume a verified READY ->
     IFS="$(printf '\t')" read -r p ts kind target detail next _id <<< "$row"
     if [ "$kind" = done ] && type _osrc_id_ok >/dev/null 2>&1 && _osrc_id_ok "$target" \
       && [ "$next" = "$(_osrc_self) review next" ] && [ -f "$OSRC_HOME/remote/$target.json" ]; then
-      key="$(printf '%s' "$row" | python3 -c 'import hashlib,sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())')"
+      key="$(printf '%s' "$row" | python3 -I -c 'import hashlib,sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())')"
       case "$key" in *[!0-9a-f]*|'') printf '%s\n' "$row"; continue ;; esac
       [ "${#key}" -eq 64 ] || { printf '%s\n' "$row"; continue; }
       mark="$dir/auto.$key"

@@ -28,7 +28,13 @@ _quota_note_refusal() { :; }
 # Readiness stand-ins: a CLI on PATH == "doctor says ready". OpenRouter readiness is keyed on FAKE_OR_KEY
 # so no real key file is read.
 FB="$TMP/fakebin"; mkdir -p "$FB"
-mk() { for c in "$@"; do printf '#!/usr/bin/env bash\necho ok\n' > "$FB/$c"; chmod +x "$FB/$c"; done; hash -r; }
+mk() {
+  for c in "$@"; do
+    printf '#!/usr/bin/env bash\nif [ "$*" = "login status" ]; then echo "Logged in using ChatGPT"; else echo ok; fi\n' > "$FB/$c"
+    chmod +x "$FB/$c"
+  done
+  hash -r
+}
 rmc() { for c in "$@"; do rm -f "$FB/$c"; done; hash -r; }   # hash -r: bash caches lookups, a removed fake would still read as present
 _mkclaude() {  # claude fake that answers `auth status` with plan-proof JSON (r9 billing:
   # cc subscription requires the 4-field auth-status verdict; a bare `echo ok` proves nothing)
