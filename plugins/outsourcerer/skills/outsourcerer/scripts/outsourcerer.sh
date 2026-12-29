@@ -30,7 +30,7 @@
 #   edit    [-m MODEL] "<task>"    One-shot delegation that may modify the workspace (accept-edits)
 #   yolo    [-m MODEL] "<task>"    One-shot, auto-approve ALL tools (dangerous), use sparingly
 #   bg      [verb] [flags] "<task>"  Same verbs as a supervised background job; prints its id.
-#   fanout  [flags] <source>       Parallel jobs. One question: --differ[=KIND] [--n N] [--seed-file FILE] [--dry-run] -- "question"
+#   fanout  [flags] <source>       Parallel jobs [--share-findings]. One question: --differ[=KIND] [--n N] [--seed-file FILE] [--dry-run] -- "question"
 #                                  source: --agents DIR [--sub K=V] [--preamble FILE] | --tasks FILE |
 #                                  -- "t1" "t2" ...  · knobs: -m --effort --tier --with --verb --max.
 #                                  Then: fanout status|wait|collect|list <gid>. See parallel-and-fanout.md.
@@ -9866,6 +9866,7 @@ _bg_launch() {
     [ "$tries" -ge 8 ] && { echo "bg: could not allocate a unique job dir under $OSRC_JOBS" >&2; return 1; }
   done
   chmod 700 "$jd" 2>/dev/null
+  [ -z "${_finding_group:-}" ] || _finding_bind "$jd" || return 1
   [ -z "${_dc_body:-}${OSRC_CASHCAP_RESUME_FROM:-}" ] || _difference_save_job "$jd" || die "cannot save difference card"
   type _osrc_created_record >/dev/null 2>&1 && _osrc_created_record "$jd" job "$id" "$(git rev-parse --show-toplevel 2>/dev/null)" || true
   if [ "$PROVIDER" = t3 ]; then : > "$jd/t3-job" || return 1; fi
@@ -11640,10 +11641,6 @@ _fanout_list() {
   done
 }
 
-# cmd_fanout [status|wait|collect|list <gid>] | [launch flags] <source>
-#   launch sources: --agents DIR [--sub K=V ...] [--preamble FILE] | --tasks FILE | -- "t1" "t2" ...
-#   per-job knobs (forwarded to every agent): -m MODEL, --effort E, --tier T, --with SPEC, --verb V
-#   --max N (concurrency cap, default 6), --label-prefix P
 # _agent_route <file> -> "model|effort|tier|provider" from an agent file's YAML frontmatter routing
 # keys (ALL optional; empty when absent). Additive + opt-in: this only LIFTS recognized routing keys so
 # a heterogeneous agent library (e.g. agency-agents role files) can send each agent to its own lane. The
@@ -11688,12 +11685,13 @@ cmd_fanout() {
     list)    shift; _fanout_list "$@"; return ;;
   esac
   local verb=run maxpar="${OSRC_FANOUT_MAX:-6}" preamble="" tasksfile="" agentsdir="" label_prefix="task"
-  local maxpar_explicit=0 PROVIDER_EXPLICIT="${PROVIDER_EXPLICIT:-0}"
+  local maxpar_explicit=0 PROVIDER_EXPLICIT="${PROVIDER_EXPLICIT:-0}" share=0 _finding_group=""
   local g_model="" g_effort="" g_tier="" g_prov="" taskstr="" route_spec=""   # global knobs OVERRIDE per-agent frontmatter
   local -a subs=() fwd=() inline=()
   local differ="" copies="" seed="" same=0 preview=0 batch="" _dc_body="" _dc_group=""; local -a cards=()
   while [ $# -gt 0 ]; do
     case "$1" in
+      --share-findings) share=1; shift ;;
       --differ) differ=auto; shift ;; --differ=?*) differ="${1#*=}"; shift ;;
       --same) same=1; shift ;; --dry-run) preview=1; shift ;;
       --n) [ -n "${2:-}" ] || die "--n needs 1 to 8"; copies="$2"; shift 2 ;;
@@ -11722,6 +11720,7 @@ cmd_fanout() {
       *) die "fanout: unknown flag '$1' (sources: --agents DIR | --tasks FILE | -- \"t1\" \"t2\"; knobs: -m --effort --tier --provider --with --verb --max --preamble --sub --task \"<t>\" --route 'pat=model,...' --worktree; routing precedence: -m > --route > agent frontmatter > default; --worktree isolates each job in its own git worktree, remove with 'cleanup <id|gid> [--force]')" ;;
     esac
   done
+  [ "$share" = 0 ] || _finding_check_mode
   _is_verb "$verb" || die "fanout --verb must be one of: $_OSRC_VERBS (got '$verb')"
   _difference_inline || return 1
   # Devin lost members to SIGPIPE above two concurrent jobs. Explicit caps still win.
@@ -11784,6 +11783,7 @@ $body"
     die "fanout needs a source: --agents DIR | --tasks FILE | -- \"task1\" \"task2\" ..."
   fi
   [ "${#labels[@]}" -gt 0 ] || die "fanout: no tasks found in the given source."
+  [ "$share" = 0 ] || _finding_briefs
   if [ -n "$differ" ]; then
     [ -z "$g_prov" ] || PROVIDER_EXPLICIT=1
     _difference_fanout || return 1
@@ -11810,7 +11810,7 @@ $body"
     done
   fi
 
-  local gid gd; gid="fanout-$(_new_job_id)"; gd="$(_fanout_dir "$gid")"; mkdir -p "$gd/findings"; : > "$gd/members.tsv"
+  local gid gd; gid="fanout-$(_new_job_id)"; gd="$(_fanout_dir "$gid")"; _finding_setup
   if [ -n "$batch" ]; then _dc_group="$gid"; (umask 077; printf '%s\n' "$batch" > "$gd/difference.json") || return 1; fi
   type _osrc_created_record >/dev/null 2>&1 && _osrc_created_record "$gd" fanout "$gid" "$PWD" || true
   printf 'provider=%s verb=%s max=%s model=%s effort=%s tier=%s with=[%s] count=%s cwd=%s\n' \
@@ -17716,12 +17716,9 @@ main() {
   done
   ! declare -F _osrc_name_resolve >/dev/null || { _osrc_name_resolve "$@"; set -- ${_OSRC_NAMED[@]+"${_OSRC_NAMED[@]}"}; }; local cmd="${1:-}"; shift || true   # aliases -> canonical verb first (lib/naming.sh)
   ! declare -F _osrc_help_only >/dev/null || ! _osrc_help_only "$cmd" "$@" || exit 0   # asking for help never launches
-  _team_boundary "$cmd" "$@"
+  _team_boundary "$cmd" "$@"; _finding_boundary "$cmd" "$@"
   _keycard_endpoints "$cmd" || die "keycard: cannot validate endpoints"
-  # Spend/cap add-on: the runnable NEXT a refusing spend/cap gate prints must be the refused
-  # command verbatim + --spend-ok directly after the verb — _osrc_spend_next_build reads
-  # the _OSRC_USER_ARGV snapshot so global flags (--cloud-ack, leading --provider/--cap)
-  # and every arg survive in original order. Build ONLY when unset: the preflight and
+  # Build spend NEXT from the original argv only when unset. The preflight and
   # detached-job children inherit the PARENT's NEXT via env (a bg refusal must forward
   # the bg command, not a run-flavored rebuild of the child's inner argv). bg rebuilds
   # from its own normalized argv inside cmd_bg; session start inserts after `start`.
