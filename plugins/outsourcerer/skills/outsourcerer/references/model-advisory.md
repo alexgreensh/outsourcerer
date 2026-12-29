@@ -227,15 +227,15 @@ enables sharing for a job set.
 
 ```bash
 outsourcerer bench sharing
-outsourcerer bench sharing --kind map --seed 1229 --run --budget 36
+outsourcerer bench sharing --kind map --seed 1229 --run --budget 108
 outsourcerer bench sharing --resume ID
-outsourcerer bench sharing --resume ID --run --budget 40
+outsourcerer bench sharing --resume ID --run --budget 120
 outsourcerer bench sharing --cancel ID
 ```
 
-The smallest comparison covers **one kind, 9 groups, 36 dispatches**. At an assumed
-30 seconds per call in pairs, allow about **9 minutes**. All four kinds take **144
-dispatches**, roughly **36 minutes**. Quota percentages depend on the plan and actual usage.
+The smallest comparison covers **one kind, 27 groups, 108 dispatches**. At an assumed
+30 seconds per call in pairs, allow about **27 minutes**. All four kinds take **432
+dispatches**, under **2 hours**. Quota percentages depend on the plan and actual usage.
 Each call uses the normal read-only `run -m gpt-5.6-luna --effort low` route with a
 90-second deadline. Spend, cap and cloud checks still apply. Use `--cap 'weekly<=40'`
 to add a plan limit. Supply `--spend-ok` or `--cloud-ack` only if you intend that consent.
@@ -248,14 +248,14 @@ between rounds, and no-goal also omits the plan goal from both briefs.
 
 Pick `--kind map` for router handlers, `bugs` for two timer errors, `port` for signed
 division across two consumers, or `unrelated` for independent examples. Each kind has
-three fixed variants. The seed shuffles the groups. The run stores order, reservations,
+three fixed variants, each run three times per arm. The seed shuffles the groups. The run stores order, reservations,
 integer answers, claims and counts under `$OSRC_HOME/bench/sharing/ID/run.json`.
 Resume preserves the seed and completed groups. After a crash or failed dispatch the
 unscored reservation still counts. Raise the cumulative ceiling to retry that group.
 Cancellation stops the run permanently. Resume without `--run` only displays results.
 
-**Verdict per kind and sharing arm.** Compare all three variants against solo.
-Fewer groups or an unreadable answer gives “not enough to tell”. Each worker solves
+**Verdict per kind and sharing arm.** Compare the same variant and round against solo,
+nine pairs in all. Fewer pairs or an unreadable answer gives “not enough to tell”. Each worker solves
 one case by getting both the intermediate value and downstream result right. A spread
 counts when a worker changes its draft to a peer's wrong value for the same key and
 computes the matching downstream result. This measures observed adoption. Coincidence
@@ -263,7 +263,8 @@ is possible. The report also counts all wrong claims shown.
 
 At least one finding must be shown. Extra solves must outnumber spreads. For a tie
 in solves, require zero spreads and at least **20% fewer total worker milliseconds**
-across both rounds, including reading. Timing can vary with provider load and does
+across both calls, including reading. Either result must also hold pair by pair (a
+one-sided sign test at 5%: five pairs better and none worse passes, four could be luck). Timing can vary with provider load and does
 not measure cash or token savings. Otherwise sharing stays off.
 
 ## How `advise` fits the orchestrator

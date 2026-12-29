@@ -93,7 +93,7 @@ cmd_bench sharing --kind map > plan || fail "preview"
 cmd_bench sharing --kind map --run --budget 4 --cap 'weekly<=40' --spend-ok --cloud-ack > result ||
   fail "guarded group"
 dispatch() {
-  grep -q '36 dispatches' plan && grep -q 'paused_at_budget, reserved 4 dispatches, 0 unscored' result &&
+  grep -q '108 dispatches' plan && grep -q 'paused_at_budget, reserved 4 dispatches, 0 unscored' result &&
     grep -q 'invalid=0' result && [ "$(wc -l < "$OSRC_HOME/argv")" -eq 4 ] &&
     [ "$(grep -c 'run --foreground --no-advise -m gpt-5.6-luna --effort low --spend-ok --cloud-ack --cap weekly<=40' "$OSRC_HOME/argv")" = 4 ]
 }
@@ -178,22 +178,31 @@ check("blind briefs omit goal", "sharing_tasks", 'arm != "no-goal"', "True",
                     for k in t.KINDS for a in t.ARMS))
 check("paired shuffled schedule", "bench_sharing", "random.Random(seed)", "random.Random(0)",
       lambda b: b.schedule(1, b.KINDS) != b.schedule(2, b.KINDS) and
-      sorted(b.schedule(1, b.KINDS)) == sorted([[k, i, a] for k in b.KINDS for i in range(3) for a in b.ARMS]))
+      sorted(b.schedule(1, b.KINDS)) == sorted([[k, i, a, r] for k in b.KINDS for i in range(3) for a in b.ARMS for r in range(3)]))
 
 
 def decisions(b):
-    base = dict(solved=3, spread=0, shown=1, groups=3, invalid=0, ms=100)
-    def decide(**updates):
-        return b.verdict(base, dict(base, **updates))
+    def rows(n=9, **changes):
+        out = [dict(variant=i % 3, round=i // 3, solved=1, spread=0, shown=1, invalid=0, ms=100) for i in range(n)]
+        for key, values in changes.items():
+            for row, value in zip(out, values):
+                row[key] = value
+        return out
+    def decide(n=9, **changes):
+        return b.verdict(rows(), rows(n, **changes))
     on = "on for this kind of task"
-    return (decide(groups=2) == "not enough to tell" and decide(solved=4) == on
-            and decide(solved=4, spread=1) == "off" and decide(ms=80) == on
-            and decide(ms=81) == "off" and decide(ms=70, spread=1) == "off"
-            and decide(solved=2, ms=10) == "off" and decide(shown=0, ms=10) == "off")
+    return (decide(8, solved=[2]*8) == "not enough to tell" and decide(invalid=[1]) == "not enough to tell"
+            and decide(solved=[2]*5) == on and decide(solved=[2]*4) == "off" and decide(solved=[2]) == "off"
+            and decide(solved=[2]*5 + [0]) == "off" and decide(solved=[2]*5, spread=[1]*5) == "off"
+            and decide(ms=[80]*9) == on and decide(ms=[81]*9) == "off"
+            and decide(ms=[10]*2) == "off"  # one slow provider minute is not a saving
+            and decide(ms=[70]*9, spread=[1]) == "off" and decide(solved=[0], ms=[10]*9) == "off"
+            and decide(ms=[10]*9, shown=[0]*9) == "off")
 
 
-check("minimum sample", "bench_sharing", "MIN_PAIRS = 3", "MIN_PAIRS = 2", decisions)
-check("spread outweighs gains", "bench_sharing", "gain > other", "gain >= other", decisions)
+check("minimum sample", "bench_sharing", "len(pairs) < MIN_PAIRS", "len(pairs) < 8", decisions)
+check("luck is not a result", "bench_sharing", "* 20 <=", "* 10 <=", decisions)
+check("spread outweighs gains", "bench_sharing", "gain > spread", "gain >= spread", decisions)
 check("20 percent boundary", "bench_sharing", "* 5 <=", "* 5 <", decisions)
 
 
@@ -231,10 +240,10 @@ def lifecycle(b):
     run("--cancel", rid)
     if json.loads(record.read_bytes())["state"] != "stopped" or len(log) != 4:
         return False
-    run("--kind", "bugs", "--run", "--budget", "36")
+    run("--kind", "bugs", "--run", "--budget", "108")
     complete = next(p for p in root.glob("bench/sharing/*/run.json") if p != record)
     result = json.loads(complete.read_bytes())
-    return result["state"] == "finished" and len(result["rows"]) == 9 and len(log) == 22
+    return result["state"] == "finished" and len(result["rows"]) == 27 and len(log) == 58
 
 
 check("reserve before replay and stop", "bench_sharing", "start_at + CALLS >", "start_at + CALLS >=", lifecycle)

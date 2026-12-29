@@ -3,6 +3,7 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import json
+from math import comb
 import os
 from pathlib import Path
 import random
@@ -21,43 +22,56 @@ from sharing_tasks import ARMS, KINDS, VARIANTS, exchange, fixture, parse, promp
 MODEL = "gpt-5.6-luna"
 CALLS = 4  # Two workers, each drafting once and checking once, including reading.
 SECONDS = 90
-MIN_PAIRS = 3
+ROUNDS = 3  # Each fixed task repeats, because one lucky answer proves nothing.
+MIN_PAIRS = len(VARIANTS) * ROUNDS
 VERSION = 1
 
 
 def schedule(seed, kinds):
-    order = [[kind, v, arm] for kind in kinds for v in VARIANTS for arm in ARMS]
+    order = [[kind, v, arm, r] for kind in kinds for v in VARIANTS for arm in ARMS for r in range(ROUNDS)]
     random.Random(seed).shuffle(order)
     return order
 
 
-def verdict(base, other):
-    if min(base["groups"], other["groups"]) < MIN_PAIRS or base["invalid"] or other["invalid"]:
+def consistent(better, worse):
+    """One-sided sign test at 5%: five wins to none pass, four to none could be luck."""
+    n = better + worse
+    return n > 0 and sum(comb(n, k) for k in range(better, n + 1)) * 20 <= 2 ** n
+
+
+def verdict(solo, other):
+    """Compare the same task and round with and without sharing."""
+    base = {(r["variant"], r["round"]): r for r in solo}
+    pairs = [(base[key], r) for r in other for key in [(r["variant"], r["round"])] if key in base]
+    if len(pairs) < MIN_PAIRS or any(a["invalid"] or b["invalid"] for a, b in pairs):
         return "not enough to tell"
-    gain = other["solved"] - base["solved"]
-    saved = base["ms"] > 0 and other["ms"] * 5 <= base["ms"] * 4
-    if other["shown"] and (gain > other["spread"] or
-                           (gain == 0 and saved and other["spread"] == 0)):
-        return "on for this kind of task"
-    return "off"
+    def total(side, key):
+        return sum(p[side][key] for p in pairs)
+    def holds(key, sign):
+        return consistent(sum((b[key] - a[key]) * sign > 0 for a, b in pairs),
+                          sum((b[key] - a[key]) * sign < 0 for a, b in pairs))
+    gain = total(1, "solved") - total(0, "solved")
+    spread = total(1, "spread")
+    solves_more = gain > spread and holds("solved", 1)
+    saves = (gain == 0 and spread == 0 and holds("ms", -1)
+             and total(0, "ms") > 0 and total(1, "ms") * 5 <= total(0, "ms") * 4)
+    return "on for this kind of task" if total(1, "shown") and (solves_more or saves) else "off"
 
 
 def report(run):
     print(f'{run["state"]}, reserved {run["reserved"]} dispatches, '
           f'{run["reserved"] - len(run["rows"]) * CALLS} unscored')
     for kind in run["kinds"]:
-        totals = {}
+        done = {}
         for arm in ARMS:
-            rows = [r for r in run["rows"] if r["kind"] == kind and r["arm"] == arm]
+            rows = done[arm] = [r for r in run["rows"] if r["kind"] == kind and r["arm"] == arm]
             counts = {key: sum(r[key] for r in rows)
                       for key in ("solved", "shown", "wrong", "spread", "invalid", "ms")}
-            counts["groups"] = len(rows)
-            totals[arm] = counts
             print(f'{kind} {arm} groups={len(rows)} solved={counts["solved"]}/{2*len(rows)} '
                   f'shown={counts["shown"]} wrong_shown={counts["wrong"]} '
                   f'spread={counts["spread"]} invalid={counts["invalid"]} worker_ms={counts["ms"]}')
         for arm in ARMS[1:]:
-            print(kind, arm, verdict(totals["solo"], totals[arm]))
+            print(kind, arm, verdict(done["solo"], done[arm]))
 
 
 def save(root, run):
@@ -151,14 +165,14 @@ def pair(root, start_at, prompts, draft, args):
 
 
 def group(root, spec, start_at, args):
-    kind, variant, arm = spec
+    kind, variant, arm, repeat = spec
     tasks = [fixture(kind, variant, i) for i in range(2)]
     first = [prompt(kind, t, i, arm) for i, t in enumerate(tasks)]
     drafts, before = pair(root, start_at, first, True, args)
     messages = exchange(tasks, drafts, arm)
     second = [prompt(kind, t, i, arm, drafts[i], messages[i]) for i, t in enumerate(tasks)]
     finals, after = pair(root, start_at + 2, second, False, args)
-    return dict(kind=kind, variant=variant, arm=arm, drafts=drafts, messages=messages,
+    return dict(kind=kind, variant=variant, arm=arm, round=repeat, drafts=drafts, messages=messages,
                 finals=finals, ms=before + after, **score(tasks, drafts, messages, finals))
 
 
@@ -254,7 +268,7 @@ def main(argv):
     count = len(run["order"])
     remaining = count - len(run["rows"])
     print(f'Model {MODEL} low, seed {run["seed"]}, arms: solo, sharing, sharing without plan goal (no-goal).')
-    print(f'{len(run["kinds"]) * len(VARIANTS)} groups per arm, four dispatches per group '
+    print(f'{len(run["kinds"]) * MIN_PAIRS} groups per arm, four dispatches per group '
           f'({CALLS * SECONDS} worker seconds maximum).')
     print(f'{count} groups, {remaining} left. Expected plan use for remaining work: {remaining*CALLS} '
           f'dispatches, about {remaining} minutes assuming 30 s per call in pairs, '
