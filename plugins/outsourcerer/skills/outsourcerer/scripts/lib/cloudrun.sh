@@ -679,7 +679,7 @@ _cloudrun_start() {
   local lane_file; lane_file="$(_cloudrun_rdir)/$id.json"
   [ ! -e "$lane_file" ] && [ ! -L "$lane_file" ] || die "cloud: lane '$id' already registered ($lane_file)"
   local orphan="$(_cloudrun_cdir)/$id.orphan"
-  [ ! -e "$orphan" ] && [ ! -L "$orphan" ] || die "cloud: unresolved launch '$id'. Check the dashboard and outsourcerer status before retrying."
+  [ ! -e "$orphan" ] && [ ! -L "$orphan" ] || die "cloud: unresolved launch '$id', a session may already run. Check the vehicle dashboard, then: rm '$orphan'"
   [ -n "$repo" ] || die "cloud start needs --repo <owner/name|git-url|path>"
   [ -n "$brief" ] || die "cloud start needs --brief <file>"
   [ -f "$brief" ] || die "cloud: brief file not found: $brief"

@@ -21,10 +21,10 @@ set --
 TRACE="$TMP/trace"
 : > "$TRACE"   # the wrappers are active from the start (set -u), so the file must exist
 INJECT="$TMP/inject-on-lock" # created (existence-gated) only inside the locked-rewrite block below
-eval "_state_jsonl_read_real() $(declare -f _state_jsonl_read | tail -n +2)"
+eval "_wake_rows_real() $(declare -f _wake_rows | tail -n +2)"
 eval "_state_lock_acquire_real() $(declare -f _state_lock_acquire | tail -n +2)"
 eval "_state_lock_release_real() $(declare -f _state_lock_release | tail -n +2)"
-_state_jsonl_read() { printf 'read %s\n' "$1" >> "$TRACE"; _state_jsonl_read_real "$@"; }
+_wake_rows() { printf 'read %s\n' "$1" >> "$TRACE"; _wake_rows_real "$@"; }
 _state_lock_acquire() {
   printf 'lock %s\n' "$1" >> "$TRACE"
   # Simulate a concurrent _wake_append racing the re-arm: it lands exactly when the queue lock is
@@ -38,7 +38,7 @@ _state_lock_acquire() {
 _state_lock_release() { _state_lock_release_real "$@"; }
 reset_wrappers() {
   # Restore pass-through behavior (no tracing, no injection).
-  _state_jsonl_read() { _state_jsonl_read_real "$@"; }
+  _wake_rows() { _wake_rows_real "$@"; }
   _state_lock_acquire() { _state_lock_acquire_real "$@"; }
   _state_lock_release() { _state_lock_release_real "$@"; }
 }
@@ -124,15 +124,26 @@ else
   bad "rearm broke deliverable state (queue: $pending)"
 fi
 
+# A damaged line costs that line only: the rest is delivered, and a rewrite keeps the line in <file>.damaged.
 for damaged in "$OSRC_WAKE_QUEUE" "$OSRC_WAKE_ACK"; do
-  printf '%s\n' '{"event_id":"first"}' '{"event_id":"last"}' > "$OSRC_WAKE_QUEUE"
-  : > "$OSRC_WAKE_ACK"
-  printf '%s\n' '{"event_id":"first"}' '{' '{"event_id":"last"}' > "$damaged"
-  cp "$OSRC_WAKE_QUEUE" "$TMP/before-queue"; cp "$OSRC_WAKE_ACK" "$TMP/before-ack"
-  OSRC_WAKE_COMPACT_LINES=1 _wake_queue_compact; rc=$?
-  [ "$rc" != 0 ] && cmp -s "$TMP/before-queue" "$OSRC_WAKE_QUEUE" && cmp -s "$TMP/before-ack" "$OSRC_WAKE_ACK" \
-    && ok "compaction preserves both logs on damage to $damaged" || bad "partial compact after read failure: $damaged"
+  for how in read compact rearm; do
+    rm -f "$OSRC_WAKE_QUEUE"* "$OSRC_WAKE_ACK"*
+    printf '%s\n' '{"event_id":"first"}' '{"event_id":"mid"}' '{"event_id":"last"}' > "$OSRC_WAKE_QUEUE"
+    printf '%s\n' '{"event_id":"first"}' '{"event_id":"mid"}' > "$OSRC_WAKE_ACK"
+    { head -1 "$damaged"; echo '{"broken'; tail -n +2 "$damaged"; } > "$TMP/d" && mv "$TMP/d" "$damaged"
+    case "$how" in
+      read) want=last ;;
+      compact) OSRC_WAKE_COMPACT_LINES=1 _wake_queue_compact 2>/dev/null || bad "compact failed"; want=last ;;
+      rearm) _wake_rearm_id first 2>/dev/null && _wake_append '{"event_id":"first"}' || bad "rearm failed"; want="last first" ;;
+    esac
+    got="$(_wake_drain | jq -r .event_id | tr '\n' ' ')"
+    kept="$(cat "$damaged" "$damaged.damaged" 2>/dev/null | grep -c broken)"
+    [ "$got" = "$want " ] && [ "$kept" = 1 ] && _wake_pending last && ! _wake_pending mid \
+      && ok "$how with damage in ${damaged##*/} loses no wake" || bad "$how, damaged ${damaged##*/}: [$got] kept=$kept"
+  done
 done
+rm -f "$OSRC_WAKE_QUEUE"*; mkdir "$OSRC_WAKE_QUEUE"
+_wake_drain >/dev/null 2>&1 && bad "an unreadable queue looked empty" || ok "an unreadable queue is an error"
 
 echo
 echo "RESULT: $pass passed, $fail failed"
