@@ -1777,13 +1777,17 @@ The checker accepts these lines only with a reason. A passing mention of a filen
 |---|---|---|---|
 | reading | Pin the base and read a file or issue once, with a separate id even for identical reports | selecting | `run` |
 | reading | Source, pin or admission failed, timeout or cancel | incomplete | `run` |
-| selecting | Worker identifies a matching trusted check | replaying | `run` |
-| selecting | Report lacks details | questions | `run` |
-| selecting | Worker or setup failed, timeout or cancel | incomplete | `run` |
-| replaying | Matching failure on at least one of two clean base attempts | reproduced | `run` |
+| selecting | One mapped check matches | replaying | `run` |
+| selecting | No unique match and an explicit model | drafting | `run` |
+| selecting | Missing details or no model for an unmatched report | questions | `run` |
+| selecting | Setup failed, timeout or cancel | incomplete | `run` |
+| drafting | Valid steps and final expectation tied to report | replaying | `run` |
+| drafting | Report does not name the expected text or symptom | questions | `run` |
+| drafting | Gate refused, worker failed, invalid draft, timeout or cancel | incomplete | `run` |
+| replaying | Mapped failure at least once or drafted final expectation fails twice on clean base runs | reproduced | `run` |
 | replaying | Both base attempts pass and reported version fails the same check | fixed | `run` |
 | replaying | All applicable attempts pass | unseen | `run` |
-| replaying | Unrelated failure, broken setup, timeout or cancel | incomplete | `run` |
+| replaying | Earlier step failed, intermittent draft, unrelated failure, broken setup, timeout or cancel | incomplete | `run` |
 | reproduced | Save attempts and pinned check | recorded | `run` |
 | fixed | Save comparison and release evidence | recorded | `run` |
 | unseen | Save attempts and system | recorded | `run` |
@@ -1795,6 +1799,7 @@ The checker accepts these lines only with a reason. A passing mention of a filen
 | incomplete | Save could not check | recorded | `run` |
 | reading | Crash then resume with fresh inputs and id | reading | `run` |
 | selecting | Crash then resume from source | reading | `run` |
+| drafting | Crash then resume from source, draft only with a fresh model request | reading | `run` |
 | replaying | Crash then resume from source without reusing partial proof | reading | `run` |
 | recorded | Retry or resume with fresh id and current base | reading | `run` |
 

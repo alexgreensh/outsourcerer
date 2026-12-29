@@ -1,13 +1,9 @@
-"""Read one report outside the worker. Only indices into the captain's map can come back."""
-import json
+"""Read a report and look for one matching symptom in the base map."""
 import os
 from pathlib import Path
 import re
-import shutil
 import subprocess
-import sys
 
-LIB = Path(__file__).resolve().parent
 ISSUE = re.compile(r"([A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_][A-Za-z0-9_.-]*)#([1-9][0-9]{0,9})")
 LINK = re.compile(r"""(?i)(?:[a-z][a-z0-9+.-]{0,15}://|www\.)[^\s<>"')]+|!?\[[^\]\n]{0,150}\]\([^) \n]+\)|"""
                   r"""(?:^|\s)[^\s<>"']{1,160}\.(?:png|jpe?g|gif|webp|pdf|zip|log|mp4|mov|webm|txt)\b""")
@@ -59,55 +55,6 @@ def unpack(text, record):
     return text
 
 
-# jq has only the marked JSON on stdin and a fixed filter, with no module search path,
-# model, shell, file arguments or network primitive. There is no worker-supplied program.
-FILTER = """
-.untrusted_report.lines as $lines |
-[.targets | to_entries[] | .key as $index | .value as $target |
- select(any($lines[]; contains($target))) | $index]
-"""
-
-
-def sandbox(tree, jq):
-    if sys.platform == "darwin":
-        policy = """
-        (version 1)
-        (deny default)
-        (allow process-exec (literal (param "JQ")))
-        (allow sysctl-read file-read-metadata)
-        (allow file-read* file-map-executable (subpath "/usr/lib") (subpath "/System")
-          (subpath "/opt/homebrew") (subpath "/usr/local") (literal "/dev/null")
-          (literal (param "JQ")) (subpath (param "TREE")))
-        """
-        return ["/usr/bin/sandbox-exec", "-D", "JQ=" + jq, "-D", "TREE=" + str(tree), "-p", policy, jq]
-    if sys.platform.startswith("linux"):
-        args = ["/usr/bin/bwrap", "--unshare-all", "--die-with-parent", "--new-session",
-                "--ro-bind", str(tree), "/work", "--chdir", "/work", "--dev", "/dev"]
-        for path in ("/usr", "/lib", "/lib64", "/etc/ld.so.cache"):
-            if Path(path).exists():
-                args.extend(["--ro-bind", path, path])
-        return args + ["--", jq]
-    raise ValueError("No supported worker sandbox on this system")
-
-
-def worker(tree, home, text, targets):
-    home.mkdir()
-    env = {k: os.environ[k] for k in ("SystemRoot", "WINDIR") if k in os.environ}
-    env.update(HOME=str(home), USERPROFILE=str(home), LC_ALL="C")
-    jq = shutil.which("jq")
-    if not jq or not Path(jq).is_absolute() or tree in Path(jq).resolve().parents:
-        raise ValueError("The selection worker needs jq")
-    packet = dict(untrusted_report=dict(lines=text.casefold().splitlines()), targets=targets)
-    args = [sys.executable, "-I", "-B", str(LIB / "keycard.py"), "check", "", "",
-            str(home / "no-grants.json"), *sandbox(tree, str(Path(jq).resolve())),
-            "-L", str(home), "-c", FILTER]
-    p = subprocess.run(args, cwd=tree, env=env, timeout=8, input=json.dumps(packet).encode(),
-                       stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-    if p.returncode:
-        raise ValueError("Worker, sandbox or keycard failed")
-    return json.loads(p.stdout)
-
-
 def options(entries):
     for entry in entries:
         for step in entry["proof"]:
@@ -150,14 +97,8 @@ def symptom(step, line, hit):
     return None
 
 
-def select(tree, home, text, entries, job):
+def select(text, entries, job):
     rows = list(options(entries))
-    targets = [t for _, _, t in rows]
-    picks = worker(tree, home, text, targets)
-    if (not isinstance(picks, list) or len(picks) > len(rows)
-            or any(type(i) is not int or not 0 <= i < len(rows) for i in picks)):
-        raise ValueError("Invalid worker answer")
-    # Independently bind the claim to a named expectation and one symptom on the same line.
     matches = []
     lines = text.casefold().splitlines()
     for i, (entry, step, target) in enumerate(rows):
@@ -175,8 +116,6 @@ def select(tree, home, text, entries, job):
     if len(matches) != 1:
         return None
     index, cause = matches[0]
-    if index not in picks:
-        raise ValueError("Worker omitted the reported check")
     entry, step, _ = rows[index]
     if not step[0].startswith("expect "):
         return dict(entry=dict(entry, steps=entry["steps"] + [step], proof=[]), symptom=cause)

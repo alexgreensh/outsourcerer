@@ -89,9 +89,9 @@ def environment(folder):
 
 
 @contextlib.contextmanager
-def process(argv, env):
-    proc = subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                            stderr=subprocess.DEVNULL, start_new_session=os.name == "posix")
+def process(argv, env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL):
+    proc = subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL, stdout=stdout,
+                            stderr=stderr, start_new_session=os.name == "posix")
     try:
         yield proc
     finally:
@@ -252,7 +252,7 @@ def drive_one(page, entry, origin, key, check, stop, evidence):
     last = ""
     step = ["resize", 1280, 900]
     try:
-        for step in [step] + entry["steps"] + entry["proof"]:
+        for index, step in enumerate([step] + entry["steps"] + entry["proof"]):
             check()
             limit = TEXT_SECONDS if step[0] in ("open", "reload", "wait for text", "expect text") else ACT_SECONDS
             perform(page, step, origin, key, min(stop, time.monotonic() + limit))
@@ -265,7 +265,8 @@ def drive_one(page, entry, origin, key, check, stop, evidence):
         cut = stop - time.monotonic() < .4
         busy = step[0] in ("wait for text", "expect text") and overloaded()
         why = "Ran out of time. " if cut else "This computer is too busy to judge. " if busy else ""
-        result.update(result="could_not_check" if why else "failed", reason=last + why + str(exc))
+        result.update(result="could_not_check" if why else "failed", failed_step=index,
+                      reason=last + why + str(exc))
     except (Exception, KeyboardInterrupt) as exc:
         result.update(result="could_not_check", reason=last + "During " + step[0] + ": " +
                       (str(exc) or "cancelled"))

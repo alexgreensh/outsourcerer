@@ -139,7 +139,7 @@ Core: `brief` · `mode` · `consent` · `cloud` (hosted sessions: `start`/`where
 ## Mission Control (`hub`)
 
 Use [drive](references/drive.md) to check a mapped job in headless Chromium. Run `outsourcerer drive --list`, then `outsourcerer drive ENTRY` or `outsourcerer drive --changed BASE`.
-Check a bug before fixing it with [repro](references/repro.md). Run `outsourcerer repro --file REPORT` or `outsourcerer repro --issue OWNER/REPO#N`, optionally with `--base REF`.
+Check a bug before fixing it with [repro](references/repro.md). Run `outsourcerer repro --file REPORT` or `outsourcerer repro --issue OWNER/REPO#N`. Add `--base REF` to pin a version or `--model ID` to draft a check if no single map check matches.
 
 Before asking again, read `hub cards preferences` in your own session. Follow writing feedback on later questions. Explain the tradeoff, shorten the wording or batch routine questions as requested. Feedback and earlier answers never grant permission. Use `hub cards list` for the current question and its history. A repeat can keep the same ID, so close only the current version once answered.
 

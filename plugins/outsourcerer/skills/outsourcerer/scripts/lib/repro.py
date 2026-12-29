@@ -9,13 +9,13 @@ import re
 import secrets
 import signal
 import sys
-import tempfile
 import time
 from types import SimpleNamespace
 
 LIB = Path(__file__).resolve().parent
 sys.path.insert(0, str(LIB))
 import drive
+import repro_draft as drafts
 import repro_report as reports
 from drive_map import git, revision, read_map, check_launcher
 
@@ -35,8 +35,7 @@ def save(path, data):
 def checkout(folder, root, sha):
     # A local shared clone owns its worktree metadata. A hard crash leaves no registration
     # or branch in the captain's repository. Never inherit the source's checkout hooks.
-    with tempfile.TemporaryDirectory(dir=folder, prefix="scratch-") as temp:
-        tmp = Path(temp).resolve()
+    with drive.scratch(folder) as tmp:
         tree = tmp / "tree"
         git("clone", "--local", "--shared", "--no-checkout", "--no-tags", "--",
             str(root), str(tree))
@@ -131,7 +130,7 @@ def locate(old, base, attempt):
                 release="tagged" if releases else "no local release tag", tags=releases)
 
 
-def run(source, ref, folder, previous=None):
+def run(source, ref, folder, previous=None, model=None):
     started = time.monotonic()
     deadline = started + BUDGET
     record = dict(id=folder.name, source=source, ref=ref, cwd=str(Path.cwd()), resumed_from=previous,
@@ -164,8 +163,13 @@ def run(source, ref, folder, previous=None):
         shot = evidence / (row["id"] + ".png")
         if row.get("screenshot") != str(shot) or not shot.is_file() or shot.is_symlink() or not shot.stat().st_size:
             raise ValueError("Missing driver evidence")
-        if row["result"] == "failed" and not matches(check, row):
-            raise ValueError("A different step or symptom failed")
+        if row["result"] == "failed":
+            if "drafted_by" in check:
+                # A wait and the final assertion can have identical failure messages.
+                if row.get("failed_step") != len(check["entry"]["steps"]) + 1:
+                    raise ValueError("A step before the drafted expectation failed")
+            elif not matches(check, row):
+                raise ValueError("A different step or symptom failed")
         return row["result"] == "failed"
 
     transition("reading")
@@ -179,14 +183,23 @@ def run(source, ref, folder, previous=None):
         text = reports.unpack(reports.read(source), record)
         transition("selecting")
         check = None
-        if text:
+        if text and text.strip():
             doc, entries = read_map(SimpleNamespace(entries=[], changed=None, list=True), base, {})
-            with checkout(folder, root, base) as (tree, scratch):
-                check = reports.select(tree, scratch / "worker", text, entries, record.get("job"))
+            check = reports.select(text, entries, record.get("job"))
+            if not check and model:
+                transition("drafting")
+                with checkout(folder, root, base) as (_, scratch):
+                    check = drafts.draft(scratch, model, text, doc, deadline)
         if not check:
             record["draft"] = reports.QUESTIONS
+            if not model:
+                record["hint"] = "Use --model ID to have a worker draft a check."
+            elif "drafting" in record["states"]:
+                record["reason"] = "The report does not name the drafted target or symptom."
             transition("questions")
         else:
+            if "drafted_by" in check:
+                record["review"] = drafts.REVIEW
             check.update(start=doc["start"], base=base)
             record["check"] = check
             save(folder / "check.json", check)
@@ -194,6 +207,8 @@ def run(source, ref, folder, previous=None):
             count = sum(attempt(base, "base") for _ in range(2))
             if count:
                 record["frequency"] = "sometimes, 1 of 2" if count == 1 else "2 of 2"
+                if count == 1 and "drafted_by" in check:
+                    raise ValueError("The drafted expectation failed only once")
                 transition("reproduced")
             else:
                 old = reported(record.get("version"), base)
@@ -238,11 +253,15 @@ def hold(root, name):
     job = spec["entry"]["id"]
     if not re.fullmatch("[a-z][a-z0-9_-]{0,63}", job):
         raise ValueError("Invalid saved check")
+    question = "Start work on this reproduced bug?"
+    prompt = f"Read the attached driver steps and verify the repair with outsourcerer drive {job}."
+    if "drafted_by" in spec:
+        question = drafts.REVIEW + " " + question
+        prompt = "Read the attached draft and verify the repair against its steps and final expectation."
     # A remembered answer must never auto-release a fresh reproduction.
     return dict(title=f"Repair {job} ({name})", shape="ship", state="held",
                 spec=str(root / name / "check.json"), deps=[],
-                prompt=f"Read the attached driver steps and verify the repair with outsourcerer drive {job}.",
-                hold=dict(reason="Start work on this reproduced bug?", learn=False))
+                prompt=prompt, hold=dict(reason=question, learn=False))
 
 
 def main():
@@ -253,6 +272,7 @@ def main():
     group.add_argument("--resume", metavar="ID")
     group.add_argument("--hold", metavar="ID", help="attach a reproduced check to a held task")
     parser.add_argument("--base", metavar="REF")
+    parser.add_argument("--model", metavar="ID", help="draft a check only if no single map check matches")
     args = parser.parse_args()
     os.umask(0o077)
     for key in ("GIT_DIR", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE", "GIT_OBJECT_DIRECTORY",
@@ -283,7 +303,7 @@ def main():
         signal.signal(signal.SIGALRM, expired)
         signal.alarm(BUDGET)
     try:
-        result = run(source, ref, folder, args.resume)
+        result = run(source, ref, folder, args.resume, args.model)
     finally:
         if hasattr(signal, "alarm"):
             signal.alarm(0)
