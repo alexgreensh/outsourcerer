@@ -117,6 +117,7 @@ cmd_adopt() {
   while IFS= read -r f; do
     [ -n "$f" ] || continue
     base="${f##*/}"
+    [ -z "${_adopt_only:-}" ] || [ "$base" = "$_adopt_only" ] || continue
     if [ -e "$ndir/$base" ]; then
       rm -f "$f" 2>/dev/null && { dup=$((dup + 1)); dups="$dups $base"; }
     elif mv "$f" "$ndir/$base" 2>/dev/null; then

@@ -40,7 +40,7 @@
 #                                  (session read) and steers it mid-flight (session send), switches
 #                                  its model, or stops it. A real feedback loop headless lacks. tmux.
 #                                  'model [NAME]' switches the live model mid-session (drives opt+m).
-#   fleet [ls|show|name] [args]    Unified managed-job + Claude Code peer view. `ls` is default;
+#   fleet [ls|show|name|open|tell|sent|stop|adopt] [args]    Managed jobs and Claude sessions.
 #                                  `ls --names` lazily names uncached sessions; `name --refresh`
 #                                  refreshes the bounded cache; `show <selector>` explains one.
 #   parity                         Sync Claude skills + local MCP servers into Devin (skip cloud)
@@ -279,7 +279,7 @@ unset OSRC_PROVIDER_INJECTED
 # parents pass it to children explicitly (bg -> preflight/job child). Every command entry
 # point rebuilds it before dispatch, so an inherited value is always overwritten; it is a
 # display hint the gate never executes.
-unset OSRC_SPEND_OK OSRC_SPEND_GATE OSRC_CAP_GATE _OSRC_DISK_OVERRIDE_OK _OSRC_SPEND_BOUND_LANE _OSRC_SPEND_BOUND_MODEL _OSRC_SPEND_BOUND_SET _OSRC_PREFLIGHT_PAIR
+unset OSRC_SPEND_OK OSRC_SPEND_GATE OSRC_CAP_GATE _OSRC_DISK_OVERRIDE_OK _OSRC_SPEND_BOUND_LANE _OSRC_SPEND_BOUND_MODEL _OSRC_SPEND_BOUND_SET _OSRC_PREFLIGHT_PAIR _main_launch_name _adopt_only
 # OpenRouter escalation chain for cc/codex when no explicit -m is given (all support tool-calling).
 # Offline fallback: _live_glm_load (lib/live-models.sh) moves the head to the newest GLM in the cached
 # catalog. Every id here must exist: a retired one costs a wasted round trip on each delegation.
@@ -7325,6 +7325,7 @@ _fleet_snapshot_collect() {
        else "Idle" end))
   )')" || return 1
   now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  [ "${OSRC_FLEET_CLI_RECONCILE:-}" != 1 ] || items="$(_main_fleet_items <<<"$items")" || return 1
   snapshot="$(jq -cn --arg captured_at "$now" --argjson items "$items" \
     '{schema_version:"1",generation:null,captured_at:$captured_at,items:$items}')" || return 1
   canonical="$(printf '%s' "$snapshot" | jq -cS '.items | sort_by(.job_id // .session_id // "unknown")')" || return 1
@@ -7854,6 +7855,7 @@ _heartbeat_housekeeping_failure() { # <operation> <path>
 _heartbeat_tick() {
   local snapshot generation wake_cursor render_cursor item event_id line state wake_ok=1 maintenance_ok=1 pinned_items='[]' pinned
   _loop_tick || true
+  [ ! -d "$OSRC_HOME/sendq/.fleet" ] || _main_locked tick >/dev/null 2>&1 || true
   _obligation_recover_stranded >/dev/null 2>&1 || true
   # Session lifecycle housekeeping (P0): reap dead harnesses (writes the `end` event every
   # uninstrumented teardown leaves behind), then compact the registry + wake queues and rotate
@@ -8475,13 +8477,9 @@ cmd_bearings() {
   return "$rc"
 }
 
-_fleet_todo() {
-  echo "fleet ${1:-command} is reserved for a sibling track and is not available in this build" >&2
-  return 2
-}
-
 _fleet_snapshot_refresh() {
   local snapshot
+  [ ! -d "$OSRC_HOME/sendq/.fleet" ] || _main_locked reconcile || return 1
   snapshot="$(_fleet_snapshot_collect)" || return 1
   _fleet_snapshot_write "$snapshot" || return 1
   printf '%s' "$snapshot"
@@ -8623,7 +8621,7 @@ _fleet_selector_matches() { # <snapshot-json> <selector>
     | ((.job_id // "") | tostring) as $job
     | ((.pid // .cc_pid // .harness_pid // "") | tostring) as $pid
     | select($pid==$selector or $job==$selector or ($sid|startswith($selector)) or ($ccsid|startswith($selector)) or ($name|contains($q)))
-    | $item'
+    | $item' | jq -cs --arg q "$selector" 'if any(.[]; .main.name==$q) then .[]|select(.main.name==$q) else .[] end'
 }
 
 _fleet_show_candidates() {
@@ -8666,6 +8664,7 @@ cmd_fleet_show() {
   printf '%s' "$item" | jq -r '
     def clean(v; d): (v // d) | tostring | gsub("[[:cntrl:]]"; " ");
     "Name: \(clean(.display_name // .task_summary // .job_id // .session_id; "(unnamed)"))" +
+    (if .main then "\nMain: \(.main.state), opened by \(.main.opener) at \(.main.opened_at)\nPurpose: \(.main.purpose)" else "" end) +
     "\nKind: \(.owner // "unknown") / \(.kind // .harness // "unknown")" +
     "\nSession: \(.cc_session_id // .session_id // "-")" +
     "\nPID/job: \(.pid // .cc_pid // .harness_pid // "-") / \(.job_id // "-")" +
@@ -15486,7 +15485,7 @@ _session_registry_append() { # <event> <provider> <model> <effort> <state> <rece
     pid="$(tmux display-message -p -t "$SESSION_NAME" '#{pane_pid}' 2>/dev/null)" || pid=""
     [ -n "$pid" ] && pid_start="$(_pid_start_identity "$pid" 2>/dev/null)" || pid_start=""
     if [ -n "$pid" ]; then
-      engine_pid="$(_session_engine_pid "$SESSION_NAME" "$pid" 2>/dev/null)" || engine_pid=""
+      if [ -n "${_main_launch_name:-}" ]; then engine_pid="$pid"; else engine_pid="$(_session_engine_pid "$SESSION_NAME" "$pid" 2>/dev/null)" || engine_pid=""; fi
       [ -n "$engine_pid" ] && engine_pid_start="$(_pid_start_identity "$engine_pid" 2>/dev/null)" || engine_pid_start=""
     fi
     physical_cwd="$(pwd -P 2>/dev/null || printf '%s' "$PWD")"
@@ -15516,7 +15515,7 @@ _session_registry_append() { # <event> <provider> <model> <effort> <state> <rece
          cwd: ([.[] | .cwd // empty] | last // ""),
          cc_session_id: ([.[] | .cc_session_id // empty] | last // ""),
          cc_pid: ([.[] | .cc_pid // empty] | last // ""),
-         perm_profile: ([.[] | .perm_profile // empty] | last // "")}')" || return 1
+         main: last.main, perm_profile: ([.[] | .perm_profile // empty] | last // "")}')" || return 1
     pid="$(printf '%s' "$previous" | jq -r '.pid // empty')"
     pid_start="$(printf '%s' "$previous" | jq -r '.pid_start // empty')"
     engine_pid="$(printf '%s' "$previous" | jq -r '.engine_pid // empty')"
@@ -15531,6 +15530,7 @@ _session_registry_append() { # <event> <provider> <model> <effort> <state> <rece
   record="$(jq -cn --arg grant "$_KEYCARD" --arg event "$event" --arg session_id "$SESSION_NAME" --arg provider "$provider" \
     --arg model "$model" --arg resolved_model "$resolved" --arg effort "$effort" --arg state "$state" --arg receipt "$receipt" --arg pid "$pid" --arg pid_start "$pid_start" --arg engine_pid "$engine_pid" --arg engine_pid_start "$engine_pid_start" --arg cc_session_id "$cc_session_id" --arg cc_pid "$cc_pid" --arg cwd "$physical_cwd" --arg ts "$now" --arg perm_profile "$perm_profile" --arg mcp_mode "$mcp_mode" --argjson generation "$generation" \
     '{schema_version:"1",event:$event,env_grant:$grant,session_id:$session_id,provider:$provider,model:$model,requested_model:$model,resolved_model:$resolved_model,model_generation:$generation,effort:$effort,state:$state,receipt:$receipt,perm_profile:(if $perm_profile=="" then null else $perm_profile end),mcp_mode:(if $mcp_mode=="" then null else $mcp_mode end),endpoint:("tmux:" + $session_id),harness_pid:(if $pid=="" then null else $pid end),pid_start:(if $pid_start=="" then null else $pid_start end),engine_pid:(if $engine_pid=="" then null else $engine_pid end),engine_pid_start:(if $engine_pid_start=="" then null else $engine_pid_start end),cc_session_id:(if $cc_session_id=="" then null else $cc_session_id end),cc_pid:(if $cc_pid=="" then null else ($cc_pid|tonumber) end),cwd:(if $cwd=="" then null else $cwd end),owner:"managed",ts:$ts}')" || return 1
+  if [ -n "${_main_launch_name:-}" ] || [ "$event" != start ]; then _main_registry_fields || return 1; fi
   if [ "$lock_held" = 1 ]; then
     _state_append_locked "$OSRC_SESSION_REGISTRY" "$record"
   else
@@ -16177,7 +16177,7 @@ session() {
         echo "Session '$SESSION_NAME' was created concurrently (name derives from \$PWD + Claude session; a parallel 'session start' in this same context won the race). Reattach with 'tmux attach -t $SESSION_NAME', or set OUTSOURCERER_TMUX=<name> to run a second isolated session here." >&2
         return 4
       fi
-      if ! tmux send-keys -t "$SESSION_NAME" "export PATH=\"\$HOME/.local/bin:\$PATH\"; clear; $(_cloud_pane_env) $pane_command" Enter; then
+      if [ -z "${_main_launch_name:-}" ] && ! tmux send-keys -t "$SESSION_NAME" "export PATH=\"\$HOME/.local/bin:\$PATH\"; clear; $(_cloud_pane_env) $pane_command" Enter; then
         _session_launch_cleanup "$SESSION_NAME" send-failed
         die "session start: tmux send-keys failed; the interactive command was not submitted."
       fi

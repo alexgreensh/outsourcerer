@@ -3,6 +3,51 @@
 One page that shows every project an orchestrator session is running: lanes, progress,
 and the decisions waiting on Alex. Two ways to look at it.
 
+## Main sessions
+
+Use `fleet open` to start a named Claude session with your configured tools, normal
+permission prompts and the same plan, cap and spend checks as `session start`.
+Choose an exact, unique name. Use the printed tmux command to attach and answer
+any startup prompt yourself. The launcher checks for a ready input up to 80 times,
+with a quarter-second pause between checks, then verifies that the brief landed.
+
+```sh
+outsourcerer fleet open "🌱 Garden" --dir ./garden --brief HANDOVER.md -m opus
+outsourcerer fleet open "Notes" --dir ./notes "Review yesterday's decisions." --as helper
+outsourcerer fleet ls
+outsourcerer fleet show "🌱 Garden" --json
+outsourcerer fleet tell "🌱 Garden" "Summarize the open questions." --as helper
+outsourcerer fleet sent "🌱 Garden"
+outsourcerer fleet adopt "🌱 Garden"
+outsourcerer fleet stop "🌱 Garden"
+```
+
+**Source and privacy.** Omit `--as` for a direct message. A named door must already
+be open through `hub door open NAME`. The receiver sees the sender and that a door
+relays assistant wording without granting personal approval. The secret check runs
+before saving. The registry, fleet views and Mission Control lane data include
+`main.name`, `main.opener`, `main.opened_at`, `main.purpose` (the first line) and
+`main.state`. Keep sensitive details out of names and briefs. Use up to 120 characters
+for a name, 24,000 for a brief or message, and 4,096 bytes for the brief's first line.
+Use plain text with line breaks and without other terminal controls.
+
+**Delivery.** `fleet tell` can also reach an independent Claude session when its
+process start time, ancestry and foreground terminal prove the exact tmux pane.
+An ordinary terminal window cannot be steered this way. Busy screens, menus,
+permission requests and drafts wait in the composer queue. The heartbeat retries
+the queue. Use `fleet supervise` to arm it after an opt-out or restart.
+`fleet sent` without a name shows the local history across sessions, including the
+full words. A message marked **not delivered** can have an unconfirmed landing.
+Check its reason and the pane before resending. An interrupted send is never replayed.
+
+**Ownership and exit.** Only sessions created by `fleet open` can be adopted or
+stopped. Adoption moves just that session. Stop requests `/exit` on an idle screen.
+Busy or unsaved work requires a person at a local terminal to use `--force`, which
+can discard work. A split session is refused even with force. A missing original
+pane marks the session gone and retires queued messages. Reopen the same name for
+a fresh session. Workers and jobs cannot control mains. These commands require
+tmux. The Windows winpty broker lacks the pane identity checks.
+
 ## Artifact mode (inside Claude)
 
 `hub export [--project <slug>]` prints the SCHEMA document (projects + generated_at)

@@ -60,6 +60,8 @@ Each line is `<key> | <what to do>` plus optional `after=`, `files=`, `shape=`, 
 
 Single interactive job or live steering: `session start` (below). Details: `references/factory.md`, `references/factory-flow-cli.md`.
 
+For a named main Claude session with the user's normal setup, use `fleet open NAME --dir DIR --brief FILE`, then `fleet show`, `tell`, `sent`, `adopt` or `stop`. See [Main sessions](references/hub.md#main-sessions).
+
 ## Session start: the handshake
 
 Start every session by running `brief`. It returns the ready lanes, the user's live limits (e.g. `claude5h=95`), the exclude list, and a conservation call in one shot. Greet the user with that live picture. If their driving mode is unset, present the three modes and let them pick; the choice is remembered in `~/.outsourcerer/mode`, so ask once.

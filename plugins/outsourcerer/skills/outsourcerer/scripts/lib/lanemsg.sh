@@ -884,17 +884,14 @@ cmd_fleet() {
   local sub="${1:-ls}"
   case "$sub" in --*) sub=ls ;; *) [ "$#" -gt 0 ] && shift ;; esac
   case "$sub" in
-    adopt) _fleet_todo "$sub" ;;
-    compact) _fleet_todo "$sub" ;;
+    open|tell|sent|stop|adopt) _main_command "$sub" "$@" ;;
     ls) cmd_fleet_ls "$@" ;;
     name) cmd_fleet_name "$@" ;;
-    sent) _fleet_todo "$sub" ;;
     show) cmd_fleet_show "$@" ;;
     status) local _fsid; _fsid="$(_owner_sid 2>/dev/null)"
             if [ -n "$_fsid" ] && [ -d "$OSRC_HOME/owners/$_fsid" ]; then osrc_team_score --fleet "$_fsid" "$@"
             else osrc_team_score "$@"; fi ;;   # team score for this fleet (lane-messages release)
     supervise) cmd_heartbeat start ;;
-    tell) _fleet_todo "$sub" ;;
-    *) die "fleet subcommand: ls | show | status | supervise | tell | name | compact | adopt | sent" ;;
+    *) die "fleet subcommand: ls | show | status | supervise | open | tell | name | stop | adopt | sent" ;;
   esac
 }

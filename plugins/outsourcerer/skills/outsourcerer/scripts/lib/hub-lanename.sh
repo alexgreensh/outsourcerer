@@ -109,6 +109,7 @@ _osrc_hub_lane_for() {
   local lj short
   lj="$(_osrc_hub_lane_for_raw "$@")" || return 1
   [ -n "$lj" ] || return 1
+  case "$1" in main-*) lj="$(_main_hub_lane "$1" <<<"$lj")" || return 1 ;; esac
   type _osrc_hub_prof >/dev/null 2>&1 && _osrc_hub_prof "lf.$1.raw"
   local re='^\{"id":"[A-Za-z0-9._-]+","short":"([^"\\]*)"'   # read off the text; an escape in it asks jq
   if [[ "$lj" =~ $re ]]; then short="${BASH_REMATCH[1]}"; else short="$(jq -r '.short // ""' <<<"$lj" 2>/dev/null)"; fi
