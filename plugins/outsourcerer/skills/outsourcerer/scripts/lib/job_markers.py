@@ -28,12 +28,12 @@ def assistant_text(event):
             yield content
 
 
-def lines(stream, signed):
+def lines(stream):
     for raw in stream:
         if b"OSRC::" not in raw:
             continue
         line = raw.decode("utf-8", "replace").strip()
-        if signed and line.startswith("{"):
+        if line.startswith("{"):
             try:
                 for text in assistant_text(json.loads(line)):
                     if isinstance(text, str):
@@ -45,6 +45,19 @@ def lines(stream, signed):
             yield line
 
 
+def search(source, mark, names, keep, name_only):
+    # Anything but a longer word or another signature may follow, as in "DONE#id: summary".
+    end = r"(?![0-9A-Za-z_-])" if mark else r"(?![#A-Za-z_])"
+    marker = re.compile(r"^(OSRC::(?:" + names + "))" + re.escape("#" + mark if mark else "") + end)
+    found = deque(maxlen=keep)
+    with source.open("rb") as stream:
+        for line in lines(stream):
+            match = marker.match(line)
+            if match:
+                found.append(match[1] if name_only else line)
+    return found
+
+
 def read(job, mode, source):
     try:
         mark = (job / "mark").read_text().strip()
@@ -52,16 +65,13 @@ def read(job, mode, source):
             return
     except FileNotFoundError:
         mark = ""
-    signature = "#" + mark if mark else ""
     names = {"terminal": "DONE|BLOCKED|NEED_INPUT", "history": "PROGRESS|PLAN",
              "done": "DONE"}.get(mode, "PROGRESS|PLAN|DONE|BLOCKED|NEED_INPUT")
-    marker = re.compile(r"^(OSRC::(?:" + names + "))" + re.escape(signature) + r"(?=[ \t]|$)")
-    found = deque(maxlen=5 if mode == "history" else 1)
-    with source.open("rb") as stream:
-        for line in lines(stream, mark):
-            match = marker.match(line)
-            if match:
-                found.append(match[1] if mode == "name" else line)
+    keep = 5 if mode == "history" else 1
+    found = search(source, mark, names, keep, mode == "name")
+    if not found and mark and mode in ("terminal", "done"):
+        # A finished delegate that forgot to sign still counts, as in _last_marker.
+        found = search(source, "", names, keep, False)
     for line in found:
         print(line)
 

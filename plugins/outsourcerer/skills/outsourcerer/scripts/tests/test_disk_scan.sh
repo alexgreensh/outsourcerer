@@ -296,6 +296,8 @@ with patch.object(cursor, "ENTRY_LIMIT", 3), patch.object(space, "start_worker")
         if not report["partial"]:
             assert progress["state"] == "complete" and progress["next"] is None
             break
+        if progress["entries"] > 9:
+            (wide / "busy").touch()   # ordinary activity must not restart the walk
         assert progress["state"] == "partial" and progress["next"] and report["warnings"]
         assert space.status(home)["partial"]
     else:

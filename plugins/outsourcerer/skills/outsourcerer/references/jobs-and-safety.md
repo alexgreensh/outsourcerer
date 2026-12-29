@@ -42,7 +42,8 @@ for stalls. Mission Control still shows the whole fleet, including unknown owner
 
 `status --json` reports the latest marker from the job's own signed lines,
 including assistant text in streamed JSON. Older jobs without a saved mark
-accept unsigned markers at the start of a line. A missing marker appears as null.
+accept unsigned markers at the start of a line, and so does the final result of
+a job that ended without a signed one. A missing marker appears as null.
 
 **Exit contract** (script → you): `0` done (OSRC::DONE seen) · `2` done? (exited clean, no DONE ,
 verify before trusting) · `3` blocked / needs-input (read `result`, answer or escalate) · `124`
@@ -300,7 +301,8 @@ It allows another second for `df`. Discovery saves its place after 100,000 new
 entries or the time limit. Repeat `disk scan --json` while `discovery.next`
 names a folder. `discovery.entries` counts entries visited so far across watched
 roots, including files. Only `discovery.state` of `complete` means the walk
-finished. A changed watch or root starts a new walk. Earlier finds appear
+finished. Changing the watch list or replacing a watched
+folder starts a new walk. Folders created meanwhile are found by the next walk. Earlier finds appear
 again with fresh safety checks. The scan never removes anything. A build
 tree gets up to 10,000 entries or 0.2 seconds to verify inactivity. Check
 `partial` and `warnings` before interpreting a short list. `age_s` measures time

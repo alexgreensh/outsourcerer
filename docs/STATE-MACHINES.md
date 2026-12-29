@@ -461,7 +461,7 @@ Claims, protections and eligibility are checked afresh on each scan.
 |---|---|---|---|
 | partial | Entry budget or timeout, save position and resume on the next scan | partial | `advance` |
 | partial | Cancel or failed write, retry from the last committed position | partial | `discover` |
-| partial | Watch changes or saved position no longer matches, restart discovery | partial | `advance` |
+| partial | Watch list changes or a watched folder is replaced, restart discovery | partial | `advance` |
 | partial | All directories visited without discovery errors | complete | `advance` |
 | complete | Next scan starts a fresh walk | partial | `discover` |
 

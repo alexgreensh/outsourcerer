@@ -571,7 +571,7 @@ _supervise_run() {
   # signature matched anywhere in a log is one the delegate can forge just by quoting it.
   local last terminal
   terminal="$(_job_marker "$jd" terminal)"
-  last="${terminal%%[[:space:]#]*}"
+  last="${terminal#OSRC::}"; last="OSRC::${last%%[!A-Z_]*}"
   case "$last" in
     OSRC::BLOCKED|OSRC::NEED_INPUT)
       echo blocked > "$jd/status"

@@ -11338,7 +11338,7 @@ cmd_explain() {
   # run them through the secret redactor before printing — an injected key must not leak via explain.
   reason="$(_explain_redact < "$jd/reason" 2>/dev/null || printf '')"
   error="$(_explain_redact < "$jd/error" 2>/dev/null || printf '')"
-  local last; last="$(_job_marker "$jd" terminal)"; last="${last%%[[:space:]#]*}"
+  local last; last="$(_job_marker "$jd" terminal | sed -E 's/^(OSRC::[A-Z_]+).*/\1/')"
   local verdict; verdict="$(_classify_job "$id" 2>/dev/null || printf '')"
   printf 'job:       %s\n' "$id"
   printf 'verb:      %s\n' "$verb"

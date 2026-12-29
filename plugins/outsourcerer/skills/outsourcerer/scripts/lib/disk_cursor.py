@@ -46,7 +46,9 @@ def initialize(db, roots, watch):
     db.execute("CREATE TABLE IF NOT EXISTS pending (root TEXT, path TEXT, pos INTEGER DEFAULT 0,"
                " stamp TEXT, previous TEXT)")
     db.execute("CREATE TABLE IF NOT EXISTS hits (root TEXT, path TEXT, error TEXT)")
-    scope = json.dumps([stamp(watch), [(str(p), identity, stamp(p)) for p, identity in roots.items()]])
+    # Not the root's own timestamps: a busy project would restart the walk for ever. What appears
+    # behind the walk is found by the next one.
+    scope = json.dumps([stamp(watch), [(str(p), identity) for p, identity in roots.items()]])
     old = db.execute("SELECT scope FROM walk").fetchone()
     if old == (scope,):
         return

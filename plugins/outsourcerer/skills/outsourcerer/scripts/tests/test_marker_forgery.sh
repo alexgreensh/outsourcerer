@@ -84,7 +84,13 @@ OSRC::BLOCKED#cafe12345 prefix
 LOG
 [ "$(_job_marker "$jd")" = 'OSRC::PROGRESS#cafe1234 writing tests' ] \
   && ok "progress uses the job's own mark and ignores examples" || bad "progress misread"
-[ -z "$(_job_marker "$jd" terminal)" ] && ok "no false terminal" || bad "false terminal"
+[ "$(_job_marker "$jd" terminal)" = 'OSRC::BLOCKED unmarked' ] \
+  && ok "a finished job that forgot to sign still counts" || bad "unsigned ending lost"
+grep -v '^OSRC::BLOCKED unmarked' "$jd/out.log" > "$jd/quotes"
+[ -z "$(_job_marker "$jd" terminal "$jd/quotes")" ] && ok "quotes and tool input are never an ending" || bad "false terminal"
+printf '%s\n' 'OSRC::DONE#cafe1234: all good' > "$jd/colon"
+[ "$(_job_marker "$jd" terminal "$jd/colon")" = 'OSRC::DONE#cafe1234: all good' ] \
+  && ok "punctuation after the signature is fine" || bad "punctuation hid the ending"
 printf '{}\n' > "$jd/meta.json"
 if ( _reconcile_status() { echo running; }; OSRC_JOBS="$TMP" _job_json job ) |
    jq -e '.progress.last_marker == "OSRC::PROGRESS"' >/dev/null; then
