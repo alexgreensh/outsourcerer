@@ -85,6 +85,28 @@ _t3_stop() {
   return 1  # cancel only succeeds when stopped
 }
 
+# The only way out when T3 can never confirm an ending (thread deleted, server gone for good).
+# It ends our job, never the T3 run, so a stop must come first unless T3 is already unreachable.
+_t3_let_go() {
+  local jd="$1" id="${1##*/}" i
+  if [ ! -e "$jd/t3-stop" ]; then
+    case "$(jq -r .phase "$jd/t3.json" 2>/dev/null)" in
+      unknown|uncertain) ;;
+      *) echo "T3 still answers for $id. Run cancel $id and press Stop in T3 first." >&2; return 1 ;;
+    esac
+  fi
+  : > "$jd/t3-let-go" || return 1
+  _t3_resume_or_cashcap "$id" >/dev/null 2>&1 || true  # finishes the job here when its watcher is gone
+  for i in {1..45}; do
+    if _osrc_job_ended "$(cat "$jd/status" 2>/dev/null)"; then
+      echo "$id ended ($(cat "$jd/status")). If T3 comes back, check the thread there: it may have kept running."
+      return 0
+    fi
+    sleep 1
+  done
+  echo "$id is closing. Check status $id." >&2; return 1
+}
+
 _t3_tick() {
   if [ "$2" -gt 0 ] && [ "$3" -ge "$2" ] && [ ! -e "$1/t3-stop" ]; then
     _t3_stop "$1" >> "$1/out.log" || true
@@ -97,7 +119,7 @@ _t3_attention() {
   [ ! -e "$1/t3-stop" ] || phase=stop_requested
   case "$phase" in
     waiting) SV_K=question; SV_D="T3 needs input. See hub waiting or open T3."; SV_NX="$SCRIPT_PATH hub waiting" ;;
-    stop_requested) SV_K=stalled; SV_D="Stop requested. Press Stop in T3." ;;
+    stop_requested) SV_K=stalled; SV_D="Stop requested. Press Stop in T3."; SV_NX="$SCRIPT_PATH cancel ${1##*/} --let-go   # only if T3 or the thread is gone" ;;
     unknown|uncertain) SV_K=stalled; SV_D="$(jq -r .note "$1/t3.json")"; SV_NX="$SCRIPT_PATH resume ${1##*/}" ;;
     *) return 1 ;;
   esac

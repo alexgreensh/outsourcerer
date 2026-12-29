@@ -561,6 +561,9 @@ _supervise_finish() {
   # The marker, not the word: cancel writes the word only after its kill, which this loop can outrun.
   if _osrc_job_cancel_requested "$jd"; then _osrc_job_mark_canceled "$jd"; return "$rc"; fi
   [ "$(cat "$jd/status" 2>/dev/null)" = canceled ] && return "$rc"
+  if [ "$rc" != 0 ] && [ -f "$jd/t3-let-go" ]; then
+    echo failed > "$jd/status"; echo 't3-let-go: unconfirmed, may still be running in T3' > "$jd/reason"; return "$rc"
+  fi
   # The delegate stopped on its own after a cash-cap wrap-up request: that is a park, not a finish.
   if declare -F _osrc_cashcap_finish >/dev/null && _osrc_cashcap_finish "$jd"; then return 3; fi
   # A clean process exit is not a successful delegation when it emitted only launcher/disclosure

@@ -74,8 +74,9 @@ cmd_cancel() {
   [ "$guess" = 1 ] || ! _osrc_job_ended "$st" || ended=1
   if [ -f "$jd/t3-job" ]; then
     if [ "$ended" = 1 ]; then echo "$id had already ended ($st)"; return 0; fi
-    _t3_stop "$jd"; return
+    if [ "${2:-}" = --let-go ]; then _t3_let_go "$jd"; else _t3_stop "$jd"; fi; return
   fi
+  [ "${2:-}" != --let-go ] || die "--let-go is only for T3 jobs"
   # Marker first, then the pid: _supervise writes the pid, then reads the marker, so one of the two
   # always sees the other and a job canceled while it launches cannot start.
   if [ "$ended" = 0 ] && ! { : > "$jd/cancel-requested"; } 2>/dev/null; then

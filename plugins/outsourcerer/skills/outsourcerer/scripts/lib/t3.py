@@ -17,6 +17,7 @@ ID = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.:-]{0,199}")
 FAILED = {"failed", "cancelled", "interrupted", "rolled_back", "stopped", "canceled"}
 STOP = "Stop requested. Press Stop in T3. Waiting for confirmation."
 LOST = "May have started. Check T3. Do not retry the launch."
+LET_GO = "Let go. T3 was not stopped and may still be running."
 UNKNOWN = "Server unavailable or thread missing. Restore T3, then resume this job."
 
 
@@ -310,6 +311,10 @@ def monitor(job, home, selected=None):
                 observe(job, info, cards)
             else:
                 recover(job, info)
+            # One last look first: a real ending always wins over letting go.
+            if info["phase"] not in ("failed", "checking") and (job / "t3-let-go").exists():
+                sync_question(cards, job.name, info, None)
+                phase(job, info, "failed", LET_GO)
             if info["phase"] not in ("failed", "checking"):
                 time.sleep(3 if info["phase"] in ("watching", "waiting") else 10)
         return 0 if info["phase"] == "checking" else 1

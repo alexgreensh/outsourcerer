@@ -797,6 +797,11 @@ One job owns one thread. Only Outsourcerer checks and proof can close a successf
 | stop_requested | T3 confirms failure or interruption | failed | `observe` |
 | watching | T3 confirms completion | checking | `observe` |
 | stop_requested | T3 confirms completion | checking | `observe` |
+| stop_requested | `cancel --let-go`, T3 cannot confirm an ending | failed | `monitor` |
+| unknown | `cancel --let-go`, server or thread gone for good | failed | `monitor` |
+| uncertain | `cancel --let-go`, launch never found | failed | `monitor` |
+
+Letting go ends the job, never the T3 run. It is refused while T3 answers and no stop was requested.
 
 At `checking` the job machine takes over through `_supervise_finish`. A missing
 completion marker stays unverified. The task's check and proof still apply.

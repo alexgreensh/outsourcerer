@@ -140,4 +140,21 @@ if grep -q 'private handoff' "$HOME/calls"; then exit 1; fi
 "$src" result "$id" | grep -q 'T3 Code owned'
 "$src" resume "$id" | grep -q 'no proof'
 [ "$(grep -c "$id" "$OSRC_HOME/ledger.jsonl")" = 1 ]
+# A deleted thread must have a way out, with a live watcher and with a dead one.
+for watcher in live dead; do
+  echo steered > "$HOME/mode"
+  id="$("$src" --provider t3 --spend-ok bg yolo -m codex/agent/one 'left behind')"; jd="$OSRC_HOME/jobs/$id"
+  for i in {1..60}; do [ "$(jq -r .phase "$jd/t3.json" 2>/dev/null)" != watching ] || break; sleep 0.5; done
+  if "$src" cancel "$id" --let-go; then echo "FAIL let go of a live thread"; exit 1; fi
+  [ ! -e "$jd/t3-let-go" ]
+  echo missing > "$HOME/mode"
+  if "$src" cancel "$id"; then echo "FAIL claimed a stop"; exit 1; fi
+  if [ "$watcher" = dead ]; then
+    kill -TERM "$(cat "$jd/supervisor_pid")"
+    for i in {1..40}; do kill -0 "$(cat "$jd/supervisor_pid")" 2>/dev/null || break; sleep 0.25; done
+  fi
+  "$src" cancel "$id" --let-go | grep -q 'may have kept running'
+  [ "$(cat "$jd/status")" = failed ] && grep -q t3-let-go "$jd/reason"
+done
+echo 'PASS let go: refused while live, honest failure with and without a watcher'
 echo 'PASS supervised job, attribution, unverified completion and single receipt'
