@@ -34,14 +34,13 @@ _owner_record() { # <job-or-session-id>
 # ---------------------------------------------------------------- adopt ----
 
 # _handover_owner_files <dir> -> every regular-file path in <dir>, one per line.
-# Dotfiles are included EXCEPT .stop-blocks, which is the old session's stop-guard
-# loop-safety state, not an owned target, and stays with the session that earned it.
+# Stop counters and warnings belong to this session. Other dotfiles can be targets.
 _handover_owner_files() {
   local f base
   for f in "$1"/* "$1"/.[!.]* "$1"/..?*; do
     [ -f "$f" ] || continue
     base="${f##*/}"
-    [ "$base" = ".stop-blocks" ] && continue
+    case "$base" in .stop-blocks|.unguarded) continue ;; esac
     printf '%s\n' "$f"
   done
 }

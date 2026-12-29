@@ -593,6 +593,58 @@ or competes with another read. Cancellation of a task counts toward completion.
 | moving | Cancel advancing | off | `cmd_plan_auto` |
 | moving | Plan disappears | gone | `_pa_eval` |
 
+## Ownership and handover
+
+An empty `owners/<session>/<target>` file is enough. Its contents have no meaning. Adoption
+moves targets individually. A crash can split the list, so inspect `adopt --list` and retry.
+The session's reminder count and warning stay behind.
+
+<!-- machine: owner; files: lib/handover.sh lib/stopguard.sh lib/plan-auto.sh; start: absent; final: absent; derived: absent owned -->
+
+| From | Event | To | Code |
+|---|---|---|---|
+| absent | Register work or restore a plan marker | owned | `_owner_record` |
+| absent | Missing session, failed write or missing old marker | absent | `_owner_record` |
+| owned | Adopt into another session or collapse duplicate | owned | `cmd_adopt` |
+| owned | Another adopter moved it first, check destination before retry | owned | `cmd_adopt` |
+| owned | Completion logging fails or lock busy, retry later | owned | `cmd_stop_guard` |
+| owned | Terminal result including timeout or cancel logged, or target gone | absent | `cmd_stop_guard` |
+| owned | Disable automatic plan | absent | `_pa_disown` |
+
+## Owned target reading
+
+`lib/owner_state.sh` combines job, plan, screen, watch and remote results. Reads are independent,
+so concurrent polls and crashes need no recovery. Missing work and unreadable live panes differ.
+
+<!-- machine: owner_view; files: lib/owner_state.sh; start: live; final: done gone -->
+
+| From | Event | To | Code |
+|---|---|---|---|
+| live | Pane unreadable, retry on next scan | live | `_owned_live_state` |
+| live | Ready for review, limit, approval, question or failed pane | waiting | `_owned_live_state` |
+| waiting | Resume work | live | `_owned_live_state` |
+| live | Confirmed quiet | idle | `_owned_live_state` |
+| idle | Work resumes | live | `_owned_live_state` |
+| live | Job ends, including failure, timeout or cancel | done | `_owned_live_state` |
+| waiting | Remote completes or fails | done | `_osrc_ols_remote` |
+| live | No matching target | gone | `_owned_live_state` |
+
+## Stop reminders
+
+One counter per session tracks the exact unwaited set. The default is two blocks.
+No timer runs. Simultaneous stops can overwrite a count, and missing counts restart it.
+
+<!-- machine: stop_guard; files: lib/stopguard.sh; start: clear; final: clear; derived: clear unguarded -->
+
+| From | Event | To | Code |
+|---|---|---|---|
+| clear | Work lacks a waiter | block | `cmd_stop_guard` |
+| block | Retry, changed set or interrupted count write | block | `cmd_stop_guard` |
+| block | Limit reached, allow stop with warning | unguarded | `cmd_stop_guard` |
+| unguarded | New unwaited set | block | `cmd_stop_guard` |
+| unguarded | Resume supervision or all work ends | clear | `cmd_stop_guard` |
+| block | Work finishes, fails or is canceled, or session watched | clear | `cmd_stop_guard` |
+
 ## Not tabulated yet
 
 Listed so nobody takes this map for complete. Tabulate one when you change it.
