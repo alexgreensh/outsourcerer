@@ -6677,12 +6677,12 @@ _external_reply() { # <session-id> <message> [allow-effort]
   # obviously busy composer.  It grants no authority, the locked final probe below does.
   composer="$(_external_composer_state "$pane" 2>/dev/null)"
   [ "$composer" = "empty" ] || { echo "external composer is unverified; no terminal input was sent" >&2; return 1; }
-  _obligation_admit "$oid" "$id" || { echo "obligation $oid is pending; automatic replay is disabled" >&2; return 1; }
   _endpoint_mutation_lock "$pane" || return 1
   key="$(printf '%s' "$pane" | cksum | awk '{print $1}')"
   # Resolve the pane PID and prove its start marker at the exact mutation endpoint,
   # then make the composer check the final operation before typing.
   _claimed_endpoint_live "$pane" "$pid" "$start" || { _endpoint_mutation_unlock "$key"; return 1; }
+  _obligation_admit "$oid" "$id" || { _endpoint_mutation_unlock "$key"; echo "obligation $oid refused; automatic replay is disabled" >&2; return 1; }
   _obligation_append "$oid" "$id" typing_started "" || { _endpoint_mutation_unlock "$key"; return 1; }
   _obligation_guard_begin "$oid" "$id"
   # The final composer proof is deliberately the operation immediately before
@@ -15932,10 +15932,10 @@ _session_model_restore() { # <lane> <endpoint> <requested> <restore-id> <session
   case "$endpoint" in tmux:*) pane="${endpoint#tmux:}" ;; *) return 1 ;; esac
   _managed_endpoint_live "$session_id" "$pane" || return 1
   latest="$(_obligation_latest_state "$restore_id")"; [ "$latest" != typing_started ] || { _obligation_delivery_unknown "$restore_id" "$session_id"; return 1; }
-  _obligation_admit "$restore_id" "$session_id" || return 1
   _endpoint_mutation_lock "$pane" || return 1
   key="$(printf '%s' "$pane" | cksum | awk '{print $1}')"
   _managed_endpoint_live "$session_id" "$pane" || { _endpoint_mutation_unlock "$key"; return 1; }
+  _obligation_admit "$restore_id" "$session_id" || { _endpoint_mutation_unlock "$key"; return 1; }
   _obligation_append "$restore_id" "$session_id" typing_started "" || { _endpoint_mutation_unlock "$key"; return 1; }
   _obligation_guard_begin "$restore_id" "$session_id"
   case "$lane" in

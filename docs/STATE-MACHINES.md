@@ -758,8 +758,9 @@ bad lines. A settled id has no automatic replay, even on cancel or retry.
 | From | Event | To | Code |
 |---|---|---|---|
 | absent | Lock timeout or write failure before admission | absent | `_obligation_lock` |
-| absent | Admit once | pending | `_obligation_admit` |
-| pending | Duplicate, cancel, crash or failed endpoint check before typing | pending | `_obligation_admit` |
+| absent | Reply or model restore cannot lock or confirm endpoint, safe to retry | absent | `_endpoint_mutation_lock` |
+| absent | Admit once after endpoint check for reusable ids | pending | `_obligation_admit` |
+| pending | Duplicate, cancel, crash or managed send refused before typing | pending | `_obligation_admit` |
 | pending | Record attempt under endpoint lock | typing_started | `_obligation_append` |
 | typing_started | Receipt or screen confirms submission | submitted | `_managed_session_send` |
 | typing_started | Failed verification, timeout, signal or uncertain submit | delivery_unknown | `_obligation_delivery_unknown` |
@@ -1490,6 +1491,7 @@ completion marker stays unverified. The task's check and proof still apply.
 
 | Gap | Effect | Status |
 |---|---|---|
+| A sender dies after admission but before saving typing intent | The reserved id cannot replay. An in-flight sender and an abandoned reservation look alike. | Open. Decide how to prove abandonment before releasing a reservation. |
 | A stopped session loses its handoff owner or the replacement fails to start | A second automatic attempt could edit the checkout twice. The claim therefore stays closed. | Open. Check both sessions before deciding who may resume. |
 | A disk pause record disappears or loses process identities | A stopped process can outlive its receipt. | Open. Require independent process identity before manual recovery. |
 | Two proofs finish together, or a run dies between saving rounds and proof | A count may be lost or disagree with the stamp. | Open. Serialize per lane and reconcile both records together. |
