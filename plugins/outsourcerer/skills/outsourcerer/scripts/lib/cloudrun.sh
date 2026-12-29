@@ -557,6 +557,13 @@ _cloudrun_launch() {
 # schema-compatible remote/<id>.json ourselves so a later-merged L2 picks the lane up, plus
 # _owner_record per CONTRACT.md.
 _cloudrun_register() {
+  # The provider already returned a link. A local failure must keep that launch visible.
+  ( _cloudrun_register_lane "$@" ) && return 0
+  _cloudrun_orphan_note "$1" "$2" "session started but lane registration failed" "$(_cloudrun_cdir)/$1.launch.log"
+  die "cloud: check the $2 dashboard before retrying '$1'. See outsourcerer status."
+}
+
+_cloudrun_register_lane() {
   local id="$1" vehicle="$2" branch="$3" transport="$4" url="$5" repo="$6" base="$7" brief="$8"
   local donewhen="${9:-}" pack="${10:-}" ref="${11:-}" model="${12:-}"
   # Hover cards name the model; no --model means the vehicle's own default, said as such.
@@ -671,6 +678,8 @@ _cloudrun_start() {
   _cloudrun_id_ok "$id" || die "cloud: bad lane id '$id' (allowed: A-Za-z0-9._-, max 64, no leading dot)"
   local lane_file; lane_file="$(_cloudrun_rdir)/$id.json"
   [ ! -e "$lane_file" ] && [ ! -L "$lane_file" ] || die "cloud: lane '$id' already registered ($lane_file)"
+  local orphan="$(_cloudrun_cdir)/$id.orphan"
+  [ ! -e "$orphan" ] && [ ! -L "$orphan" ] || die "cloud: unresolved launch '$id'. Check the dashboard and outsourcerer status before retrying."
   [ -n "$repo" ] || die "cloud start needs --repo <owner/name|git-url|path>"
   [ -n "$brief" ] || die "cloud start needs --brief <file>"
   [ -f "$brief" ] || die "cloud: brief file not found: $brief"

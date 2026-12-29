@@ -336,6 +336,24 @@ State: `$OSRC_HOME/review/items/<lane>-<sha7>.json`. One in flight, ever.
 
 - A push while `inflight` or `verdict` marks the item `stale`, so an old MERGE never counts for a new head.
 
+## Cloud start
+
+The launcher owns the attempt through registration. A log alone cannot prove the provider started
+or stopped. Check the dashboard before clearing a warning from `outsourcerer status`.
+Once registered, resume by polling the remote lane. A provider-side cancel belongs there.
+
+<!-- machine: cloud_start; files: lib/cloudrun.sh; start: absent; final: registered orphan; derived: absent launching registered -->
+
+| From | Event | To | Code |
+|---|---|---|---|
+| absent | Missing brief, failed gate or consent canceled before launch | absent | `_cloudrun_start` |
+| absent | Pass gates and open launch log | launching | `_cloudrun_start` |
+| launching | Link obtained and lane recorded | registered | `_cloudrun_register` |
+| launching | Timeout, vehicle failure or registration fails after launch | orphan | `_cloudrun_orphan_note` |
+| orphan | Retry refused even if the warning is damaged | orphan | `_cloudrun_start` |
+| orphan | Person checks dashboard and clears note before retry | absent | `_cloudrun_orphans` |
+| registered | Same id exists, including damaged lane file, refuse duplicate | registered | `_cloudrun_start` |
+
 ## Remote lane
 
 Work Outsourcerer cannot attach to. Record: `$OSRC_HOME/remote/<id>.json`. The state is always worked out from
@@ -583,7 +601,7 @@ Listed so nobody takes this map for complete. Tabulate one when you change it.
 - `lib/limits.sh`: plan limits and parked lanes.
 - `lib/screen.sh`: what a live screen shows (idle, working, approval, question).
 - `lib/send.sh`: delivery of a message to a session.
-- Landing steps, session records, obligations, wakes and cloud starts.
+- Landing steps, session records, obligations and wakes.
 
 ## Proof rounds
 
@@ -961,6 +979,7 @@ completion marker stays unverified. The task's check and proof still apply.
 
 | Gap | Effect | Status |
 |---|---|---|
+| Two cloud starts pass the id check together, or a launcher dies before recording its result | A session may run without a warning or a lane. Check the provider dashboard before retrying. | Open. Reserve the id before writing the shared pack and reconcile interrupted starts with the provider. |
 | A killed worker guard can leave its group alive | The slot stays occupied and shutdown reports the survivor | Confirm ownership before manual cleanup. A stale record cannot authorize a signal. |
 | On Windows a loop stops everything it started, shared helpers included | Mission Control may need a restart there | open: needs a real Windows check |
 | A background job started by a loop attempt shares its group | it stops with the attempt; workers cannot start jobs today, team leads will | open: fix with team leads |
