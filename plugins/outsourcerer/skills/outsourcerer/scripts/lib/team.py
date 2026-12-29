@@ -61,7 +61,7 @@ def alive(pair):
     return bool(pair and pair[0] > 1 and pair[1] and guard.identity(pair[0]) == pair[1])
 
 
-def ancestors():
+def process_table():
     if os.name == "nt":
         import ctypes as ct
         from ctypes import wintypes as wt
@@ -83,9 +83,31 @@ def ancestors():
                     break
         finally:
             k.CloseHandle(snap)
-    else:
-        out = subprocess.check_output(["ps", "-A", "-o", "pid=,ppid="], timeout=3)
-        parents = dict(tuple(map(int, row.split())) for row in out.splitlines())
+        return parents, {}
+    try:
+        out = subprocess.check_output(["ps", "-A", "-o", "pid=,ppid=,stat=,lstart="],
+                                      env=dict(os.environ, LC_ALL="C", TZ="UTC0"),
+                                      stderr=subprocess.PIPE, text=True, timeout=10)
+    except subprocess.TimeoutExpired:
+        raise ValueError("ps timed out after 10 seconds while checking delegation, try again") from None
+    except (PermissionError, subprocess.CalledProcessError) as exc:
+        if isinstance(exc, PermissionError) or "permitted" in (exc.stderr or "").lower() or "denied" in (exc.stderr or "").lower():
+            raise ValueError("this sandbox blocks ps, start the job from a terminal outside the sandbox") from None
+        raise ValueError(f"ps failed while checking delegation: {exc.stderr.strip()}") from None
+    parents, starts = {}, {}
+    for line in out.splitlines():
+        pid, parent, state, *start = line.split()
+        require(len(start) == 5, "ps returned an incomplete process start time")
+        if not state.startswith("Z"):
+            parents[int(pid)] = int(parent)
+            starts[int(pid)] = " ".join(start)
+    require(os.getpid() in parents, "ps cannot see the current process")
+    return parents, starts
+
+
+def ancestors(parents=None):
+    if parents is None:
+        parents, _ = process_table()
     pid = os.getpid()
     chain = []
     while pid > 1 and pid not in chain:
@@ -107,18 +129,35 @@ def boundary(home, action):
     # A child can delete depth from its environment. The dispatch shell stays
     # in its ancestry even when a provider strips all Outsourcerer variables.
     directory = home / "delegates"
-    if action == "enter":
+    entering = action == "enter"
+    if entering:
         directory.mkdir(mode=0o700, exist_ok=True)
-        pid = os.getppid()
-        save(directory / str(pid), stamp(pid))
+    elif not directory.is_dir():
         return
-    if directory.is_dir() and any(directory.iterdir()):
-        for pid in ancestors()[1:]:
-            try:
-                pair = json.loads((directory / str(pid)).read_bytes())
-            except FileNotFoundError:
-                continue
-            require(pair[0] == pid and not alive(pair), "a delegate cannot launch another job")
+    entries = [p for p in directory.iterdir() if p.name.isascii() and p.name.isdigit()]
+    if not entering and not entries:
+        return
+    parents, starts = process_table()
+    chain = ancestors(parents)[1:]
+    for path in entries:
+        pid = int(path.name)
+        if not entering and pid not in chain:
+            continue
+        try:
+            pair = json.loads(path.read_bytes())
+        except FileNotFoundError:
+            continue
+        require(pair[0] == pid, "invalid delegate record")
+        live = pid in parents and (alive(pair) if os.name == "nt" else starts[pid] == pair[1])
+        if entering and not live:
+            path.unlink(missing_ok=True)
+        elif not entering and live:
+            raise ValueError("a delegate cannot launch another job")
+    if entering:
+        pid = os.getppid()
+        require(pid in parents and pid > 1)
+        save(directory / str(pid), stamp(pid) if os.name == "nt" else [pid, starts[pid]])
+        print(pid)
 
 
 def running(jd, team):

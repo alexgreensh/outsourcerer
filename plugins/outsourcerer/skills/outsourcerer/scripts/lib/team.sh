@@ -7,20 +7,44 @@ _team_record() {
 
 _team_boundary() {
   case "$1" in
-    run|research|explore|edit|yolo|bg|__runjob|fanout|session|loop|crew|cloud|continue|flow|task|plan|machine|room|resume|second-opinion|image)
-      case "$1:${2:-}" in
-        fanout:status|fanout:collect|fanout:wait|fanout:list|session:read|session:ls|task:ls|plan:ls) return 0 ;;
+    run|research|explore|edit|yolo|bg|__runjob|fanout|session|loop|crew|cloud|continue|cont|flow|task|plan|machine|room|resume|second-opinion|image)
+      local cmd="$1"; shift
+      case "$cmd" in
+        task|plan|flow)
+          while [ "$#" -gt 0 ]; do
+            case "$1" in --provider) shift 2 || break ;; --cloud-ack) shift ;; *) break ;; esac
+          done ;;
       esac
-      [ ! -d "$OSRC_HOME/delegates" ] || _team_record boundary check || die "recursion guard: cannot delegate from a worker" ;;
+      case "$cmd:${1:-}" in
+        *:--help|*:-h) [ "$#" = 1 ] && return 0 ;;
+        task:|plan:|flow:|room:|task:help|plan:help|flow:help|room:help|\
+        task:ls|task:list|task:show|task:ready|task:brief|plan:ls|plan:list|plan:show|\
+        flow:ls|flow:list|flow:show|loop:status|machine:ls|machine:jobs|machine:doctor|room:ls|\
+        cloud:where|cloud:ls|cloud:list|fanout:status|fanout:collect|fanout:wait|fanout:list|\
+        session:read|session:state|session:ls) return 0 ;;
+        cloud:consent) [ "${2:-}" = status ] && return 0 ;;
+        session:approve-policy) case "$#" in
+          1) return 0 ;; 2) case "$2" in --all|--session=*) return 0 ;; esac ;;
+          3) [ "$2" = --session ] && return 0 ;;
+        esac ;;
+      esac
+      [ ! -d "$OSRC_HOME/delegates" ] || _team_record boundary check || exit 1 ;;
   esac
 }
 
+_team_enter() {
+  # exec makes the actual dispatch shell the Python process's parent, even on bash 3.2.
+  _team_registered="$(exec python3 -I "$_OSRC_FACTORY_DIR/lib/team.py" boundary "$OSRC_JOBS" enter)" || exit 1
+}
+
 _team_leave() {
-  [ "${_team_registered:-}" = "$$" ] || return 0
-  rm -f "$OSRC_HOME/delegates/$$" 2>/dev/null || :
+  case "${_team_registered:-}" in ''|*[!0-9]*) return 0 ;; esac
+  rm -f "$OSRC_HOME/delegates/$_team_registered" 2>/dev/null || :
+  unset _team_registered
 }
 
 _team_validate() {
+  local verb="$1"
   [ -z "$_bg_on" ] && [ -z "${OSRC_ACCOUNT:-}" ] || die "team: use the current computer and account"
   have jq && have python3 || die "team: jq and python3 are required"
   case "$1" in edit|run|research) ;; *) die "team: use edit, run or research" ;; esac

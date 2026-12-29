@@ -15181,20 +15181,15 @@ route_delegate() {
     esac
   }
 
-  if [ "${_job_child:-0}" = 1 ] && have python3; then _team_record boundary enter || die "cannot register delegate"; _team_registered=$$; fi
-  # Mutating tiers never retry a transport failure after a possible partial edit.
-  # CROSS-HARNESS FAILOVER (both dispatch paths): when the run fails because the harness hit ITS OWN
-  # plan limit (the plan-limit blocks leave a signal), hand the job to another harness the user has
-  # (_failover_hop) and re-enter the loop. A read-only job re-dispatches as-is; a MUTATING job is
-  # re-dispatched FRESH with a handoff note (the new agent continues from the current repo state) —
-  # this is the ONLY auto-retry a mutating tier ever gets, and it is never a resume of the interrupted
-  # turn. Any other failure keeps today's behavior: transport-class read-only failures walk the
-  # shortlist below, everything else surfaces.
+  if [ "${_job_child:-0}" = 1 ] && have python3; then _team_enter; fi
+  # Only a plan limit can retry a mutating tier. Start fresh with a handoff note
+  # so the next harness sees partial edits. Transport fallback stays read-only.
   if ! _fallback_enabled || [ "$tier" != "auto" ] \
      || { [ "$_fb_user_pinned" = "1" ] && [ "${OSRC_FALLBACK_PINNED:-0}" != "1" ]; }; then
     _failover_signal_clear
     local _pl_rc=0
     _fg_guard __osrc_fg_dispatch "$tier" || _pl_rc=$?
+    _team_leave
     if [ "$_pl_rc" -ne 0 ] && _failover_signal_pending; then
       if _failover_hop "$tier" "$verb"; then continue; fi
     fi
@@ -15204,6 +15199,7 @@ route_delegate() {
   local _fb_cap="$OSRC_HOME/.fbcap.$$" _fb_rc
   _failover_signal_clear
   _fallback_dispatch "$tier" "$_fb_cap"
+  _team_leave
   _fb_rc="$_OSRC_FB_RC"
   if [ "$_fb_rc" -eq 0 ]; then rm -f "$_fb_cap" 2>/dev/null; return 0; fi
   if _failover_signal_pending; then

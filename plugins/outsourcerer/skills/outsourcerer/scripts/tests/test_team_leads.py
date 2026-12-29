@@ -61,13 +61,53 @@ class Leads(unittest.TestCase):
         root = self.home / "delegates"
         root.mkdir()
         (root / "11").write_text('[11,"start"]')
-        with patch.object(team, "ancestors", return_value=[20, 11]), \
+        parents = {os.getpid(): 11, 11: 1}
+        with patch.object(team, "process_table", return_value=(parents, {11: "start"})), \
                 patch.object(team.guard, "identity", return_value="start"):
             with self.assertRaisesRegex(ValueError, "cannot launch"):
                 team.boundary(self.home, "check")
-        with patch.object(team, "ancestors", return_value=[20, 11]), \
+        with patch.object(team, "process_table", return_value=(parents, {11: "different"})), \
                 patch.object(team.guard, "identity", return_value="different"):
             team.boundary(self.home, "check")
+
+    @unittest.skipIf(os.name == "nt", "Unix process table")
+    def test_boundary_explains_ps_failure(self):
+        for failure, reason in ((PermissionError(), "sandbox blocks ps"),
+                                (subprocess.TimeoutExpired("ps", 10), "10 seconds")):
+            with patch.object(subprocess, "check_output", side_effect=failure) as ps:
+                with self.assertRaisesRegex(ValueError, reason):
+                    team.process_table()
+                self.assertEqual(ps.call_args.kwargs["timeout"], 10)
+
+    @unittest.skipIf(os.name == "nt", "Unix process table")
+    def test_subshell_leaves_exact_registration_and_prunes_dead(self):
+        root = self.home / "delegates"
+        root.mkdir()
+        (root / "99999999").write_text('[99999999,"gone"]')
+        result = self.shell('''(
+  _team_enter
+  [ "$_team_registered" != "$$" ] && [ -f "$OSRC_HOME/delegates/$_team_registered" ] || exit 9
+  ( _team_boundary run task ) && exit 10
+  _team_leave
+)''')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("cannot launch", result.stderr)
+        self.assertFalse(list(root.iterdir()))
+
+    def test_read_commands_do_not_need_ps(self):
+        (self.home / "delegates").mkdir()
+        result = self.shell('''_team_record(){ return 1; }
+for cmd in "task" "task show x" "task ready" "task --provider cc list" "plan show p" \
+  "flow list" "flow show f" "loop status" "session read" "session state" "session approve-policy" \
+  "lane inbox" "team inbox" "machine jobs" "machine ls" "room ls" "fanout collect x" \
+  "cloud where brief" "cloud list" "cloud consent status" "bg --help" "task --help"; do
+  _team_boundary $cmd
+done
+for cmd in "session start" "task start x" "plan run p" "bg edit" "room listen" "machine worker"; do
+  ( _team_boundary $cmd ) && exit 9
+done
+exit 0''')
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_race_lease_and_total(self):
         def attempt(name):
