@@ -24,7 +24,7 @@ cmd_repro() (
   if _osrc_proof_in_lane; then
     gate="Run repro from the captain checkout."
   elif ! _osrc_fp_gate_can_run; then
-    gate="Resource gate refused this run."
+    gate="Cannot start now: ${_OSRC_FP_GATE_REASON:-resource gate refused}. Try again later."
   elif ! _osrc_admit_loop_lock 15; then
     gate="Admission timed out or was refused."
   else
