@@ -612,20 +612,20 @@ _osrc_cleanup_apply() {
 
 _osrc_cleanup_ack() {
   have jq 2>/dev/null || die "cleanup --ack needs jq"
-  local items ah n_ask
+  local items ah n_ask ack tmp
   items="$(_osrc_cleanup_items --no-size)"
   n_ask="$(printf '%s' "$items" | jq -s '[.[]|select(.verdict=="ASK")]|length' 2>/dev/null)"; n_ask="${n_ask:-0}"
   [ "${n_ask:-0}" -gt 0 ] || { echo "[outsourcerer] cleanup: no ASK items — nothing to acknowledge."; return 0; }
   ah="$(_osrc_cleanup_ask_hash "$items")"
   mkdir -p "$(_osrc_cl_root)" 2>/dev/null || die "cannot create $(_osrc_cl_root)"
-  printf '%s\n' "$ah" > "$(_osrc_cl_ack)"
+  ack="$(_osrc_cl_ack)"
+  [ -n "$ah" ] && [ ! -d "$ack" ] && [ ! -L "$ack" ] || die "cleanup: cannot save acknowledgment at $ack"
+  tmp="$(mktemp "$ack.XXXXXX")" || die "cleanup: cannot create acknowledgment"
+  printf '%s\n' "$ah" > "$tmp" && mv -f "$tmp" "$ack" || die "cleanup: cannot save acknowledgment at $ack"
   echo "[outsourcerer] cleanup: ASK list acknowledged. New leftovers will re-block launches below the disk launch floor until reviewed."
 }
 
-# ---- supervisor hook ------------------------------------------------------------
-
-# _osrc_cleanup_tick_run -> one scan + conditional apply + ASK wake. Runs detached
-# from the heartbeat so lsof/du never stall the beacon.
+# Detached so lsof and du never stall the heartbeat.
 _osrc_cleanup_tick_run() {
   have jq 2>/dev/null || return 0
   local free_kb items n_ask n_safe ah last_alerted alert_dir

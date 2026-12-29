@@ -1046,7 +1046,9 @@ It has no timer or cancellation command. The critical disk floor still applies.
 | From | Event | To | Code |
 |---|---|---|---|
 | unreviewed | Acknowledge current path and kind list | ask-ack | `_osrc_cleanup_ack` |
-| unreviewed | No items, failed write or crash, retry scan | unreviewed | `_osrc_cleanup_ack` |
+| unreviewed | No items, no acknowledgment needed | unreviewed | `_osrc_cleanup_ack` |
+| unreviewed | Invalid destination or failed save, report failure and retry scan | unreviewed | `_osrc_cleanup_ack` |
+| ask-ack | Crash before rename leaves previous list hash | ask-ack | `_osrc_cleanup_ack` |
 | ask-ack | Same list on resume, including concurrent identical acknowledgments | ask-ack | `_osrc_disk_gate` |
 | ask-ack | Changed list, missing or damaged hash | unreviewed | `_osrc_disk_gate` |
 
