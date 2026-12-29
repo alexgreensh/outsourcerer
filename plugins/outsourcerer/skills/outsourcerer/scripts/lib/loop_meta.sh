@@ -104,11 +104,13 @@ _loop_state() {
 _loop_claim() {
   local d="$1" n=0 rc=1
   until _osrc_lock "$d/.claim"; do n=$((n + 1)); [ "$n" -lt 50 ] || return 1; sleep 0.1; done
-  if [ "$(_loop_state "$d")" != running ]; then
-    _osrc_start_utc "$$" "$d/pid_start"
-    _pid_start_identity "$$" > "$d/pid_start" 2>/dev/null
-    printf '%s\n' "$$" > "$d/pid" && printf 'running\n' > "$d/state" && rc=0
-  fi 2>/dev/null
+  local current; current="$(_loop_state "$d")"
+  if [ "$current" != running ] && [ "$current" != success ] && _loop_reap "$d" && _osrc_mutex_self_pid "$d"; then
+    _loop_owner="$_OSRC_MUTEX_SELF"
+    _osrc_start_utc "$_loop_owner" "$d/pid_start"
+    _pid_start_identity "$_loop_owner" > "$d/pid_start" 2>/dev/null || :
+    printf '%s\n' "$_loop_owner" > "$d/pid" && printf 'running\n' > "$d/state" && rc=0
+  fi
   _osrc_unlock "$d/.claim"
   return "$rc"
 }

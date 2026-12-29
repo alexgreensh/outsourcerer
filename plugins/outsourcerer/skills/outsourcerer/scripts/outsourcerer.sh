@@ -7947,6 +7947,7 @@ _heartbeat_housekeeping_failure() { # <operation> <path>
 
 _heartbeat_tick() {
   local snapshot generation wake_cursor render_cursor item event_id line state wake_ok=1 maintenance_ok=1 pinned_items='[]' pinned
+  _loop_tick || true
   _obligation_recover_stranded >/dev/null 2>&1 || true
   # Session lifecycle housekeeping (P0): reap dead harnesses (writes the `end` event every
   # uninstrumented teardown leaves behind), then compact the registry + wake queues and rotate
@@ -17223,11 +17224,6 @@ _check_signature() {
     -e 's/[[:space:]]+/ /g' 2>/dev/null | sort
 }
 
-# cmd_loop -- bounded loops. The ONE built-in shape is `verify`: delegate -> run an EXTERNAL check ->
-# retry-with-feedback, on the cheapest model, until the check passes or a cap fires. Richer shapes
-# (sweep / best-of-N / evaluator-optimizer / council-build) are orchestrator recipes in references/loops.md,
-# composed from the existing verbs — not a workflow engine here. Terminates into exactly one state:
-# success (0) | blocked (3) | max_turns (2). State (each attempt + check output) lives on disk.
 # _loop_check <secs> <check> <outfile> -> run the acceptance check under a wall-clock cap.
 # The check is EXTERNAL and arbitrary — someone else's test suite, build, or linter — so it can hang.
 # An unbounded check is not merely slow: the loop's own time guard is only consulted BETWEEN attempts,
@@ -17248,6 +17244,14 @@ _loop_check() {
   if [ "$_hm" = "nice" ]; then
     if _osrc_admit_loop_lock "${OSRC_HEAVY_LOCK_WAIT:-120}"; then _hl=1
     else _osrc_heavy_stall "$check" "$PWD" "$outfile" "heavy-locked"; return "${OSRC_HEAVY_RC:-125}"; fi
+  fi
+  if [ "${4:-}" = guarded ]; then
+    if [ "$_hl" = 1 ]; then
+      OSRC_CONFORMANCE_ADMITTED=1 _loop_child check "$secs" "$outfile" nice -n "${OSRC_HEAVY_NICE:-19}" bash -c "$check" || rc=$?
+      _osrc_admit_loop_unlock
+    else _loop_child check "$secs" "$outfile" bash -c "$check" || rc=$?; fi
+    return "$rc"
+  elif [ "$_hl" = 1 ]; then
     OSRC_CONFORMANCE_ADMITTED=1 nice -n "${OSRC_HEAVY_NICE:-19}" bash -c "$check" > "$outfile" 2>&1 &
   else
     bash -c "$check" > "$outfile" 2>&1 &
@@ -17272,7 +17276,7 @@ _loop_check() {
 
 cmd_loop() {
   local shape="${1:-}"; [ $# -gt 0 ] && shift; _osrc_take_spend_ok "$@" 2>/dev/null && set -- "${_OSRC_ARGS[@]+"${_OSRC_ARGS[@]}"}"
-  local resume=0 lid="" ldir=""
+  local resume=0 lid="" ldir="" _loop_owner="" _ladder_id=""
   case "$shape" in
     status)   # is it moving, how far in, and what is still wrong
       local _l _st _at _mx _el _lf _now; _now=$(date +%s)
@@ -17299,7 +17303,7 @@ cmd_loop() {
       lid="${1:-}"
       [ -n "$lid" ] || die "loop resume needs a loop id (see: loop status)"
       shift
-      case "$lid" in *[!A-Za-z0-9._-]*|'') die "loop resume: invalid loop id" ;; esac
+      case "$lid" in .|..|*[!A-Za-z0-9._-]*|'') die "loop resume: invalid loop id" ;; esac
       ldir="$OSRC_HOME/loops/$lid"
       [ -d "$ldir" ] || die "loop resume: no such loop '$lid' (see: loop status)"
       local _was; _was="$(_loop_state "$ldir")"; case "$_was" in
@@ -17307,14 +17311,14 @@ cmd_loop() {
         blocked|max_turns|max_time|needs-approval|interrupted) ;;
         *) die "loop resume: '$lid' is not a resumable terminal loop (state: $_was)" ;;
       esac
-      # An escalate loop's rung position and per-tier stall budget are not saved, so resuming one
-      # would silently grade a fresh ladder against old feedback. Refuse, loudly, with the fix.
-      [ "$(_loop_meta_get "$ldir" shape)" = escalate ] &&
-        die "loop resume: '$lid' is an escalate loop and those are not resumable — start a fresh one (the cheap rung makes that inexpensive): loop escalate --check \"<cmd>\" \"<task>\"" ;;
+      _loop_recover "$ldir" || die "loop resume: cannot confirm the previous delegate stopped"
+      if [ -f "$ldir/ladder.json" ] || [ "$(_loop_meta_get "$ldir" shape)" = escalate ]; then
+        _ladder_id="$lid"; cmd_loop_escalate "$@"; return $?
+      fi ;;
     ''|-h|--help|help) die "loop: the built-in shapes are 'verify', 'escalate' and 'resume'. Usage:
   loop verify -m <model> --check \"<cmd>\" [--max N] [--verb edit|yolo] \"<task>\"
   loop escalate [-m <cheap>] [--ladder \"m1,m2,m3\"] --check \"<cmd>\" [--max N] [--per-tier R] \"<task>\"
-  loop resume <loop-id> [--max N]
+  loop resume <loop-id> [--spend-ok] [--max N (verify only)]
 
 Which loop do you want?
   a machine can verify it (tests/lint/build), one known target  -> loop verify   (this one)
@@ -17473,7 +17477,7 @@ Recipes are composed from the existing verbs, not a workflow engine: see referen
     # Every attempt would then see the same pre-edit failure, the stall guard would fire, and the loop
     # would report `blocked` while the real work landed in the background, unwatched. The loop is its
     # own supervisor and is the thing meant to be long-running, so it always waits in the foreground. Loop consent rides argv.
-    rm -f "$ldir/attempt-$attempt.rc"; OSRC_LOOP_RUN_ID="$lid-a$attempt" OSRC_NO_AUTODETACH=1 "$SCRIPT_PATH" $([ "${OSRC_SPEND_OK:-0}" = 1 ] && echo --spend-ok) "$verb" ${mflag:+$mflag "$model"} "$aprompt" > "$ldir/attempt-$attempt.out" 2>&1 || echo "$?" > "$ldir/attempt-$attempt.rc"
+    _loop_delegate $([ "${OSRC_SPEND_OK:-0}" = 1 ] && echo --spend-ok) "$verb" ${mflag:+$mflag "$model"} "$aprompt"
     _osrc_loop_needs_approval verify "$lid" "$ldir" "$attempt" "$0 --spend-ok loop resume $lid" && { state="needs-approval"; last_attempt=$(( attempt - 1 )); break; }
     # Defense in depth: if a delegate ever detaches anyway, the check below would silently grade stale
     # files. Refuse to grade rather than emit a confident wrong verdict.
@@ -17503,7 +17507,7 @@ Recipes are composed from the existing verbs, not a workflow engine: see referen
         [ "$remaining" -lt "$check_timeout" ] && check_timeout="$remaining"
       fi
     fi
-    _loop_check "$check_timeout" "$check" "$ldir/check-$attempt.out"; crc=$?
+    _loop_check "$check_timeout" "$check" "$ldir/check-$attempt.out" guarded; crc=$?
     type _verdict_loop >/dev/null 2>&1 && _verdict_loop "$lid" "$attempt" "$crc" "$ldir/check-$attempt.out" "$task"
     cout="$(cat "$ldir/check-$attempt.out" 2>/dev/null)"
     if [ "$crc" -eq 125 ]; then _osrc_loop_notrun verify "$lid" "$attempt" "$ldir"; state="blocked"; break; elif [ "$crc" -eq 124 ]; then
@@ -17618,20 +17622,13 @@ $_lad
 EOF
 }
 
-# cmd_loop_escalate -- bounded loop, cheap->expensive. Same contract as `loop verify`: the EXTERNAL
-# --check is the judge and the goal, --max/--max-minutes are runaway guards rather than targets,
-# the model never marks its own homework, and the loop ends in exactly one honest state
-# (success | blocked | max_turns | max_time) with every attempt + check output on disk. The one
-# difference is WHICH model pays: attempts run on the cheapest ladder rung until the check fails
-# --per-tier times there (or the identical failure repeats, i.e. that model is stuck), and only
-# then does the next rung up get delegated, with the last failure carried across as feedback.
-# Receipts: every attempt appends one row to $ldir/receipts.tsv
-# (attempt<TAB>rung<TAB>model<TAB>tier<TAB>lane<TAB>pass|fail|blocked<TAB>seconds) and each
-# delegation records its own metered entry in the Tab as usual — so "the cheap tier passed and the
-# expensive one never ran" is a visible fact, not an assumption.
+# The ladder checkpoint owns progress and receipts, including interrupted launches.
 cmd_loop_escalate() {
   local ladder_arg="" model="" check="" max="${OSRC_LOOP_MAX:-6}" maxmin="${OSRC_LOOP_MAX_MINUTES:-0}"
-  local pertier="${OSRC_ESCALATE_PER_TIER:-2}" verb=edit task=""
+  local pertier="${OSRC_ESCALATE_PER_TIER:-2}" verb=edit task="" _loop_owner="" _approved_rung=""
+  local lid="${_ladder_id:-}" ldir="" _ladcsv _t0 _pending_attempt=0
+  local -x OSRC_CASH_CAP="${OSRC_CASH_CAP:-}" OSRC_CAPS="${OSRC_CAPS:-}"
+  if [ -n "$lid" ]; then ldir="$OSRC_HOME/loops/$lid"; _loop_ladder_resume "$@"; fi
   while [ $# -gt 0 ]; do case "$1" in
     -m|--model)  [ -n "${2:-}" ] || die "loop escalate: -m needs a model"; _exclude_refuse "$2" "loop escalate"; model="$2"; shift 2 ;;
     --ladder)    [ -n "${2:-}" ] || die "loop escalate: --ladder needs a comma-separated model list, cheapest first"; _exclude_refuse "$2" "loop escalate --ladder"; ladder_arg="$2"; shift 2 ;;
@@ -17648,11 +17645,11 @@ cmd_loop_escalate() {
   [ -n "$check" ] || die "loop escalate needs a --check command. External verification is MANDATORY — the check is the only thing that makes the cheap rung safe to trust, and the only thing that justifies paying for the next one."
   case "$max" in ''|*[!0-9]*) die "loop escalate: --max must be a positive integer" ;; esac
   [ "$max" -ge 1 ] 2>/dev/null || die "loop escalate: --max must be >= 1"
-  case "$maxmin" in ''|*[!0-9.]*|*.*.*) die "loop escalate: --max-minutes must be a number of minutes, e.g. 10 or 0.5 (0 = no time bound)" ;; esac
+  case "$maxmin" in ''|.|*[!0-9.]*|*.*.*) die "loop escalate: --max-minutes must be a number of minutes, e.g. 10 or 0.5 (0 = no time bound)" ;; esac
   case "$pertier" in ''|*[!0-9]*) die "loop escalate: --per-tier must be a positive integer" ;; esac
   [ "$pertier" -ge 1 ] 2>/dev/null || die "loop escalate: --per-tier must be >= 1"
   case "$verb" in edit|yolo) ;; *) die "loop escalate: --verb must be edit or yolo (the loop mutates files to fix them)" ;; esac
-  local _maxsec; _maxsec="$(awk -v m="$maxmin" 'BEGIN{printf "%d", m*60}')"
+  local _maxsec; _maxsec="$(awk -v m="$maxmin" 'BEGIN{printf "%d", (m>0 && m*60<1 ? 1 : m*60)}')"
 
   # Resolve and validate the WHOLE ladder before spending anything on rung 1.
   # The `|| die` is load-bearing, not decorative: _escalate_ladder_report's own `die` runs inside
@@ -17693,22 +17690,12 @@ EOF
     _prank="$_rank"; _i=$(( _i + 1 ))
   done
 
-  local lid ldir _ladcsv
-  lid="$(_new_job_id)"; ldir="$OSRC_HOME/loops/$lid"
-  _mkdir_private "$ldir" || die "loop escalate: cannot create loop dir under $OSRC_HOME/loops"
-  type _osrc_created_record >/dev/null 2>&1 && _osrc_created_record "$ldir" loop "$lid" "" || true
   _ladcsv="$(printf '%s,' "${RUNGS[@]}")"; _ladcsv="${_ladcsv%,}"
-  _loop_meta_write "$ldir" shape escalate task "$task" check "$check" ladder "$_ladcsv" max "$max" max-minutes "$maxmin" \
-    per-tier "$pertier" verb "$verb" started "$(date +%s)" || die "loop escalate: cannot write metadata"
-
-  local _t0; _t0=$(date +%s)
+  local attempt last_attempt rung feedback="" state="max_turns"
+  _loop_ladder_open
   echo "[loop escalate] $lid — goal: \`$check\` passes on the CHEAPEST rung that can do it. Ladder: $_ladcsv. Guards: $max attempt(s) total, $pertier failure(s) per tier$( [ "$_maxsec" -gt 0 ] && printf ', %s min' "$maxmin" )." >&2
-  # Live state on disk from the FIRST second, same as loop verify: a loop you cannot observe
-  # mid-run is a loop you cannot steer or stop.
-  _loop_claim "$ldir" || die "loop escalate: cannot write state"
-
-  local attempt=1 last_attempt=0 rung=0 fails_on_rung=0 feedback="" prev_fail="" have_prev=0 state="max_turns"
   while [ "$attempt" -le "$max" ] && [ "$rung" -lt "$nrung" ]; do
+    if [ "$_maxsec" -gt 0 ] && [ $(( $(date +%s) - _t0 )) -ge "$_maxsec" ]; then state="max_time"; break; fi
     last_attempt="$attempt"
     printf '%s\n' "$attempt" > "$ldir/attempt" 2>/dev/null || die "loop escalate: cannot write attempt"
     printf '%s\n' "$(( rung + 1 ))" > "$ldir/rung" 2>/dev/null || die "loop escalate: cannot write rung"
@@ -17721,8 +17708,7 @@ $feedback"
     # Same foreground contract as loop verify: a detached delegate returns a job id instantly, so the check would grade
     # unwritten files — and a false failure would also spend the next rung's money. The loop always waits.
     local _a0 _ael; _a0=$(date +%s)
-    rm -f "$ldir/attempt-$attempt.rc"; OSRC_LOOP_RUN_ID="$lid-a$attempt" OSRC_NO_AUTODETACH=1 "$SCRIPT_PATH" $(_osrc_escalate_spend_ok "$rung") "$verb" -m "${RUNGS[$rung]}" "$aprompt" > "$ldir/attempt-$attempt.out" 2>&1 || echo "$?" > "$ldir/attempt-$attempt.rc"
-    _osrc_loop_needs_approval escalate "$lid" "$ldir" "$attempt" "$(_osrc_escalate_next "$rung")" && { state="needs-approval"; last_attempt=$(( attempt - 1 )); break; }
+    _loop_ladder_launch || break
     _ael=$(( $(date +%s) - _a0 ))
     local _skip_check=0 _result=fail cout="" crc=0
     if grep -aq '\[auto-detach\]' "$ldir/attempt-$attempt.out" 2>/dev/null; then
@@ -17752,7 +17738,7 @@ $feedback"
           [ "$remaining" -lt "$check_timeout" ] && check_timeout="$remaining"
         fi
       fi
-      _loop_check "$check_timeout" "$check" "$ldir/check-$attempt.out"; crc=$?
+      _loop_check "$check_timeout" "$check" "$ldir/check-$attempt.out" guarded; crc=$?
       type _verdict_loop >/dev/null 2>&1 && _verdict_loop "$lid" "$attempt" "$crc" "$ldir/check-$attempt.out" "$task"
       cout="$(cat "$ldir/check-$attempt.out" 2>/dev/null)"
       if [ "$crc" -eq 125 ]; then _result="notrun"; state="blocked"; _osrc_loop_notrun escalate "$lid" "$attempt" "$ldir"; elif [ "$crc" -eq 124 ]; then
@@ -17768,11 +17754,8 @@ $feedback"
       printf '%s' "$cout" > "$ldir/feedback" 2>/dev/null || die "loop escalate: cannot write feedback"
       [ "$crc" -eq 0 ] && _result=pass
     fi
-    # Per-attempt receipt: which tier ran, on which model and lane, pass/fail, seconds. The
-    # delegation itself records its metered cost to the Tab; this row is the loop-level view that
-    # makes the SAVING visible — a run that ends on tier 1 shows one row and the pricier rungs
-    # nowhere in it.
-    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$attempt" "$(( rung + 1 ))" "${RUNGS[$rung]}" "${RTIERS[$rung]}" "${RLANES[$rung]}" "$_result" "$_ael" >> "$ldir/receipts.tsv" 2>/dev/null || die "loop escalate: cannot write receipt"
+    local decision
+    decision="$(printf '%s' "$cout" | _check_signature | _loop_ladder finish "$_result" "$_ael")" || die "loop escalate: cannot save rung result"
     printf '>>> [loop escalate] receipt: attempt %s · tier %s/%s %s (%s lane) · %s in %ss · %s\n' \
       "$attempt" "$(( rung + 1 ))" "$nrung" "${RUNGS[$rung]}" "${RLANES[$rung]}" \
       "$(printf '%s' "$_result" | tr 'a-z' 'A-Z')" "$_ael" "$(_lane_cost_disclosure "${RLANES[$rung]}")" >&2
@@ -17782,33 +17765,17 @@ $feedback"
       echo "[loop escalate] $lid: acceptance check PASSED on attempt $attempt (tier $(( rung + 1 ))/$nrung, ${RUNGS[$rung]})." >&2
       break
     fi
-    # Failed. Two escalation triggers, both meaning "THIS tier is not converging":
-    #   stall  — the identical check failure twice on this rung (timestamps/run-ids normalized away
-    #            by _check_signature, same as loop verify): the feedback is not moving this model.
-    #   budget — --per-tier failures spent on this rung.
-    # The response is ESCALATION, not blocked, because the loop still has untried capability above;
-    # only the last rung failing turns it into blocked. The newest check output always becomes the
-    # feedback for whoever runs next, so a fresh rung inherits exactly where the last one got to.
-    local csig _esc_why=""; csig="$(printf '%s' "$cout" | _check_signature)"
-    if [ "$have_prev" = "1" ] && [ "$csig" = "$prev_fail" ]; then
-      _esc_why="the check reported the same failures twice on tier $(( rung + 1 )) (${RUNGS[$rung]}) — this model is stuck"
-    fi
-    fails_on_rung=$(( fails_on_rung + 1 ))
-    if [ -z "$_esc_why" ] && [ "$fails_on_rung" -ge "$pertier" ]; then
-      _esc_why="$pertier failed attempt(s) on tier $(( rung + 1 )) (${RUNGS[$rung]})"
-    fi
     feedback="$cout"
-    if [ -n "$_esc_why" ]; then
+    if [ "$decision" != stay ]; then
       if [ $(( rung + 1 )) -lt "$nrung" ]; then
-        echo "[loop escalate] $lid: $_esc_why — escalating to tier $(( rung + 2 )) (${RUNGS[$(( rung + 1 ))]})." >&2
-        rung=$(( rung + 1 )); fails_on_rung=0; have_prev=0; prev_fail=""
+        case "$decision" in stall) decision="repeated the same failure" ;; budget) decision="used all $pertier retries" ;; esac
+        echo "[loop escalate] $lid: tier $(( rung + 1 )) $decision, escalating to tier $(( rung + 2 )) (${RUNGS[$(( rung + 1 ))]})." >&2
+        rung=$(( rung + 1 ))
       else
         state="blocked"
-        echo "[loop escalate] $lid: $_esc_why, and there is no rung left — every tier on the ladder failed the check. Stopping for a human. Inspect $ldir — the last check output shows how close the top rung got." >&2
+        echo "[loop escalate] $lid: every tier failed the check. Inspect $ldir." >&2
         break
       fi
-    else
-      prev_fail="$csig"; have_prev=1
     fi
     # Time guard: checked BETWEEN attempts so a run in progress is never abandoned half-done.
     if [ "$_maxsec" -gt 0 ] && [ $(( $(date +%s) - _t0 )) -ge "$_maxsec" ]; then
