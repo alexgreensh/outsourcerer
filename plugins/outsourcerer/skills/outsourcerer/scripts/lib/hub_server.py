@@ -29,7 +29,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import socketserver
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # -I omits the script directory
-from hub_cards import Cards
+from hub_cards import ANSWER_ID as ID_RE, Cards
 sys.path.pop(0)
 
 
@@ -61,7 +61,6 @@ WATCH_DIRS = ("jobs", "hub", "owners", "remote", "autodetach", "review")
 # Under hub/, only these hold user state the export reads; the rest is bookkeeping.
 HUB_WATCH_SUBDIRS = ("decisions", "projects", "status", "seen")
 WATCH_FILES = ("rate-limits.json",)
-ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}--[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 # Project slugs, same rule as hub.sh _osrc_hub_slug_ok: no leading dot, <=128.
 # Always fullmatch: re.match with "$" also accepts a trailing newline.
 SLUG_RE = re.compile(r"^[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}$")
@@ -553,20 +552,7 @@ class Hub:
             return {"generated_at": int(time.time()), "projects": []}, str(e)[:300]
 
     def answers(self):
-        out = {}
-        try:
-            names = os.listdir(self.answers_dir)
-        except OSError:
-            return out
-        for n in names:
-            if not n.endswith(".json"):
-                continue
-            try:
-                with open(os.path.join(self.answers_dir, n), encoding="utf-8") as f:
-                    out[n[:-5]] = json.load(f)
-            except Exception:
-                continue
-        return out
+        return self.cards.page_answers()
 
     def write_answer(self, body):
         return self.cards.write_answer(body, ID_RE, self._safe_write)

@@ -25,13 +25,8 @@ EOF
 }
 
 # CLAUDE_CODE_CHILD_SESSION proves nothing here: Claude Code sets it in every shell, the orchestrator's included.
-_rules_relay() {
-  local _OL_SELF="" _OL_SELF_KIND="" quote
-  _rules_scan "${1:-}" || return 1
-  quote="$(printf '%s' "${1:-}" | _ft_jq -Rsec '.[0:500] | select(test("\\S"))')" || {
-    echo "--said needs the user's exact words about this question." >&2
-    return 2
-  }
+_rules_relay_session() {
+  local _OL_SELF="" _OL_SELF_KIND=""
   if [ -n "${OSRC_JOB_DIR:-}${OSRC_JOB_TOKEN:-}${CI:-}" ] ||
       ! declare -F _osrc_proof_in_lane >/dev/null || _osrc_proof_in_lane ||
       ! declare -F _osrc_lane_self >/dev/null || ! _osrc_lane_self ||
@@ -39,7 +34,18 @@ _rules_relay() {
     echo "Only a registered orchestrator outside a lane, job or CI can relay --said." >&2
     return 1
   fi
-  _ft_jq -cn --arg session "$_OL_SELF" --argjson words "$quote" --arg full "$1" \
+  printf '%s' "$_OL_SELF"
+}
+
+_rules_relay() {
+  local session quote
+  _rules_scan "${1:-}" || return 1
+  quote="$(printf '%s' "${1:-}" | _ft_jq -Rsec '.[0:500] | select(test("\\S"))')" || {
+    echo "--said needs the user's exact words about this question." >&2
+    return 2
+  }
+  session="$(_rules_relay_session)" || return 1
+  _ft_jq -cn --arg session "$session" --argjson words "$quote" --arg full "$1" \
     '{answered_by:"person",relayed_by:$session,said:$words}
       + (if ($full|length)>500 then {said_truncated:true} else {} end)'
 }

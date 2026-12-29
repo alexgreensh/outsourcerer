@@ -10,6 +10,7 @@ WORD = r"([a-z][a-z_-]*\??)"
 JSON_STATE = r'(?<!check)\.state *= *\\?"' + WORD + r'\\?"'
 # How each machine writes its state in the code.
 WRITES = {
+    "hub_answer": r'\breturn "' + WORD + r'"',
     "difference": r'coverage\["assignment"\] = "' + WORD + r'"',
     "room_lifetime": r"\broomState = '" + WORD + "'",
     "room_record": r"\brecordState = '" + WORD + "'",
@@ -41,7 +42,7 @@ WRITES = {
     "lane": r"printf (live|ready|done|failed|gone)\b",
 }
 # Only these functions count, where the same words mean something else in the rest of the file.
-INSIDE = {"loop": {"cmd_loop", "cmd_loop_escalate", "_loop_claim"}}
+INSIDE = {"loop": {"cmd_loop", "cmd_loop_escalate", "_loop_claim"}, "hub_answer": {"answer_state"}}
 # Lines that write some machine's state; a file with one must be on the map.
 ANY_WRITE = re.compile(JSON_STATE + r'|(?:echo|printf)[^|#]*> *"\$\w+/(?:state|status)"')
 HEAD = re.compile(r"<!-- machine: (\w+); files: ([^;]+); start: (\S+); final: ([^;]*?)(?:; derived: ([^;]*?))? -->")
@@ -57,7 +58,7 @@ def written(machine, files):
     for path in files:
         function = ""
         for line in code_lines(path):
-            opened = re.match(r"(\w+)\(\)", line)
+            opened = re.match(r"def (\w+)\(" if path.suffix == ".py" else r"(\w+)\(\)", line)
             function = opened[1] if opened else function
             if machine in INSIDE and function not in INSIDE[machine]:
                 continue

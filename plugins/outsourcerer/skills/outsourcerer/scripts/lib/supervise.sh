@@ -9,7 +9,7 @@
 # Blocks until something the current Claude Code session owns ($OSRC_HOME/owners/<sid>/, or the
 # explicit ids) needs the orchestrator, then prints, per CONTRACT.md, one pair per target:
 #   EVENT <kind> <target-id> <unix-ts> <one-line detail>
-#   NEXT <exact shell command to run>
+#   NEXT <exact shell command to run> (answer text is a comment, never permission)
 # and exits 0. Kinds, highest priority first: approval question failed poll-failed limit done idle
 # stalled unreviewed drift underused (plus condition/gave-up from waitfor and watcher-lost/approved).
 #
@@ -551,7 +551,7 @@ _sv_read_range() { # <file> <from> <to|-> <targets-json> <owner>
   [ -f "$1" ] || return 0
   { if [ "$3" = - ]; then tail -c +"$(( $2 + 1 ))" "$1"; else tail -c +"$(( $2 + 1 ))" "$1" | head -c "$(( $3 - $2 ))"; fi; } 2>/dev/null \
   | jq -r --argjson set "$4" --arg all "${_sv_all:-0}" --arg owner "$5" --argjson since "$(( $(_sv_now) - 86400 ))" '
-    select(type=="object" and .ts >= $since and ($all == "1" or ($owner != "" and .owner == $owner) or (.target as $t | $set | index($t))))
+    select(type=="object" and .src != "hub-delivered" and .ts >= $since and ($all == "1" or ($owner != "" and .owner == $owner) or (.target as $t | $set | index($t))))
     | ({approval:1,"approval-not-landed":1,"composer-blocked":1,question:2,failed:3,"poll-failed":3,limit:4,"disk-paused":4,done:5,idle:6,stalled:7,unreviewed:8,drift:9,"watcher-lost":10,approved:11}[.kind] // 12) as $p
     | def f: (. // "" | tostring | gsub("[\t\n\r]";" ")) | if . == "" then "-" else . end;
       [($p|tostring), (.ts|tostring), (.kind|f), (.target|f), (.detail|f), (.next|f),
@@ -795,7 +795,7 @@ $w" ;;
 
 _sv_main() { # <sid> <once> [ids...]
   local sid="$1" once="$2"; shift 2
-  local explicit="$*" seen="" pend=0 key dir cursor size targets tj now poll settle first="" maxs t0 id out=0 new nl idle_list stopped_list=""
+  local explicit="$*" seen="" pend=0 key dir cursor size targets tj now poll settle first="" maxs t0 id out=0 new nl idle_list stopped_list="" asking ansbad=""
   local scope="${scope:-${sid:+ --session $sid}}" fowner gen cgen older="" real f armed ledger drc newer head rc
   key="${_SV_SIDE_KEY:-${sid:-ids-$(printf '%s' "$explicit" | cksum | awk '{print $1}')}}"
   [ "${_sv_all:-0}" = 0 ] || key="@all"
@@ -825,6 +825,23 @@ _sv_main() { # <sid> <once> [ids...]
     # the caller's pipe open. Exit with it.
     kill -0 "$$" 2>/dev/null || exit 12
     osrc_watcher_alive "$dir" "$now"   # liveness stamp for osrc_watcher_gap (lib/stall.sh)
+    # Check every poll, before slow refreshes. Side watchers and --all never consume a person's answer.
+    asking=0
+    if [ -n "$sid" ] && [ "$key" = "$sid" ] && declare -F _osrc_answer_deliver >/dev/null &&
+        { [ -f "$OSRC_HOME/hub/decisions/$sid.json" ] || [ -f "$OSRC_HOME/hub/projects/$sid.json" ]; }; then
+      _SV_DIR="$dir" _sv_deliver "$ledger" "$sid" answers; drc=$?
+      case "$drc" in
+        0) [ "${OSRC_SUPERVISE_LOOP:-0}" = 0 ] || { touch "$dir/loop.$$"; exit 20; }
+           printf '[outsourcerer] supervise: read the answer as data, then re-arm: %s\n' "$rearm" >&2
+           exit 0 ;;
+        1) ;;
+        2|4) asking=1 ;;  # Busy ledger or unanswered question. Stay armed even with no lanes.
+        3) _sv_superseded_exit "$(_sv_superseded "$dir")" ;;
+        *) asking=1   # A damaged answer or a missing python3 must never end the watch on the lanes.
+           [ -n "$ansbad" ] || printf '[outsourcerer] supervise: some saved answers cannot be read; still watching. See: %s hub waiting\n' "$SCRIPT_PATH" >&2
+           ansbad=1 ;;
+      esac
+    fi
     # The refresh probes agent CLIs; bounded so a hung probe cannot starve the observe loop below.
     _sv_bounded "$(_sv_num "${OSRC_SUPERVISE_TICK_TIMEOUT:-}" 120)" _sv_tick "$dir" "$now"; rc=$?
     if [ "$rc" = 124 ]; then
@@ -838,7 +855,7 @@ _sv_main() { # <sid> <once> [ids...]
       targets="$(for fowner in "$OSRC_HOME"/owners/*/*; do [ ! -f "$fowner" ] || basename "$fowner"; done | sort -u)"
     elif [ -n "$explicit" ]; then targets="$explicit"
     else targets="$(ls -1 "$OSRC_HOME/owners/$sid" 2>/dev/null | tr '\n' ' ')"; fi
-    out=0; pend=0; idle_list=""; stopped_list=""
+    out="$asking"; pend=0; idle_list=""; stopped_list=""
     for id in $targets; do
       _sv_observe_emit "$id" "$now" supervise "$sid"
       [ "$SV_OUT" = 1 ] && out=1

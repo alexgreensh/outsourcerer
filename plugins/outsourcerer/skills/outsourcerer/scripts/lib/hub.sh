@@ -976,17 +976,17 @@ cmd_hub_mc() {
   if type _osrc_mc_open_url >/dev/null 2>&1; then _osrc_mc_open_url "$url"; _osrc_mc_mark_opened
   else python3 -I -c 'import sys, webbrowser; webbrowser.open(sys.argv[1])' "$url" >/dev/null 2>&1 || true; fi
 }
-
 cmd_hub() {
   local sub="${1:-}"
   case "$sub" in
     export) shift; cmd_hub_export "$@" ;;
     cards) shift; cmd_hub_cards "$@" ;;
+    waiting|answer|answers|door) cmd_hub_answers "$@" ;;
     serve) shift; cmd_hub_serve "$@" ;;
     limits) shift; type cmd_hub_limits >/dev/null 2>&1 || die "hub limits: lib/hub-limits.sh is missing"; cmd_hub_limits "$@" ;;
     link) shift; type cmd_hub_link >/dev/null 2>&1 || die "hub link: lib/hub-phone.sh is missing"; cmd_hub_link "$@" ;;
     report) shift; type cmd_hub_report >/dev/null 2>&1 || die "hub report: lib/hub-report.sh is missing"; cmd_hub_report "$@" ;;
-    *) die "hub: export [--project SLUG] | serve [--port N] [--no-open] [--new-token] | limits | report --status/--pct/--eta/--next/--name/--ask/--done-ask | cards --help | link [<url>|off|on|synced [<id>]|--clear]" ;;
+    *) die "hub: export [--project SLUG] | serve [--port N] [--no-open] [--new-token] | limits | report --status/--pct/--eta/--next/--name/--ask/--done-ask | waiting [--json] | answer --help | answers [--json] | door open|close|ls | cards --help | link [<url>|off|on|synced [<id>]|--clear]" ;;
   esac
 }
 
