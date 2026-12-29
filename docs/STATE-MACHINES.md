@@ -129,6 +129,21 @@ An ended attempt keeps its own result even when a retry starts.
 | fixed | collect a completed answer | covered | `_fanout_collect` |
 | fixed | launch failure, timeout, cancellation or missing answer | uncovered | `_fanout_collect` |
 
+## Devin HOME cleanup
+
+The job and a later sweep can both see the same entry. Report a conflict
+only where a copy remains. An inaccessible entry still needs attention.
+
+<!-- machine: devin_harvest; files: lib/devin-mcp.sh; start: staged; final: returned parked retained; derived: staged returned -->
+
+| From | Event | To | Code |
+|---|---|---|---|
+| staged | job exits or a sweep resumes after cancellation or timeout | staged | `_dv_lean_home_cleanup` |
+| staged | move succeeds or another cleanup already removed the entry | returned | `_dv_overlay_harvest` |
+| staged | write-back fails or conflicts and the job copy moves to kept | parked | `_dv_keep` |
+| staged | parking fails and the source still exists or cannot be checked | retained | `_dv_keep` |
+| retained | a later sweep retries cleanup | staged | `_dv_sweep_dead_homes` |
+
 ## Heavy admission
 
 Each `heavy run` holds its place by process ID and start time. Its supervisor hands

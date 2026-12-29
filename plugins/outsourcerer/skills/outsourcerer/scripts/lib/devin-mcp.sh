@@ -142,33 +142,56 @@ _dv_changed_since_start() {
   [ -n "$(find -H "$1" -prune -newer "$2.pid" 2>/dev/null)" ]
 }
 
-# _dv_keep <staged-entry> <overlay-root> <why> -> park the job's version outside the overlay; rc1.
-_dv_keep() {
-  local e="$1" root="$2" rel dest
-  rel="${e#"$root"/}"; dest="$(_dv_jobs_dir)/kept/$(basename "$root")/$rel"
-  if mkdir -p "$(dirname "$dest")" 2>/dev/null && mv "$e" "$dest" 2>/dev/null; then
-    printf '[outsourcerer] WARN: Devin job left ~/%s alone (%s); the job'"'"'s version is at %s\n' "$rel" "$3" "$dest" >&2
+# A sibling sweep can win between the glob, the move and the fallback.
+# Treat a failed lookup under an unsearchable directory as inconclusive.
+_dv_gone() {
+  local path="$1"
+  [ ! -e "$path" ] && [ ! -L "$path" ] || return 1
+  while [[ "$path" == */* ]]; do
+    path="${path%/*}"
+    if [ -e "$path" ] || [ -L "$path" ]; then
+      [ -d "$path" ] && [ -x "$path" ]; return
+    fi
+  done
+  return 1
+}
+
+_dv_harvest_warn() {
+  if [ "$1" = parked ]; then
+    printf '[outsourcerer] WARN: Devin job left ~/%s alone (%s); the job'"'"'s version is at %s\n' "$2" "$3" "$4" >&2
   else
-    printf '[outsourcerer] WARN: Devin overlay cleanup kept %s (%s; could not park it)\n' "$e" "$3" >&2
+    printf '[outsourcerer] WARN: Devin overlay cleanup kept %s (%s; could not park it)\n' "$2" "$3" >&2
   fi
   return 1
 }
 
+# _dv_keep <staged-entry> <overlay-root> <why> -> rc1 only for a real or unresolved conflict.
+_dv_keep() {
+  local e="$1" root="$2" rel dest
+  _dv_gone "$e" && return 0
+  rel="${e#"$root"/}"; dest="$(_dv_jobs_dir)/kept/$(basename "$root")/$rel"
+  if mkdir -p "$(dirname "$dest")" 2>/dev/null && [ ! -e "$dest" ] && [ ! -L "$dest" ] &&
+     mv -n "$e" "$dest" 2>/dev/null && _dv_gone "$e"; then
+    _dv_harvest_warn parked "$rel" "$3" "$dest"; return
+  fi
+  _dv_gone "$e" || _dv_harvest_warn retained "$e" "$3"
+}
+
 # _dv_put <src-file> <dst> -> replace dst with src's content; a symlink dst is written through.
 _dv_put() {
-  if [ -L "$2" ]; then cat "$1" > "$2" && rm -f "$1"; else mv -f "$1" "$2"; fi
+  if [ -L "$2" ]; then cat < "$1" > "$2" && rm -f "$1"; else mv -f "$1" "$2"; fi
 }
 
 # _dv_harvest_file <staged-file> <real-path> <overlay-root>
 _dv_harvest_file() {
   local e="$1" dst="$2" root="$3"
   if [ ! -e "$dst" ] && [ ! -L "$dst" ]; then
-    mkdir -p "$(dirname "$dst")" 2>/dev/null && mv "$e" "$dst" 2>/dev/null && return 0
-    _dv_keep "$e" "$root" "could not move it back"; return 1
+    mkdir -p "$(dirname "$dst")" 2>/dev/null && mv -n "$e" "$dst" 2>/dev/null && _dv_gone "$e" && return 0
+    _dv_keep "$e" "$root" "could not move it back"; return
   fi
-  [ -f "$dst" ] || { _dv_keep "$e" "$root" "the real path is not a regular file"; return 1; }
-  _dv_changed_since_start "$dst" "$root" && { _dv_keep "$e" "$root" "it changed in your HOME while the job ran"; return 1; }
-  _dv_put "$e" "$dst" 2>/dev/null || { _dv_keep "$e" "$root" "write-back failed"; return 1; }
+  [ -f "$dst" ] || { _dv_keep "$e" "$root" "the real path is not a regular file"; return; }
+  _dv_changed_since_start "$dst" "$root" && { _dv_keep "$e" "$root" "it changed in your HOME while the job ran"; return; }
+  _dv_put "$e" "$dst" 2>/dev/null || _dv_keep "$e" "$root" "write-back failed"
 }
 
 # _dv_harvest_shadow <staged-shadow> <real-path> <overlay-root> -> our generated MCP list is dropped;
@@ -177,11 +200,11 @@ _dv_harvest_shadow() {
   local e="$1" dst="$2" root="$3" rel sum tmp
   rel="${e#"$root"/}"
   [ "$rel" = ".config/devin/mcp_config.json" ] && { rm -f "$e"; return 0; }
-  sum="$(cksum < "$e" 2>/dev/null)"
+  sum="$(cksum 2>/dev/null < "$e")" || { _dv_gone "$e" && return 0; }
   if [ -n "$sum" ] && [ -f "$root.manifest" ] && grep -qxF "$rel	$sum" "$root.manifest"; then rm -f "$e"; return 0; fi
   [ -e "$dst" ] || [ -L "$dst" ] || { _dv_harvest_file "$e" "$dst" "$root"; return; }
-  [ -f "$dst" ] || { _dv_keep "$e" "$root" "the real path is not a regular file"; return 1; }
-  _dv_changed_since_start "$dst" "$root" && { _dv_keep "$e" "$root" "it changed in your HOME while the job ran"; return 1; }
+  [ -f "$dst" ] || { _dv_keep "$e" "$root" "the real path is not a regular file"; return; }
+  _dv_changed_since_start "$dst" "$root" && { _dv_keep "$e" "$root" "it changed in your HOME while the job ran"; return; }
   tmp="$e.osrc-merge"
   if have jq && ( umask 077; jq -s '.[0] as $j | .[1] as $r
       | if ($j | type) != "object" or ($r | type) != "object" then error("not objects") else . end
@@ -216,7 +239,7 @@ _dv_overlay_harvest() {
       _dv_keep "$e" "$root" "could not move it back" || kept=1
     fi
   done
-  rmdir "$sdir" 2>/dev/null || kept=1
+  rmdir "$sdir" 2>/dev/null || _dv_gone "$sdir" || kept=1
   return "$kept"
 }
 

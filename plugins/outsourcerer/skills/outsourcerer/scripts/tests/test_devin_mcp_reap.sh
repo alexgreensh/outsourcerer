@@ -129,6 +129,15 @@ mkdir -p "$OSRC_HOME/dv-jobs/home.nopid1"
 [ -d "$OSRC_HOME/dv-jobs/home.nopid1" ] && ok "a fresh overlay with no pid file yet is not swept" || bad "fresh pid-less overlay swept"
 rm -rf "$OSRC_HOME/dv-jobs"
 
+# A second sweep may already have returned a whole directory and removed the root.
+S="$OSRC_HOME/dv-jobs/home.raced"
+mkdir -p "$S/work"; echo saved > "$S/work/note"
+( . "$DLIB"
+  _agy_move_back() { mv "$1" "$2" && rmdir "$S"; return 1; }
+  _dv_lean_home_cleanup "$S" ) 2>"$TMP/raced.err" &&
+  [ ! -s "$TMP/raced.err" ] && [ "$(cat "$HOME/work/note")" = saved ] &&
+  ok "a completed sibling sweep is quiet" || bad "warning after directory returned: $(cat "$TMP/raced.err")"
+
 # --- 6. wiring ----------------------------------------------------------------------------------------
 grep -q '_osrc_dv_job "$_dverr"' "$SRC" && ok "delegate runs devin through _osrc_dv_job" || bad "delegate does not use _osrc_dv_job"
 

@@ -57,6 +57,14 @@ Mac can sit at 95%), or available memory falls below `OSRC_FACTORY_LANE_MB` (768
 `outsourcerer bg --force run "task"` to skip the pressure check and pass earlier waiters.
 The job still takes a slot. `OSRC_JOBS_MAX=0` disables both checks. Nested jobs still skip both.
 
+### Recover a Devin job's conflicting HOME edit
+
+After `outsourcerer --provider devin run "review this change"`, cleanup returns
+new files to HOME. If you edited the same file, compare your copy with the path
+in the warning under `$OSRC_HOME/dv-jobs/kept/`. If parking failed, look at the
+reported overlay path instead. A second cleanup that finds the file already
+moved stays quiet.
+
 ### Queue a local heavy command
 
 Use `heavy where` to preview the size and queue decision without starting a command or

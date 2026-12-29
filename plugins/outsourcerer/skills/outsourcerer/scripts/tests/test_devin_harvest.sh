@@ -70,5 +70,33 @@ _dv_lean_home_cleanup "$S" 2>"$TMP/warn2"; rm -f "$S.pid"
 grep -rqs T3-job "$OSRC_HOME/dv-jobs" && grep -q 'config.json' "$TMP/warn2" && ok "the job's conflicting config.json is kept and reported" || bad "job's config.json lost or unreported"
 [ ! -e "$S" ] && ok "the conflicting overlay is still removed" || bad "overlay 2 left: $(ls -A "$S")"
 
+# A sibling sweep took the entry after the existence check but before our mv.
+S="$OSRC_HOME/dv-jobs/home.race"
+mkdir -p "$S"
+echo delivered > "$S/.race"
+( mv() { command mv "$@"; return 1; }
+  _dv_overlay_harvest "$S" "$HOME" "" ) 2>"$TMP/race.err" &&
+  [ ! -s "$TMP/race.err" ] && [ ! -e "$S" ] && [ "$(cat "$HOME/.race")" = delivered ] &&
+  ok "an already returned file is quiet" || bad "spurious file warning: $(cat "$TMP/race.err")"
+
+# mv -n can succeed without moving anything. Preserve both versions, even on a later sweep.
+mkdir -p "$S"
+echo staged > "$S/.late"
+( mv() { if [ "${3:-}" = "$HOME/.late" ]; then echo concurrent > "$HOME/.late"; fi; command mv "$@"; }
+  _dv_overlay_harvest "$S" "$HOME" "" ) 2>"$TMP/late.err"
+rc=$?; parked="$OSRC_HOME/dv-jobs/kept/home.race/.late"
+[ "$rc" -eq 1 ] && [ "$(cat "$parked")" = staged ] && [ "$(cat "$HOME/.late")" = concurrent ] &&
+  grep -qF "$parked" "$TMP/late.err" && ok "a late HOME write survives and the job copy is reported" ||
+  bad "late HOME write or job copy lost"
+mkdir -p "$S"
+echo another > "$S/.late"
+if _dv_overlay_harvest "$S" "$HOME" "" 2>"$TMP/kept.err"; then
+  bad "a real parking failure must fail cleanup"
+elif [ "$(cat "$S/.late")" = another ] && [ "$(cat "$parked")" = staged ] && grep -qF "kept $S/.late" "$TMP/kept.err"; then
+  ok "a parking collision preserves both job copies and reports the leftover"
+else
+  bad "parking collision lost or misreported a job copy"
+fi
+
 echo "test_devin_harvest: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
