@@ -67,8 +67,13 @@ def parse(raw, model, text, doc):
 def known(check, base):
     """A draft can quote the complaint itself, such as "Send is missing". The page never shows that text."""
     op, *args = check["entry"]["proof"][0]
-    return op not in ("expect visible", "expect text") or bool(drive_map.git(
-        "grep", "-l", "-i", "-F", "-e", args[0], base, "--", ":(top)", ":(top,exclude).outsourcerer", optional=True))
+    if op not in ("expect visible", "expect text"):
+        return True
+    # A label such as "Finished (1)" is built from words and a count, so look for its phrases.
+    words = re.findall(r"[^\W\d_]+(?:[ '’-][^\W\d_]+)*", args[0])
+    return bool(words) and all(drive_map.git(
+        "grep", "-l", "-i", "-F", "-e", w, base, "--", ":(top)", ":(top,exclude).outsourcerer", optional=True)
+        for w in words)
 
 
 def draft(scratch, model, text, doc, deadline):

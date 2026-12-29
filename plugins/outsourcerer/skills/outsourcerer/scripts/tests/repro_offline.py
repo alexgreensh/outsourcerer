@@ -290,6 +290,11 @@ class Cases(unittest.TestCase):
         self.assertIn("proves nothing", r["reason"])
         self.assertFalse(self.seen)
 
+    def test_counted_label(self):
+        for target, expected in (("Draft receipt (12)", True), ("(12)", False), ("Draft receipt: gone", False)):
+            check = dict(entry=dict(proof=[["expect text", target]]))
+            self.assertEqual(drafts.known(check, self.old), expected, target)
+
     def test_symptoms(self):
         for op, symptom in (("expect no console error", "console errors"),
                             ("expect nothing overflows sideways", "overflow")):
@@ -425,6 +430,7 @@ class Sensitivity(unittest.TestCase):
             (repro, "hold", 'question = drafts.REVIEW + " " + question', "pass", "good_draft"),
             (drafts, "parse", 'raise ValueError("Expected only job, steps and expect")', "return None", "worker_lie"),
             (drafts, "parse", "if named:", "if True:", "invented"),
+            (drafts, "known", "for w in words)", "for w in [args[0]])", "counted_label"),
             (repro, "run", "if check and not drafts.known(check, base):", "if False:", "quoted_complaint"),
             (drafts, "parse", 'and "no overflow" not in report', "", "symptoms"),
             (drafts, "parse", 'and "no console error" not in report', "", "symptoms"),
