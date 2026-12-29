@@ -331,7 +331,10 @@ def run(args, output, pin):
             transition("starting")
         # A failure already seen stands, even when the remaining jobs could not be checked.
         seen = report["states"][-1] == "driving" and any(r["result"] == "failed" for r in report["entries"])
-        transition("failed" if seen else "could_not_check")
+        if seen:
+            transition("failed")
+        else:
+            transition("could_not_check")
     finally:
         if report["states"]:
             report["result"] = report["states"][-1]
