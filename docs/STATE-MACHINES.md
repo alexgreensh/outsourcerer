@@ -714,7 +714,8 @@ The default cache lifetime is 60 seconds. A missing or damaged cache supplies no
 | From | Event | To | Code |
 |---|---|---|---|
 | absent | Start or resume after cache loss | checking | `_osrc_done_check` |
-| checking | Competing poll waits for a future scan, reclaim after timeout plus 60 seconds | checking | `_osrc_done_check_lock_inner` |
+| checking | Competing poll uses cached result while lock is fresh | checking | `_osrc_done_check` |
+| checking | Lock older than timeout plus 60 seconds no longer consumes capacity | absent | `_osrc_done_check_stale` |
 | checking | Nonzero exit or timeout | not-done | `_osrc_done_check_run` |
 | checking | Exit zero for unchanged command and directory | done | `_osrc_done_check_run` |
 | checking | Cancel contract, late result ignored | absent | `osrc_done_clear` |
