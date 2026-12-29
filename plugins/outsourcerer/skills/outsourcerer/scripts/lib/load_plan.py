@@ -530,6 +530,8 @@ class GroupInterrupt:
         if self.peer is None:
             return False
         try:
+            # The terminal signals the group one process at a time. Let the peer get its copy.
+            time.sleep(.02)
             os.write(self.peer.stdin.fileno(), b"?")
             reply = self.read(.2)
             if reply in (b"G", b"D"):
