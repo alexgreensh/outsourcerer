@@ -266,6 +266,7 @@ class H(http.server.BaseHTTPRequestHandler):
         b = json.dumps({"proof": "0" * 64}).encode(); self.send_response(200); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
     do_GET = do_POST = _any
     def log_message(self, *a): pass
+import socket; socket.getfqdn = lambda *a: "localhost"   # a reverse lookup can hang for half a minute on a macOS runner
 s = http.server.HTTPServer(("127.0.0.1", 0), H); print(s.server_address[1], flush=True); s.serve_forever()
 PY
   : > "$TMP/f50.log"; python3 -I "$TMP/f50-listen.py" "$TMP/f50.log" > "$TMP/f50.port" & PIDS="$PIDS $!"

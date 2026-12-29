@@ -17,6 +17,30 @@ fail() { printf 'FAIL: %s\n' "$1" >&2; exit 1; }
 python3 -I "$D/keycard_sites.py" || fail "worker launch outside the filter"
 ok "class check recognizes direct launches and verifies terminal launch paths"
 
+# Windows cannot replace a process. The worker has to be waited for, its exit code kept.
+python3 -I - "$D/../lib/keycard.py" <<'PY' || fail "Windows launch"
+import importlib.util, os, sys
+from unittest.mock import patch
+spec = importlib.util.spec_from_file_location("keycard", sys.argv[1])
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+class Windows:
+    name = "nt"
+    def __getattr__(self, key):
+        if key.startswith("exec"):
+            raise AssertionError("exec used")
+        return getattr(os, key)
+argv = ["keycard", "codex", "", "", "/none", "sh", "-c", 'test "$1" = "a \'b\' \\$c" && exit 7', "_", "a 'b' $c"]
+with patch.object(m, "os", Windows()), patch.object(m, "filtered", return_value=dict(os.environ)), patch.object(sys, "argv", argv):
+    try:
+        m.main()
+    except SystemExit as e:
+        assert e.code == 7, e.code
+    else:
+        raise AssertionError("did not exit")
+PY
+ok "a Windows launch waits for the worker, keeps its arguments and returns its exit code"
+
 cat > "$T/bin/codex" <<'FAKE'
 #!/usr/bin/env bash
 case "$*" in *test-value-9*) exit 87 ;; esac

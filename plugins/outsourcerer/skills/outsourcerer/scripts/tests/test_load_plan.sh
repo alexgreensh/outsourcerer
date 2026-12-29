@@ -177,7 +177,8 @@ class Planner(unittest.TestCase):
         out = call("run", "ok")
         self.assertEqual(out.count("cloud start heavy-"), 1, out)
         self.assertIn("--vehicle codex --sha abc", out)
-        self.assertEqual(call("run", "denied", desk).count("bg --on desk run"), 1)
+        out = call("run", "denied", desk)
+        self.assertEqual(out.count("bg --on desk run"), 1, out)
         # Looking for another place used to hold the command back, then suggest canceling a running one.
         out = call("run", "slow", desk)
         self.assertLess(out.index("admitted"), out.index("checked"), out)

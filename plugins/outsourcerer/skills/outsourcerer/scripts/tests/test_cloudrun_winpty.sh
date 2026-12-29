@@ -109,9 +109,9 @@ lo="$( gitbash; OSRC_CLOUD_LAUNCH_WAIT=10 _cloudrun_launch claude /dev/null "do 
 ref="$(sed -n 2p <<<"$lo")"
 [ $rc -eq 0 ] && [ "$ref" = "url:https://claude.ai/code/session_winpty92" ] \
   && ok "launch on Git Bash returns the session link (claude got a terminal)" || bad "launch rc=$rc out='$lo' log=$(cat "$CD/a.log" 2>/dev/null)"
-exp="$(printf '<%s>\n' -Xallow-non-tty -Xplain "$CLI" --cloud "do the brief" --model opus)"
+exp="$(printf '<%s>\n' -Xallow-non-tty -Xplain python3 -I "$_KEYCARD_PY" claude opus "" "$_KEYCARD_CONFIG" "$CLI" --cloud "do the brief" --model opus)"
 got="$(sed -n '/^</p' "$WP_LOG")"
-[ "$got" = "$exp" ] && ok "broker ran: winpty -Xallow-non-tty -Xplain <claude> --cloud <pack> --model opus" \
+[ "$got" = "$exp" ] && ok "broker ran: winpty -Xallow-non-tty -Xplain <environment filter> <claude> --cloud <pack> --model opus" \
   || bad "winpty argv: got [$got] want [$exp]"
 grep -qx "cwd=$ROOT" "$WP_LOG" && ok "claude runs in the repo root" || bad "winpty cwd: $(grep cwd= "$WP_LOG")"
 grep -q 'session_winpty92' "$CD/a.log" && ok "claude's output is copied into the launch log" || bad "launch log: $(cat "$CD/a.log")"

@@ -447,9 +447,9 @@ _ws_spawn() { # start the detached loop unless one runs; never blocks the caller
   target="$(sed -n 's/^# script: //p' "$l" 2>/dev/null)"
   [ -f "$target" ] && _ws_follows "$target" || return 1
   if command -v setsid >/dev/null 2>&1; then
-    setsid nohup "$BASH" "$l" </dev/null >>"$(_ws_root)/service.log" 2>&1 7>&- 8>&- 9>&- &
+    env -u OSRC_SOURCED setsid nohup "$BASH" "$l" </dev/null >>"$(_ws_root)/service.log" 2>&1 7>&- 8>&- 9>&- &
   else
-    ( set -m; nohup "$BASH" "$l" </dev/null >>"$(_ws_root)/service.log" 2>&1 7>&- 8>&- 9>&- & ) 2>/dev/null
+    ( set -m; env -u OSRC_SOURCED nohup "$BASH" "$l" </dev/null >>"$(_ws_root)/service.log" 2>&1 7>&- 8>&- 9>&- & ) 2>/dev/null
   fi
   return 0
 }

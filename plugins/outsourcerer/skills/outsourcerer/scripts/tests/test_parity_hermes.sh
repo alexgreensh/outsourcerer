@@ -40,7 +40,7 @@ TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"; rm -rf "$OSRC_TEST_ROOT"' EXIT
 skill="$TMP/install/skills/outsourcerer"
 mkdir -p "$skill/scripts"
 : > "$skill/SKILL.md"
-cp "$SRC" "$skill/scripts/outsourcerer.sh"        # a real, runnable copy (self-locates to $skill)
+cp -R "$(dirname "$SRC")/lib" "$skill/scripts/"; cp "$SRC" "$skill/scripts/outsourcerer.sh"        # a real, runnable copy (self-locates to $skill)
 chmod +x "$skill/scripts/outsourcerer.sh"
 
 hhome="$TMP/hermeshome"                            # HERMES_HOME with no skills dir yet

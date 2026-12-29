@@ -4,14 +4,14 @@
 # <reading> <MB needed> [swap limit]: a healthy Mac can sit at 95% swap for days, so a wait with no end looks at
 # swap only when OSRC_MAC_SWAP_MAX_PCT is set. The loop gate gives up after a while and passes its own 80.
 _osrc_admit_pressure() {
-  LC_ALL=C awk -v load="${OSRC_MAC_LOAD_MAX_PC:-2}" -v swap="${OSRC_MAC_SWAP_MAX_PCT:-${3:-100}}" -v need="$2" '
+  LC_ALL=C awk -v load_max="${OSRC_MAC_LOAD_MAX_PC:-2}" -v swap="${OSRC_MAC_SWAP_MAX_PCT:-${3:-100}}" -v need="$2" '
     { for (i=1; i<=NF; i++) {
         split($i, a, "=")
         if (a[2] ~ /^[0-9]+([.][0-9]+)?$/) v[a[1]]=a[2]+0
     } }
     END {
-      if ("load_per_core" in v && v["load_per_core"] > load+0)
-        print "load/core " v["load_per_core"] " above " load
+      if ("load_per_core" in v && v["load_per_core"] > load_max+0)
+        print "load/core " v["load_per_core"] " above " load_max
       else if ("swap_pct" in v && v["swap_pct"] > swap+0)
         print "swap " v["swap_pct"] "% above " swap "%"
       else if ("available_mb" in v && v["available_mb"] < need+0)

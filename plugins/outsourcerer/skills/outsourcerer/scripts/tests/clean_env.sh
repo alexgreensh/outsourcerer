@@ -10,3 +10,6 @@ for _ce_v in $(compgen -v | grep -E '^(OSRC|OUTSOURCERER)_'); do
   esac
 done
 unset _ce_v
+# Background jobs wait while the machine is busy, and a busy test machine is not what a suite is about.
+# Suites that test the wait set these themselves.
+export OSRC_MAC_LOAD_MAX_PC=100000 OSRC_FACTORY_LANE_MB=0

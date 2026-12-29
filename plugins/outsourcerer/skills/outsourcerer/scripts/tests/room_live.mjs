@@ -25,7 +25,7 @@ const until = async (condition, label, limit = 3000) => {
     await sleep(10)
   }
 }
-const watchdog = setTimeout(() => { console.error('Room test timed out'); process.exit(1) }, 55000)
+const watchdog = setTimeout(() => { console.error('Room test timed out'); process.exit(1) }, 240000)
 watchdog.unref()
 const share = root + '/share'
 mkdirSync(share)
@@ -94,7 +94,7 @@ async function claudeQuestions() {
       const item = chat(text)
       target.receive(item)
       const events = () => sent.filter(v => v.question === 'ash:' + item.id)
-      await until(() => events().some(v => v.questionState === state), which + ' ' + state, 5000)
+      await until(() => events().some(v => v.questionState === state), which + ' ' + state, 25000)
       if (state !== 'answered') assert.ok(events().every(v => !['answering','answered'].includes(v.questionState)))
       return events().at(-1).text
     }

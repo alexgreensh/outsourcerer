@@ -41,11 +41,12 @@ bad() { echo "FAIL: $1"; fail=$((fail + 1)); }
 # exercises the Devin entrypoint with PROVIDER=devin: the top-level router can legitimately
 # choose another native lane for some aliases, but it must never make the Devin CLI receive one.
 TMP_SRC="$TMP/outsourcerer-source.sh"
+ln -s "$HERE/../lib" "$TMP/lib"   # the copy looks for lib/ beside itself
 sed '/^[[:space:]]*main "\$@"[[:space:]]*$/d' "$SRC" > "$TMP_SRC"
 # shellcheck disable=SC1090
 export PATH="$TMP/bin:$PATH" HOME="$TMP" OSRC_HOME="$TMP/osrc" OUTSOURCERER_DEPTH=0
 source "$TMP_SRC"
-# The temporary script has no adjacent lib directory. Load the production modules.
+# Load the modules again so they win over the copied engine.
 for module in "$HERE"/../lib/*.sh; do [ -r "$module" ] && . "$module"; done
 PROVIDER=devin
 

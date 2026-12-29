@@ -184,12 +184,12 @@ grep -q "$(basename "$_ld")" <<<"$out" \
   && ok "loop status surfaces the escalate loop alongside verify loops" \
   || bad "loop status does not list the escalate loop"
 
-# 16. `loop resume` refuses escalate loops: the rung position and per-tier stall budget are not
-#     saved, so resuming would silently grade a fresh ladder against old feedback.
+# 16. `loop resume` continues an escalate loop from its saved tier (test_loop_resume). The ladder, check
+#     and budget are fixed at the start, so a resume that tries to raise one is refused.
 e="$( ( cmd_loop resume "$(basename "$_ld")" --max 9 ) 2>&1 )"
-[ $? -ne 0 ] && grep -qi 'escalate' <<<"$e" \
-  && ok "loop resume refuses an escalate loop, saying why" \
-  || bad "resume of an escalate loop was not refused"
+[ $? -ne 0 ] && grep -q 'ladder, check and budget are fixed' <<<"$e" \
+  && ok "loop resume refuses a raised budget on an escalate loop, saying why" \
+  || bad "a raised budget was not refused: $e"
 
 # 17. The guidance names the new shape with its use-case, so picking it never requires reading
 #     the source.

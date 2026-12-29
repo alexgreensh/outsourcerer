@@ -337,7 +337,7 @@ _osrc_engine_exit() {
   [ "${BASH_SUBSHELL:-0}" -eq 0 ] && [ "${BASH_SUBSHELL:-0}" = "${_OSRC_ARMED_LVL:-0}" ] || return 0  # bash 3.2 fires a $( ) EXIT trap one level low; only the arming level may run the chain
   _devin_skills_lock_release 2>/dev/null
   type _agy_lean_home_cleanup >/dev/null 2>&1 && _agy_lean_home_cleanup "${AGY_STAGED_HOME:-}" 2>/dev/null
-  rm -f "$OSRC_HOME/with-mcp-$$.json" "$OSRC_HOME/.hdr.$$."* 2>/dev/null; _team_leave
+  rm -f "$OSRC_HOME/with-mcp-$$.json" "$OSRC_HOME/.hdr.$$."* 2>/dev/null; ! declare -F _team_leave >/dev/null || _team_leave
   if [ -n "$_OSRC_CALLER_EXIT" ]; then
     # Re-assert the pending status the script was exiting with: the caller's handler must
     # see it in $? (e.g. `rc=$?; ...; exit $rc`), not the engine cleanup's last-command
@@ -362,7 +362,7 @@ _osrc_exit_chain() {  # <action>
       _OSRC_ARMED_LVL="${BASH_SUBSHELL:-0}"; trap '_osrc_rc=$?; '"$1"'; _osrc_engine_exit; exit "$_osrc_rc"' EXIT ;;
     '')
       if [ "$1" = "_osrc_engine_exit" ]; then
-        _OSRC_ARMED_LVL="${BASH_SUBSHELL:-0}"; trap 'if [ "${BASH_SUBSHELL:-0}" -eq 0 ] && [ "${BASH_SUBSHELL:-0}" = "${_OSRC_ARMED_LVL:-0}" ]; then _devin_skills_lock_release 2>/dev/null; type _agy_lean_home_cleanup >/dev/null 2>&1 && _agy_lean_home_cleanup "${AGY_STAGED_HOME:-}" 2>/dev/null; rm -f "$OSRC_HOME/with-mcp-$$.json" "$OSRC_HOME/.hdr.$$."* 2>/dev/null; _team_leave; fi' EXIT
+        _OSRC_ARMED_LVL="${BASH_SUBSHELL:-0}"; trap 'if [ "${BASH_SUBSHELL:-0}" -eq 0 ] && [ "${BASH_SUBSHELL:-0}" = "${_OSRC_ARMED_LVL:-0}" ]; then _devin_skills_lock_release 2>/dev/null; type _agy_lean_home_cleanup >/dev/null 2>&1 && _agy_lean_home_cleanup "${AGY_STAGED_HOME:-}" 2>/dev/null; rm -f "$OSRC_HOME/with-mcp-$$.json" "$OSRC_HOME/.hdr.$$."* 2>/dev/null; ! declare -F _team_leave >/dev/null || _team_leave; fi' EXIT
       else
         trap "$1" EXIT
       fi ;;
@@ -13739,7 +13739,7 @@ _is_transport_failure() {
   # (red tests, an assertion, a killed step) just as easily as an infra hiccup. Auto-classifying it as
   # transport would blind-RETRY a mutating task with no rollback (the exact failure this guard exists to stop).
   # Default: NOT transport (surface it as a task failure). Opt back in via OSRC_EMPTY_STDERR_IS_TRANSPORT=1.
-  if [ -z "$stderr" ]; then
+  if [ -z "$(grep -v '^\[keycard\] ' <<<"$stderr")" ]; then
     [ "${OSRC_EMPTY_STDERR_IS_TRANSPORT:-0}" = "1" ] && return 0 || return 1
   fi
   # Kubernetes speaks the same sentence we use as an infra signal: `no endpoints found for service/foo`
@@ -15049,7 +15049,7 @@ route_delegate() {
     esac
   }
 
-  if [ "${_job_child:-0}" = 1 ] && have python3; then _team_enter; fi
+  if [ "${_job_child:-0}" = 1 ]; then _team_enter; fi
   # Only a plan limit can retry a mutating tier. Start fresh with a handoff note
   # so the next harness sees partial edits. Transport fallback stays read-only.
   if ! _fallback_enabled || [ "$tier" != "auto" ] \
@@ -17652,7 +17652,7 @@ $feedback"
 # Resolve BASH_SOURCE since $0 can name a symlink or the caller when sourced.
 _OSRC_FACTORY_DIR="$(_osrc_realpath "${BASH_SOURCE[0]:-$0}" 2>/dev/null)" && _OSRC_FACTORY_DIR="$(dirname "$_OSRC_FACTORY_DIR")" || _OSRC_FACTORY_DIR="$SCRIPT_DIR"
 for _f in factory-tasks factory-land factory-flow; do [ -f "$_OSRC_FACTORY_DIR/$_f.sh" ] && . "$_OSRC_FACTORY_DIR/$_f.sh"; done; unset _f
-[ "$_OSRC_FACTORY_DIR" = "$SCRIPT_DIR" ] || { unset _OSRC_LIBEND_SPEND _OSRC_LIBEND_SPENDPATHS _OSRC_LIBEND_JOBSTATE _OSRC_LIBEND_DEVINFREE _OSRC_LIBEND_CAPS; for _osrc_lib in "$_OSRC_FACTORY_DIR"/lib/*.sh; do [ -r "$_osrc_lib" ] && . "$_osrc_lib"; done; _osrc_spend_failclosed; if declare -F _codex_names_apply >/dev/null; then _codex_names_apply; fi; _live_glm_load; _OSRC_LT_KEY=stale; _lane_table; }; unset _osrc_lib   # libs loaded late: rebuild the lane table so lib-defined lanes (opencode) are in it
+[ "$_OSRC_FACTORY_DIR" = "$SCRIPT_DIR" ] || { unset _OSRC_LIBEND_SPEND _OSRC_LIBEND_SPENDPATHS _OSRC_LIBEND_JOBSTATE _OSRC_LIBEND_DEVINFREE _OSRC_LIBEND_CAPS; for _osrc_lib in "$_OSRC_FACTORY_DIR"/lib/*.sh; do [ -r "$_osrc_lib" ] && . "$_osrc_lib"; done; _osrc_spend_failclosed; if declare -F _codex_names_apply >/dev/null; then _codex_names_apply; fi; ! declare -F _live_glm_load >/dev/null || _live_glm_load; _OSRC_LT_KEY=stale; _lane_table; }; unset _osrc_lib   # libs loaded late: rebuild the lane table so lib-defined lanes (opencode) are in it
 
 main() {
   local _mhost_claim=""

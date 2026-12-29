@@ -199,9 +199,9 @@ OSRC_NOW="$N0" lib osrc_keys_sent a25 "hub button"; f="$OSRC_HOME/lanes/state/a2
 ts=0; h=""; who=""; [ -f "$f" ] && IFS="$(printf '\t')" read -r ts h who < "$f"; printf '%s\t%s\t%s\n' $((ts - 8)) "$h" "$who" > "$f"
 obs a25 "$ts" >/dev/null; obs a25 $((ts + 10)) >/dev/null
 [ "$(kinds a25)" = "approval approval-not-landed " ] && ok "after approval-not-landed the same prompt is not re-logged as a new approval" || no "rows: $(kinds a25)"
-obs a25 $((ts + 301)) >/dev/null
+obs a25 $((ts + 611)) >/dev/null   # reminders space out as the wait grows: next one after 10 more minutes
 d="$(jq -r 'select(.target=="a25" and .kind=="approval") | .detail' "$OSRC_HOME/lanes/events.jsonl" | tail -1)"
-case "$d" in "still unresolved, waiting 15m: "*) ok "the reminder keeps the original age ($d)" ;; *) no "age after not-landed: $d / rows $(kinds a25)" ;; esac
+case "$d" in "still unresolved, waiting 20m: "*) ok "the reminder keeps the original age ($d)" ;; *) no "age after not-landed: $d / rows $(kinds a25)" ;; esac
 
 # M6: an approval menu still open under unsent composer text (menu-unsent) is not answered, so its
 # approval rows stay deliverable; the same rows drop once the pane is back at a plain prompt.

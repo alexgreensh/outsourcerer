@@ -10,6 +10,12 @@ INLINE = re.compile(
     r"""(?:-(?![a-zA-Z]*I)[a-zA-Z]+['"]?[,\s]+['"]?)*"""
     r"""-(?:c|m)?(?=[\s'"<;|)]|$)"""
 )
+# GNU awk refuses to start when -v uses one of its own words. The macOS and mawk versions accept them.
+AWK_WORDS = re.compile(
+    r"""\s-v\s*['"]?(and|asorti?|bindtextdomain|case|close|compl|dcn?gettext|default|eval|fflush|func|gensub"""
+    r"""|include|isarray|length|load|lshift|mkbool|mktime|namespace|nextfile|or|patsplit|rshift|strftime"""
+    r"""|strtonum|switch|systime|typeof|xor)="""
+)
 # Match specific fixed arguments, never exempt whole files or functions.
 FIXED = {
     "outsourcerer.sh": (
@@ -59,6 +65,8 @@ def violations(path, source):
                 line = line.replace(fixed, "")
             if "%q" in line:
                 yield number, "quote text with _osrc_q"
+        if "awk" in line and AWK_WORDS.search(line):
+            yield number, "GNU awk reserves this variable name"
         if re.search(r"grep\b.*logged in", line, re.I):
             yield number, "use the shared login reader"
 
@@ -76,6 +84,13 @@ def main():
                 continue
             for number, reason in violations(rel.as_posix(), path.read_text(encoding="utf-8")):
                 print(f"{rel}:{number}: {reason}")
+                failed = True
+    # http.server looks up its own name on start, which can hang for half a minute on a macOS runner.
+    for path in sorted((scripts / "tests").iterdir()):
+        if path.suffix in {".sh", ".py"}:
+            source = path.read_text(encoding="utf-8")
+            if re.search(r"(?<!Hub)HTTPServer\(\(", source) and "getfqdn" not in source:
+                print(f"tests/{path.name}: set socket.getfqdn before starting a test server")
                 failed = True
     return int(failed)
 

@@ -69,6 +69,7 @@ export PATH="$TMP/bin:$PATH" DEVIN_ARGV="$TMP/devin.argv"
 
 # ---------------------------------------------------------------- 1. Devin ship tasks run tests
 DLIB="$TMP/delegate.sh"
+ln -s "$HERE/../lib" "$TMP/lib"   # the copy looks for lib/ beside itself
 sed '/^[[:space:]]*main "\$@"[[:space:]]*$/d' "$SRC" > "$TMP/osrc-src.sh"
 cat > "$DLIB" <<EOF
 OUTSOURCERER_DEPTH=0; source "$TMP/osrc-src.sh" >/dev/null 2>&1

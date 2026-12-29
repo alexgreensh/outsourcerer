@@ -5,6 +5,14 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 . "$(dirname "${BASH_SOURCE[0]}")/lib_scratch.sh" || exit 1
 python3 -I "$HERE/tool_boundaries.py" || exit 1
 echo "PASS shipped scripts and hooks"
+python3 -I - "$HERE" <<'PY' || { echo "FAIL awk names" >&2; exit 1; }
+import sys
+sys.path.insert(0, sys.argv[1])
+from tool_boundaries import violations
+assert list(violations("lib/x.sh", "awk -F: -v load=1 '{}'"))
+assert not list(violations("lib/x.sh", "awk -v load_max=1 '{}'"))
+PY
+echo "PASS a variable name GNU awk reserves is reported"
 
 T="$(mktemp -d "${TMPDIR%/}/.tool-boundaries.XXXXXX")" || exit 1
 trap 'rm -rf "$T"' EXIT

@@ -3,8 +3,10 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import signal
 import stat
+import subprocess
 import sys
 
 NAME = re.compile(r"[A-Za-z_][A-Za-z_0-9]*")
@@ -157,6 +159,12 @@ def main():
         return
     if hasattr(signal, "SIGPIPE"):
         signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    if os.name == "nt":
+        # exec returns to the caller at once here, and only bash finds npm's shell shims.
+        bash = shutil.which("bash")
+        if not bash:
+            raise ValueError
+        sys.exit(subprocess.call([bash, "-c", 'exec "$@"', "_", *cmd], env=env))
     os.execvpe(cmd[0], cmd, env)
 
 

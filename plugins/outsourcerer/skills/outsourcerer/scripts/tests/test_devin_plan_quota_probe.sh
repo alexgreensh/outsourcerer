@@ -153,7 +153,7 @@ grep -q '_pq_verdict="$(_lane_free_probe dv "$_pq_probe")"' "$SRC" && ok "struct
 _pre="$(awk '/^_devin_plan_quota_block\(\)/{f=1} f&&/_lane_down_mark dv/{print NR; exit}' "$SRC")"
 _prb="$(awk '/^_devin_plan_quota_block\(\)/{f=1} f&&/_lane_free_probe dv/{print NR; exit}' "$SRC")"
 [ -n "$_pre" ] && [ -n "$_prb" ] && [ "$_prb" -lt "$_pre" ] && ok "structure: probe (line $_prb) runs BEFORE any _lane_down_mark (line $_pre)" || bad "structure: probe/mark order wrong (probe=$_prb mark=$_pre)"
-grep -q '_timeout "$secs" devin' "$SRC" && ok "structure: probe is wall-clock bounded via _timeout" || bad "structure: probe not bounded via _timeout"
+grep -q '_timeout "$secs" _keycard_exec devin devin' "$SRC" && ok "structure: probe is wall-clock bounded via _timeout" || bad "structure: probe not bounded via _timeout"
 
 echo "== $pass passed, $fail failed =="
 [ "$fail" -eq 0 ]

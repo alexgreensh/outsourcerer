@@ -100,7 +100,7 @@ grep -q _kill_process_group <<<"$_killjob_body" \
   && ok "source: _kill_job routes through _kill_process_group" \
   || bad "source: _kill_job does not call _kill_process_group"
 # _supervise records an isolated PGID for the job and uses _kill_job on every exit arm.
-_supervise_body="$(awk '/^_supervise\(\)/{f=1} f{print} f&&/^}/{exit}' "$WDLIB" "$SRC" 2>/dev/null)"
+_supervise_body="$(awk '/^_supervise_run\(\)/{f=1} f{print} f&&/^}/{exit}' "$WDLIB" "$SRC" 2>/dev/null)"
 grep -aq '\$jd/pgid' <<<"$_supervise_body" \
   && ok "source: _supervise records the delegate PGID in \$jd/pgid" \
   || bad "source: _supervise does not record a job PGID"

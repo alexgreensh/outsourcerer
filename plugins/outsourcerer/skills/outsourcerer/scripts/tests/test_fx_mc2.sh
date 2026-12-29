@@ -103,7 +103,7 @@ S "_ws_spawn() { :; }; SCRIPT_PATH='$HOME/.claude/plugins/cache/mkt/outsourcerer
 grep -qxF "# script: $inst" "$OSRC_HOME/watchsvc/launch" && ok "a delegate worktree never becomes the watcher's code" || no "repointed at a worktree"
 S "_ws_spawn() { :; }; SCRIPT_PATH='$HOME/.claude/plugins/cache/mkt/outsourcerer/9.9.9/outsourcerer.sh'; _ws_refresh" 2>/dev/null
 grep -q '9.9.9/outsourcerer.sh' "$OSRC_HOME/watchsvc/launch" && ok "a plugin update still repoints it" || no "plugin update not followed"
-st="$(S '_ws_status' 2>&1)"; grep -q 'last_tick=never' <<<"$st" && grep -q 'launcher: BROKEN' <<<"$st" && ok "status: last_tick=never, and a launcher naming a missing file is called out" || no "status: [$st]"
+st="$(S '_ws_status' 2>&1)"; grep -q 'last_success=never' <<<"$st" && grep -q 'state=broken' <<<"$st" && ok "status: last_success=never, and a launcher naming a missing file is called out" || no "status: [$st]"
 n1="$(OSRC_HOME="$TMP/hA" S _ws_name)"; n2="$(OSRC_HOME="$TMP/hB" S _ws_name)"
 case "$n1" in com.outsourcerer.watcher.????????) [ "$n1" != "$n2" ] && ok "a sandboxed OSRC_HOME gets its own unit name ($n1), never the account's" || no "same unit name for two homes" ;; *) no "sandbox home uses the shared label: $n1" ;; esac
 

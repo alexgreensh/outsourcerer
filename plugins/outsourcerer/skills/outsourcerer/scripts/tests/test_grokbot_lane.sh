@@ -50,6 +50,7 @@ class H(http.server.BaseHTTPRequestHandler):
                 open(os.path.join(d, 'OUTSOURCERER_RESULT.md'), 'w').write('BOT_RESULT_OK\n')
                 g('add', '.'); g('commit', '-qm', 'grok bot result'); g('push', '-q', 'origin', p['branch'])
             threading.Timer(1.0, work).start()
+import socket; socket.getfqdn = lambda *a: "localhost"   # a reverse lookup can hang for half a minute on a macOS runner
 s = http.server.HTTPServer(('127.0.0.1', 0), H)
 open(os.path.join(TMP, 'port'), 'w').write(str(s.server_port))
 s.serve_forever()

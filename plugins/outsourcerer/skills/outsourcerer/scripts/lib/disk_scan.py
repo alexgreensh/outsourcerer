@@ -114,7 +114,9 @@ def check_open_files(path, identity, observed):
         return no_open_files(path)
     # +D walks every entry again. Match the open descriptors to our lstat
     # identities instead, including directories and names outside the tree.
-    result = subprocess.run(["lsof", "-nP", "-F0pftDin"], timeout=min(1, claims.remaining()),
+    # Linux names other users' processes without showing their files. macOS leaves them out.
+    mine = ["-u", str(os.getuid())] if sys.platform.startswith("linux") and os.getuid() else []
+    result = subprocess.run(["lsof", "-nP", *mine, "-F0pftDin"], timeout=min(1, claims.remaining()),
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     if result.stderr or result.returncode or not result.stdout.endswith(b"\0\n"):
         raise ValueError("could not verify open files")

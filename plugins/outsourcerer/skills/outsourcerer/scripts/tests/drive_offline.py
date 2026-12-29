@@ -25,6 +25,8 @@ import drive
 import drive_map
 from drive_cdp import Page, endpoint
 
+socket.getfqdn = lambda *a: "localhost"   # a reverse lookup can hang for half a minute on a macOS runner
+
 PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
 DOC = dict(start=[sys.executable, "-I", "-m", "http.server", "{port}", "--bind", "127.0.0.1"],
            entries=[dict(id="answer", what="Answer", where="Home", paths=["ui/*"],
@@ -315,7 +317,7 @@ class Sensitivity(unittest.TestCase):
                 shutil.copy(__file__, target)
                 env = dict(os.environ, OSRC_HOME=str(root / "state"), HOME=str(root))
                 p = subprocess.run([sys.executable, "-I", "-B", str(target), "Drive.test_" + test],
-                                   capture_output=True, text=True, timeout=7, env=env)
+                                   capture_output=True, text=True, timeout=60, env=env)
                 self.assertEqual(p.returncode, 1, p.stderr)
                 self.assertIn("FAIL: test_" + test, p.stderr)
 
