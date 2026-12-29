@@ -6,14 +6,14 @@ disagree, one of them is a bug: change both in the same commit.** `tests/test_st
 - the code writes a state that is not here, or this map names one nothing writes;
 - a state that is not final has no way out, or cannot be reached from the start;
 - a row names a function that does not exist;
-- a file writes a state and is not listed under [Not tabulated yet](#not-tabulated-yet) or a machine.
+- a file writes a state without a machine or a documented reason.
 
 A `derived` state is worked out by the reader and never written.
 
 ## How the machines connect
 
 ```
-plan task: todo -> running ----------------> verifying -> done -> (land)
+plan -> tasks: todo -> running ------------> verifying -> done -> (land)
                      |  one bg job per attempt   |  check
                      v                           v
 job:             launching -> running -> done   verdict: passed / failed / blocked -> advise
@@ -23,6 +23,12 @@ remote lane:     live -> ready -> review item: queued -> inflight -> verdict -> 
 sent job:        offered -> accepted -> running -> done        (here; `unknown` while it cannot ask)
                      |  one request, one answer     ^
 hosted job:      absent -> accepted -> running -> done         (on the other computer)
+
+job -> team lead: active <-> parked -> closed
+          | workers: reserved -> running -> finished / stopped
+job -> T3: starting -> watching <-> waiting -> checking -> job result
+room -> member -> message / question -> answer
+plan task held -> answer -> todo / done
 ```
 
 ## Cloud consent
@@ -528,6 +534,46 @@ checked and unlinked by their own identity. Neither blocks recovery.
 | kept | Renewal, crash, busy or next pass, recheck from scratch | on | `run_pass` |
 | removed | Off or damaged switch | off | `switch` |
 | removed | Renewal, crash, busy or next pass, never reuse a verdict | on | `run_pass` |
+
+## Automatic plans
+
+`plans/<plan>/auto.json` remembers the mode even at completion. Only `on` dispatches new tasks.
+The keeper takes a lock and checks its identity each pass. A sweep can replace a crashed keeper
+and reopen a finished plan when a task file is newer. Read `plan auto status PLAN` for the current assessment.
+
+<!-- machine: plan_mode; files: lib/plan-auto.sh; start: off; final: off -->
+
+| From | Event | To | Code |
+|---|---|---|---|
+| off | First manual task start without a record, check only | check | `_pa_poke` |
+| off | Run plan or enable advancing | on | `_pa_enroll` |
+| off | Disabled driver refuses explicit enable, or save fails | off | `cmd_plan_auto` |
+| check | Resume dispatch | on | `cmd_plan_auto` |
+| on | Run reaches its minutes limit, check only | capped | `_pa_after` |
+| capped | Run again or explicitly resume | on | `cmd_plan_auto` |
+| on | Failed save leaves mode and owner alone, retry after repair | on | `cmd_plan_auto` |
+| on | Cancel automatic passes, leave running jobs alone | off | `cmd_plan_auto` |
+| check | Disable checks | off | `cmd_plan_auto` |
+| capped | Disable checks | off | `cmd_plan_auto` |
+
+## Plan assessment
+
+This is a fresh read of tasks, independent of the keeper process. No assessment survives a crash
+or competes with another read. Cancellation of a task counts toward completion.
+
+<!-- machine: plan_view; files: lib/plan-auto.sh; start: gone; final: finished gone -->
+
+| From | Event | To | Code |
+|---|---|---|---|
+| gone | Plan exists, empty or mode missing, damaged or disabled | off | `_pa_eval` |
+| off | Work starts or resumes | moving | `_pa_eval` |
+| off | Task store unreadable | need | `_pa_eval` |
+| moving | Hold, failure, blocked dependency or stall timeout | need | `_pa_item` |
+| need | Answer, retry or land resolves the problem | moving | `_pa_eval` |
+| moving | Nothing left to advance | finished | `_pa_eval` |
+| finished | More tasks | moving | `_pa_sweep` |
+| moving | Cancel advancing | off | `cmd_plan_auto` |
+| moving | Plan disappears | gone | `_pa_eval` |
 
 ## Not tabulated yet
 
