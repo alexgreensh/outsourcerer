@@ -322,6 +322,39 @@ An ended attempt keeps its own result even when a retry starts.
 | fixed | collect a completed answer | covered | `_fanout_collect` |
 | fixed | launch failure, timeout, cancellation or missing answer | uncovered | `_fanout_collect` |
 
+## Shared findings
+
+The lane log keeps each accepted claim. A read computes the view again.
+
+<!-- machine: finding; files: lib/findings.py lib/findings.sh; start: proposed; final: dropped refused; derived: proposed shown dropped refused -->
+
+| From | Event | To | Code |
+|---|---|---|---|
+| proposed | independent work, invalid text, secret or write failure | refused | `_finding_lane` |
+| proposed | append a checked lane message | posted | `_finding_lane` |
+| posted | another worker reads the claim | shown | `view` |
+| posted | duplicate or past either view limit | dropped | `view` |
+| shown | newer claims displace this one | dropped | `view` |
+| posted | crash, timeout or cancel, retry reads the saved log | posted | `view` |
+| shown | resume or repeated read | shown | `view` |
+
+## Sharing experiment
+
+<!-- machine: bench_sharing; files: lib/bench_sharing.py; start: planned; final: finished stopped; derived: planned -->
+
+| From | Event | To | Code |
+|---|---|---|---|
+| planned | explicit run with a budget | running | `execute` |
+| running | next group would exceed the stated ceiling | paused_at_budget | `execute` |
+| paused_at_budget | resume with enough budget | running | `execute` |
+| running | resume after a crash, keep the reservation | running | `execute` |
+| running | all groups scored | finished | `execute` |
+| running | cancel or interrupt | stopped | `execute` |
+| paused_at_budget | cancel | stopped | `execute` |
+| running | gate refusal, timeout or worker failure | failed | `execute` |
+| failed | explicit retry, skip scored groups, retain previous charges | running | `execute` |
+| failed | cancel | stopped | `execute` |
+
 ## Devin HOME cleanup
 
 The job and a later sweep can both see the same entry. Report a conflict

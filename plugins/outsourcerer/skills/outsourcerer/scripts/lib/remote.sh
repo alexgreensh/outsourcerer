@@ -669,6 +669,7 @@ cmd_lane() {
     events) osrc_remote_events ;;
     msg) [ -n "${1:-}" ] || die "lane msg [<to|all|orchestrator>] \"<text>\" (no recipient = all)"; osrc_lane_msg "$@" ;;
     inbox) osrc_lane_inbox "$@" ;;
+    finding) _finding_lane "$@" ;;
     # L7 spend/cap verbs (lib/spend.sh + lib/limits.sh): billing classifier, standing caps, limits feed.
     cap)     osrc_lane_cap "$@" ;;
     cash-cap) osrc_lane_cash_cap "$@" ;;   # per-job dollar cap default for a paid lane (lib/cashcap.sh)
