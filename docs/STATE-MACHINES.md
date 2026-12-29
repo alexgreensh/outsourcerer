@@ -428,7 +428,7 @@ stays unknown here until its branch arrives and Git verifies its head and base.
 The same job on the computer that runs it. Record: `$OSRC_HOME/machine-host/jobs/<id>.json`, created in one step,
 so two offers, or an offer and a withdrawal, cannot both win. An unreadable record is an error, never `absent`.
 
-<!-- machine: hosted; files: lib/machine-host.sh; start: absent; final: refused done failed blocked canceled; derived: absent -->
+<!-- machine: hosted; files: lib/machine-host.sh lib/machine-worker.sh; start: absent; final: refused done failed blocked canceled; derived: absent -->
 
 | From | Event | To | Code |
 |---|---|---|---|
@@ -436,12 +436,12 @@ so two offers, or an offer and a withdrawal, cannot both win. An unreadable reco
 | absent | withdrawal: reserves the id | refused | `_mhost_withdraw` |
 | absent | cancel: reserves the id | canceled | `_mhost_cancel` |
 | accepted | one worker takes it | running | `_mhost_start` |
-| accepted | logged-in worker never claimed it before the deadline | failed | `_mhost_expire` |
+| accepted | Still unclaimed after 300 seconds | failed | `_mhost_expire` |
 | accepted | cancel | canceled | `_mhost_cancel` |
 | running | finished | done | `_mhost_end` |
 | running | failed | failed | `_mhost_end` |
 | running | launcher died, resume tracking the linked background job | running | `_mhost_reconcile` |
-| running | launcher or background job died without a result | failed | `_mhost_reconcile` |
+| running | Missing job or no link 300 seconds after start | failed | `_mhost_reconcile` |
 | running | needs a person | blocked | `_mhost_end` |
 | running | cancel | canceling | `_mhost_cancel` |
 | canceling | the worker stopped | canceled | `_mhost_end` |
@@ -616,7 +616,7 @@ An empty `owners/<session>/<target>` file is enough. Its contents have no meanin
 moves targets individually. A crash can split the list, so inspect `adopt --list` and retry.
 The session's reminder count and warning stay behind.
 
-<!-- machine: owner; files: lib/handover.sh lib/stopguard.sh lib/plan-auto.sh; start: absent; final: absent; derived: absent owned -->
+<!-- machine: owner; files: lib/handover.sh lib/stopguard.sh lib/plan-auto.sh; start: absent; final: absent; derived: absent -->
 
 | From | Event | To | Code |
 |---|---|---|---|
@@ -662,15 +662,417 @@ No timer runs. Simultaneous stops can overwrite a count, and missing counts rest
 | unguarded | Resume supervision or all work ends | clear | `cmd_stop_guard` |
 | block | Work finishes, fails or is canceled, or session watched | clear | `cmd_stop_guard` |
 
-## Not tabulated yet
+## Review escalation
 
-Listed so nobody takes this map for complete. Tabulate one when you change it.
+The latest round can be approved once. Each new failure gets a separate file.
+The record is an audit trail with no expiry. Task cancellation leaves the request pending.
 
-- `lib/disk_policy.sh`, `lib/cleanup.sh`: pause records and what cleanup may delete.
-- `lib/limits.sh`: plan limits and parked lanes.
-- `lib/screen.sh`: what a live screen shows (idle, working, approval, question).
-- `lib/send.sh`: delivery of a message to a session.
-- Landing steps, session records, obligations and wakes.
+<!-- machine: escalation; files: lib/factory-parallel.sh; start: absent; final: approved pending; derived: absent -->
+
+| From | Event | To | Code |
+|---|---|---|---|
+| absent | Review fails at the cap | pending | `_osrc_fp_escalation_write` |
+| absent | Save fails or crash before rename, retry on next escalation | absent | `_osrc_fp_escalation_write` |
+| pending | Captain releases for another attempt | approved | `_osrc_fp_escalation_approve` |
+| pending | Missing or damaged latest file cannot record approval | pending | `_osrc_fp_escalation_approve` |
+| approved | Repeat release sees decision, concurrent saves can race | approved | `_osrc_fp_escalation_approve` |
+
+## Landing evidence
+
+Each attempt checks the worker head and current reviews before merging under the repository lock.
+A dry run leaves the target untouched. Retry with the original task or job. Check the target
+and PR list first if publication succeeded but the receipt is missing.
+
+<!-- machine: landing; files: factory-land.sh lib/land-guards.sh; start: pending; final: landed pr_opened branch; derived: pending -->
+
+| From | Event | To | Code |
+|---|---|---|---|
+| pending | Bad task, stale review, failed gate, lock timeout or concurrent change | pending | `_land_run` |
+| pending | Cancel, or retry after crash and stale lock cleanup | pending | `_land_cleanup` |
+| pending | Scratch merge conflicts | conflict | `_land_run` |
+| pending | Setup or check edits the tracked tree | tree_changed | `_land_run` |
+| pending | Setup fails or times out | setup_failed | `_land_run` |
+| pending | Merged check fails or times out | check_failed | `_land_run` |
+| conflict | Resolve and retry | pending | `_land_run` |
+| tree_changed | Fix command and retry | pending | `_land_run` |
+| setup_failed | Fix setup and retry | pending | `_land_run` |
+| check_failed | Fix result and retry | pending | `_land_run` |
+| pending | Preview passes | dry_run_ok | `_land_run` |
+| dry_run_ok | Rerun for real | pending | `_land_run` |
+| pending | Deliver just the branch | branch | `_land_run` |
+| pending | Publish review request | pr_opened | `_land_run` |
+| pending | Advance target or prove containment | landed | `_land_run` |
+| landed | Resume after crash by verifying receipt ancestry | landed | `_land_run` |
+
+## Completion check cache
+
+A poll starts at most one check and may use the last verdict while it runs.
+The default cache lifetime is 60 seconds. A missing or damaged cache supplies no pass.
+
+<!-- machine: done_cache; files: lib/done.sh; start: absent; final: done absent; derived: absent checking -->
+
+| From | Event | To | Code |
+|---|---|---|---|
+| absent | Start or resume after cache loss | checking | `_osrc_done_check` |
+| checking | Competing poll waits for a future scan, reclaim after timeout plus 60 seconds | checking | `_osrc_done_check_lock_inner` |
+| checking | Nonzero exit or timeout | not-done | `_osrc_done_check_run` |
+| checking | Exit zero for unchanged command and directory | done | `_osrc_done_check_run` |
+| checking | Cancel contract, late result ignored | absent | `osrc_done_clear` |
+| not-done | Retry stale result | checking | `_osrc_done_check` |
+| done | Refresh after expiry or runner crash | checking | `_osrc_done_check` |
+
+## Managed session registry
+
+The last event for a session in `sessions/registry.jsonl` carries its process identity.
+Writes use the ledger lock. Reaping rechecks identity and generation under that lock.
+Advisory effort records do not prove a new engine started.
+
+<!-- machine: registry; files: outsourcerer.sh; start: absent; final: ended; derived: absent -->
+
+| From | Event | To | Code |
+|---|---|---|---|
+| absent | Launch or resume records a start | started | `_session_registry_append` |
+| absent | Registry failure or launch timeout, tear down and retry | absent | `_session_launch_cleanup` |
+| started | Effort recorded without relaunch | advisory | `_session_registry_append` |
+| started | Effort relaunch | running | `_session_registry_append` |
+| advisory | Relaunch takes effect | running | `_session_registry_append` |
+| running | Advisory effort update | advisory | `_session_registry_append` |
+| started | Cancel or close | ended | `_session_registry_end` |
+| advisory | Close after advisory change | ended | `_session_registry_end` |
+| running | Close after relaunch | ended | `_session_registry_end` |
+| started | Crash, still the same dead process | ended | `_session_registry_reap_one_if_current` |
+| running | Crash after relaunch | ended | `_session_registry_reap_one_if_current` |
+| advisory | Crash after advisory change | ended | `_session_registry_reap_one_if_current` |
+| ended | Reuse name with fresh start | started | `_session_registry_append` |
+| started | Ignore torn last line, abort compaction on invalid complete record | started | `_session_registry_compact` |
+
+## Delivery obligations
+
+A locked admission reserves one id. An external reply reuses its id for identical text,
+while a managed send gets a fresh id. Missing ledger means no history. The reader skips
+bad lines. A settled id has no automatic replay, even on cancel or retry.
+
+<!-- machine: obligation; files: lib/send.sh outsourcerer.sh; start: absent; final: submitted delivery_unknown pending; derived: absent -->
+
+| From | Event | To | Code |
+|---|---|---|---|
+| absent | Lock timeout or write failure before admission | absent | `_obligation_lock` |
+| absent | Admit once | pending | `_obligation_admit` |
+| pending | Duplicate, cancel, crash or failed endpoint check before typing | pending | `_obligation_admit` |
+| pending | Record attempt under endpoint lock | typing_started | `_obligation_append` |
+| typing_started | Receipt or screen confirms submission | submitted | `_managed_session_send` |
+| typing_started | Failed verification, timeout, signal or uncertain submit | delivery_unknown | `_obligation_delivery_unknown` |
+| typing_started | Heartbeat resumes after interrupted typing | delivery_unknown | `_obligation_recover_stranded` |
+| delivery_unknown | Refuse replay | delivery_unknown | `_obligation_admit` |
+| submitted | Refuse replay | submitted | `_obligation_admit` |
+
+## Lane inbox
+
+Each reader has a cursor per mailbox. Appenders lock the box and drains lock the reader.
+An absent or nonnumeric cursor starts at zero. Damaged message lines are skipped.
+
+<!-- machine: inbox; files: lib/lanemsg.sh; start: absent; final: read; derived: absent unread -->
+
+| From | Event | To | Code |
+|---|---|---|---|
+| absent | Append message | unread | `_ol_msg_write` |
+| absent | Failed append or lock timeout, retry | absent | `_ol_msg_write` |
+| unread | Peek, cancel wait or crash after output before marking, may repeat | unread | `_ol_inbox_drain` |
+| unread | Save high water mark after printing | read | `_ol_read_set` |
+| read | Resume with missing or damaged cursor | unread | `_ol_read_get` |
+| read | Second reader sees saved cursor | read | `_ol_inbox_drain` |
+
+## Session screen
+
+Each observation starts from unknown. These readings carry no lock or file.
+Concurrent reads, retry or resume after a crash simply sample the pane again. Cancel and
+timeout belong to the command reading it.
+
+<!-- machine: screen; files: lib/screen.sh; start: unknown; final: dead -->
+
+| From | Event | To | Code |
+|---|---|---|---|
+| unknown | Empty, unreadable or unrecognized pane | unknown | `_osrc_screen_analyze_text` |
+| unknown | Busy indicator | working | `_osrc_scr_set` |
+| unknown | Finished turn | idle | `_osrc_scr_set` |
+| unknown | First turn or unsent text | composer | `_osrc_scr_set` |
+| unknown | Permission or trust prompt | approval | `_osrc_scr_set` |
+| unknown | Picker or prose question | question | `_osrc_scr_set` |
+| unknown | Text blocks menu input | menu-unsent | `_osrc_scr_set` |
+| unknown | Confirmed quota banner | limit | `_osrc_screen_analyze_text` |
+| unknown | Pane exited | dead | `osrc_screen_report` |
+| working | Next sample | unknown | `_osrc_scr_reset` |
+| idle | Next sample | unknown | `_osrc_scr_reset` |
+| composer | Next sample | unknown | `_osrc_scr_reset` |
+| approval | Next sample | unknown | `_osrc_scr_reset` |
+| question | Next sample | unknown | `_osrc_scr_reset` |
+| menu-unsent | Next sample | unknown | `_osrc_scr_reset` |
+| limit | Next sample | unknown | `_osrc_scr_reset` |
+
+## Plan allowance
+
+Each sample uses the freshest available windows. An account reports the same thresholds.
+This is a reading, so a failed probe, crash, canceled refresh or two readers cannot reserve capacity.
+
+<!-- machine: allowance; files: lib/limits.sh lib/accounts.sh; start: unknown; final: unknown -->
+
+| From | Event | To | Code |
+|---|---|---|---|
+| unknown | Fresh usage below thresholds | ok | `_osrc_lane_summary_base` |
+| unknown | Only stale data survives | wait | `_osrc_lane_summary_base` |
+| wait | Timeout or missing meter, retry later | unknown | `_osrc_lane_summary_base` |
+| wait | Fresh sample on resume | ok | `_osrc_lane_summary_base` |
+| ok | Conservation threshold reached | low | `_osrc_lane_summary_base` |
+| low | Limit reached | out | `_osrc_lane_summary_base` |
+| ok | Cap tripped | out | `_osrc_lane_summary_base` |
+| out | New window | ok | `_osrc_lane_summary_base` |
+| low | Lower usage | ok | `_osrc_lane_summary_base` |
+| ok | No usable reading | unknown | `_osrc_lane_summary_base` |
+
+## Parking at a limit
+
+The lane's down marker blocks routing until reset plus 60 seconds, or a short window if the
+banner gives no reset. A separate claim chooses who may resume this session. The same banner
+does not revoke the claim even after expiry. Canceling the job does not reset provider usage.
+
+<!-- machine: park; files: lib/limit-park.sh outsourcerer.sh; start: available; final: available; derived: available -->
+
+| From | Event | To | Code |
+|---|---|---|---|
+| available | Verified limit or transport failure | down | `_lane_down_mark` |
+| down | Retry same banner within window, keep deadline | down | `_osrc_limit_park` |
+| down | Expired, missing or nonnumeric deadline | available | `_lane_down_active` |
+| down | Clear marker | available | `_lane_down_clear` |
+| down | Crash after deadline write, use generic reason without evidence | down | `_lane_down_mark` |
+
+## Resuming a parked session
+
+A directory claim gates both actions. There is no lease timeout or automatic cancellation
+because a replacement may already be editing the same checkout. A new banner clears the old claim.
+
+<!-- machine: limit_claim; files: lib/limit-park.sh; start: free; final: hop watcher; derived: free watcher -->
+
+| From | Event | To | Code |
+|---|---|---|---|
+| free | Automatic move claims the stop | hop | `_osrc_limit_hop` |
+| free | Watcher claims continuation at reset | watcher | `_osrc_limit_claim` |
+| free | No automatic move or short reset, retry later | free | `_osrc_limit_session` |
+| hop | Competing claim refused, including missing owner after crash | hop | `_osrc_limit_claim` |
+| watcher | Same watcher may retry, move refused | watcher | `_osrc_limit_claim` |
+| hop | Different banner observed | free | `_osrc_limit_park` |
+| watcher | Different banner observed | free | `_osrc_limit_park` |
+
+## Disk pause records
+
+A job or registered session has a pause receipt before any stop signal. Two monitors compete
+for exclusive creation. Resume renames the receipt before continuing processes and banks paused
+time for job clocks. Missing records cannot identify stopped processes.
+
+<!-- machine: disk_pause; files: lib/disk_policy.sh lib/disk_claims.sh lib/disk_bank.sh; start: running; final: running; derived: running -->
+
+| From | Event | To | Code |
+|---|---|---|---|
+| running | Record write or readback fails, retry next tick | running | `_osrc_disk_rec_write` |
+| running | Below floor, save identities and stop job | paused | `_osrc_disk_pause_job` |
+| running | Save registered process list and stop | paused | `_osrc_disk_pause_reg` |
+| paused | Between floors, hold without a timer | paused | `_osrc_disk_monitor_tick` |
+| paused | Manual resume, recovered space or unreadable disk sample | resuming | `_osrc_disk_resume_rec` |
+| paused | Cancel, terminal job or recorded work gone | resuming | `_osrc_disk_record_sweep` |
+| resuming | Resumer crashes, recover abandoned claim | paused | `_osrc_disk_rec_taken` |
+| resuming | Continue failed, restore record for retry | paused | `_osrc_disk_resume_rec` |
+| resuming | Resume completes | running | `_osrc_disk_resume_rec` |
+| paused | Concurrent resume won, undo racing stops | running | `_osrc_disk_stop_rec` |
+
+## Cleanup decisions
+
+Every scan derives a verdict per manifest entry. Apply checks again at deletion time.
+Acknowledging the ASK set only affects the launch gate. No timeout or acknowledgment makes an item safe.
+
+<!-- machine: cleanup; files: lib/cleanup.sh; start: recorded; final: GONE; derived: recorded -->
+
+| From | Event | To | Code |
+|---|---|---|---|
+| recorded | Damaged manifest entry or uncertain ownership | ASK | `_osrc_cleanup_items` |
+| recorded | Finished, collected and eligible | SAFE | `_osrc_cleanup_verdict` |
+| recorded | No path or branch | GONE | `_osrc_cleanup_verdict` |
+| ASK | Review and acknowledge, no deletion | ASK | `_osrc_cleanup_ack` |
+| ASK | Conditions change before retry | SAFE | `_osrc_cleanup_verdict` |
+| SAFE | Owner returns or item becomes busy | ASK | `_osrc_cleanup_apply` |
+| SAFE | Cancel, failed removal or crash before removal, rescan | SAFE | `_osrc_cleanup_apply` |
+| SAFE | Fresh verdict allows removal | GONE | `_osrc_cleanup_apply` |
+| ASK | Resume after concurrent removal | GONE | `_osrc_cleanup_verdict` |
+
+## Orchestrator presence
+
+A live process reading wins. Without one, activity under 120 seconds old counts as working,
+then idle until the gone threshold (default 240 minutes). This display has no cancel action,
+shared writes or recovery step. Each retry samples again.
+
+<!-- machine: orch_view; files: lib/hub-truth.sh; start: gone; final: gone -->
+
+| From | Event | To | Code |
+|---|---|---|---|
+| gone | Busy process or recent activity on resume | working | `_osrc_hub_orch_state` |
+| gone | Live but quiet | idle | `_osrc_hub_orch_state` |
+| working | Quiet or aged heartbeat | idle | `_osrc_hub_orch_state` |
+| idle | Activity resumes | working | `_osrc_hub_orch_state` |
+| working | Process died | gone | `_osrc_hub_orch_state` |
+| idle | Timeout or no usable evidence | gone | `_osrc_hub_orch_state` |
+
+## Project reports
+
+A report may set any of the four statuses, in any order. The table shows common paths.
+No timeout changes the saved value. Concurrent whole-card writes can replace one another.
+The viewer override is separate.
+
+<!-- machine: project_report; files: lib/hub-report.sh; start: absent; final: shipped; derived: absent -->
+
+| From | Event | To | Code |
+|---|---|---|---|
+| absent | First report or replacement for damaged card | building | `cmd_hub_report` |
+| building | Send for review | review | `cmd_hub_report` |
+| building | Ask for help | waiting | `cmd_hub_report` |
+| review | Review needs a decision | waiting | `cmd_hub_report` |
+| waiting | Resume or retry | building | `cmd_hub_report` |
+| review | Changes requested | building | `cmd_hub_report` |
+| review | Report shipment | shipped | `cmd_hub_report` |
+| building | Finish directly | shipped | `cmd_hub_report` |
+| shipped | Reopen | building | `cmd_hub_report` |
+| building | Invalid update, cancel, failed write or crash before rename | building | `_osrc_hub_write_json` |
+
+## Viewer shipping override
+
+The page shows the click immediately. The server reapplies the saved choice over warm exports.
+A restore remembers the card's status and shipping stamp until a new shipment. Concurrent clicks
+use the last saved override. A client timeout calls for reading back the project before retrying.
+
+<!-- machine: shipping; files: lib/hub_server.py lib/hub-assets/hub-home.js; start: card; final: restored; derived: card restored -->
+
+| From | Event | To | Code |
+|---|---|---|---|
+| card | Mark an existing project shipped | shipped | `write_status` |
+| card | Failed save, invalid action or unknown project | card | `write_status` |
+| shipped | Repeat click retains prior status | shipped | `write_status` |
+| shipped | Cancel shipment with Move back or Undo | restored | `write_status` |
+| restored | Ship again | shipped | `write_status` |
+| restored | New card changes shipping evidence | card | `_with_status` |
+| shipped | Override missing or damaged on resume | card | `_read_project_file` |
+| shipped | Restart after successful save | shipped | `_with_status` |
+| card | Rejected request, restore prior view | card | `setShipped` |
+
+## Limit refresh button
+
+This state lasts only in the open page. A second click is ignored. Closing the page cancels
+future polls and reopening recreates the control. There is no state file or separate button timeout.
+
+<!-- machine: refresh; files: lib/hub-assets/hub-plans.js; start: idle; final: idle -->
+
+| From | Event | To | Code |
+|---|---|---|---|
+| idle | Initial check, click or five-minute timer | checking | `startChecks` |
+| checking | Already checking, skip duplicate | checking | `check` |
+| checking | Success, rejection or request timeout, allow retry | idle | `check` |
+
+## Advice source cache
+
+Each source has fetch metadata and a parser result. Parsing can use an older raw copy after
+fetch failure. The next refresh retries. A crash or cancellation can leave old rows alongside newer
+metadata. Concurrent refreshes share temporary names.
+
+<!-- machine: advice; files: lib/advise-fetch.sh lib/advise_parse.py; start: missing; final: ok; derived: missing -->
+
+| From | Event | To | Code |
+|---|---|---|---|
+| missing | Fetch succeeds | fetched | `_advise_fetch_cursorbench` |
+| missing | Failure or timeout | fetch-failed | `_advise_fetch_tbench` |
+| missing | Fall back to mirror | mirrored-stale | `_advise_fetch_orbench` |
+| missing | No access configured | no-key | `_advise_fetch_endpoints` |
+| missing | No models configured | no-pool | `_advise_fetch_endpoints` |
+| no-key | Retry with access | fetched | `_advise_fetch_endpoints` |
+| no-pool | Retry with models | fetched | `_advise_fetch_endpoints` |
+| fetch-failed | Raw file missing | missing | `cmd_parse` |
+| fetch-failed | Resume with usable cache | ok | `cmd_parse` |
+| mirrored-stale | Mirror parses | ok | `cmd_parse` |
+| fetched | No rows | parse-empty | `cmd_parse` |
+| fetched | Damaged input, save reason | parse-failed | `cmd_parse` |
+| fetched | Usable rows | ok | `cmd_parse` |
+| parse-failed | Retry download | fetched | `_advise_refresh_worker` |
+| parse-empty | Retry download | fetched | `_advise_refresh_worker` |
+| ok | Raw file lost | missing | `cmd_parse` |
+
+## Reminder cooldowns
+
+Card freshness and underused capacity have separate clocks. The card marker defaults to 30 minutes
+and underuse to 1,800 seconds per key. Neither is a pending job to cancel. Two readers can both remind
+before either saves. A crash or lost timestamp can repeat a reminder.
+
+<!-- machine: reminder; files: lib/card_fresh.sh lib/underused.sh; start: due; final: due; derived: due -->
+
+| From | Event | To | Code |
+|---|---|---|---|
+| due | Stale card or decision, touch session marker | card-nag | `_sg_card_nag` |
+| due | Spare capacity, save key and time | seen | `_sv_uu_once` |
+| due | Marker write failed, skip and retry | due | `_sg_card_nag` |
+| card-nag | Interval passes or no usable marker on resume | due | `_sg_card_nag` |
+| seen | Interval passes or timestamp missing or damaged | due | `_sv_uu_once` |
+
+## Cleanup acknowledgment
+
+The launch gate compares the current ASK list hash with the last acknowledgment.
+It has no timer or cancellation command. The critical disk floor still applies.
+
+<!-- machine: cleanup_ack; files: lib/cleanup.sh; start: unreviewed; final: unreviewed; derived: unreviewed -->
+
+| From | Event | To | Code |
+|---|---|---|---|
+| unreviewed | Acknowledge current path and kind list | ask-ack | `_osrc_cleanup_ack` |
+| unreviewed | No items, failed write or crash, retry scan | unreviewed | `_osrc_cleanup_ack` |
+| ask-ack | Same list on resume, including concurrent identical acknowledgments | ask-ack | `_osrc_disk_gate` |
+| ask-ack | Changed list, missing or damaged hash | unreviewed | `_osrc_disk_gate` |
+
+## Mission Control connection
+
+Each page measures pending requests separately. The last responses update the strip.
+Reload or reopen after a crash starts fresh. The server can serve a saved snapshot while warming.
+There is no durable browser state to repair.
+
+<!-- machine: connection; files: lib/hub-assets/hub-alive.js lib/hub_server.py; start: loading; final: dead; derived: loading slow live failed warming -->
+
+| From | Event | To | Code |
+|---|---|---|---|
+| loading | Saved export available at restart | warming | `load_saved` |
+| loading | Successful response | live | `paint` |
+| loading | Pending for at least ten seconds | slow | `paint` |
+| slow | Response arrives | live | `paint` |
+| slow | Request aborted or timed out | failed | `paint` |
+| warming | First good export | live | `paint` |
+| warming | Export failure | failed | `paint` |
+| loading | No usable snapshot and request fails | failed | `paint` |
+| live | Network or export failure | failed | `paint` |
+| failed | Retry succeeds | live | `paint` |
+| live | HTTP 401 or 403 | dead | `paint` |
+| dead | Reopen the page | loading | `reopen` |
+
+## Readers and displays
+
+The checker accepts these lines only with a reason. A passing mention of a filename does not count.
+
+- `lib/crew.sh` reports the job result before integrating a worker.
+- `lib/machine-cli.sh` displays the sent job record.
+- `lib/land-guards.sh` reads task and review heads before landing.
+- `lib/t3.sh` reads the T3 phase and overlays a pending stop request.
+- `lib/notify.sh` reports changes to job and lane results.
+- `lib/hub.sh` displays project reports, overrides, lanes and reviews together.
+- `lib/hub-fast.sh` copies screen, job, registry and review results into disposable caches.
+- `lib/hub-history.sh` displays completed jobs and sessions.
+- `lib/hub-lanemeta.sh` displays approved reviews as merged when branch evidence agrees.
+- `lib/hub-perf.sh` copies lane readings and timing into cached exports.
+- `lib/hub-also.sh` displays presence for sessions outside the owned fleet.
+- `lib/hub_board.sh` displays task statuses and the corresponding question or answer.
+- `lib/hub-assets/hub-work.js` displays grouped lane labels using temporary status objects.
+- `lib/room/transport.mjs` reports HTTP response codes on room errors.
+- `lib/guards/honesty_lib/common.py` reports file changes from a diff.
+- `lib/guards/slop.py` reads source lines using a temporary comment parser state.
 
 ## Proof rounds
 
@@ -713,7 +1115,7 @@ a claim for the next flush. Receipt tracking is separate.
 `leases.json` holds one array. Membership and the expiry time determine ownership. The ledger
 lock covers the conflict check and replacement. A missing or empty file means no leases.
 
-<!-- machine: lease; files: lib/lease.sh; start: free; final: free; derived: free held -->
+<!-- machine: lease; files: lib/lease.sh; start: free; final: free; derived: free -->
 
 | From | Event | To | Code |
 |---|---|---|---|
@@ -887,7 +1289,7 @@ on other rooms. Cancelling before removal leaves the record available for retry.
 
 ## Claude room notice
 
-<!-- machine: room_notice; files: lib/room/claude.mjs; start: available; final: mentioned -->
+<!-- machine: room_notice; files: lib/room/claude.mjs lib/room/agent.mjs; start: available; final: mentioned -->
 
 | From | Event | To | Function |
 |---|---|---|---|
@@ -1065,6 +1467,9 @@ completion marker stays unverified. The task's check and proof still apply.
 
 | Gap | Effect | Status |
 |---|---|---|
+| A stopped session loses its handoff owner or the replacement fails to start | A second automatic attempt could edit the checkout twice. The claim therefore stays closed. | Open. Check both sessions before deciding who may resume. |
+| A disk pause record disappears or loses process identities | A stopped process can outlive its receipt. | Open. Require independent process identity before manual recovery. |
+| Two proofs finish together, or a run dies between saving rounds and proof | A count may be lost or disagree with the stamp. | Open. Serialize per lane and reconcile both records together. |
 | A queue flusher dies after Enter but before removing its claim | A later flush can send twice. A damaged claim can also be skipped indefinitely. | Open. Tie the claim to a durable receipt before choosing whether to replay. |
 | Two cloud starts pass the id check together, or a launcher dies before recording its result | A session may run without a warning or a lane. Check the provider dashboard before retrying. | Open. Reserve the id before writing the shared pack and reconcile interrupted starts with the provider. |
 | A killed worker guard can leave its group alive | The slot stays occupied and shutdown reports the survivor | Confirm ownership before manual cleanup. A stale record cannot authorize a signal. |
