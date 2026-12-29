@@ -336,7 +336,7 @@ _osrc_engine_exit() {
   [ "${BASH_SUBSHELL:-0}" -eq 0 ] && [ "${BASH_SUBSHELL:-0}" = "${_OSRC_ARMED_LVL:-0}" ] || return 0  # bash 3.2 fires a $( ) EXIT trap one level low; only the arming level may run the chain
   _devin_skills_lock_release 2>/dev/null
   type _agy_lean_home_cleanup >/dev/null 2>&1 && _agy_lean_home_cleanup "${AGY_STAGED_HOME:-}" 2>/dev/null
-  rm -f "$OSRC_HOME/with-mcp-$$.json" "$OSRC_HOME/.hdr.$$."* 2>/dev/null
+  rm -f "$OSRC_HOME/with-mcp-$$.json" "$OSRC_HOME/.hdr.$$."* 2>/dev/null; _team_leave
   if [ -n "$_OSRC_CALLER_EXIT" ]; then
     # Re-assert the pending status the script was exiting with: the caller's handler must
     # see it in $? (e.g. `rc=$?; ...; exit $rc`), not the engine cleanup's last-command
@@ -361,7 +361,7 @@ _osrc_exit_chain() {  # <action>
       _OSRC_ARMED_LVL="${BASH_SUBSHELL:-0}"; trap '_osrc_rc=$?; '"$1"'; _osrc_engine_exit; exit "$_osrc_rc"' EXIT ;;
     '')
       if [ "$1" = "_osrc_engine_exit" ]; then
-        _OSRC_ARMED_LVL="${BASH_SUBSHELL:-0}"; trap 'if [ "${BASH_SUBSHELL:-0}" -eq 0 ] && [ "${BASH_SUBSHELL:-0}" = "${_OSRC_ARMED_LVL:-0}" ]; then _devin_skills_lock_release 2>/dev/null; type _agy_lean_home_cleanup >/dev/null 2>&1 && _agy_lean_home_cleanup "${AGY_STAGED_HOME:-}" 2>/dev/null; rm -f "$OSRC_HOME/with-mcp-$$.json" "$OSRC_HOME/.hdr.$$."* 2>/dev/null; fi' EXIT
+        _OSRC_ARMED_LVL="${BASH_SUBSHELL:-0}"; trap 'if [ "${BASH_SUBSHELL:-0}" -eq 0 ] && [ "${BASH_SUBSHELL:-0}" = "${_OSRC_ARMED_LVL:-0}" ]; then _devin_skills_lock_release 2>/dev/null; type _agy_lean_home_cleanup >/dev/null 2>&1 && _agy_lean_home_cleanup "${AGY_STAGED_HOME:-}" 2>/dev/null; rm -f "$OSRC_HOME/with-mcp-$$.json" "$OSRC_HOME/.hdr.$$."* 2>/dev/null; _team_leave; fi' EXIT
       else
         trap "$1" EXIT
       fi ;;
@@ -9650,6 +9650,7 @@ _kill_process_group() { # <pgid> <root-pid>
 _kill_job() {
   local jd="${1:-}" pid="${2:-}" pgid="" _live_pgid=""
   case "$pid" in ''|*[!0-9]*) return 0 ;; esac
+  if [ -n "$jd" ] && [ -f "$jd/team.json" ]; then _team_record stop "${jd##*/}" "$pid"; return; fi
   # The job's recorded pid now belongs to another program (pid reuse): nothing of ours is left to kill.
   if [ -n "$jd" ] && [ -f "$jd/pid_start" ] && [ "$(cat "$jd/pid" 2>/dev/null)" = "$pid" ]; then _pid_start_file_match "$pid" "$jd/pid_start" || [ $? -ne 1 ] || return 0; fi
   [ -n "$jd" ] && [ -f "$jd/pgid" ] && pgid="$(cat "$jd/pgid" 2>/dev/null | tr -d '[:space:]')"
@@ -9981,10 +9982,6 @@ _bg_launch() {
   # Link a factory job early so a replacement scheduler can adopt it.
   case "${OSRC_TASK_REF:-}" in ?*/?*) printf '%s\n' "$OSRC_TASK_REF" > "$jd/task_ref" 2>/dev/null || true ;; esac
   [ -z "${OSRC_TASK_ATTEMPT:-}" ] || printf '%s\n' "$OSRC_TASK_ATTEMPT" > "$jd/task_attempt" 2>/dev/null || true
-  # Keep job history bounded even when nobody remembers to run `gc`.  This is
-  # intentionally best-effort and capped: launch latency must never depend on
-  # sweeping a large historical directory.  STDERR preserves this function's
-  # stdout-only job-id contract for command substitutions.
   cmd_gc --auto >&2 || true
   # If we cannot even record the initial status, the job never really started -- clean up and
   # fail loudly rather than emitting an id for a phantom job (which makes fanout's waiter hang forever).
@@ -10004,6 +10001,7 @@ _bg_launch() {
   fi
   _owner_record "$id" || { echo "bg: cannot register owner for $id" >&2; rm -rf "$jd"; return 1; }
   [ -z "${_mhost_claim:-}" ] || _mhost_link "$_mhost_claim" "$id" || { _osrc_job_mark_canceled "$jd"; return 1; }
+  if [ -n "${_team_limit:-}${_team_old:-}" ]; then _team_create "$jd" "$1" || { _osrc_job_mark_canceled "$jd"; return 1; }; fi
   _osrc_pin_internal_args
   OSRC_PROVIDER_EXPLICIT="${PROVIDER_EXPLICIT:-0}" OSRC_PROVIDER_ARG="${OSRC_PROVIDER_ARG:-0}" OSRC_SPEND_NEXT="${OSRC_SPEND_NEXT:-}" OSRC_JOB_TOKEN="$OSRC_JOB_TOKEN" nohup "$SCRIPT_PATH" ${_OSRC_PIN_ARGS[@]+"${_OSRC_PIN_ARGS[@]}"} __runjob "$id" "$PROVIDER" "$@" >/dev/null 2>&1 &
   # Verified supervision arm (SPEC heartbeat-liveness A+B): nothing claims "armed" over a dead
@@ -10092,7 +10090,8 @@ _osrc_normalize_max_depth() {
   while [ "${#_v}" -gt 1 ] && [ "${_v#[0]}" != "$_v" ]; do
     _v="${_v#0}"
   done
-  printf '%s' "$_v"
+  # A larger environment value cannot grant a worker delegation rights.
+  if [ "$_v" = 0 ]; then printf 0; else printf 1; fi
   return 0
 }
 
@@ -10139,8 +10138,11 @@ _bg_capture_provider() {
 # machinery — rebuilds NEXT as the refused command + --spend-ok after the verb).
 
 cmd_bg() {
-  local _bg_on=""
+  local _bg_on="" _team_limit="" _team_total="" _team_seconds="" _team_old="" _team_paid=0
   while :; do case "${1:-}" in
+    --lead|--team-total|--team-seconds|--resume-lead)
+      [ -n "${2:-}" ] || die "bg: $1 requires a value"
+      case "$1" in --lead) _team_limit="$2" ;; --team-total) _team_total="$2" ;; --team-seconds) _team_seconds="$2" ;; --resume-lead) _team_old="$2" ;; esac; shift 2 ;;
     --on) [ -n "${2:-}" ] && [ -z "$_bg_on" ] || die "bg --on needs one machine name or auto"; _bg_on="$2"; shift 2 ;;
     --force)     local -x OSRC_JOBS_FORCE=1; shift ;;   # bypass live pressure, still take a slot
     --worktree)  export OSRC_WORKTREE=1; shift ;;
@@ -10172,13 +10174,8 @@ cmd_bg() {
     if _is_verb "${1:-}"; then local _hverb="$1"; shift; set -- "$_hverb" "$_hm" "$_hv" "$@"
     else set -- run "$_hm" "$_hv" "$@"; fi
   fi
-  # INTUITIVE DEFAULT (papercut fix): if no verb is given, assume `run`. `bg "task"`, `bg -m glm "task"`,
-  # and `bg run "task"` all work now. Only a bare word that isn't a verb and isn't a flag triggers it.
   if ! _is_verb "${1:-}"; then
-    case "${1:-}" in
-      -*) set -- run "$@" ;;                          # starts with a flag -> insert default verb `run`
-      *)  set -- run "$@" ;;                          # a task string     -> insert default verb `run`
-    esac
+    set -- run "$@"
     printf '>>> [bg] no verb given; defaulting to `run` (read-only). Use edit/yolo for mutating work.\n' >&2
   fi
   if [ -n "${OSRC_ACCOUNT:-}" ]; then local _bv="$1"; shift; set -- "$_bv" --account "$OSRC_ACCOUNT" "$@"; fi
@@ -10226,7 +10223,7 @@ cmd_bg() {
     die "bg: refusing to launch -- OUTSOURCERER_MAX_DEPTH is unparseable ('$_max_raw'). A malformed maximum must not let a delegate slip past the recursion guard (a raw comparison would error and fall open), so the guard refuses. Set OUTSOURCERER_MAX_DEPTH to a non-negative integer or unset it. Nothing was started."
   fi
   if [ "$OUTSOURCERER_DEPTH" -ge "$_max" ]; then
-    die "bg: refusing to launch -- recursion limit reached (OUTSOURCERER_DEPTH=$OUTSOURCERER_DEPTH >= OUTSOURCERER_MAX_DEPTH=$_max). A delegate must not re-delegate. Override with OUTSOURCERER_MAX_DEPTH=N. Nothing was started."
+    die "bg: refusing to launch -- recursion limit reached (OUTSOURCERER_DEPTH=$OUTSOURCERER_DEPTH >= OUTSOURCERER_MAX_DEPTH=$_max). A delegate must not re-delegate. Only a lead can use team worker. Nothing was started."
   fi
   # Route preflight: ask the real routing code whether this is even dispatchable, before minting a job.
   # An unroutable combination (a ChatGPT-only model forced through OpenRouter, an image model used as a
@@ -10272,9 +10269,11 @@ cmd_bg() {
     die "bg: refusing to launch -- the route preflight returned non-zero (rc=$_pfrc). Nothing was started. See above for the dispatch error."
   fi
   _osrc_preflight_unpack "$_pfroute" || die "bg: preflight returned an incomplete or invalid route; nothing started."
+  local _team_consent="${OSRC_SPEND_OK:-0}"
   [ "$_OSRC_PIN_AUTH" = 1 ] && OSRC_SPEND_OK=1
   PROVIDER="$_OSRC_PIN_PROVIDER"; PROVIDER_EXPLICIT=1
   _osrc_pin_argv "$@" || die "bg: incomplete flag in pinned arguments"; set -- "${_OSRC_PIN_ARGV[@]}"
+  [ -z "$_team_limit$_team_total$_team_seconds$_team_old" ] || _team_validate "$@" || return 1
   local -a _CLOUD_CHILD_ARGV=("$@")
   _bg_cloud_preack "$@"   # refuse in the parent before minting a job
   set -- "${_CLOUD_CHILD_ARGV[@]}"
@@ -10982,18 +10981,16 @@ _status_line() {
 _job_json() {
   local id="$1" lbl="${2:-}" jd="$OSRC_JOBS/$1" L
   [ -d "$jd" ] && have jq || return 1
-  # Do NOT silently drop a job that has no meta.json (job liveness): a launching/stillborn job the
-  # orchestrator can't SEE is worse than one it can. Emit a minimal record so the control plane always
-  # reflects reality — status + started_at from the sentinel, everything else null.
+  local team_json=null; [ ! -f "$jd/team.json" ] || team_json="$(_team_view "$id" json)"
   if [ ! -f "$jd/meta.json" ]; then
     local _st _sa; _st="$(_reconcile_status "$id" 2>/dev/null || echo unknown)"
     _sa="$(cat "$jd/started_at" 2>/dev/null)"; case "$_sa" in ''|*[!0-9]*) _sa=null ;; esac
-    jq -n --arg id "$id" --arg status "$_st" --arg lbl "$lbl" --argjson started "${_sa:-null}" \
+    jq -n --arg id "$id" --arg status "$_st" --arg lbl "$lbl" --argjson started "${_sa:-null}" --argjson team "$team_json" \
       '{schema_version:"1", job_id:$id, label:(if $lbl=="" then null else $lbl end),
         provider:null, verb:null, shape:null, model:null, tier:null, effort:null,
         status:$status, exit:null, started:$started, cwd:null,
         progress:{last_marker:null, reads:0, writes:0, bash:0},
-        result_path:null, log_path:null, note:"no meta.json — launching/stillborn or pre-dispatch death"}'
+        result_path:null, log_path:null, note:"no meta.json — launching/stillborn or pre-dispatch death"} + (if $team then {team:$team} else {} end)'
     return 0
   fi
   L="$jd/out.log"
@@ -11007,7 +11004,7 @@ _job_json() {
   fi
   last="$(grep -aoE 'OSRC::(PROGRESS|PLAN|BLOCKED|NEED_INPUT|DONE)' "$L" 2>/dev/null | tail -1)"
   [ -s "$jd/last.txt" ] && rp="$jd/last.txt"
-  jq -n --rawfile m "$jd/meta.json" --arg id "$id" \
+  jq -n --rawfile m "$jd/meta.json" --arg id "$id" --argjson team "$team_json" \
     --arg status "$st" --argjson exit "${exitc:-null}" \
     --argjson reads "${r:-0}" --argjson writes "${w:-0}" --argjson bash "${b:-0}" \
     --arg last "$last" --arg lbl "$lbl" --arg result_path "$rp" --arg log_path "$L" \
@@ -11019,7 +11016,7 @@ _job_json() {
        status:$status, exit:$exit, started:($me.started // null), cwd:($me.cwd // null),
        progress:{last_marker:(if $last=="" then null else $last end), reads:$reads, writes:$writes, bash:$bash},
        result_path:(if $result_path=="" then null else $result_path end), log_path:$log_path
-     }'
+     } + (if $team then {team:$team} else {} end)'
 }
 
 # _classify_job <job-id> -> "ROUTING-LABEL<TAB>reason" on stdout.
@@ -11385,7 +11382,7 @@ cmd_status() {
       printf '],"omitted":%s}\n' "$(( total > shown ? total - shown : 0 ))"; }
     return
   fi
-  if [ -n "$id" ]; then _status_line "$id"; return; fi
+  if [ -n "$id" ]; then _team_status_line "$id"; return; fi
   [ -d "$OSRC_JOBS" ] || { echo "no jobs yet."; return 0; }
   _plan_lanes_meter quiet   # plan-lane meters (+ lane-down notices) — silent when 0 and the lanes are up
   printf '%-22s %-8s %-6s %-16s %-12s %s\n' JOB STATE AGE MODEL ACTS "LAST"
@@ -11399,7 +11396,7 @@ cmd_status() {
       printf '[outsourcerer] status deadline (%ss) reached after %s jobs; stopping.\n' "$deadline" "$shown" >&2
       break
     fi
-    _status_line "$(basename "$d")"
+    _team_status_line "$(basename "$d")"
     shown=$((shown+1))
   done < <(ls -1td "$OSRC_JOBS"/*/ 2>/dev/null | head -n "$max")
   if [ "$total" -gt "$shown" ]; then
@@ -12353,12 +12350,8 @@ delegate_cxnative() {
   _with_preamble_render "bundle"   # in-process: an unhonorable --with grant dies HERE, not in a capture subshell
   local ttier wrapped; ttier="$(resolve_tier "$id" "${TTIER:-}")"; wrapped="$(_build_prompt "$id" "$task" "${TTIER:-}" "bundle")"
   _tier_banner "codex-native" "$id" "$ttier" "$posture | $(_lane_cost_disclosure cx)"
-  # SELF-HEAL (bidirectional): codex ships the `code_mode_host` feature ON, but if its host binary
-  # is not installed, every file-reading tool call routes through a missing helper and HANGS. Force
-  # the feature off for this run so codex falls back to normal tool execution. The INVERSE also
-  # bites: the binary IS present but a stale ~/.codex/config.toml says code_mode_host=false — the
-  # explicit -c features.code_mode_host=true overrides it so the shell tool stays open. Both
-  # directions are handled by always passing the flag explicitly.
+  _team_codex_dir || return 1
+  # Override stale code_mode_host settings in both directions.
   local _cmh_flag; _cmh_flag="$(_codex_code_mode_host_flag)"
   local cmh=(-c "features.code_mode_host=$_cmh_flag")
   [ "$_cmh_flag" = "false" ] && printf '>>> [self-heal] codex-code-mode-host binary missing; running with code_mode_host disabled so file reads do not hang.\n' >&2
@@ -14006,9 +13999,8 @@ delegate_codex() {
     *) die "bad tier: $tier" ;;
   esac
   local sfx=(); [ "${OSRC_STREAM:-0}" = "1" ] && sfx=(--json --output-last-message "${OSRC_JOB_DIR:-$OSRC_HOME}/last.txt")
-  # code_mode_host self-heal (bidirectional): always pass -c features.code_mode_host=<flag> so
-  # neither direction is silently wrong (binary absent -> false; binary present but stale config
-  # says false -> true, overriding it so the shell tool stays open).
+  _team_codex_dir || return 1
+  # Override stale code_mode_host settings in both directions.
   local cmh=(); cmh=(-c "features.code_mode_host=$(_codex_code_mode_host_flag)")
   local eff=(); if [ -n "$EFFORT" ]; then eff=(-c "model_reasoning_effort=$EFFORT"); printf '>>> [effort] reasoning=%s (native: -c model_reasoning_effort)\n' "$EFFORT" >&2; fi
   # Guarantee the capture's parent dir exists and is private BEFORE the tee, else on a fresh
@@ -14766,7 +14758,7 @@ route_delegate() {
     die "recursion guard: OUTSOURCERER_MAX_DEPTH is unparseable ('$_max_raw'). A malformed maximum must not let a delegate slip past the guard, so it refuses rather than fail-open. Set OUTSOURCERER_MAX_DEPTH to a non-negative integer or unset it."
   fi
   if [ "$OUTSOURCERER_DEPTH" -ge "$_max" ]; then
-    die "recursion guard: already delegating (OUTSOURCERER_DEPTH=$OUTSOURCERER_DEPTH >= OUTSOURCERER_MAX_DEPTH=$_max). A delegate must not re-delegate. Override with OUTSOURCERER_MAX_DEPTH=N."
+    die "recursion guard: already delegating (OUTSOURCERER_DEPTH=$OUTSOURCERER_DEPTH >= OUTSOURCERER_MAX_DEPTH=$_max). A delegate must not re-delegate. Only a lead can use team worker."
   fi
   export OUTSOURCERER_DEPTH=$((OUTSOURCERER_DEPTH + 1))
 
@@ -15184,22 +15176,15 @@ route_delegate() {
     esac
   }
 
-  # Fallback disabled/unavailable, or a MUTATING tier -> the original un-captured dispatch,
-  # byte-identical to before. Mutating tiers (anything but `auto`) never auto-retry: a failed
-  # mutating run may already have half-applied its changes, and replaying it on another lane has
-  # no rollback (see _fallback_is_transport, which enforces the same invariant as a second layer).
-  # CROSS-HARNESS FAILOVER (both dispatch paths): when the run fails because the harness hit ITS OWN
-  # plan limit (the plan-limit blocks leave a signal), hand the job to another harness the user has
-  # (_failover_hop) and re-enter the loop. A read-only job re-dispatches as-is; a MUTATING job is
-  # re-dispatched FRESH with a handoff note (the new agent continues from the current repo state) —
-  # this is the ONLY auto-retry a mutating tier ever gets, and it is never a resume of the interrupted
-  # turn. Any other failure keeps today's behavior: transport-class read-only failures walk the
-  # shortlist below, everything else surfaces.
+  if [ "${_job_child:-0}" = 1 ] && have python3; then _team_enter; fi
+  # Only a plan limit can retry a mutating tier. Start fresh with a handoff note
+  # so the next harness sees partial edits. Transport fallback stays read-only.
   if ! _fallback_enabled || [ "$tier" != "auto" ] \
      || { [ "$_fb_user_pinned" = "1" ] && [ "${OSRC_FALLBACK_PINNED:-0}" != "1" ]; }; then
     _failover_signal_clear
     local _pl_rc=0
     _fg_guard __osrc_fg_dispatch "$tier" || _pl_rc=$?
+    _team_leave
     if [ "$_pl_rc" -ne 0 ] && _failover_signal_pending; then
       if _failover_hop "$tier" "$verb"; then continue; fi
     fi
@@ -15209,6 +15194,7 @@ route_delegate() {
   local _fb_cap="$OSRC_HOME/.fbcap.$$" _fb_rc
   _failover_signal_clear
   _fallback_dispatch "$tier" "$_fb_cap"
+  _team_leave
   _fb_rc="$_OSRC_FB_RC"
   if [ "$_fb_rc" -eq 0 ]; then rm -f "$_fb_cap" 2>/dev/null; return 0; fi
   if _failover_signal_pending; then
@@ -17825,6 +17811,8 @@ for _f in factory-tasks factory-land factory-flow; do [ -f "$_OSRC_FACTORY_DIR/$
 
 main() {
   local _mhost_claim=""
+  unset _team_registered _team_old _team_limit
+  if [ -n "${OSRC_TEAM_REQUEST:-}" ] && _team_client_command "$@"; then shift; _team_command "$@"; return; fi
   if [ "${1:-}" = heavy ]; then shift; cmd_heavy "$@"; return; fi
   [ -n "${OSRC_MARK:-}" ] || OSRC_MARK="$(_new_mark)"
   export OSRC_MARK
@@ -17836,8 +17824,8 @@ main() {
   # value, then honor the sentinel (argv cannot leak through the environment). Must run before the $1
   # inspection below so the sentinel is consumed and the real subcommand lands in $1.
   unset OSRC_PREFLIGHT _OSRC_PREFLIGHT_FD _OSRC_PIN_DISP _OSRC_PIN_MODEL OSRC_ACCOUNT OSRC_ACCOUNT_DIR
-  if [ "${1:-}" = machine ]; then shift; cmd_machine "$@"; return; fi
-  if [ "${1:-}" = room ]; then shift; cmd_room "$@"; return; fi
+  if [ "${1:-}" = machine ]; then _team_boundary "$@"; shift; cmd_machine "$@"; return; fi
+  if [ "${1:-}" = room ]; then _team_boundary "$@"; shift; cmd_room "$@"; return; fi
   # Only a private argv sentinel exempts a supervised child from the blind-turn guard.
   # OSRC_JOB_DIR is inherited by delegates that may invoke this script themselves.
   local _job_child=0
@@ -17881,6 +17869,7 @@ main() {
   done
   ! declare -F _osrc_name_resolve >/dev/null || { _osrc_name_resolve "$@"; set -- ${_OSRC_NAMED[@]+"${_OSRC_NAMED[@]}"}; }; local cmd="${1:-}"; shift || true   # aliases -> canonical verb first (lib/naming.sh)
   ! declare -F _osrc_help_only >/dev/null || ! _osrc_help_only "$cmd" "$@" || exit 0   # asking for help never launches
+  _team_boundary "$cmd" "$@"
   # Spend/cap add-on: the runnable NEXT a refusing spend/cap gate prints must be the refused
   # command verbatim + --spend-ok directly after the verb — _osrc_spend_next_build reads
   # the _OSRC_USER_ARGV snapshot so global flags (--cloud-ack, leading --provider/--cap)

@@ -729,11 +729,12 @@ _osrc_team_export_json() {
 osrc_team() {
   local sub="${1:-help}"; [ "$#" -gt 0 ] && shift
   case "$sub" in
+    worker|ask|reply|inbox|list|result) _team_command "$sub" "$@" ;;
     score)  osrc_team_score "$@" ;;
     record) osrc_team_record "$@" ;;
     budget) osrc_team_budget "$@" ;;
-    -h|--help|help) printf 'team verbs: score [--json] [--plan P|--fleet SID|--lane ID] · record <id> --passed N [--total M] [--sha S] · budget <scope> <tokens>|--clear|--list\n' ;;
-    *) die "unknown team verb '$sub' (score | record | budget)" ;;
+    -h|--help|help) printf 'team verbs: score [--json] [--plan P|--fleet SID|--lane ID] · record <id> --passed N [--total M] [--sha S] · budget <scope> <tokens>|--clear|--list\nbg --lead N [--team-total N] [--team-seconds N] edit -m MODEL "task"\nInside the job: team worker NAME TASK | list | result NAME | ask KIND QUESTION | inbox | reply NAME ANSWER\n' ;;
+    *) die "unknown team verb '$sub' (see team --help)" ;;
   esac
 }
 
