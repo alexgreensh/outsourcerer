@@ -1,6 +1,6 @@
 # Give one feature to a lead
 
-Run this from the checkout the team should use. Choose a model with a working subscription and a shell that can run Outsourcerer and write to its state directory.
+Run this from a terminal in the checkout the team should use. The launcher needs access to the process table and write access to its state directory.
 
 ```sh
 outsourcerer bg --lead 3 --team-total 8 --team-seconds 1800 edit -m sol "Build the export feature. Split the work by file, check the results and report back."
@@ -23,7 +23,7 @@ Replace JOB with the printed job id. Mission Control (`outsourcerer mc`) shows w
 
 Put these flags before `run`, `research` or `edit`. Give one quoted task. Workers use the exact pinned model, lane and headless verb, with the launch exclusions plus any current exclusions. Interactive permission profiles do not change headless permissions. No per-worker overrides, remote machines, account switches, recursive leads or automatic lane changes. Raising `OUTSOURCERER_MAX_DEPTH` no longer enables nested launches. Setting it to 0 still disables launches.
 
-Native Claude, Codex and Gemini must prove subscription or free billing. Some read-only sandboxes cannot submit work to the state directory. A failed request grants no permission. Use a lane with the needed filesystem permissions.
+**Codex** supports `edit` and `research` on Unix with the default isolated configuration. Keep `OSRC_HOME` outside the checkout, `/tmp` and `$TMPDIR`. The read-only `run` sandbox cannot send requests. **Claude** supports `edit` and supports `run` only when the lane already grants Bash. Claude `research` and Gemini cannot lead a team. Native lanes must confirm subscription or free billing.
 
 OpenRouter is the only paid lane with live pricing. For example, `outsourcerer bg --lead 2 --cash-cap 5 --spend-ok --provider cc edit -m glm "Split and check the export changes"` approves the pinned route for this team. The watchdog adds the lead's and each worker's meter readings. At the cap it stops new work, stops workers and asks the lead for a wrap-up. The existing cash-cap grace period and unpriced-call rules apply. **In-flight calls and delayed prices can take actual spend above the cap.** This is a polling limit, not a provider billing guarantee.
 
@@ -48,8 +48,12 @@ Workers use `team ask work "Which fixture?"` and `team inbox` for routine questi
 
 After asking the user, the lead finishes independent work and ends with `OSRC::NEED_INPUT` and the question. The job becomes blocked. The captain includes the answer in the next task, for example `outsourcerer bg --resume-lead JOB edit -m sol "Use CSV. Continue the export."`
 
-Cancel, timeout, lead exit, death or parking stop the workers. A failed or blocked team can resume with the original model, lane and verb. A cash-cap park uses `outsourcerer resume JOB --cash-cap 10 --spend-ok`. The new cap includes prior spend. Resume keeps used launches, exclusions and the seconds left. Parked teams do not expire. A canceled, completed, expired or already resumed leg cannot reopen. Workers do not restart automatically.
+Use the original model, lane and verb. For a paid lead waiting for an answer, repeat the cash cap and spend approval with `bg --resume-lead`. For a cash-cap park use `outsourcerer resume JOB --cash-cap 10 --spend-ok`. The cap includes prior spend. Resume keeps used launches, exclusions and the seconds left. Parked teams do not expire. A canceled, completed, expired or already resumed leg cannot reopen.
+
+Cancel, timeout, lead exit, death or parking stop the workers. Workers do not restart automatically. If a guard is killed and its group survives, the worker stays running and holds its slot. Shutdown reports the survivor. Verify ownership before manual cleanup.
 
 ## Trust boundary
 
-The launcher records the team. The live supervisor checks process ancestry and start times and starts workers from its own pinned command. Each guard stops only its own process group. These checks protect normal CLI use. A hostile unsandboxed process running as your user can rewrite records or code, run a provider directly, change the state directory, start detached processes or spend outside the meter. Use OS isolation and provider-side limits for untrusted work.
+The launcher records the team. The broker starts workers from its own pinned command. Each Codex member gets one writable request folder through `--add-dir`. The sandbox keeps other members' folders and all replies read-only. The broker uses the receiving folder to identify the sender. After a 30-second reply timeout, check `team list` before retrying a launch. Keep the installed CLI and broker code outside the shared checkout.
+
+Claude members use process ancestry and start times. Each guard stops only its own process group. A hostile unsandboxed process running as your user can rewrite records or code, run a provider directly, change the state directory, start detached processes or spend outside the meter. Use OS isolation and provider-side limits for untrusted work.

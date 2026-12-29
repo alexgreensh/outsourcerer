@@ -11,6 +11,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import loop_guard as guard
+import team_mail as mail
 from loop_guard import require
 
 LEASE = 15
@@ -262,7 +263,13 @@ def resume(jd, old, team):
 
 def create(jd, limit, total, seconds, old, owner, lane, model, dispatch, verb, cap, carry, paid):
     require(verb in ("run", "edit", "research"), "team leads support run, research or edit")
-    require(lane in ("cc", "cx", "gm", "or"), "choose a native subscription or OpenRouter lane")
+    require((lane, dispatch) in (("cc", "ccnative"), ("cx", "cxnative"), ("or", "ccor"),
+                                ("or", "codexor")), "use Codex edit or Claude edit for team leads")
+    if dispatch in ("cxnative", "codexor"):
+        require(verb != "run", "read-only Codex cannot lead a team, use edit or research")
+        mail.check_home(jd.parent.parent)
+    else:
+        require(verb != "research", "Claude research cannot lead a team, use Claude edit")
     require((lane == "or") == (paid == "1"), "paid teams need explicit spend approval")
     require(Decimal(cap) >= 0 and Decimal(carry) >= 0, "invalid team budget")
     if paid == "1":
@@ -282,8 +289,8 @@ def create(jd, limit, total, seconds, old, owner, lane, model, dispatch, verb, c
     print(summary(team), file=sys.stderr)
 
 
-def reserve(jd, team, name, task):
-    require(caller(jd, team) == "lead", "only the lead can launch a worker")
+def reserve(jd, team, name, task, *, who=None):
+    require((who or caller(jd, team)) == "lead", "only the lead can launch a worker")
     require(re.fullmatch(ID, name) and name != "lead", "choose a short worker name")
     require(task.strip() and len(task) <= 32000, "give the worker a task of 1 to 32000 characters")
     reconcile(team)
@@ -345,12 +352,82 @@ def show(team):
         print(f"    {w['name']}  {w['model']}  {w['state']}{code}")
 
 
-def message(jd, team, op, *args):
-    who = caller(jd, team)
+def question(who, job_id, kind, text):
+    risks = {"money": "paid", "access": "irreversible", "delete": "irreversible",
+             "publish": "publish", "work": ""}
+    require(kind in risks, "use team ask work|money|delete|access|publish 'question'")
+    risk = risks[kind]
+    if not risk:
+        for label, words in (
+            ("paid", r"pay(s|ing|ments?)?|spend(s|ing)?|spent|cash|money|budgets?|cost(s|ing)?|"
+                     r"purchas(e[ds]?|ing)|bill(s|ed|ing)?|paid"),
+            ("publish", r"(publish|push)(es|ed|ing)?|releas(e[ds]?|ing)|deploy(s|ed|ing|ments?)?|"
+                        r"send(s|ing)?|sent|post(s|ed|ing)?"),
+            ("irreversible", r"delet(e[ds]?|ing|ions?)|remov(e[ds]?|ing|als?)|eras(e[ds]?|ing)|"
+                             r"wip(e[ds]?|ing)|destroy(s|ed|ing)?|access(es|ed|ing)?|grant(s|ed|ing)?|"
+                             r"permit(s|ted|ting)?|permissions?|credentials?|admins?|approv(e[ds]?|ing|als?)|"
+                             r"authori[sz](e[ds]?|ing|ations?)")):
+            if re.search(r"\b(?:" + words + r")\b", text, re.I):
+                risk = label
+                break
+        if re.search(r"\$\s*\d", text):
+            risk = "paid"
+        if not risk and who != "lead":
+            return None
+    return ["--ask", text, "--why", f"Team {job_id} needs a {kind} decision before {who} "
+            "can continue with this part of the assignment.",
+            "--rec", "Keep this step paused until you have checked the request.",
+            "--option", "Keep paused", "--option", "Discuss with me"] + (["--risk", risk] if risk else [])
+
+
+def report(jd, owner, args):
+    env = dict(os.environ, CLAUDE_CODE_SESSION_ID=owner, OSRC_HOME=str(jd.parent.parent))
+    env.pop("OSRC_TEAM_JOB", None)
+    env.pop("OSRC_TEAM_REQUEST", None)
+    script = Path(__file__).resolve().parents[1] / "outsourcerer.sh"
+    # Pass question fields directly to the report parser, never to global launch flags.
+    run = 'OSRC_SOURCED=1 . "$0" && cmd_hub_report "$@"'
+    proc = subprocess.run(["bash", "-c", run, str(script), *args], env=env,
+                          capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=10)
+    require(proc.returncode == 0, proc.stderr.strip() or "cannot send question to Mission Control")
+    print(proc.stdout, end="")
+
+
+def member(jd, op, *args, source=None):
+    mail.validate([op, *args])
+    with locked(jd) as team:
+        if source is None:
+            require(not mail.sandboxed(team), "use the Codex team request folder")
+            who = caller(jd, team)
+        else:
+            require(mail.sandboxed(team) and team["broker"][0] == os.getpid() and active(jd, team),
+                    "team is no longer accepting requests")
+            who = source
+            if who != "lead":
+                row = team["workers"][who]
+                require(row["state"] == "running" and alive(row["guard"]), "worker has stopped")
+        if op == "worker":
+            return reserve(jd, team, *args, who=who)
+        if op == "list":
+            reconcile(team)
+            return show(team)
+        if op == "report":
+            require(who == "lead", "worker: use team ask work|money|delete|access|publish")
+            flags = question(who, jd.name, "work", args[1]) if len(args) == 2 else args
+        elif op == "ask":
+            flags = question(who, jd.name, *args)
+            if flags is None:
+                return message(jd, team, op, args[1], who=who)
+        else:
+            return message(jd, team, op, *args, who=who)
+    # Hub work must never hold the admission lock.
+    report(jd, team["owner"], flags)
+
+
+def message(jd, team, op, *args, who=None):
+    who = who or caller(jd, team)
     workers = team["workers"]
-    if op == "scope":
-        print(who, team["owner"])
-    elif op == "inbox":
+    if op == "inbox":
         for name, w in workers.items():
             if who in ("lead", name) and "question" in w:
                 print(json.dumps([name, w["question"], w.get("answer")], ensure_ascii=False))
@@ -379,6 +456,8 @@ def message(jd, team, op, *args):
 
 
 def main(op, jobs, name, *args):
+    if op == "home":
+        return mail.check_home(Path(jobs).parent)
     if op == "boundary":
         return boundary(Path(jobs).parent, name)
     jd = job(Path(jobs), name)
@@ -386,18 +465,29 @@ def main(op, jobs, name, *args):
         return create(jd, *args)
     if op == "stop":
         return request_stop(jd, *args)
+    if op in mail.ACTIONS or op == "report":
+        hint = os.environ.get("OSRC_TEAM_REQUEST")
+        if hint:
+            require(mail.sandboxed(json.loads((jd / "team.json").read_bytes())),
+                    "this lane does not accept request folders")
+            return mail.send(jd, Path(hint), [op, *args])
+        return member(jd, op, *args)
     with locked(jd) as team:
-        if op == "worker":
-            reserve(jd, team, *args)
+        if op == "directory":
+            require(mail.sandboxed(team))
+            mail.check_home(jd.parent.parent)
+            print(mail.folder(jd, team, caller(jd, team)))
+        elif op == "report-owner":
+            require(not mail.sandboxed(team) and caller(jd, team) == "lead",
+                    "worker: use team ask work|money|delete|access|publish")
+            print(team["owner"])
         elif op == "finish":
             close_team(jd, team)
         elif op == "meter":
             spent = max(Decimal(team["spent"]), Decimal(args[0]))
             team["spent"] = str(spent)
             print(spent)
-        elif op in ("json", "show", "list"):
-            if op == "list":
-                caller(jd, team)
+        elif op in ("json", "show"):
             if (status(jd) not in WORKING + ("launching", "queued", "")
                     or not remaining(team) or
                     (team.get("broker") and not alive(team["broker"]))):
@@ -408,7 +498,7 @@ def main(op, jobs, name, *args):
             else:
                 show(team)
         else:
-            message(jd, team, op, *args)
+            raise ValueError("unknown team action")
 
 
 if __name__ == "__main__":

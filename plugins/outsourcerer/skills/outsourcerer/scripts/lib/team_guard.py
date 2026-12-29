@@ -9,7 +9,7 @@ import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from team import active, claim, close_team, guard, locked, reconcile, require, running, save, stamp, summary
+from team import active, claim, close_team, guard, locked, mail, member, reconcile, require, running, save, stamp, summary
 
 
 def own_group(worker):
@@ -41,6 +41,10 @@ def environment(jd, team, name=None):
     env = dict(os.environ, OSRC_TEAM_JOB=jd.name, OSRC_HOME=str(jd.parent.parent),
                OSRC_EXCLUDE_MODELS=team["exclude"], OSRC_FALLBACK="0",
                OUTSOURCERER_MAX_DEPTH="1", OSRC_NO_AUTODETACH="1")
+    env.pop("OSRC_TEAM_REQUEST", None)
+    if mail.sandboxed(team):
+        env["OSRC_ALLOW_DOWNGRADE"] = "0"
+        env["OSRC_TEAM_REQUEST"] = str(mail.prepare(jd, team, name or "lead"))
     if name:
         env.pop("OSRC_JOB_TOKEN", None)
         env.update(OSRC_JOB_DIR=str(jd / "workers" / name), OSRC_RUN_ID=jd.name + "-" + name)
@@ -61,7 +65,7 @@ def prompt(team, script, name=None):
             f"files in this checkout. Poll {cli} team list and {cli} team inbox. Answer work "
             f"questions with {cli} team reply NAME 'answer'. Read {cli} team result NAME, verify "
             "the work and report the combined result. Wait for workers before finishing. "
-            "Your own questions go to the user through hub report --ask. After asking the user, "
+            f"Ask the user with {cli} team ask work 'question' through hub report --ask. After asking the user, "
             "finish independent work, then end with OSRC::NEED_INPUT and the question using "
             "the live run id. This parks the team. The captain resumes it with the answer "
             "in the new task." + common)
@@ -128,18 +132,26 @@ def serve(jd, argv):
     require(owner[0] > 1, "watchdog already gone")
     nonce = os.urandom(16).hex()
     children = {}
+    boxes = mail.Mailboxes()
     child = None
     try:
         with locked(jd) as team:
             require("broker" not in team and team["state"] == "active", "lead already launched")
             team["broker"] = stamp(os.getpid())
             team["nonce"] = nonce
+            if mail.sandboxed(team):
+                mail.check_home(jd.parent.parent)
             team["deadline"] = time.time() + team["remaining"]
             if (jd / "cancel-requested").exists():
                 close_team(jd, team)
                 return 124
             child = launch(argv, jd, team)
-            team["lead"] = stamp(child.pid)
+            try:
+                team["lead"] = stamp(child.pid)
+            except ValueError:
+                # A fast exit can beat ps. Only a reaped child may skip admission.
+                if child.poll() is None:
+                    raise
     except Exception:
         if child is not None:
             drain(child)
@@ -161,6 +173,9 @@ def serve(jd, argv):
                 break
             for proc in children.values():
                 proc.poll()
+            if mail.sandboxed(team):
+                members = ["lead"] + [name for name, proc in children.items() if proc.returncode is None]
+                boxes.poll(jd, team, members, lambda who, op, *args: member(jd, op, *args, source=who))
             with locked(jd) as team:
                 if team["state"] != "active" or team.get("stop") == nonce:
                     break

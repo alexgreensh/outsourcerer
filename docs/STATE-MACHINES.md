@@ -744,7 +744,7 @@ shell can close it. A missing, closed or linked door, a worker, a job or CI is r
 The launcher owns one budget across attempts. Only time with a running broker counts.
 Closing admission comes before stopping workers.
 
-<!-- machine: team; files: lib/team.py; start: active; final: closed expired -->
+<!-- machine: team; files: lib/team.py lib/team_guard.py; start: active; final: closed expired -->
 
 | From | Event | To | Function |
 |---|---|---|---|

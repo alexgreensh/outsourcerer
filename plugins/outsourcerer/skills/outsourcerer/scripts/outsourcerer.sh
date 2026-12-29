@@ -10273,7 +10273,7 @@ cmd_bg() {
   [ "$_OSRC_PIN_AUTH" = 1 ] && OSRC_SPEND_OK=1
   PROVIDER="$_OSRC_PIN_PROVIDER"; PROVIDER_EXPLICIT=1
   _osrc_pin_argv "$@" || die "bg: incomplete flag in pinned arguments"; set -- "${_OSRC_PIN_ARGV[@]}"
-  [ -z "$_team_limit$_team_total$_team_seconds$_team_old" ] || _team_validate "$@"
+  [ -z "$_team_limit$_team_total$_team_seconds$_team_old" ] || _team_validate "$@" || return 1
   local -a _CLOUD_CHILD_ARGV=("$@")
   _bg_cloud_preack "$@"   # refuse in the parent before minting a job
   set -- "${_CLOUD_CHILD_ARGV[@]}"
@@ -12350,12 +12350,8 @@ delegate_cxnative() {
   _with_preamble_render "bundle"   # in-process: an unhonorable --with grant dies HERE, not in a capture subshell
   local ttier wrapped; ttier="$(resolve_tier "$id" "${TTIER:-}")"; wrapped="$(_build_prompt "$id" "$task" "${TTIER:-}" "bundle")"
   _tier_banner "codex-native" "$id" "$ttier" "$posture | $(_lane_cost_disclosure cx)"
-  # SELF-HEAL (bidirectional): codex ships the `code_mode_host` feature ON, but if its host binary
-  # is not installed, every file-reading tool call routes through a missing helper and HANGS. Force
-  # the feature off for this run so codex falls back to normal tool execution. The INVERSE also
-  # bites: the binary IS present but a stale ~/.codex/config.toml says code_mode_host=false — the
-  # explicit -c features.code_mode_host=true overrides it so the shell tool stays open. Both
-  # directions are handled by always passing the flag explicitly.
+  _team_codex_dir || return 1
+  # Override stale code_mode_host settings in both directions.
   local _cmh_flag; _cmh_flag="$(_codex_code_mode_host_flag)"
   local cmh=(-c "features.code_mode_host=$_cmh_flag")
   [ "$_cmh_flag" = "false" ] && printf '>>> [self-heal] codex-code-mode-host binary missing; running with code_mode_host disabled so file reads do not hang.\n' >&2
@@ -14003,9 +13999,8 @@ delegate_codex() {
     *) die "bad tier: $tier" ;;
   esac
   local sfx=(); [ "${OSRC_STREAM:-0}" = "1" ] && sfx=(--json --output-last-message "${OSRC_JOB_DIR:-$OSRC_HOME}/last.txt")
-  # code_mode_host self-heal (bidirectional): always pass -c features.code_mode_host=<flag> so
-  # neither direction is silently wrong (binary absent -> false; binary present but stale config
-  # says false -> true, overriding it so the shell tool stays open).
+  _team_codex_dir || return 1
+  # Override stale code_mode_host settings in both directions.
   local cmh=(); cmh=(-c "features.code_mode_host=$(_codex_code_mode_host_flag)")
   local eff=(); if [ -n "$EFFORT" ]; then eff=(-c "model_reasoning_effort=$EFFORT"); printf '>>> [effort] reasoning=%s (native: -c model_reasoning_effort)\n' "$EFFORT" >&2; fi
   # Guarantee the capture's parent dir exists and is private BEFORE the tee, else on a fresh
@@ -17817,6 +17812,7 @@ for _f in factory-tasks factory-land factory-flow; do [ -f "$_OSRC_FACTORY_DIR/$
 main() {
   local _mhost_claim=""
   unset _team_registered _team_old _team_limit
+  if [ -n "${OSRC_TEAM_REQUEST:-}" ] && _team_client_command "$@"; then shift; _team_command "$@"; return; fi
   if [ "${1:-}" = heavy ]; then shift; cmd_heavy "$@"; return; fi
   [ -n "${OSRC_MARK:-}" ] || OSRC_MARK="$(_new_mark)"
   export OSRC_MARK

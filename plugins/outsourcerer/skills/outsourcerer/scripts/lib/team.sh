@@ -59,24 +59,46 @@ _team_validate() {
   done
   [ "$#" = 1 ] && [ -n "$1" ] || die "team: give one quoted task"
   case "$1" in -*) die "team: task must start with a word" ;; esac
+  case "$_OSRC_PIN_DISP" in
+    cxnative|codexor)
+      [ "$verb" != run ] || die "team: read-only Codex cannot start workers, use edit or research"
+      [ "${OSRC_CODEX_USER_CONFIG:-0}" != 1 ] || die "team: use Codex edit with the default isolated configuration"
+      _team_record home check || return 1 ;;
+    ccnative|ccor)
+      [ "$verb" != research ] || die "team: Claude research has no sandbox, use Claude edit or Codex research"
+      if [ -n "${OSRC_ALLOWED_TOOLS:-}" ]; then
+        local -a allowed=()
+        read -ra allowed <<< "$OSRC_ALLOWED_TOOLS"
+        case " ${allowed[*]} " in *" Bash "*) ;; *) die "team: Claude needs Bash, use Codex edit" ;; esac
+      elif [ "$verb" = run ]; then
+        _lane_read_trusted || die "team: Claude run without Bash cannot start workers, use edit"
+      fi ;;
+    gmnative) die "team: Gemini cannot confirm worker access, use Codex edit" ;;
+  esac
   case "$_OSRC_PIN_LANE:$_OSRC_PIN_DISP" in
     or:ccor|or:codexor)
       [ "${_team_consent:-0}" = 1 ] && [ "$_OSRC_PIN_AUTH" = 1 ] && [ -n "${OSRC_CASH_CAP:-}" ] && _osrc_cashcap_live_meter or \
         || die "team: OpenRouter requires --spend-ok and --cash-cap USD"
       _team_paid=1 ;;
-    cc:ccnative|cx:cxnative|gm:gmnative)
+    cc:ccnative|cx:cxnative)
       [ "${OSRC_SPEND_OK:-0}" != 1 ] || die "team: omit --spend-ok for subscription lanes"
       case "$(osrc_lane_billing "$_OSRC_PIN_LANE" "$_OSRC_PIN_MODEL" "$_OSRC_PIN_DISP")" in
         subscription|free) ;; *) die "team: cannot confirm a subscription for this lane" ;;
       esac ;;
-    *) die "team: choose native Claude, Codex, Gemini or capped OpenRouter" ;;
+    *) die "team: choose Claude edit, Codex edit or capped OpenRouter edit" ;;
   esac
   [ -n "$_team_old" ] || [ -n "$_team_limit" ] || die "team: --lead N is required"
   if [ -n "$_team_old" ]; then
     [ -z "$_team_limit$_team_total$_team_seconds" ] || die "team: resume keeps the original limits"
     case "$_team_old" in .*|*/*|*\\*) die "team: invalid previous job" ;; esac
     if [ "$_team_paid" = 1 ]; then
-      [ "${OSRC_CASHCAP_RESUME_FROM:-}" = "$_team_old" ] || die "team: resume a paid team with resume ID --cash-cap USD --spend-ok"
+      if [ "${OSRC_CASHCAP_RESUME_FROM:-}" != "$_team_old" ]; then
+        local prior="$OSRC_JOBS/$_team_old"
+        [ -f "$prior/team.json" ] && [ "$(_osrc_cashcap_get "$prior" .applied)" = true ] || die "team: no metered team to resume"
+        [ "$(_osrc_cashcap_get "$prior" .parked)" != true ] || die "team: resume a cash-cap park with resume ID --cash-cap USD --spend-ok"
+        OSRC_CASHCAP_CARRY="$(_osrc_cashcap_spent "$prior")" || die "team: cannot confirm prior spend"
+        export OSRC_CASHCAP_CARRY OSRC_CASHCAP_RESUME_FROM="$_team_old"
+      fi
     fi
   fi
 }
@@ -133,36 +155,32 @@ _team_status_line() {
   return "$rc"
 }
 
+# These commands only need the private folder. Dispatch before the CLI probes OSRC_HOME for writes.
+_team_client_command() {
+  case "${1:-}:${2:-}" in
+    team:worker|team:ask|team:reply|team:list|team:inbox|team:result|hub:report) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 _team_command() {
-  local op="$1" id="${OSRC_TEAM_JOB:-}" scope risk="" kind
+  local op="$1" id="${OSRC_TEAM_JOB:-}"
   shift
   [ -n "$id" ] || die "team: run this inside a lead or worker job"
-  if [ "$op" != ask ]; then _team_record "$op" "$id" "$@"; return; fi
-  [ "$#" = 2 ] || die "team ask work|money|delete|access|publish 'question'"
-  kind="$1"
-  scope="$(_team_record scope "$id")" || return 1
-  case "$kind" in
-    work)
-      if printf '%s' "$2" | grep -Eiq 'pay|spend|cash|money|budget|cost|purchase|bill|paid|[$][0-9]'; then risk=paid
-      elif printf '%s' "$2" | grep -Eiq 'publish|push|release|deploy|send|post'; then risk=publish
-      elif printf '%s' "$2" | grep -Eiq 'delet|remov|erase|wipe|destroy|access|grant|permit|permission|credential|admin|approve|authori[sz]'; then risk=irreversible
-      elif [ "${scope%% *}" != lead ]; then _team_record ask "$id" "$2"; return; fi ;;
-    money) risk=paid ;;
-    access|delete) risk=irreversible ;;
-    publish) risk=publish ;;
-    *) die "team ask work|money|delete|access|publish 'question'" ;;
-  esac
-  local -a flags=()
-  [ -z "$risk" ] || flags=(--risk "$risk")
-  CLAUDE_CODE_SESSION_ID="${scope#* }" cmd_hub_report --ask "$2" \
-    --why "Team $id needs a $kind decision before ${scope%% *} can continue with this part of the assignment." \
-    --rec "Keep this step paused until you have checked the request." \
-    --option "Keep paused" --option "Discuss with me" ${flags[@]+"${flags[@]}"}
+  _team_record "$op" "$id" "$@"
 }
 
 _team_hub_report() {
-  local scope
-  scope="$(_team_record scope "$OSRC_TEAM_JOB")" || return 1
-  [ "${scope%% *}" = lead ] || die "worker: use team ask work|money|delete|access|publish"
-  CLAUDE_CODE_SESSION_ID="${scope#* }" cmd_hub_report "$@"
+  if [ -n "${OSRC_TEAM_REQUEST:-}" ]; then _team_command report "$@"; return; fi
+  local owner
+  owner="$(_team_record report-owner "$OSRC_TEAM_JOB")" || return 1
+  CLAUDE_CODE_SESSION_ID="$owner" cmd_hub_report "$@"
+}
+
+_team_codex_dir() {
+  [ "${_job_child:-0}" = 1 ] && [ -n "${OSRC_TEAM_JOB:-}" ] || return 0
+  local dir
+  dir="$(_team_record directory "$OSRC_TEAM_JOB")" || return 1
+  [ "${sflag[1]:-}" = workspace-write ] && [ -d "$dir" ] && [ "$dir" = "${OSRC_TEAM_REQUEST:-}" ] || return 1
+  sflag+=(--add-dir "$dir")
 }

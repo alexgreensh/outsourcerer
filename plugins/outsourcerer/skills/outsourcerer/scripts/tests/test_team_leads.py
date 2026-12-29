@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -15,6 +16,7 @@ LIB = Path(__file__).resolve().parents[1] / "lib"
 sys.path.insert(0, str(LIB))
 import team
 import team_guard
+import team_mail as mail
 
 
 class Leads(unittest.TestCase):
@@ -31,7 +33,7 @@ class Leads(unittest.TestCase):
 
     def create(self, paid=False):
         route = ("or", "example", "ccor", "edit", "5", "0", "1") if paid else (
-            "cx", "example", "cxnative", "edit", "0", "0", "0")
+            "cc", "example", "ccnative", "edit", "0", "0", "0")
         with patch.dict(os.environ, {"OSRC_EXCLUDE_MODELS": "never,skip"}):
             team.create(self.jd, "1", "2", "60", "", "owner", *route)
 
@@ -135,7 +137,7 @@ exit 0''')
         task = "--spend-ok --provider cc yolo $(false)"
         with patch.object(team, "caller", return_value="lead"):
             team.reserve(self.jd, record, "check", task)
-        argv = ["engine", "--osrc-pinned-route", "cxnative", "example", "edit", "-m",
+        argv = ["engine", "--osrc-pinned-route", "ccnative", "example", "edit", "-m",
                 "example", "--perm", "safe", "original"]
         with patch.object(subprocess, "Popen") as spawn:
             team_guard.launch(argv, self.jd, record, "check")
@@ -147,6 +149,182 @@ exit 0''')
         self.assertNotIn("OSRC_JOB_TOKEN", env)
         self.assertEqual(env["OUTSOURCERER_MAX_DEPTH"], "1")
 
+    def test_lane_checks_match_headless_tools(self):
+        body = '''have(){ return 0; }
+osrc_lane_billing(){ echo subscription; }
+_lane_read_trusted(){ return 1; }
+_bg_on=; _team_limit=1; _team_old=; _OSRC_PIN_LANE="$1"; _OSRC_PIN_DISP="$2"
+OSRC_ALLOWED_TOOLS="$4"
+_team_validate "$3" task'''
+        for lane, disp, verb, tools, allowed in (
+                ("cc", "ccnative", "run", "", False), ("cc", "ccnative", "run", "Read Bash", True),
+                ("cc", "ccnative", "edit", "Read Write", False), ("cc", "ccnative", "edit", "", True),
+                ("cc", "ccnative", "research", "", False), ("or", "ccor", "research", "", False),
+                ("cx", "cxnative", "run", "", False), ("or", "codexor", "run", "", False),
+                ("gm", "gmnative", "edit", "", False)):
+            result = self.shell(body, lane, disp, verb, tools)
+            self.assertEqual(result.returncode == 0, allowed, (lane, verb, tools, result.stderr))
+            if not allowed:
+                self.assertIn("use", result.stderr)
+
+    @unittest.skipIf(os.name == "nt", "Unix sandbox paths")
+    def test_codex_refuses_shared_roots_and_aliases(self):
+        alias = self.home / "alias"
+        alias.symlink_to(self.jd, target_is_directory=True)
+        with patch.dict(os.environ, {"TMPDIR": str(self.jd)}):
+            for path in (Path.cwd() / "state", Path("/tmp/state"), self.jd, alias):
+                with self.assertRaisesRegex(ValueError, "outside the checkout"):
+                    mail.check_home(path)
+        with patch.dict(os.environ, {"OSRC_TEAM_REQUEST": str(alias)}):
+            with self.assertRaisesRegex(ValueError, "does not accept"):
+                team.main("list", str(self.jd.parent), self.jd.name)
+
+    def boxes(self):
+        with team.locked(self.jd) as state:
+            state["route"] = ["cx", "example", "cxnative", "edit"]
+            state.update(nonce="a"*32, broker=[os.getpid(), "start"], lead=[11, "start"],
+                         deadline=time.time() + 60)
+            state["workers"]["scan"] = dict(nonce="b"*32, guard=[22, "start"], model="example",
+                                             state="running")
+        return state, mail.prepare(self.jd, state, "lead"), mail.prepare(self.jd, state, "scan")
+
+    @unittest.skipIf(os.name == "nt", "Unix sandbox paths")
+    def test_folder_selects_role_and_broker_owns_questions(self):
+        state, lead, worker = self.boxes()
+        self.assertNotEqual(lead, worker)
+        boxes = mail.Mailboxes()
+
+        def send(path, *data):
+            key = os.urandom(16).hex()
+            (path / key).write_text(json.dumps(data))
+            reply = self.jd / "replies" / path.name / key
+            for _ in range(12):
+                boxes.poll(self.jd, state, ["lead", "scan"],
+                           lambda who, op, *args: team.member(self.jd, op, *args, source=who))
+                if reply.exists():
+                    return json.loads(reply.read_bytes())
+            self.fail("no reply")
+
+        with patch.object(team, "alive", return_value=True), patch.object(team, "report") as report, \
+                patch.dict(os.environ, {"OSRC_TEAM_REQUEST": str(lead), "OSRC_TEAM_ROLE": "lead"}):
+            self.assertFalse(send(worker, "worker", "nested", "task")[0])
+            self.assertFalse(send(worker, "reply", "scan", "approved")[0])
+            self.assertFalse(send(worker, "report", "--ask", "question")[0])
+            self.assertFalse(send(lead, "report", "--ask", "question", "--board", "x")[0])
+            report.assert_not_called()
+            self.assertTrue(send(worker, "ask", "work", "Postgres payload?")[0])
+            self.assertIn("Postgres payload?", send(lead, "inbox")[1])
+            self.assertTrue(send(lead, "reply", "scan", "yes")[0])
+            self.assertIn("yes", send(worker, "inbox")[1])
+            self.assertTrue(send(worker, "ask", "work", "Can I delete the old folder?")[0])
+            self.assertIn("irreversible", report.call_args.args[2])
+            self.assertTrue(send(lead, "report", "--ask", "question")[0])
+            report.assert_called_with(self.jd, "owner", team.question("lead", "lead1", "work", "question"))
+            self.assertEqual(self.read()["used"], 0)
+
+    @unittest.skipIf(os.name == "nt", "Unix file types")
+    def test_hostile_requests_are_bounded_and_cannot_run(self):
+        state, lead, _ = self.boxes()
+        outside = self.jd / "outside"
+        outside.write_text('["worker","wrong","task"]')
+        (lead / ("a"*32)).symlink_to(outside)
+        os.mkfifo(lead / ("b"*32))
+        (lead / ("c"*32)).write_bytes(b" " * mail.LIMIT + outside.read_bytes())
+        for i, raw in enumerate((b'{"role":"lead"}', b'["worker","a","task","lead"]',
+                                 b'["finish"]', b'["list",null]', b'["worker","a",{}]',
+                                 b'["reply","a","\\ud800"]', b'[' * 2000, b'\xff')):
+            (lead / f"{i:032x}").write_bytes(raw)
+        boxes = mail.Mailboxes()
+        replies = self.jd / "replies" / lead.name
+        for _ in range(10):
+            before = len(list(replies.iterdir()))
+            boxes.poll(self.jd, state, ["lead"], lambda *_: self.fail("executed invalid request"))
+            self.assertLessEqual(len(list(replies.iterdir())) - before, mail.PER_POLL)
+        self.assertEqual(len(list(replies.iterdir())), len(list(lead.iterdir())))
+        self.assertFalse(any(json.loads(p.read_bytes())[0] for p in replies.iterdir()))
+        self.assertEqual(outside.read_text(), '["worker","wrong","task"]')
+
+    def test_timeout_and_codex_add_dir(self):
+        _, lead, _ = self.boxes()
+        with patch.object(mail, "WAIT", 0), self.assertRaisesRegex(ValueError, "no team reply"):
+            mail.send(self.jd, lead, ["list"])
+        self.assertFalse(list(lead.iterdir()))
+        self.env["OSRC_TEAM_REQUEST"] = str(lead)
+        result = self.shell('''_team_record(){ echo "$OSRC_TEAM_REQUEST"; }
+_job_child=1; sflag=(--sandbox workspace-write)
+_team_codex_dir && printf '%s\\n' "${sflag[@]}"''')
+        self.assertEqual(result.stdout.splitlines(), ["--sandbox", "workspace-write", "--add-dir", str(lead)])
+
+    @unittest.skipUnless(os.name == "posix" and shutil.which("codex"), "needs codex sandbox on Unix")
+    def test_real_codex_sandbox_worker_can_only_submit_to_own_folder(self):
+        # Keep state outside the sandbox's implicit /tmp, TMPDIR and checkout grants.
+        try:
+            tmp = tempfile.TemporaryDirectory(dir=Path.home())
+        except OSError as exc:
+            self.skipTest(f"no private directory outside the checkout for sandbox state: {exc}")
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name).resolve()
+        work = root / "checkout"
+        work.mkdir()
+        self.jd = root / "state/jobs/lead1"
+        self.jd.mkdir(parents=True)
+        (self.jd / "status").write_text("running")
+        self.create()
+        state, lead, worker = self.boxes()
+        replies = self.jd / "replies" / worker.name
+        env = dict(self.env, OSRC_HOME=str(root / "state"), OSRC_JOBS=str(self.jd.parent),
+                   TMPDIR=str(self.home), CODEX_HOME=str(self.home / "codex"),
+                   OSRC_TEAM_REQUEST=str(worker), OSRC_TEAM_ROLE="lead")
+        Path(env["CODEX_HOME"]).mkdir()
+        if Path("/tmp").resolve() in root.parents:
+            self.skipTest("home is under /tmp, which Codex can already write")
+        # Legacy sandbox_workspace_write.writable_roots is exec --add-dir's config equivalent.
+        base = ["codex", "sandbox", "-c", 'sandbox_mode="workspace-write"', "-c",
+                "sandbox_workspace_write.writable_roots=" + json.dumps([str(worker)]), "--"]
+        probe = subprocess.run(base + ["/bin/sh", "-c", 'echo ready; touch "$1/ok"', "_", str(worker)],
+                               cwd=work, env=env, capture_output=True, text=True, timeout=10)
+        if probe.returncode and "ready" not in probe.stdout:
+            self.skipTest("codex sandbox unavailable on this host: " + probe.stderr[-400:])
+        self.assertEqual(probe.returncode, 0, probe.stderr)
+        self.assertTrue((worker / "ok").is_file())
+        script = '''for path in "$1" "$2" "$3"; do
+  if touch "$path/forbidden" 2>/dev/null; then exit 8; fi
+done
+exec "$4" team ask work "Postgres payload?"'''
+        proc = subprocess.Popen(base + ["/bin/sh", "-c", script, "_", str(lead), str(replies),
+                                        str(self.jd), str(LIB.parent / "outsourcerer.sh")], cwd=work, env=env,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        boxes = mail.Mailboxes()
+        try:
+            until = time.monotonic() + 10
+            with patch.object(team, "alive", return_value=True):
+                while proc.poll() is None and time.monotonic() < until:
+                    boxes.poll(self.jd, state, ["lead", "scan"],
+                               lambda who, op, *args: team.member(self.jd, op, *args, source=who))
+                    time.sleep(.05)
+            _, err = proc.communicate(timeout=1)
+            self.assertEqual(proc.returncode, 0, err)
+            self.assertEqual(self.read()["workers"]["scan"]["question"], "Postgres payload?")
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+
+    def test_worker_heartbeat_does_not_run_ps(self):
+        state = self.read()
+        state.update(deadline=time.time() + 60, broker=[os.getppid(), "start"])
+        state["workers"]["scan"] = dict(guard=[11, "start"], nonce="n", state="running")
+        team.save(self.jd / "team.json", state)
+        with patch.object(team_guard, "own_group", return_value=[]), \
+                patch.object(team_guard, "claim", return_value=[11, "start"]), \
+                patch.object(team_guard, "active", return_value=True) as active, \
+                patch.object(team_guard, "launch") as child, patch.object(team_guard, "drain"), \
+                patch.object(team.guard, "identity", side_effect=AssertionError("ps in polling loop")):
+            child.return_value.wait.side_effect = [subprocess.TimeoutExpired("engine", 1), 0]
+            self.assertEqual(team_guard.work(self.jd, "scan", "n", ["engine"]), 0)
+            active.assert_called_once()
+            child.return_value.wait.assert_called_with(timeout=1)
+
     def test_paid_lane_refuses_without_approval_or_meter(self):
         for approved, cap in (("0", "5"), ("1", "0")):
             with self.assertRaises(ValueError):
@@ -156,6 +334,17 @@ exit 0''')
                             '_OSRC_PIN_DISP=ccor; _team_consent=1; _OSRC_PIN_AUTH=1; OSRC_CASH_CAP=2; '
                             '_osrc_cashcap_live_meter(){ return 1; }; _team_validate edit task')
         self.assertEqual(result.returncode, 2)
+
+    def test_hub_uses_pinned_owner_and_literal_arguments(self):
+        args = team.question("lead", "lead1", "work", "Keep $(false) in the fixture?")
+        with patch.dict(os.environ, {"OSRC_TEAM_JOB": "wrong", "OSRC_TEAM_REQUEST": "wrong"}), \
+                patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "", "")) as run:
+            team.report(self.jd, "owner", args)
+        self.assertEqual(run.call_args.args[0][-len(args):], args)
+        env = run.call_args.kwargs["env"]
+        self.assertEqual(env["CLAUDE_CODE_SESSION_ID"], "owner")
+        self.assertNotIn("OSRC_TEAM_JOB", env)
+        self.assertNotIn("OSRC_TEAM_REQUEST", env)
 
     def test_cash_sums_lead_and_workers_and_never_decreases(self):
         self.create(True)
@@ -171,6 +360,38 @@ _team_cash "$OSRC_JOBS/lead1" _osrc_cashcap_one''')
         with patch.object(team, "caller", return_value="lead"):
             with self.assertRaisesRegex(ValueError, "cash cap"):
                 team.reserve(self.jd, self.read(), "again", "task")
+
+    def test_paid_answer_uses_the_existing_meter(self):
+        self.create(True)
+        result = self.shell('''have(){ return 0; }
+_osrc_cashcap_get(){ if [ "$2" = .applied ]; then echo true; else echo false; fi; }
+_osrc_cashcap_live_meter(){ return 0; }
+_osrc_cashcap_spent(){ echo 3.50; }
+_bg_on=; _OSRC_PIN_LANE=or; _OSRC_PIN_DISP=ccor; _OSRC_PIN_AUTH=1
+_team_consent=1; OSRC_CASH_CAP=5; _team_old=lead1
+_team_validate edit "Use CSV" && echo "$OSRC_CASHCAP_RESUME_FROM $OSRC_CASHCAP_CARRY"''')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "lead1 3.50")
+
+    @unittest.skipIf(os.name == "nt", "Unix process group")
+    def test_killed_guard_holds_slot_until_group_is_empty(self):
+        with subprocess.Popen(["sleep", "10"], preexec_fn=os.setpgrp) as leader:
+            pair = team.stamp(leader.pid)
+            with subprocess.Popen(["sleep", "10"], preexec_fn=lambda: os.setpgid(0, leader.pid)) as child:
+                try:
+                    leader.kill()
+                    leader.wait(timeout=2)
+                    state = self.read()
+                    row = dict(state="running", guard=pair)
+                    state["workers"]["scan"] = row
+                    team.reconcile(state)
+                    self.assertEqual(row["state"], "running")
+                    with self.assertRaisesRegex(ValueError, "team full"):
+                        team.reserve(self.jd, state, "new", "task", who="lead")
+                finally:
+                    child.terminate()
+            team.reconcile(state)
+            self.assertEqual(row["state"], "stopped")
 
     def test_park_longer_than_limit_and_resume_once(self):
         self.create(True)
@@ -209,12 +430,13 @@ _team_cash "$OSRC_JOBS/lead1" _osrc_cashcap_one''')
         for role, kind, risk in (("lead", "work", "--ask"), ("scan", "money", "paid"),
                                  ("scan", "delete", "irreversible"), ("scan", "access", "irreversible"),
                                  ("scan", "publish", "publish")):
-            result = self.shell('''_team_record(){ echo "$1role owner"; }
-cmd_hub_report(){ echo "$CLAUDE_CODE_SESSION_ID $*"; }
-_team_command ask "$1" "question"'''.replace("$1role", role), kind)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn("owner --ask question", result.stdout)
-            self.assertIn(risk, result.stdout)
+            flags = team.question(role, "lead1", kind, "question")
+            self.assertEqual(flags[:2], ["--ask", "question"])
+            self.assertIn(risk, flags)
+        self.assertIsNone(team.question("scan", "lead1", "work", "Store the payload in postgres?"))
+        for text, risk in (("Can I delete the old folder?", "irreversible"), ("Deleting it?", "irreversible"),
+                           ("Paying $1?", "paid"), ("Already published?", "publish")):
+            self.assertIn(risk, team.question("scan", "lead1", "work", text))
 
     def test_stale_nonce_or_owner_cannot_signal(self):
         record = self.read()
