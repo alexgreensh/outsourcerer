@@ -142,8 +142,9 @@ class Mailboxes:
                     key = entry.name
                     if re.fullmatch("[a-f0-9]{32}", key):
                         reply = jd / "replies" / path.name / key
-                        if not reply.exists():
-                            self.process(path, key, reply, who, handle)
+                        if not reply.exists() and not reply.with_suffix(".new").exists():
+                            if self.process(path, key, reply, who, handle):
+                                return  # One action per round keeps cancel and the deadline prompt.
                     if left == 0:
                         return
             except OSError:
@@ -152,6 +153,10 @@ class Mailboxes:
 
     @staticmethod
     def process(path, key, reply, who, handle):
+        # Claim the reply first. If it cannot be written, the action must not run twice.
+        tmp = reply.with_suffix(".new")
+        tmp.touch(exist_ok=False)
+        acted = False
         try:
             directory = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
             try:
@@ -159,12 +164,13 @@ class Mailboxes:
             finally:
                 os.close(directory)
             output = io.StringIO()
+            acted = True
             with redirect_stdout(output):
                 handle(who, *data)
             result = [True, output.getvalue()]
         except (OSError, ValueError, KeyError, TypeError, ArithmeticError, RecursionError,
                 subprocess.SubprocessError) as exc:
             result = [False, str(exc)]
-        tmp = reply.with_suffix(".new")
         tmp.write_text(json.dumps(result), encoding="ascii")
         tmp.replace(reply)
+        return acted

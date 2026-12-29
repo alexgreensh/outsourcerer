@@ -62,6 +62,10 @@ def alive(pair):
     return bool(pair and pair[0] > 1 and pair[1] and guard.identity(pair[0]) == pair[1])
 
 
+class NoProcessTable(ValueError):
+    pass
+
+
 def process_table():
     if os.name == "nt":
         import ctypes as ct
@@ -90,11 +94,13 @@ def process_table():
                                       env=dict(os.environ, LC_ALL="C", TZ="UTC0"),
                                       stderr=subprocess.PIPE, text=True, timeout=10)
     except subprocess.TimeoutExpired:
-        raise ValueError("ps timed out after 10 seconds while checking delegation, try again") from None
+        raise NoProcessTable("ps timed out after 10 seconds while checking delegation, try again") from None
+    except FileNotFoundError:
+        raise NoProcessTable("ps is not installed, so delegation cannot be checked") from None
     except (PermissionError, subprocess.CalledProcessError) as exc:
         if isinstance(exc, PermissionError) or "permitted" in (exc.stderr or "").lower() or "denied" in (exc.stderr or "").lower():
-            raise ValueError("this sandbox blocks ps, start the job from a terminal outside the sandbox") from None
-        raise ValueError(f"ps failed while checking delegation: {exc.stderr.strip()}") from None
+            raise NoProcessTable("this sandbox blocks ps, start the job from a terminal outside the sandbox") from None
+        raise NoProcessTable(f"ps failed while checking delegation: {exc.stderr.strip()}") from None
     parents, starts = {}, {}
     for line in out.splitlines():
         pid, parent, state, *start = line.split()
@@ -138,7 +144,14 @@ def boundary(home, action):
     entries = [p for p in directory.iterdir() if p.name.isascii() and p.name.isdigit()]
     if not entering and not entries:
         return
-    parents, starts = process_table()
+    try:
+        parents, starts = process_table()
+    except NoProcessTable:
+        # Codex sandboxes and slim images have no usable ps. Ordinary jobs keep the
+        # depth guard they always had. A team member is still refused.
+        if os.environ.get("OSRC_TEAM_JOB"):
+            raise
+        return
     chain = ancestors(parents)[1:]
     for path in entries:
         pid = int(path.name)

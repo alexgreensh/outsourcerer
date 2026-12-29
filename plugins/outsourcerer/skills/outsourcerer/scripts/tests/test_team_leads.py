@@ -82,6 +82,22 @@ class Leads(unittest.TestCase):
                 self.assertEqual(ps.call_args.kwargs["timeout"], 10)
 
     @unittest.skipIf(os.name == "nt", "Unix process table")
+    def test_ordinary_jobs_launch_without_ps_and_team_members_do_not(self):
+        root = self.home / "delegates"
+        root.mkdir()
+        (root / "99999999").write_text('[99999999,"gone"]')
+        bare = self.home / "bin"
+        bare.mkdir()
+        for tool in ("bash", "python3", "rm"):
+            (bare / tool).symlink_to(shutil.which(tool))
+        self.env["PATH"] = str(bare)
+        body = "_team_boundary run task && _team_enter && _team_leave"
+        self.assertNotEqual(self.shell(body).returncode, 0)
+        del self.env["OSRC_TEAM_JOB"]
+        result = self.shell(body)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    @unittest.skipIf(os.name == "nt", "Unix process table")
     def test_subshell_leaves_exact_registration_and_prunes_dead(self):
         root = self.home / "delegates"
         root.mkdir()
@@ -243,6 +259,20 @@ _team_validate "$3" task'''
         self.assertEqual(len(list(replies.iterdir())), len(list(lead.iterdir())))
         self.assertFalse(any(json.loads(p.read_bytes())[0] for p in replies.iterdir()))
         self.assertEqual(outside.read_text(), '["worker","wrong","task"]')
+
+    @unittest.skipIf(os.name == "nt", "Unix sandbox paths")
+    def test_one_action_per_round_and_never_twice(self):
+        state, lead, _ = self.boxes()
+        for i in range(3):
+            (lead / f"{i:032x}").write_text('["list"]')
+        done = []
+        boxes = mail.Mailboxes()
+        boxes.poll(self.jd, state, ["lead"], lambda *a: done.append(a))
+        self.assertEqual(len(done), 1)
+        with patch.object(Path, "write_text", side_effect=OSError("disk full")):
+            for _ in range(12):
+                boxes.poll(self.jd, state, ["lead"], lambda *a: done.append(a))
+        self.assertEqual(len(done), 3)
 
     def test_timeout_and_codex_add_dir(self):
         _, lead, _ = self.boxes()
