@@ -583,8 +583,24 @@ Listed so nobody takes this map for complete. Tabulate one when you change it.
 - `lib/limits.sh`: plan limits and parked lanes.
 - `lib/screen.sh`: what a live screen shows (idle, working, approval, question).
 - `lib/send.sh`: delivery of a message to a session.
-- Landing steps in `factory-land.sh`, proof rounds in `lib/proof.sh`, sessions and their obligations and wake
-  queue in `outsourcerer.sh`, cloud starts in `lib/cloudrun.sh`, leases in `lib/lease.sh`.
+- Landing steps, proof rounds, session records, obligations, wakes and cloud starts.
+
+## File leases
+
+`leases.json` holds one array. Membership and the expiry time determine ownership. The ledger
+lock covers the conflict check and replacement. A missing or empty file means no leases.
+
+<!-- machine: lease; files: lib/lease.sh; start: free; final: free; derived: free held -->
+
+| From | Event | To | Code |
+|---|---|---|---|
+| free | Claim a path or glob | held | `_osrc_lease_claim` |
+| free | Lock timeout, damaged ledger or crash before rename, repair and retry | free | `_osrc_lease_live` |
+| held | Another holder races for overlapping path, refuse even on retry | held | `_osrc_lease_claim` |
+| held | Holder resumes in time, renew from now | held | `_osrc_lease_extend` |
+| held | Cancel with release or release --all | free | `_osrc_lease_release` |
+| held | Expiry, including after holder crash | free | `_osrc_lease_live` |
+| held | Damaged entry or failed replacement, keep ledger intact | held | `_osrc_lease_write` |
 
 ## Default proof observations
 

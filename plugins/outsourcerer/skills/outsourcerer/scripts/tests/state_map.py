@@ -10,6 +10,7 @@ WORD = r"([a-z][a-z_-]*\??)"
 JSON_STATE = r'(?<!check)\.state *= *\\?"' + WORD + r'\\?"'
 # How each machine writes its state in the code.
 WRITES = {
+    "lease": r'\b(?:lease_)?state[:=]\s*"' + WORD + '"',
     "plan_mode": r'\.mode = "' + WORD + r'"|_pa_enroll "\$[^"]+" (on|check)\b',
     "plan_view": r'\bPA_ST=' + WORD,
     "team": r'team\["state"\] = "' + WORD + '"',
