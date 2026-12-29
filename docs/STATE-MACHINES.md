@@ -1782,7 +1782,7 @@ The checker accepts these lines only with a reason. A passing mention of a filen
 | selecting | Missing details or no model for an unmatched report | questions | `run` |
 | selecting | Setup failed, timeout or cancel | incomplete | `run` |
 | drafting | Valid steps and final expectation tied to report | replaying | `run` |
-| drafting | Report does not name the expected text or symptom | questions | `run` |
+| drafting | Report does not name the expected text or symptom, or the product never mentions that text | questions | `run` |
 | drafting | Gate refused, worker failed, invalid draft, timeout or cancel | incomplete | `run` |
 | replaying | Mapped failure at least once or drafted final expectation fails twice on clean base runs | reproduced | `run` |
 | replaying | Both base attempts pass and reported version fails the same check | fixed | `run` |

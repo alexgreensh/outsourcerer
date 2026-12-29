@@ -64,6 +64,13 @@ def parse(raw, model, text, doc):
         return dict(entry=entry, drafted_by=model)
 
 
+def known(check, base):
+    """A draft can quote the complaint itself, such as "Send is missing". The page never shows that text."""
+    op, *args = check["entry"]["proof"][0]
+    return op not in ("expect visible", "expect text") or bool(drive_map.git(
+        "grep", "-l", "-i", "-F", "-e", args[0], base, "--", ":(top)", ":(top,exclude).outsourcerer", optional=True))
+
+
 def draft(scratch, model, text, doc, deadline):
     packet = dict(operations=drive_map.ARITY, jobs=doc["entries"], untrusted_report=text)
     prompt = INSTRUCTIONS + json.dumps(packet, ensure_ascii=False)

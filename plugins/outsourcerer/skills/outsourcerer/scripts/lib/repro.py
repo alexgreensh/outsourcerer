@@ -190,12 +190,15 @@ def run(source, ref, folder, previous=None, model=None):
                 transition("drafting")
                 with checkout(folder, root, base) as (_, scratch):
                     check = drafts.draft(scratch, model, text, doc, deadline)
+                if check and not drafts.known(check, base):
+                    check = None
+                    record["reason"] = "The product never mentions the drafted text, so its absence proves nothing."
         if not check:
             record["draft"] = reports.QUESTIONS
             if not model:
                 record["hint"] = "Use --model ID to have a worker draft a check."
             elif "drafting" in record["states"]:
-                record["reason"] = "The report does not name the drafted target or symptom."
+                record.setdefault("reason", "The report does not name the drafted target or symptom.")
             transition("questions")
         else:
             if "drafted_by" in check:

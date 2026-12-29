@@ -61,6 +61,7 @@ class Cases(unittest.TestCase):
         self.product = self.repo / ".outsourcerer/product-map.json"
         self.product.parent.mkdir()
         self.product.write_text(json.dumps(DOC))
+        (self.repo / "page").write_text("Draft receipt")
         self.old = self.commit("broken")
         repro.git("tag", "v1.0")
         self.seen = []
@@ -281,6 +282,14 @@ class Cases(unittest.TestCase):
         self.assertEqual(r["result"], "needs information")
         self.assertFalse(self.seen)
 
+    def test_quoted_complaint(self):
+        data = dict(GOOD, expect=["expect text", "receipt never shows up"])
+        (self.root / "answer").write_text(json.dumps(data))
+        r = self.check(NEW, model="demo")
+        self.assertEqual(r["result"], "needs information", r)
+        self.assertIn("proves nothing", r["reason"])
+        self.assertFalse(self.seen)
+
     def test_symptoms(self):
         for op, symptom in (("expect no console error", "console errors"),
                             ("expect nothing overflows sideways", "overflow")):
@@ -416,6 +425,7 @@ class Sensitivity(unittest.TestCase):
             (repro, "hold", 'question = drafts.REVIEW + " " + question', "pass", "good_draft"),
             (drafts, "parse", 'raise ValueError("Expected only job, steps and expect")', "return None", "worker_lie"),
             (drafts, "parse", "if named:", "if True:", "invented"),
+            (repro, "run", "if check and not drafts.known(check, base):", "if False:", "quoted_complaint"),
             (drafts, "parse", 'and "no overflow" not in report', "", "symptoms"),
             (drafts, "parse", 'and "no console error" not in report', "", "symptoms"),
             (drafts, "parse", "drive_map.validate(dict(start=doc[\"start\"], entries=[entry]))", "pass", "outside"),
