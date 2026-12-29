@@ -307,16 +307,47 @@ def preserve(home, updates, *, skip_trim=False):
                 os.close(fd)
 
 
+def retained_mains(rows):
+    # Match fleet ls on reused names, even if a late reap or equal timestamps
+    # put an older opening ahead of the one on screen.
+    visible = {}
+    for row in rows:
+        main = row["main"]
+        rank = (main.get("opened_at") or "", row["session_id"])
+        visible[main["name"]] = max(visible.get(main["name"], rank), rank)
+    keep = set()
+    # Preserve append order for sessions ended in the same second.
+    for row in reversed(sorted(rows, key=lambda r: r.get("ts") or "")):
+        name = row["main"]["name"]
+        for sid in (visible[name][1], row["session_id"]):
+            keep.add(sid)
+            if len(keep) == 50:
+                return keep
+    return keep
+
+
 def compact_sessions(home):
     # Input is exactly the last row per id selected under the registry lock.
-    ends = {}
+    ends, mains = {}, []
     for line in sys.stdin:
         row = json.loads(line)
-        if (isinstance(row, dict) and not row.get("main") and row.get("event") == "end" and row.get("state") == "ended"
+        if (isinstance(row, dict) and row.get("event") == "end" and row.get("state") == "ended"
                 and isinstance(row.get("session_id"), str) and row["session_id"]):
-            ends["session:" + row["session_id"]] = ["ended", row.get("ts")]
+            main = row.get("main")
+            if main is None:
+                ends["session:" + row["session_id"]] = ["ended", row.get("ts")]
+                continue
+            if (isinstance(main, dict) and main.get("state") in ("gone", "stopped", "failed")
+                    and isinstance(main.get("name"), str) and main["name"]):
+                mains.append(row)
+                continue
+        print(line, end="")
+    keep = retained_mains(mains)
+    for row in mains:
+        if row["session_id"] in keep:
+            print(json.dumps(row, separators=(",", ":")))
         else:
-            print(line, end="")
+            ends["session:" + row["session_id"]] = ["ended", row.get("ts")]
     preserve(home, ends)
 
 

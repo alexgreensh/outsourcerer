@@ -17,7 +17,11 @@ files still need review.
 Each opening gets a fresh identity. Retry a failed, stopped or lost session by opening
 the name again. A new opening never inherits the previous one's messages.
 
-<!-- machine: fleet_main; files: lib/fleet_main.sh; start: opening; final: gone stopped failed -->
+The heartbeat keeps 50 ended sessions by end time. Inside that limit it reserves
+the latest opening for each retained name so a late reap cannot roll the display
+back. Opening and open sessions are never aged out.
+
+<!-- machine: fleet_main; files: lib/fleet_main.sh lib/disk_sweep.py; start: opening; final: expired -->
 
 | From | Event | To | Code |
 |---|---|---|---|
@@ -27,10 +31,16 @@ the name again. A new opening never inherits the previous one's messages.
 | open | Resume with matching pane, refuse unsafe stop, or tmux cannot be asked | open | `_main_sweep` |
 | open | Original pane disappeared | gone | `_main_reconcile` |
 | open | Program exited or person forced stop | stopped | `_main_stop` |
+| gone | Outside retained history | expired | `compact_sessions` |
+| stopped | Outside retained history | expired | `compact_sessions` |
+| failed | Outside retained history | expired | `compact_sessions` |
+| gone | Failed archive or rewrite, retry next heartbeat | gone | `_session_registry_compact` |
+| stopped | Failed archive or rewrite, retry next heartbeat | stopped | `_session_registry_compact` |
+| failed | Failed archive or rewrite, retry next heartbeat | failed | `_session_registry_compact` |
 
 ## Fleet messages
 
-<!-- machine: fleet_message; files: lib/fleet_main.sh; start: queued; final: landed undelivered -->
+<!-- machine: fleet_message; files: lib/fleet_main.sh lib/fleet-retention.sh lib/fleet_receipts.py; start: queued; final: expired -->
 
 | From | Event | To | Code |
 |---|---|---|---|
@@ -39,6 +49,10 @@ the name again. A new opening never inherits the previous one's messages.
 | queued | Cancel, timeout or target lost | undelivered | `_main_retire` |
 | sending | Landing confirmed | landed | `_main_flush` |
 | sending | Failure or interrupted attempt, never replay | undelivered | `_main_retire` |
+| landed | Older than 14 days or outside newest 200 finished files per session | expired | `_main_prune` |
+| undelivered | Same limits, including damaged receipts | expired | `_main_prune` |
+| landed | Lock busy or file inaccessible, retry next heartbeat | landed | `_main_locked` |
+| undelivered | Lock busy or file inaccessible, retry next heartbeat | undelivered | `_main_locked` |
 
 ## How the machines connect
 
@@ -867,6 +881,7 @@ Advisory effort records do not prove a new engine started.
 | running | Crash after relaunch | ended | `_session_registry_reap_one_if_current` |
 | advisory | Crash after advisory change | ended | `_session_registry_reap_one_if_current` |
 | ended | Reuse name with fresh start | started | `_session_registry_append` |
+| ended | Archive before dropping an ordinary end or expired main under lock | absent | `_session_registry_compact` |
 | started | Ignore torn last line, abort compaction on invalid complete record | started | `_session_registry_compact` |
 
 ## Ownership and handover

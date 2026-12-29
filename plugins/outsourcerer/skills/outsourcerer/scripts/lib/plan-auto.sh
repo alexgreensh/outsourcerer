@@ -106,7 +106,7 @@ _pa_eval() {
   pd="$(_plan_dir "$plan")"; [ -f "$pd/plan.json" ] || return 0
   PA_ST=off; mode="$(_pa_get "$plan" mode)"; case "$mode" in on|check|capped) ;; *) return 0 ;; esac
   v="$(_task_view "$plan" 2>/dev/null)" || v=""
-  printf -v q '%q' "$plan"; s="$SCRIPT_PATH"; us="$(printf '\037')"; now="$(date +%s)"
+  q="$(_osrc_q "$plan")"; s="$(_osrc_q "$SCRIPT_PATH")"; us="$(printf '\037')"; now="$(date +%s)"
   if [ -z "$v" ]; then _pa_item plan failed "its task files cannot be read" "$s plan show $q"; return 0; fi
   [ "$v" != '[]' ] || return 0
   PA_ST=moving
@@ -122,10 +122,10 @@ _pa_eval() {
       land)
         into="$(_ff_jq -r '.land.into // ""' "$pd/tasks/$id/evidence.json" 2>/dev/null)"; into="${into:-$base}"
         _pa_contained "$repo" "$head" "$into" && continue
-        row="$s land $id --plan $q"; [ -z "$into" ] || [ "$into" = "$base" ] || row="$row --into $(printf %q "$into")"
+        row="$s land $id --plan $q"; [ -z "$into" ] || [ "$into" = "$base" ] || row="$row --into $(_osrc_q "$into")"
         # The land that conflicted recorded it with the build it tried; the wording of the reason varies.
         if [ -d "$wt" ] && [ -n "$into" ] && _ff_jq -e --arg h "$head" '.land.verdict == "conflict" and .land.head_sha == $h' "$pd/tasks/$id/evidence.json" >/dev/null 2>&1; then
-          row="git -C $(printf %q "$wt") rebase $(printf %q "$into") && $row"; fi
+          row="git -C $(_osrc_q "$wt") rebase $(_osrc_q "$into") && $row"; fi
         _pa_item "$id" failed "not landed: $why" "$row" ;;
     esac
   done <<EOF_NEED

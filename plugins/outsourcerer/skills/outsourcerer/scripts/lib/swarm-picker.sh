@@ -12,14 +12,13 @@ _swarm_ranked() (
 # Gates can call die. Keep them in a subshell with no forced lane, consent
 # or implicit hop. A suggestion must pass the same checks as a new pin.
 _swarm_lane_available() (
-  local lane="$1" disp="$2" harness status
+  local lane="$1" disp="$2" harness
   local OSRC_FORCE_LANE=0 OSRC_LANE_LIMIT_GATE=1 OSRC_PROVIDER_ARG=0
   local _fb_user_pinned=1 OSRC_FALLBACK_PINNED=0
   harness="$(awk -F'|' -v l="$lane" '$4==l { print $1; exit }' <<<"$OSRC_HARNESS_TABLE")"
   [ -n "$harness" ] && _fallback_lane_ready "$lane" || return 1
   if [ "$harness" = devin ]; then
-    # The general probe also matches "not logged in" on an exit-zero CLI.
-    status="$(_timeout 5 devin auth status)" && grep -Eiq '^[^[:alpha:]]*logged in([[:space:]]|$)' <<<"$status" || return 1
+    _osrc_logged_in 5 devin auth status || return 1
   else
     _osrc_harness_detected "$harness" || return 1
   fi

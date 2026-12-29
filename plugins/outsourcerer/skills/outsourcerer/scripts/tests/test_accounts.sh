@@ -56,6 +56,7 @@ PATH="$OSRC_HOME/bin:$PATH"; export PATH
 have() { command -v "$1" >/dev/null 2>&1; }
 _timeout() { shift; "$@"; }
 . "$ROOT/lib/limits.sh"
+. "$ROOT/lib/perm.sh"
 . "$ROOT/lib/spend.sh"
 _lane_by_disp() { [ "$1" = cc ] && printf cc; }
 _extract_kv_value() { return 1; }

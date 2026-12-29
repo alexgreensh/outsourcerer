@@ -56,7 +56,7 @@ _ws_daily_hint() {
   mkdir -p "$d" 2>/dev/null && ( set -C; : > "$d/.daily-$day" ) 2>/dev/null || return 0
   _ws_install_path "$cmd" || cmd=outsourcerer.sh
   for f in "$d"/.daily-*; do [ "$f" = "$d/.daily-$day" ] || rm -f "$f"; done
-  printf 'Watcher not installed. To flag waiting sessions and watch lanes, run %q watcher install from the installed plugin.\n' "$cmd"
+  printf 'Watcher not installed. To flag waiting sessions and watch lanes, run %s watcher install from the installed plugin.\n' "$(_osrc_q "$cmd")"
 }
 
 # Never pin or follow a Git checkout, including a symlink from the plugin cache into a worktree.

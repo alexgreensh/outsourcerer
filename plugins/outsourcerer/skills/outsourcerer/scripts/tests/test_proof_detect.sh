@@ -54,7 +54,7 @@ R="$(mkrepo makenotest 'printf "test_dir = x\nbuild:\n\t@true\n" > Makefile')"
 for f in "pyproject.toml|printf \"[tool.pytest.ini_options]\naddopts = \\\"-q\\\"\n\" > pyproject.toml" "pytest.ini|printf \"[pytest]\n\" > pytest.ini" \
          "setup.cfg|printf \"[tool:pytest]\n\" > setup.cfg" "tox.ini|printf \"[pytest]\n\" > tox.ini"; do
   n="${f%%|*}"; R="$(mkrepo "py-$n" "${f#*|}")"
-  if python3 -c 'import pytest' >/dev/null 2>&1; then
+  if python3 -I -c 'import pytest' >/dev/null 2>&1; then
     detect "$R" && [ "$_PR_DETECT_CMD|$_PR_DETECT_FILE" = "python3 -m pytest -q|$n" ] && ok "$n -> python3 -m pytest -q" || bad "$n: [$_PR_DETECT_CMD] $_PR_DETECT_WHY"
   else
     ! detect "$R" && grep -q "$n (pytest) names \`python3 -m pytest -q\` but it cannot run here" <<<"$_PR_DETECT_WHY" \

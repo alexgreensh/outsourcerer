@@ -156,7 +156,7 @@ END{
 # _prof_mark/_prof_dump: micro-profiling for the advise hot path (debug flag _ADV_PROF).
 _prof_mark() {
   [ -z "${_ADV_PROF:-}" ] && return 0
-  local _n; _n="$(python3 -c 'import time;print(time.time())' 2>/dev/null)"
+  local _n; _n="$(python3 -I -c 'import time;print(time.time())' 2>/dev/null)"
   _prof_marks="${_prof_marks}${1}:$(awk -v a="$_n" -v b="$_prof_last" 'BEGIN{printf "%.3f", a-b}') "
   _prof_last="$_n"
 }
@@ -184,7 +184,7 @@ _adv_lane_id() {
 
 cmd_advise() {
   local _prof_last="" _prof_marks=""
-  [ -n "${_ADV_PROF:-}" ] && _prof_last="$(python3 -c 'import time;print(time.time())' 2>/dev/null)"
+  [ -n "${_ADV_PROF:-}" ] && _prof_last="$(python3 -I -c 'import time;print(time.time())' 2>/dev/null)"
   local do_refresh=0 json_out=0 legacy_out="${OSRC_ADVISE_LEGACY:-0}" task="" selection_effort="${OUTSOURCERER_EFFORT:-}"
   while [ $# -gt 0 ]; do
     case "$1" in

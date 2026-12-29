@@ -58,7 +58,7 @@ _land_commit_leftovers() {
 # reviewed_head and still count; a review that runs after the land step never blocks it.
 _land_reviews_current() {
   local plan="$1" tid="$2" head="$3" force="$4" row p
-  printf -v p '%q' "$plan"
+  p="$(_osrc_q "$plan")"
   row="$(_fl_jq -rs --arg t "$tid" --arg h "$head" --arg force "$force" '
     . as $all
     | def upstream: . as $s

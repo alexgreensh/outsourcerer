@@ -313,7 +313,7 @@ _osrc_proof_guards() { # <dir> <base> <lane>
   [ -n "$b" ] || { _PR_GUARDS='"error: no base ref to pin --base to"'; return 2; }
   out="$( cd "$d" && cmd_guards run --json --base "$b" --lane "$lane" 2>/dev/null )"
   # The contract is one JSON object; accept it pretty-printed too, else the last one-line object.
-  j="$(printf '%s\n' "$out" | python3 -c '
+  j="$(printf '%s\n' "$out" | python3 -I -c '
 import json, re, sys
 t = sys.stdin.buffer.read().decode("utf-8", "replace"); best = ""; end = -1
 for m in re.finditer(r"^[ \t]*\{", t, re.M):
@@ -375,7 +375,7 @@ _osrc_proof_exec() { # <lane> <dir> <head> <base> <method> <reason> <source> <cm
     case "$c" in
       verify@*) vtmp="$pdir/verify.$$"
         git -C "$dir" show "${c#verify@}:.outsourcerer/verify" > "$vtmp" 2>/dev/null && chmod 700 "$vtmp" \
-          && _osrc_proof_one "$dir" "$(printf '%q' "$vtmp")" "$log" ".outsourcerer/verify (from ${c#verify@})" \
+          && _osrc_proof_one "$dir" "$(_osrc_q "$vtmp")" "$log" ".outsourcerer/verify (from ${c#verify@})" \
           || { ok=false; [ -s "$vtmp" ] || why="could not read .outsourcerer/verify from ${c#verify@}"; }
         rm -f "$vtmp" ;;
       *) _osrc_proof_one "$dir" "$c" "$log" "$c" || ok=false ;;
@@ -710,7 +710,7 @@ osrc_proof_handin() { # <lane> <fingerprint>
     local note; note="$(osrc_proof_review_note "$lane" | tr '\n' ' ')"
     case "$note" in *"H11 "*) claims="" ;; esac   # the READY guard run already named it
     _PR_EV_DETAIL="$lane hand-in proved, but guards require a reviewer: $note${claims:+ claim vs run (H11): $claims}"
-    _PR_EV_NEXT="$(_osrc_self) review queue add $(printf '%q' "$(git -C "$(jq -r .dir "$(_osrc_proof_file "$lane")")" rev-parse --abbrev-ref HEAD 2>/dev/null)") --repo $(printf '%q' "$(jq -r .dir "$(_osrc_proof_file "$lane")")")"
+    _PR_EV_NEXT="$(_osrc_self) review queue add $(_osrc_q "$(git -C "$(jq -r .dir "$(_osrc_proof_file "$lane")")" rev-parse --abbrev-ref HEAD 2>/dev/null)") --repo $(_osrc_q "$(jq -r .dir "$(_osrc_proof_file "$lane")")")"
     return 1
   fi
   osrc_proof_sendback "$lane" "$why" "handin:$fp"

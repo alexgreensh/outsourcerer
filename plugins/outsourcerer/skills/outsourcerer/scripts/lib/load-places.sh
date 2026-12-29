@@ -94,15 +94,14 @@ _osrc_compare_places() (
   local mode="$1" preview="$2" repo sha move="" check prefix base id cloud="" result pick name brief
   local self="${SCRIPT_PATH:-outsourcerer}" WITH_SPEC=""
   shift 2
-  printf -v check '%q ' "$@"
-  check="${check% }"
+  check="$(_session_shell_command "$@")"
   if ! _osrc_checkout_ready 2>/dev/null; then
     move="cannot confirm a clean committed checkout on origin"
   elif [ "$(osrc_where Run "$*" | head -1)" != cloud ]; then
     move="needs this computer"
   else
     prefix="$(git rev-parse --show-prefix)" || return 1
-    if [ -n "$prefix" ]; then printf -v check 'cd -- %q && %s' "$prefix" "$check"; fi
+    if [ -n "$prefix" ]; then check="cd -- $(_osrc_q "$prefix") && $check"; fi
     if ! ( _secret_scan "$repo $check $*" cloudrun hosted && [ "${OSRC_SECRET_HIT_COUNT:-0}" = 0 ] ) >/dev/null 2>&1; then
       move="cannot verify safe sharing"
     else
@@ -119,12 +118,12 @@ _osrc_compare_places() (
   read -r pick name <<< "$result"
   case "$pick" in
     on)
-      printf 'heavy: %s has room. Cancel this wait before asking an agent: %q bg --on %q run -- %q\n' \
-        "$name" "$self" "$name" "Run this check from the repository root and report the result: $check" ;;
+      printf 'heavy: %s has room. Cancel this wait before asking an agent: %s bg --on %s run -- %s\n' \
+        "$name" "$(_osrc_q "$self")" "$(_osrc_q "$name")" "$(_osrc_q "Run this check from the repository root and report the result: $check")" ;;
     cloud)
       brief="$(_osrc_heavy_brief "$id" "$check" "$repo" "$base" "$sha")" || return 1
-      printf 'heavy: cloud is available. Cancel this wait before approving: %q cloud start %q --repo %q --base %q --brief %q --vehicle %q --sha %q\n' \
-        "$self" "$id" "$repo" "$base" "$brief" "$cloud" "$sha" ;;
+      printf 'heavy: cloud is available. Cancel this wait before approving: %s cloud start %s --repo %s --base %s --brief %s --vehicle %s --sha %s\n' \
+        "$(_osrc_q "$self")" "$id" "$(_osrc_q "$repo")" "$(_osrc_q "$base")" "$(_osrc_q "$brief")" "$cloud" "$sha" ;;
   esac
 )
 

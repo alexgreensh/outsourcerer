@@ -12,6 +12,7 @@ mkdir -p "$HOME" "$OSRC_HOME/plans/p/tasks" "$OSRC_HOME/review/items" "$scratch/
 echo '{"name":"p","repo":""}' > "$OSRC_HOME/plans/p/plan.json"
 cd "$scratch"
 . "$S/lib/jq-text.sh"
+. "$S/lib/perm.sh"
 . "$S/factory-tasks.sh"
 . "$S/lib/factory-parallel.sh"
 . "$S/factory-flow.sh"

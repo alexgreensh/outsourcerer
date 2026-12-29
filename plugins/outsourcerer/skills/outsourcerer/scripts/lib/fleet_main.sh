@@ -127,7 +127,8 @@ _main_sweep() {
         echo "fleet: could not record that $_mid is gone" >&2
     fi
   done < <(jq -c '.[] | select(.event!="end")' <<<"$all")
-  case "$action" in tick|sent|reconcile) _main_drain ;; esac
+  case "$action" in tick|sent|reconcile) _main_drain || return 1 ;; esac
+  [ "$action" != tick ] || _main_prune
 }
 
 _main_local_socket() {
@@ -259,7 +260,7 @@ _main_flush() {
     [ -f "$file" ] && [ ! -L "$file" ] || continue
     msg="$(cat "$file")" || continue
     jq -e '(.target | type)=="object"' <<<"$msg" >/dev/null 2>&1 ||
-      { mv "$file" "$file.bad" || return 1; continue; }
+      { touch -c "$file" && mv "$file" "$file.bad" || return 1; continue; }
     case "$(jq -r .state <<<"$msg")" in
       sending) _main_retire 'interrupted, delivery unconfirmed' || return 1; continue ;;
       queued) ;;
@@ -306,6 +307,7 @@ _main_flush() {
 
 _main_drain() {
   local d
+  [ ! -L "$OSRC_HOME/sendq" ] && [ ! -L "$OSRC_HOME/sendq/.fleet" ] || return 1
   for d in "$OSRC_HOME"/sendq/.fleet/*; do
     [ -d "$d" ] && [ ! -L "$d" ] || continue
     _main_flush "$d" || echo "fleet: messages for ${d##*/} could not be processed" >&2
@@ -335,8 +337,9 @@ _main_queue() {
 
 _main_sent() {
   local f
+  [ ! -L "$OSRC_HOME/sendq" ] && [ ! -L "$OSRC_HOME/sendq/.fleet" ] || return 1
   for f in "$OSRC_HOME"/sendq/.fleet/*/*.msg{,.sent}; do
-    [ -f "$f" ] && [ ! -L "$f" ] || continue
+    [ ! -L "${f%/*}" ] && [ -f "$f" ] && [ ! -L "$f" ] || continue
     jq -c . "$f" 2>/dev/null || :
   done | jq -sr --arg n "$name" 'sort_by(.at)[] | select($n=="" or .name==$n) |
     [.at,.name,.sender,(if .state=="undelivered" then "not delivered" else .state end),
@@ -520,9 +523,9 @@ _main_composed() {
 _main_fleet_items() {
   local mains
   mains="$(_main_rows)" || return 1
-  # Every past opening is in here, so it goes in as input: an argument has a size limit.
+  # Read as input to avoid the argument size limit.
   { printf '%s\n' "$mains"; cat; } | jq -cs '.[0] as $mains | .[1] |
-    reduce ($mains | group_by(.main.name)[] | sort_by(.event!="end",.main.opened_at) | last) as $r (.;
+    reduce ($mains | group_by(.main.name)[] | sort_by(.event!="end",.main.opened_at,.session_id) | last) as $r (.;
       ($r.main | del(.pane,.socket)) as $m |
       ([range(0; length) as $i | select(.[$i].session_id==$r.session_id) | $i] | first) as $i |
       if $i==null then

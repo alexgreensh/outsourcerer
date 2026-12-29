@@ -22,7 +22,7 @@
 # with ONE notice per name. A symlink in a watched folder is skipped the same way (r5: a lane could
 # point LINK.DONE at any file the orchestrator can read). A --watch path is the orchestrator's own
 # input and may hold spaces (~/Library/Mobile Documents/...); only control characters are refused.
-# NEXT lines quote every path with printf %q, so a NEXT is always one plain `cat <file>`.
+# NEXT lines quote every path with _osrc_q, so a NEXT is always one plain `cat <file>`.
 
 # name:mtime:size:cksum of a file, or empty when it is missing.
 _sv_fp() { # <path>
@@ -172,10 +172,10 @@ _sv_observe_watch() { # <id> <src> <owner>
     [ $(( SECONDS - t0 )) -lt "$budget" ] || continue   # over budget: next pass
     _sv_handin_kind_v "$b"; kind="$SV_KIND"
     case "$kind" in
-      question) k=question; d="hand-in question $b"; nx="cat $(printf '%q' "$f")" ;;
-      verdict) k=done; d="review verdict $b"; nx="cat $(printf '%q' "$f")" ;;
+      question) k=question; d="hand-in question $b"; nx="cat $(_osrc_q "$f")" ;;
+      verdict) k=done; d="review verdict $b"; nx="cat $(_osrc_q "$f")" ;;
       *) k=done; d="hand-in $b"; rep="${f%/*}/$(printf '%s' "$b" | sed -E 's/\.?DONE$//')-REPORT.md"
-         if [ -f "$rep" ]; then nx="cat $(printf '%q' "$rep")"; else nx="cat $(printf '%q' "$f")"; fi
+         if [ -f "$rep" ]; then nx="cat $(_osrc_q "$rep")"; else nx="cat $(_osrc_q "$f")"; fi
          # lib/proof.sh: a hand-in without proof for the lane's head goes back to the lane instead.
          if type osrc_proof_handin >/dev/null 2>&1 && ! osrc_proof_handin "$(printf '%s' "$b" | sed -E 's/[.-]?DONE$//')" "$fp"; then
            _sv_append "$_PR_EV_KIND" "$b" "$_PR_EV_DETAIL" "$_PR_EV_NEXT" "$2" "$3" && printf '%s\n' "$fp" > "$st"

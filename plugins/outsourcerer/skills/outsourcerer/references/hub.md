@@ -42,6 +42,12 @@ the queue. Use `fleet supervise` to arm it after an opt-out or restart.
 full words. A message marked **not delivered** can have an unconfirmed landing.
 Check its reason and the pane before resending. An interrupted send is never replayed.
 
+The heartbeat keeps up to 200 finished messages per session for 14 days,
+including damaged receipts. Queued and sending messages have no expiry.
+`outsourcerer fleet ls` keeps open and opening sessions plus a history of
+50 ended main sessions. A reused name keeps its latest opening within that
+limit, even if an older session was marked gone later.
+
 **Ownership and exit.** Only sessions created by `fleet open` can be adopted or
 stopped. Adoption moves just that session. Stop requests `/exit` on an idle screen.
 Busy or unsaved work requires a person at a local terminal to use `--force`, which

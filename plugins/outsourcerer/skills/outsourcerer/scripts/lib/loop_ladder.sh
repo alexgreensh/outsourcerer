@@ -75,7 +75,7 @@ _loop_ladder_launch() {
     flag="$(_osrc_escalate_spend_ok "$rung")"
   fi
   OSRC_CASH_CAP="$left" _loop_delegate ${flag:+"$flag"} "$verb" ${_KEYCARD:+--with "env=$_KEYCARD"} -m "${RUNGS[$rung]}" "$aprompt"
-  if _osrc_loop_needs_approval escalate "$lid" "$ldir" "$attempt" "$(printf '%q --spend-ok loop resume %q' "$0" "$lid")"; then
+  if _osrc_loop_needs_approval escalate "$lid" "$ldir" "$attempt" "$(_osrc_q "$0") --spend-ok loop resume $(printf %q "$lid")"; then
     _loop_ladder refused || die "loop escalate: cannot release unused attempt"
     state="needs-approval"; last_attempt=$(( attempt - 1 )); return 1
   fi

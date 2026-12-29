@@ -339,16 +339,14 @@ _cloudrun_vehicle_ok() {
       have devin || { echo "devin CLI not on PATH" >&2; return 1; }
       out="$(devin --help 2>/dev/null)"; grep -q -- '--cloud' <<<"$out" \
         || { echo "devin has no --cloud flag" >&2; return 1; }
-      out="$(devin auth status 2>/dev/null)"; grep -qi 'Logged in' <<<"$out" \
+      _osrc_logged_in "${OSRC_DEVIN_AUTH_SECS:-10}" devin auth status \
         || { echo "devin not signed in (devin auth login)" >&2; return 1; } ;;
     codex)
       have codex || { echo "codex CLI not on PATH" >&2; return 1; }
       out="$(codex cloud exec --help 2>/dev/null)"; grep -q -- '--env' <<<"$out" \
         || { echo "codex cloud exec has no --env (EXPERIMENTAL surface changed)" >&2; return 1; }
       [ -n "$env" ] || { echo "codex cloud needs an environment id (--env or OSRC_CODEX_CLOUD_ENV; see 'codex cloud')" >&2; return 1; }
-      # Codex prints the status line on STDERR and exits non-zero when signed out ("Not logged in"
-      # also contains "logged in"), so read both streams and require a clean exit too.
-      out="$(codex login status 2>&1)" && grep -qi 'logged in' <<<"$out" && ! grep -qi 'not logged in' <<<"$out" \
+      _osrc_logged_in "${OSRC_BRIEF_TIMEOUT:-5}" codex login status \
         || { echo "codex not signed in (codex login)" >&2; return 1; } ;;
     *) echo "unknown vehicle '$v' (claude|devin|codex)" >&2; return 1 ;;
   esac
@@ -486,7 +484,7 @@ _cloudrun_launch() {
     pid="$(tmux new-session -d -P -F '#{pane_pid}' -s "$sess" /usr/bin/env -i /bin/bash "$fifo")" || {
       rm -rf "$attempt"; return 1
     }
-    if [ -z "$pid" ] || ! tmux pipe-pane -t "$sess" "/bin/cat >> $(printf '%q' "$log")"; then
+    if [ -z "$pid" ] || ! tmux pipe-pane -t "$sess" "/bin/cat >> $(_osrc_q "$log")"; then
       tmux kill-session -t "$sess"; rm -rf "$attempt"; return 1
     fi
     # Only send the checked caller's environment once capture is attached. Credentials
@@ -494,11 +492,11 @@ _cloudrun_launch() {
     {
       while IFS= read -r name; do
         case "$name" in ''|*[!a-zA-Z0-9_]*|BASHOPTS|SHELLOPTS|PWD|OLDPWD|SHLVL|_) continue ;; esac
-        printf 'export %s=%q\n' "$name" "${!name}"
+        printf 'export %s=%s\n' "$name" "$(_osrc_q "${!name}")"
       done < <(compgen -e)
-      printf 'cd %q || exit 1\n' "$root"
-      printf '%q ' "${cmd[@]}"
-      printf '\nprintf "%%s" "$?" > %q\n' "$attempt/exit"
+      printf 'cd %s || exit 1\n' "$(_osrc_q "$root")"
+      _session_shell_command "${cmd[@]}"
+      printf '\nprintf "%%s" "$?" > %s\n' "$(_osrc_q "$attempt/exit")"
     } > "$fifo" &
     writer=$!
     for ((i=0; i<100; i++)); do kill -0 "$writer" 2>/dev/null || break; sleep 0.1; done
@@ -628,7 +626,7 @@ _cloudrun_done_contract() {
     printf '#!/usr/bin/env bash\n# done check for cloud lane %s: exit 0 when the %s (or session branch) tip contains %s.READY\nset -u\n' "$id" "$branch" "$id"
     printf 'd="%s/%s.verify.git"\nrm -rf "$d" 2>/dev/null\n' "$dir" "$id"
     # READY may sit on the session's own claude/<id>-* branch: use the branch the lane poll follows
-    printf 'b="$(jq -r '"'"'.poll_branch // empty'"'"' %q 2>/dev/null)"; [ -n "$b" ] || b=%q\n' "$OSRC_HOME/remote/$id.json" "$branch"
+    printf 'b="$(jq -r '"'"'.poll_branch // empty'"'"' %s 2>/dev/null)"; [ -n "$b" ] || b=%s\n' "$(_osrc_q "$OSRC_HOME/remote/$id.json")" "$(_osrc_q "$branch")"
     # Only the file list is needed: no blobs, no checkout (about 120 KB instead of the ~70 MB repo),
     # and the scratch clone goes as soon as the answer is known.
     printf 'git clone -q --depth 1 --filter=blob:none --no-checkout --branch "$b" "%s" "$d" >/dev/null 2>&1 || { rm -rf "$d"; exit 1; }\n' "$url"
@@ -760,12 +758,12 @@ _cloudrun_start() {
   # addition, never instead. Interface agreed in CONTRACT.md.
   local _sp_lane spendnext
   case "$veh" in claude) _sp_lane=cc ;; devin) _sp_lane=dv ;; codex) _sp_lane=cx ;; *) _sp_lane="$veh" ;; esac
-  spendnext="\"${SCRIPT_PATH:-$0}\" cloud start $id --repo $(printf '%q' "$repo") --base $(printf '%q' "$base") --brief $(_osrc_q "$brief") --vehicle $veh --where cloud"
-  [ -n "$env" ] && spendnext="$spendnext --env $(printf '%q' "$env")"
-  [ -n "$claudeenv" ] && spendnext="$spendnext --claude-env $(printf '%q' "$claudeenv")"
-  [ -n "$model" ] && spendnext="$spendnext --model $(printf '%q' "$model")"
+  spendnext="$(_osrc_q "${SCRIPT_PATH:-$0}") cloud start $id --repo $(_osrc_q "$repo") --base $(_osrc_q "$base") --brief $(_osrc_q "$brief") --vehicle $veh --where cloud"
+  [ -n "$env" ] && spendnext="$spendnext --env $(_osrc_q "$env")"
+  [ -n "$claudeenv" ] && spendnext="$spendnext --claude-env $(_osrc_q "$claudeenv")"
+  [ -n "$model" ] && spendnext="$spendnext --model $(_osrc_q "$model")"
   [ -n "$pinsha" ] && spendnext="$spendnext --sha $pinsha"
-  [ -n "$donewhen" ] && spendnext="$spendnext --done-when $(printf '%q' "check:$donewhen")"
+  [ -n "$donewhen" ] && spendnext="$spendnext --done-when $(_osrc_q "check:$donewhen")"
   # NEXT is the approve-line: it always ends in --spend-ok so a gate refusal hands the
   # orchestrator one runnable command (never a dead end that re-asks the same way).
   spendnext="$spendnext --spend-ok"
@@ -821,8 +819,8 @@ _cloudrun_orphans() {
   local f
   for f in "$(_cloudrun_cdir)"/*.orphan; do
     [ -f "$f" ] || continue
-    printf '!! cloud %s: an untracked %s session may exist (launch failed %s: %s). Check the vehicle dashboard and stop it if it runs; then: rm %q\n' \
-      "$(basename "$f" .orphan)" "$(sed -n 's/^vehicle: //p' "$f")" "$(sed -n 's/^when: //p' "$f")" "$(sed -n 's/^what: //p' "$f")" "$f"
+    printf '!! cloud %s: an untracked %s session may exist (launch failed %s: %s). Check the vehicle dashboard and stop it if it runs; then: rm %s\n' \
+      "$(basename "$f" .orphan)" "$(sed -n 's/^vehicle: //p' "$f")" "$(sed -n 's/^when: //p' "$f")" "$(sed -n 's/^what: //p' "$f")" "$(_osrc_q "$f")"
   done
   return 0
 }

@@ -667,9 +667,7 @@ need_devin() {
   have devin || die "devin CLI not on PATH (~/.local/bin). Install it using the official guide: https://docs.devin.ai/cli"
 }
 
-# Capture before matching (here-string): under pipefail a `| grep -q` takes the producer's
-# SIGPIPE (141) as a false negative once the output outgrows the pipe buffer.
-logged_in() { local _au; _au="$(_timeout "${OSRC_DEVIN_AUTH_SECS:-10}" devin auth status 2>/dev/null)" || return 1; grep -qi "Logged in" <<<"$_au"; }
+logged_in() { _osrc_logged_in "${OSRC_DEVIN_AUTH_SECS:-10}" devin auth status; }
 
 # _timeout <secs> <cmd...> -> run with a wall-clock cap using only bash process control.
 # The same implementation runs on Linux, stock macOS, and Git Bash, so lane health never
@@ -681,7 +679,7 @@ _timeout() {
   # the caller blocked until it exits.  Capture through a private file instead
   # and emit it only after the direct child has been reaped.
   _mkdir_private "$OSRC_HOME" >/dev/null 2>&1 || return 1
-  out_file="$(mktemp "$OSRC_HOME/.bound.XXXXXX" 2>/dev/null)" || return 1
+  out_file="$(mktemp "$OSRC_HOME/.bound.$$.XXXXXX" 2>/dev/null)" || return 1
   expired_file="$out_file.expired"
   chmod 600 "$out_file" 2>/dev/null || true
   # Bash otherwise gives an asynchronous command /dev/null on fd 0 when job
@@ -994,7 +992,7 @@ _validate_model_token() {
   # later lines that carry an injection (e.g. $'claude\n;id' passes because line 1 "claude" matches).
   # A model id never contains a newline/CR/tab, so reject them up front — this is what stops the token
   # from later reaching an unquoted "$MODEL" in a launch string as a second shell line.
-  case "$token" in *[$'\n\r\t']*) die "invalid model token (contains a control character): $(printf '%q' "$token")" ;; esac
+  case "$token" in *[$'\n\r\t']*) die "invalid model token (contains a control character): $(_osrc_q "$token")" ;; esac
   # Allow an OPTIONAL trailing context-window selector in square brackets: [1m] / [1M] / [200k] etc.
   # This is real Claude Code model-id syntax for the extended-context variant (e.g. claude-opus-4-8[1m]),
   # and rejecting it as "shell-injection" blocked every 1M-window model from every lane. The pattern is
@@ -2739,8 +2737,7 @@ _codex_image_available() {
   _OSRC_CODEX_IMG=0
   have codex || return 1
   local out
-  out="$(_timeout 10 codex login status 2>&1)" || return 1
-  grep -qi "logged in" <<<"$out" || return 1
+  _osrc_logged_in 10 codex login status || return 1
   out="$(_timeout 10 codex features list 2>&1)" || return 1
   # Here-strings, not pipelines: a feature list longer than the pipe buffer makes
   # `printf | grep -q` take grep's early-exit SIGPIPE (141) under pipefail, a false miss.
@@ -9180,13 +9177,13 @@ cmd_suggest() {
 # Only ready lanes are ever offered to the user (Terra UX: never tour install paths for a lane they
 # lack). Best-effort + fast; a slow probe (OpenRouter credits) is time-capped.
 _ready_lanes() {
-  local lanes="" ld dlm cred rem _rp _au
+  local lanes="" ld dlm cred rem _rp
   _rp="$(_lane_ready_probe local 2>/dev/null)" && lanes="$lanes $_rp"
   # Devin probes (auth + live model list) hit the network; cap them so `brief` can't stall the
   # handshake for 10-30s on a slow backend. OSRC_BRIEF_TIMEOUT overrides (default 5s each).
   # The auth output is captured before matching: `cmd | grep -q` under pipefail returns grep's
   # early-exit SIGPIPE (141) as a miss once the reply outgrows the pipe buffer.
-  if have devin && _au="$(_timeout "${OSRC_BRIEF_TIMEOUT:-5}" devin auth status 2>/dev/null)" && grep -qi "Logged in" <<<"$_au"; then
+  if have devin && _osrc_logged_in "${OSRC_BRIEF_TIMEOUT:-5}" devin auth status; then
     dlm="$(_timeout "${OSRC_BRIEF_TIMEOUT:-5}" _keycard_exec devin bash -c 'devin --model "__list__" -p "x" </dev/null 2>&1 | grep -i "^Available:"' 2>/dev/null)"
     printf '%s' "$dlm" | grep -qiE 'glm|swe' && lanes="$lanes devin=glm/swe"
   fi
@@ -10092,7 +10089,7 @@ cmd_bg() {
   # original command (global flags + verb + args) with --spend-ok right after `bg` —
   # _osrc_spend_next_build reads main()'s _OSRC_USER_ARGV snapshot so --provider/
   # --cloud-ack/-m and the verb all survive; "$@" here is only the fallback for
-  # direct internal calls. %q keeps it copy-paste safe for tasks with spaces/quotes.
+  # direct internal calls. _osrc_q keeps it copy-paste safe for tasks with spaces/quotes.
   _osrc_spend_next_build bg "$@"
   # AUTHORIZATION (separate from the preflight VALIDATION below). The parent must refuse to
   # launch when the caller's inherited depth is already at the max. The preflight resets
@@ -10298,7 +10295,7 @@ _autodetach_run() {
   esac
   # Build the foreground command: re-run the engine with OSRC_NO_AUTODETACH=1 so the in-pane
   # re-entry runs foreground (no re-detach / fork-bomb — same role OSRC_STREAM=1 plays in the bg
-  # child). Quote every arg with printf %q so the user's task text can't break out of the send-keys
+  # child). Quote every arg with _osrc_q so the user's task text can't break out of the send-keys
   # shell string (injection-safe; the codebase uses the same pattern at the model-token guard).
   # Pass OUTSOURCERER_DEPTH so the pane's route_delegate guard sees the same delegation chain the
   # parent is part of (the call site decremented it back to the pre-increment value, matching the
@@ -10308,12 +10305,12 @@ _autodetach_run() {
   # When --provider is re-injected below it is machine-derived, not a user pin: mark it so the
   # pane's argv parse cannot set OSRC_PROVIDER_ARG (the env value above already carries provenance).
   [ "${PROVIDER_EXPLICIT:-0}" = "1" ] && _ad_full="$_ad_full OSRC_PROVIDER_INJECTED=1"
-  _ad_full="$_ad_full $(printf '%q' "$SCRIPT_PATH")"
+  _ad_full="$_ad_full $(_osrc_q "$SCRIPT_PATH")"
   # Spend/cap add-on: carry THIS command's spend consent into the pane as argv (env consent is
   # sanitized; the pane is a fresh process). --spend-ok sits in main()'s global-flag zone.
   [ "${OSRC_SPEND_OK:-0}" = "1" ] && _ad_full="$_ad_full --spend-ok"
-  [ -n "${OSRC_ACCOUNT:-}" ] && _ad_full="$_ad_full --account $(printf '%q' "$OSRC_ACCOUNT")"
-  for _a in ${OSRC_CAPS:-}; do _ad_full="$_ad_full --cap $(printf '%q' "$_a")"; done
+  [ -n "${OSRC_ACCOUNT:-}" ] && _ad_full="$_ad_full --account $(_osrc_q "$OSRC_ACCOUNT")"
+  for _a in ${OSRC_CAPS:-}; do _ad_full="$_ad_full --cap $(_osrc_q "$_a")"; done
   # Re-add --provider if it was a GLOBAL flag consumed by main() (not in ORIG). Mirrors run_job's
   # _run_provider logic. A duplicate (when --provider IS in ORIG) is harmless: both are consumed.
   [ "${PROVIDER_EXPLICIT:-0}" = "1" ] && _ad_full="$_ad_full --provider $(printf '%q' "$PROVIDER")"
@@ -10338,8 +10335,8 @@ _autodetach_run() {
     _osrc_created_record "$_ad_log" autodetach "$_ad_sess" "" || true
     _osrc_created_record "$_ad_rc" autodetach "$_ad_sess" "" || true
   }
-  tmux pipe-pane -t "$_ad_sess" -o "cat >> $(printf '%q' "$_ad_log")" 2>/dev/null || true
-  _ad_full="$_ad_full; printf '%s\\n' \"\$?\" > $(printf '%q' "$_ad_rc")"
+  tmux pipe-pane -t "$_ad_sess" -o "cat >> $(_osrc_q "$_ad_log")" 2>/dev/null || true
+  _ad_full="$_ad_full; printf '%s\\n' \"\$?\" > $(_osrc_q "$_ad_rc")"
   if ! tmux send-keys -t "$_ad_sess" "$_ad_full" Enter; then
     _session_launch_cleanup "$_ad_sess" send-failed
     die "auto-detach: tmux send-keys failed for '$_ad_sess'; the interactive command was not submitted."
@@ -14015,7 +14012,7 @@ _fallback_is_transport() {
 # an uninstalled CLI costs nothing, and charging it against the bound would make the bound mean
 # "N minus however many lanes you don't have". Unknown lane codes (incl. image lanes) -> not ready.
 _fallback_lane_ready() {
-  local k="" _fl _ff="" _au=""
+  local k="" _fl _ff=""
   # A lane marked DOWN (probe/transport verdict, self-healing TTL) is not a retry target — the whole
   # point of the marker is that this lane cannot answer right now regardless of CLI/key presence.
   # Checked BEFORE the descriptor delegation so a DOWN lane is refused even when it is ported (its
@@ -14028,9 +14025,7 @@ _fallback_lane_ready() {
     dv) have devin || return 1
         # Bounded login probe: delegate() hard-fails on a logged-out devin, which would end the
         # whole retry walk; screen it here instead. 5s cap so a wedged CLI can't stall the walk.
-        # Capture-then-match (here-string) so a large reply cannot turn grep's early exit into a
-        # pipefail SIGPIPE miss.
-        _au="$(_timeout 5 devin auth status 2>/dev/null)" && grep -qi "logged in" <<<"$_au" || return 1 ;;
+        _osrc_logged_in 5 devin auth status || return 1 ;;
     tokenrouter) k="${TOKENROUTER_API_KEY:-}"; [ -n "$k" ] || k="$(_extract_kv_value TOKENROUTER_API_KEY)"
         [ -n "$k" ] || return 1 ;;
     *)  return 1 ;;
@@ -15652,12 +15647,14 @@ _session_registry_compact() {
   case "$threshold" in ''|*[!0-9]*|0) threshold=200 ;; esac
   count="$(wc -l < "$OSRC_SESSION_REGISTRY" 2>/dev/null | tr -d ' ')"
   case "$count" in ''|*[!0-9]*) return 1 ;; esac
-  [ "$count" -gt "$threshold" ] || return 0
+  if [ "$count" -le "$threshold" ]; then
+    [ "$count" -gt 50 ] && _main_history_full || return 0
+  fi
   _state_lock_acquire "$OSRC_SESSION_REGISTRY" || return 1
   local compacted rc=0
   compacted="$(_state_jsonl_read "$OSRC_SESSION_REGISTRY" 2>/dev/null | jq -cs '
-    sort_by(.session_id, (.ts // "")) | group_by(.session_id)
-    | map(sort_by(.ts // "") | last) | .[]' 2>/dev/null | _osrc_folder compact-sessions)" || rc=1
+    to_entries | group_by(.value.session_id) | map(max_by(.value.ts // "", .key))
+    | sort_by(.key) | .[].value' 2>/dev/null | _osrc_folder compact-sessions)" || rc=1
   [ "$rc" -eq 0 ] || { _state_lock_release "$OSRC_SESSION_REGISTRY"; return 1; }
   _state_file_rewrite_locked "$OSRC_SESSION_REGISTRY" "$compacted" || rc=1
   _state_lock_release "$OSRC_SESSION_REGISTRY"
