@@ -32,6 +32,9 @@ export KEYBOARD_LAYOUT=us TOKENIZERS_PARALLELISM=no TERM=xterm CC=cc LANG=C
 export OPENAI_API_KEY=test-value-9 ANTHROPIC_API_KEY=test-value-9 OPENROUTER_API_KEY=test-value-9
 export ANTHROPIC_AUTH_TOKEN=test-value-9 OSRC_LOCAL_KEY=test-value-9 TOKENROUTER_API_KEY=test-value-9
 export OPENCODE_GO_API_KEY=test-value-9 OPENAI_BASE_URL=https://example.invalid
+export DB_PASS=test-value-9 MY_PASSPHRASE=test-value-9 FOO_APIKEY=test-value-9 GITHUBTOKEN=test-value-9
+export BITBUCKET_PAT=test-value-9 SESSION_COOKIE=test-value-9 MYSQL_PWD=test-value-9 PLAIN='Bearer test-value-9'
+export T3_ACP_MCP_AUTHORIZATION=test-value-9 MAX_THINKING_TOKENS=9 COMPASS=north BUILD_PATH=out
 seen() { local k; for k in "$@"; do grep -Fxq "$k" "$T/seen" || fail "missing $k"; done; }
 hidden() { local k; for k in "$@"; do if grep -Fxq "$k" "$T/seen"; then fail "unexpected $k"; fi; done; }
 run_card() {
@@ -44,7 +47,9 @@ run_card() {
 _run_tee_stderr "$T/errors" _keycard_exec codex codex exec harmless 2>"$T/receipt" || fail "captured engine"
 seen OPENAI_API_KEY OPENAI_BASE_URL HTTP_PROXY PATH HOME KEYBOARD_LAYOUT TOKENIZERS_PARALLELISM TERM CC LANG XDG_CONFIG_HOME
 hidden GH_TOKEN NPM_TOKEN AWS_PROFILE SSH_AUTH_SOCK P_PASSWORD SECRET_X KUBECONFIG DATABASE_URL \
-  PROXY2 OPAQUE EMPTYUSER SOME_CREDENTIALS_FILE RANDOM_KEY_ID ANTHROPIC_API_KEY OPENROUTER_API_KEY
+  PROXY2 OPAQUE EMPTYUSER SOME_CREDENTIALS_FILE RANDOM_KEY_ID ANTHROPIC_API_KEY OPENROUTER_API_KEY \
+  DB_PASS MY_PASSPHRASE FOO_APIKEY GITHUBTOKEN BITBUCKET_PAT SESSION_COOKIE MYSQL_PWD PLAIN T3_ACP_MCP_AUTHORIZATION
+seen MAX_THINKING_TOKENS COMPASS BUILD_PATH PWD
 grep -q 'GH_TOKEN.*--with env=NAME.*unsandboxed' "$T/receipt" || fail "incomplete receipt"
 if grep -q test-value-9 "$T/errors" "$T/receipt"; then fail "value in log"; fi
 ok "name parts, pointers, value shapes, settings, no inherited consent, names-only receipt"

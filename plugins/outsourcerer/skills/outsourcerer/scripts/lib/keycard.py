@@ -8,7 +8,10 @@ import stat
 import sys
 
 NAME = re.compile(r"[A-Za-z_][A-Za-z_0-9]*")
-PART = re.compile(r"(?:^|[^A-Z0-9])(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIALS?)(?:$|[^A-Z0-9])")
+PART = re.compile(r"(?:^|[^A-Z0-9])(?:KEY|PASS|PASSWD|PAT|JWT|CREDS|CREDENTIALS?|COOKIES?|AUTHORIZATION"
+                  r"|[A-Z0-9]*(?:APIKEY|TOKEN|SECRET|PASSWORD|PASSPHRASE))(?:$|[^A-Z0-9])"
+                  r"|[^A-Z0-9]PWD$")  # MYSQL_PWD, never PWD or OLDPWD
+BEARER = re.compile(r"^\s*(?:Bearer|Basic)\s+\S", re.I)
 POINTERS = set("""
 SSH_AUTH_SOCK SSH_AGENT_PID SSH_ASKPASS GIT_ASKPASS GIT_SSH_COMMAND GIT_CREDENTIAL_HELPER
 AWS_PROFILE AWS_DEFAULT_PROFILE AWS_SHARED_CREDENTIALS_FILE AWS_CONFIG_FILE AWS_WEB_IDENTITY_TOKEN_FILE
@@ -133,7 +136,7 @@ def filtered(lane, model, grant, config):
             continue
         if not off and key not in allow and (
             PART.search(upper) or upper in POINTERS or report.search(upper)
-            or value.search(data) or upper.startswith(("BASH_FUNC_", "GIT_CONFIG_VALUE_"))
+            or value.search(data) or BEARER.search(data) or upper.startswith(("BASH_FUNC_", "GIT_CONFIG_VALUE_"))
         ):
             hidden.append(key if NAME.fullmatch(key) else "<nonstandard name>")
         else:

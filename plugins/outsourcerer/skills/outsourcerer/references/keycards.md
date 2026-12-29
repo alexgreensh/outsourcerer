@@ -15,7 +15,7 @@ outsourcerer.sh --provider codex session start --with env=AWS_PROFILE
 
 ## What travels with the job
 
-- By default the launcher removes credential names such as `*_KEY`, `*_SECRET` and `*_TOKEN`, known login pointers such as `SSH_AUTH_SOCK`, and values matching the cloud gate's secret patterns, including passwords in URLs. Ordinary settings such as PATH, locale, compiler flags and proxies without passwords pass through. A line on stderr names the variables withheld.
+- By default the launcher removes credential names such as `*_KEY`, `*_SECRET`, `*_TOKEN`, `*_PASS` and `*_COOKIE`, known login pointers such as `SSH_AUTH_SOCK`, and values matching the cloud gate's secret patterns, including passwords in URLs. Ordinary settings such as PATH, locale, compiler flags and proxies without passwords pass through. A line on stderr names the variables withheld.
 - Use commas without spaces or repeat `--with env=...`. Give skills and MCP servers their own `--with` flags. A name grants an existing variable. It cannot create a missing value. An existing tmux server may have a different environment from the shell that started the job.
 - Background jobs record the requested names in `meta.json`. Use `status JOB_ID` or `status --json JOB_ID` (`env_grant`). A retry, fallback, session relaunch or resume uses the names with the values available at launch. A fallback chooses its own lane login. Other jobs and sibling plan tasks get no copy.
 - Fanout shares the command's grant across its workers. A loop shares it with its attempts and acceptance checks. Second opinion shares it with the comparison workers and judge. A review sent to an existing session uses that session's environment.
