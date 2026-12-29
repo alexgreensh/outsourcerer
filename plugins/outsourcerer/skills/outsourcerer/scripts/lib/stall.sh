@@ -26,6 +26,21 @@ _sv_remind_secs() { # <kind>
   case "$1" in idle|stalled|question|approval|approval-not-landed|composer-blocked) printf 300 ;; *) printf 1200 ;; esac
 }
 
+# When an unresolved event may be reported again. The gap grows with the time already waited: the kind's
+# base, then doubling up to an hour, then once a day after the first day. A session that is gone cannot
+# change, so it goes quiet after a week. An OSRC_SUPERVISE_REMIND set by the user stays a fixed gap.
+_sv_remind_due() { # <base secs> <first seen> <last reported> <now> [gone]
+  local base="$1" age=$(( $3 - $2 )) gap="$1"
+  if [ -z "${OSRC_SUPERVISE_REMIND:-}" ]; then
+    [ "${5:-}" != gone ] || [ $(( $4 - $2 )) -lt 604800 ] || return 1
+    if [ "$age" -ge 86400 ]; then gap=86400
+    elif [ "$age" -ge 3600 ]; then gap=3600
+    else gap="$age"; fi
+    [ "$gap" -ge "$base" ] || gap="$base"
+  fi
+  [ $(( $4 - $3 )) -ge "$gap" ]
+}
+
 # ---- what an idle lane's last words say ---------------------------------------------------------------
 # Read from the last prose lines of the history region (never the composer, so the orchestrator's own
 # typed text is not evidence); the turn-summary line is skipped.

@@ -472,16 +472,17 @@ _sv_append() { # <kind> <target> <detail> <next> <src> [owner]
   return 0
 }
 
-# Log SV_K for <id> unless the same kind+hash was logged within OSRC_SUPERVISE_REMIND minutes.
+# Log SV_K for <id>; the same kind+hash again only when its reminder is due (_sv_remind_due, lib/stall.sh).
 _sv_emit() { # <id> <now> <src> [owner]
-  local id="$1" now="$2" key remind detail
+  local id="$1" now="$2" key remind detail first
   [ -n "$SV_K" ] || return 0
   remind="${SV_RM:-$(_sv_remind_secs "$SV_K")}"   # 5 min for idle/stalled/question/approval, else 20
   key="$SV_K:$SV_H"
   _sv_state_read "$id"
   if [ "$SVS_LK" = "$key" ]; then
-    [ $(( now - SVS_LT )) -ge "$remind" ] || return 0
-    detail="still unresolved, waiting $(( (now - $(_sv_first_seen "$id" "$key" "$now")) / 60 ))m: $SV_D"
+    first="$(_sv_first_seen "$id" "$key" "$SVS_LT")"
+    _sv_remind_due "$remind" "$first" "$SVS_LT" "$now" "$SV_H" || return 0
+    detail="still unresolved, waiting $(( (now - first) / 60 ))m: $SV_D"
   else _sv_first_seen "$id" "$key" "$now" >/dev/null; detail="$SV_D"; fi
   local delivery_id=""
   if [ "$SV_K" = stalled ]; then delivery_id="$(_sv_stall_id "$id" "${SV_STALL_START:-$SVS_CHANGED}")"; fi
@@ -524,7 +525,8 @@ _sv_remote_poll() { # <src>
         key="$kind:$(printf '%s\n%s' "$detail" "$head" | cksum | awk '{print $1}')"
         _sv_target_lock "remote.$tgt" || { kind=""; continue; }   # another supervise is logging it
         _sv_state_read "remote.$tgt"
-        if [ "$SVS_LK" != "$key" ] || [ $(( now - SVS_LT )) -ge "$(_sv_remind_secs "$kind")" ]; then
+        if [ "$SVS_LK" != "$key" ] || _sv_remind_due "$(_sv_remind_secs "$kind")" "$(_sv_first_seen "remote.$tgt" "$key" "$SVS_LT")" "$SVS_LT" "$now"; then
+          [ "$SVS_LK" = "$key" ] || _sv_first_seen "remote.$tgt" "$key" "$now" >/dev/null
           owner=""
           case "$tgt" in */*|.|..) ;; *)
             for marker in "$OSRC_HOME"/owners/*/"$tgt"; do

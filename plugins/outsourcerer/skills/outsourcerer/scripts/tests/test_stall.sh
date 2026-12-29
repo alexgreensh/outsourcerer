@@ -241,6 +241,22 @@ OSRC_NUDGE_SEND_CMD=false obs x28 "$N0" >/dev/null; OSRC_NUDGE_SEND_CMD=false ob
 r="$(OSRC_NUDGE_SEND_CMD=false obs x28 $((N0 + 602)))"
 case "$r" in *"after one autonudge"*) no "claims a nudge that was not sent: $r" ;; "stalled|still stalled"*"the autonudge could not be sent"*) ok "escalation after a failed nudge says it was not sent" ;; *) no "failed-nudge escalation: $r" ;; esac
 
+echo "=== reminders spread out, and a session that is gone goes quiet ==="
+# Counts log rows, not the helper: a reminder clock that ignores the age fails here.
+remind_rows() { # <id> <kind> <hash> <days>: poll every 5 min and count the rows logged
+  ( OSRC_SOURCED=1; . "$SRC" >/dev/null 2>&1
+    n=0; t="$N0"; end=$((N0 + $4 * 86400))
+    _sv_append() { n=$((n + 1)); }
+    while [ "$t" -lt "$end" ]; do SV_K="$2"; SV_H="$3"; SV_D=x; SV_NX=y; SV_RM=""; SV_HA=""; _sv_emit "$1" "$t" test; t=$((t + 300)); done
+    printf '%s' "$n" )
+}
+fresh 10
+n="$(remind_rows b1 approval h1 1)"; [ "$n" -ge 20 ] && [ "$n" -le 30 ] && ok "an open approval repeats about hourly over its first day ($n rows, was 288)" || no "first day: $n rows"
+n="$(remind_rows b2 idle h2 3)"; [ "$n" -ge 21 ] && [ "$n" -le 32 ] && ok "after the first day an open event repeats once a day ($n rows in 3 days)" || no "three days: $n rows"
+n="$(remind_rows b3 failed gone 9)"; m="$(remind_rows b4 failed gone 8)"
+[ "$n" = "$m" ] && [ "$n" -ge 20 ] && ok "a session that is gone is quiet after a week ($n rows in 9 days, was 648)" || no "gone: 9 days $n, 8 days $m"
+n="$(OSRC_SUPERVISE_REMIND=20 remind_rows b5 failed gone 1)"; [ "$n" = 72 ] && ok "OSRC_SUPERVISE_REMIND keeps its fixed gap" || no "fixed gap: $n rows"
+
 echo "=== lib loads through a symlinked engine (LOADER.md) ==="
 ln -s "$SRC" "$TMP/osrc-link.sh"
 got="$( ( OSRC_SOURCED=1; . "$TMP/osrc-link.sh" >/dev/null 2>&1; type _sv_stall_observe osrc_mc_auto_open >/dev/null 2>&1 && echo yes ) )"

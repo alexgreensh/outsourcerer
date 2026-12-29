@@ -927,8 +927,9 @@ Act on every NEXT in the batch, then arm `supervise` again. After the first even
 `OSRC_SUPERVISE_SETTLE`=20 s while other targets could still report, so near-simultaneous events land in
 one wake. The same unresolved event is not repeated on the next arm, but comes back after
 5 min for `idle`, `stalled`, `question`, `approval` and `approval-not-landed` (20 min for the rest;
-`OSRC_SUPERVISE_REMIND` sets one interval for every kind), with its age (`still unresolved, waiting 10m`),
-so a skipped event never sleeps forever. Events are appended to
+`OSRC_SUPERVISE_REMIND` sets one fixed interval for every kind), with its age (`still unresolved, waiting 10m`),
+so a skipped event never sleeps forever. The gap then doubles up to an hour, and after the first day it is
+once a day. A session that is gone goes quiet after a week. Events are appended to
 `$OSRC_HOME/lanes/events.jsonl` by supervise and by the heartbeat beacon on every tick; each session
 keeps a cursor (offset + log generation, so a 5 MB rotation finishes the old file first), and every
 event carries its owner session, so a supervise re-armed after compaction, a restart or a reaped
