@@ -46,7 +46,7 @@ _finding_briefs() {
   [ -z "$differ" ] || _finding_refuse
   have jq && have python3 || die "Sharing findings needs jq and python3."
   printf '%s\0' "${labels[@]}" "${prompts[@]}" | _finding_tool roles || _finding_refuse
-  printf -v tool '%q' "$SCRIPT_PATH"
+  tool="$(_osrc_q "$SCRIPT_PATH")"
   for i in "${!labels[@]}"; do
     prompts[$i]="${prompts[$i]}
 
