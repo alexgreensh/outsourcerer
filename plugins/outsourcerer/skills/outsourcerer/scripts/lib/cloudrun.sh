@@ -462,6 +462,9 @@ _cloudrun_launch() {
     codex)
       cmd=(codex cloud exec --env "$cxenv" --branch "$base" "$packtext") ;;
   esac
+  local KEYCARD_CMD=() _KEYCARD=""
+  _keycard_vector "$v" "$model" || return 1
+  cmd=("${KEYCARD_CMD[@]}" "${cmd[@]}")
   local pid="" sess="" attempt watch="$log" bdir="" route=""
   [ "$v" != claude ] || route="$(_cloudrun_tty_route)"
   if [ "$route" = tmux ]; then

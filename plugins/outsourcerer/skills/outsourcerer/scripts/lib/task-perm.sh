@@ -54,11 +54,11 @@ _osrc_dv_headless() {
   while [ $# -gt 0 ] && [ "$1" != -- ]; do sbx+=("$1"); shift; done
   [ "${1:-}" = -- ] && shift
   local prompt="${1:-}"
-  _run_tee_stderr "$errf" devin --model "$MODEL" --permission-mode "$perm" ${sbx[@]+"${sbx[@]}"} --respect-workspace-trust false -p "$prompt" </dev/null || rc=$?
+  _run_tee_stderr "$errf" _keycard_exec devin devin --model "$MODEL" --permission-mode "$perm" ${sbx[@]+"${sbx[@]}"} --respect-workspace-trust false -p "$prompt" </dev/null || rc=$?
   if [ "$rc" -ne 0 ] && [ "$perm" != accept-edits ] && [ "$shape" = ship ] && _osrc_dv_mode_refused "$errf" "$perm" "$rc"; then
     printf '>>> [perm] this devin refused --permission-mode %s; running once more on accept-edits, where the worker cannot run tests that need confirmation (Outsourcerer still runs the task check). Update devin, or set OSRC_TASK_CHECK_PERM=off to skip this try.\n' "$perm" >&2
     rc=0
-    _run_tee_stderr "$errf" devin --model "$MODEL" --permission-mode accept-edits ${sbx[@]+"${sbx[@]}"} --respect-workspace-trust false -p "$prompt" </dev/null || rc=$?
+    _run_tee_stderr "$errf" _keycard_exec devin devin --model "$MODEL" --permission-mode accept-edits ${sbx[@]+"${sbx[@]}"} --respect-workspace-trust false -p "$prompt" </dev/null || rc=$?
   fi
   return "$rc"
 }

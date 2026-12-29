@@ -34,6 +34,11 @@ _loop_child() {
   local kind="$1" secs="$2" out="$3" _job="$lid-a$attempt-$1" guard rc=0 _cancelled=0
   local old_int old_term old_hup
   shift 3
+  if [ "$kind" = check ]; then
+    local KEYCARD_CMD=()
+    _keycard_vector check || die "keycard: cannot launch loop check"
+    set -- "${KEYCARD_CMD[@]}" "$@"
+  fi
   old_int="$(trap -p INT)"; old_term="$(trap -p TERM)"; old_hup="$(trap -p HUP)"
   rm -f "$ldir/exit-$_job" "$ldir/cancel-$_job" "$ldir/timeout-$_job" || die "loop: cannot prepare $_job"
   trap '_loop_signal 130' INT

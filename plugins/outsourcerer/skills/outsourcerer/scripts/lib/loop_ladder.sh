@@ -17,6 +17,7 @@ _loop_ladder_resume() {
   max="$(_loop_meta_get "$ldir" max)"
   maxmin="$(_loop_meta_get "$ldir" max-minutes)"
   pertier="$(_loop_meta_get "$ldir" per-tier)"
+  _keycard_loop_restore
   verb="$(_loop_meta_get "$ldir" verb)"
   _t0="$(_loop_meta_get "$ldir" started)"
   local cap caps
@@ -34,7 +35,7 @@ _loop_ladder_open() {
     _mkdir_private "$ldir" || die "loop escalate: cannot create loop directory"
     type _osrc_created_record >/dev/null 2>&1 && _osrc_created_record "$ldir" loop "$lid" "" || true
     _t0=$(date +%s)
-    _loop_meta_write "$ldir" shape escalate task "$task" check "$check" ladder "$_ladcsv" max "$max" \
+    _loop_meta_write "$ldir" env_grant "$_KEYCARD" shape escalate task "$task" check "$check" ladder "$_ladcsv" max "$max" \
       max-minutes "$maxmin" per-tier "$pertier" verb "$verb" started "$_t0" \
       cash "${OSRC_CASH_CAP:-}" caps "${OSRC_CAPS:-}" || die "loop escalate: cannot save settings"
     _loop_ladder init "$_rep" || die "loop escalate: cannot freeze ladder"
@@ -73,7 +74,7 @@ _loop_ladder_launch() {
   else
     flag="$(_osrc_escalate_spend_ok "$rung")"
   fi
-  OSRC_CASH_CAP="$left" _loop_delegate ${flag:+"$flag"} "$verb" -m "${RUNGS[$rung]}" "$aprompt"
+  OSRC_CASH_CAP="$left" _loop_delegate ${flag:+"$flag"} "$verb" ${_KEYCARD:+--with "env=$_KEYCARD"} -m "${RUNGS[$rung]}" "$aprompt"
   if _osrc_loop_needs_approval escalate "$lid" "$ldir" "$attempt" "$(printf '%q --spend-ok loop resume %q' "$0" "$lid")"; then
     _loop_ladder refused || die "loop escalate: cannot release unused attempt"
     state="needs-approval"; last_attempt=$(( attempt - 1 )); return 1

@@ -297,7 +297,7 @@ _osrc_dv_job() {
     else
       local errf="$1" perm="$2"; shift 2; local sbx=()
       while [ $# -gt 0 ] && [ "$1" != -- ]; do sbx+=("$1"); shift; done; [ "${1:-}" = -- ] && shift
-      _run_tee_stderr "$errf" devin --model "$MODEL" --permission-mode "$perm" ${sbx[@]+"${sbx[@]}"} --respect-workspace-trust false -p "${1:-}" </dev/null
+      _run_tee_stderr "$errf" _keycard_exec devin devin --model "$MODEL" --permission-mode "$perm" ${sbx[@]+"${sbx[@]}"} --respect-workspace-trust false -p "${1:-}" </dev/null
     fi
   ) || rc=$?
   if [ -n "$DV_STAGED_HOME" ]; then _dv_lean_home_cleanup "$DV_STAGED_HOME" || true; rm -f "$DV_STAGED_HOME.pid"; fi

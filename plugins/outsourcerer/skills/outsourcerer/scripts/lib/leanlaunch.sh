@@ -76,7 +76,7 @@ _session_create_pane() {
   local args=(new-session -d -s "$SESSION_NAME" -x 200 -y 50 -c "$PWD")
   case "$PROVIDER:${PERM_PROFILE:-default}" in
     cc:safe|claude:safe)
-      args+=(-e "OSRC_PANE_LAUNCH=$launch")
+      args+=(-e "OSRC_PANE_LAUNCH=$pane_command")
       pane_command='bash -c "$OSRC_PANE_LAUNCH"' ;;
   esac
   tmux "${args[@]}"
