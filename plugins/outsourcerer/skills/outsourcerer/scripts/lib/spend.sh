@@ -318,17 +318,18 @@ _osrc_codex_billing() {
      || [ -n "${OPENAI_BASE_URL:-}" ] || _osrc_codex_custom_provider; then printf 'metered\n'; return; fi
   local _cs="${1:-}" _cxj="${CODEX_HOME:-$HOME/.codex}/auth.json"
   if [ -z "$_cs" ] && have codex; then
-    _cs="$(_osrc_login_status "${OSRC_BRIEF_TIMEOUT:-5}" codex login status)" || _cs=unknown
+    _cs="$(_osrc_login_status "${OSRC_BRIEF_TIMEOUT:-5}" codex login status)" || [ "$_cs" = timeout ] || _cs=unknown
   fi
   if [ "$_cs" = key ]; then printf 'metered\n'; return; fi
   if [ -f "$_cxj" ] && have jq \
      && jq -e '.OPENAI_API_KEY // empty' "$_cxj" >/dev/null 2>&1; then
     printf 'metered\n'; return
   fi
-  # A stored token alone is evidence only when the CLI isn't installed.
+  # A stored token alone is evidence only when the CLI isn't installed or a busy computer
+  # kept it from answering. Any answer it does give wins.
   case "$_cs" in
     chatgpt) printf 'subscription\n'; return ;;
-    '') ;;
+    ''|timeout) ;;
     *) printf 'unknown\n'; return ;;
   esac
   if [ -f "$_cxj" ] && have jq \

@@ -58,7 +58,7 @@ print(t if isinstance(t, str) else "")' 2>/dev/null)"
      || { _osrc_pd_has pytest.ini && f=pytest.ini; } \
      || { _osrc_pd_has setup.cfg && _osrc_pd_cat setup.cfg | grep -q '^\[tool:pytest\]' && f=setup.cfg; } \
      || { _osrc_pd_has tox.ini && _osrc_pd_cat tox.ini | grep -q '^\[pytest\]' && f=tox.ini; }; then
-    _osrc_pd_hit "python3 -m pytest -q" "$f" "$f (pytest)" "python3 -I -c 'import pytest'" && return 0
+    _osrc_pd_hit "python3 -m pytest -q" "$f" "$f (pytest)" "python3 -c 'import sys; sys.path[:] = [p for p in sys.path if p]; import pytest'" && return 0
   fi
   if _osrc_pd_has Cargo.toml; then _osrc_pd_hit "cargo test" Cargo.toml Cargo.toml "command -v cargo" && return 0; fi
   for f in tests/conformance.sh tests/run.sh scripts/test.sh test.sh; do

@@ -29,8 +29,9 @@ _osrc_probe_has() { command -v "$1" >/dev/null 2>&1; }
 
 # Keep status text out of argv. A timeout can leave a complete-looking first line.
 _osrc_login_status() {
-  local reply
-  reply="$(_timeout "$@" 2>&1)" || { printf 'unknown\n'; return 1; }
+  local reply rc=0
+  reply="$(_timeout "$@" 2>&1)" || rc=$?
+  case "$rc" in 0) ;; 124) printf 'timeout\n'; return 1 ;; *) printf 'unknown\n'; return 1 ;; esac
   python3 -I "$(_osrc_probe_py)" login-status <<<"$reply"
 }
 

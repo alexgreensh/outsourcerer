@@ -48,6 +48,8 @@ def violations(path, source):
             continue  # Permission profile data.
         if path == "lib/proof-detect.sh":
             line = line.replace('_osrc_pd_hit "python3 -m pytest -q"', "")
+            # Isolated mode would also hide a pytest installed with pip --user.
+            line = line.replace("python3 -c 'import sys; sys.path[:] = [p for p in sys.path if p]; import pytest'", "")
         if INLINE.search(line):
             yield number, "run tool Python with -I"
         if "printf" in line:

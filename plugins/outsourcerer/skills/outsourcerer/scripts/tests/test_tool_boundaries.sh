@@ -20,7 +20,7 @@ cd "$T/work" || exit 1
 for module in json signal subprocess; do
   echo 'raise RuntimeError("loaded a project module")' > "$module.py"
 done
-_osrc_net /bin/true && _osrc_run_timeout 2 "$PWD" true || fail "local module imported"
+_osrc_net /usr/bin/true && _osrc_run_timeout 2 "$PWD" true || fail "local module imported"
 echo "PASS tool Python ignores the caller's module names"
 
 # Even a timeout with affirmative output is inconclusive. Exercise stderr too.
@@ -46,10 +46,17 @@ done
 answer='Logged in using ChatGPT'
 mkdir -p "$CODEX_HOME"
 printf '%s\n' '{"tokens":{"access_token":"old"}}' > "$CODEX_HOME/auth.json"
-for result in 1 124; do
-  if logged_in || _osrc_harness_detected codex || _cloudrun_vehicle_ok codex example 2>/dev/null; then fail "accepted exit $result"; fi
-  [ "$(osrc_lane_billing cx)" = unknown ] || fail "billing accepted exit $result"
-done
+result=1
+if logged_in || _osrc_harness_detected codex || _cloudrun_vehicle_ok codex example 2>/dev/null; then fail "accepted exit 1"; fi
+[ "$(osrc_lane_billing cx)" = unknown ] || fail "billing accepted exit 1"
+# A busy computer is not a sign-out: the stored plan login stands, a stored key still bills.
+result=124
+if logged_in || _cloudrun_vehicle_ok codex example 2>/dev/null; then fail "accepted a timeout"; fi
+_osrc_harness_detected codex && [ "$(osrc_lane_billing cx)" = subscription ] || fail "timeout dropped a stored plan login"
+printf '%s\n' '{"OPENAI_API_KEY":"example","tokens":{"access_token":"old"}}' > "$CODEX_HOME/auth.json"
+[ "$(osrc_lane_billing cx)" = metered ] || fail "timeout hid a stored key"
+rm "$CODEX_HOME/auth.json"
+if _osrc_harness_detected codex || [ "$(osrc_lane_billing cx)" != unknown ]; then fail "timeout with no stored login"; fi
 echo "PASS login answers, billing and bounded failure"
 
 label="🌱 א'ב \$HOME"

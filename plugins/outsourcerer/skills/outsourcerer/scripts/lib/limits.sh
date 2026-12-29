@@ -620,7 +620,8 @@ _osrc_harness_auth() {
       _osrc_billing_key OPENAI_API_KEY && return 0
       _osrc_billing_key CODEX_API_KEY && return 0
       local kind
-      have codex && kind="$(_osrc_login_status "${OSRC_BRIEF_TIMEOUT:-5}" codex login status)" || return 1
+      have codex && kind="$(_osrc_login_status "${OSRC_BRIEF_TIMEOUT:-5}" codex login status)" ||
+        { [ "${kind:-}" = timeout ] && [ -f "${CODEX_HOME:-$HOME/.codex}/auth.json" ]; } || return 1
       [ "${2:-}" != summary ] || _summary_cx="$kind" ;;
     agy)     [ -d "$HOME/.antigravity" ] || [ -s "${GEMINI_DIR:-$HOME/.gemini}/antigravity-cli/antigravity-oauth-token" ] ;;
     devin)   have devin && _osrc_logged_in "${OSRC_DEVIN_AUTH_SECS:-5}" devin auth status ;;

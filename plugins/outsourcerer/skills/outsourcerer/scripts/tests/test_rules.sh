@@ -135,7 +135,7 @@ for delivery in branch pr; do
 done
 coding() { _task_cli_add notes --plan p --prompt 'remove the unused token helper, then merge' --hold "$1" 2>/dev/null; }
 # A copy with the old word gate restored must fail the very same assertion.
-cp "$S/lib/decision_memory.py" "$scratch/"
+cp "$S"/lib/decision_*.py "$scratch/"
 sed 's/h\["person_only"\] = person_only(task)/h["person_only"] = risky(task)/' "$_RULES_PY" > "$scratch/broken.py"
 broken="$(_RULES_PY="$scratch/broken.py" coding "$q")"
 ordinary_check() { jq -e '.state=="held" and .hold.person_only==false' "$(_task_file p "$1")" >/dev/null; }

@@ -311,9 +311,9 @@ def main(argv):
         return fail("usage")
     cmd = argv[1]
     if cmd == "login-status":
-        status = login_status(sys.stdin.buffer.read().decode("utf-8", "replace"))
-        print(status)
-        return 0 if status in ("in", "chatgpt", "key") else 1
+        answer = login_status(sys.stdin.buffer.read().decode("utf-8", "replace"))
+        print(answer)
+        return 0 if answer in ("in", "chatgpt", "key") else 1
     if cmd == "codex":
         return probe_codex(argv[2] if len(argv) > 2 else 15)
     if cmd == "run":
