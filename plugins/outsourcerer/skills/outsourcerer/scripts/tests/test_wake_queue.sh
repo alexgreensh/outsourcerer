@@ -124,6 +124,16 @@ else
   bad "rearm broke deliverable state (queue: $pending)"
 fi
 
+for damaged in "$OSRC_WAKE_QUEUE" "$OSRC_WAKE_ACK"; do
+  printf '%s\n' '{"event_id":"first"}' '{"event_id":"last"}' > "$OSRC_WAKE_QUEUE"
+  : > "$OSRC_WAKE_ACK"
+  printf '%s\n' '{"event_id":"first"}' '{' '{"event_id":"last"}' > "$damaged"
+  cp "$OSRC_WAKE_QUEUE" "$TMP/before-queue"; cp "$OSRC_WAKE_ACK" "$TMP/before-ack"
+  OSRC_WAKE_COMPACT_LINES=1 _wake_queue_compact; rc=$?
+  [ "$rc" != 0 ] && cmp -s "$TMP/before-queue" "$OSRC_WAKE_QUEUE" && cmp -s "$TMP/before-ack" "$OSRC_WAKE_ACK" \
+    && ok "compaction preserves both logs on damage to $damaged" || bad "partial compact after read failure: $damaged"
+done
+
 echo
 echo "RESULT: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

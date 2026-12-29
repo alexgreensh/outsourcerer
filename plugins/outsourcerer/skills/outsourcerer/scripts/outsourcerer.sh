@@ -7450,17 +7450,15 @@ _wake_ack() {
 
 _wake_drain() {
   have jq || return 1
-  local acks line id
-  acks="$(_state_jsonl_read "$OSRC_WAKE_ACK" 2>/dev/null | jq -r '.event_id // empty' 2>/dev/null)"
+  local acks queue line id
+  # A process substitution hides a failed read and lets compaction discard the unread tail.
+  acks="$(_state_jsonl_read "$OSRC_WAKE_ACK")" && queue="$(_state_jsonl_read "$OSRC_WAKE_QUEUE")" || return 1
+  acks="$(jq -r 'if (.event_id | type == "string" and length > 0) then .event_id else error("bad wake ack") end' <<<"$acks")" || return 1
   while IFS= read -r line; do
-    id="$(printf '%s' "$line" | jq -r '.event_id // empty')"
-    [ -n "$id" ] || continue
-    case "
-$acks
-" in *"
-$id
-"*) ;; *) printf '%s\n' "$line" ;; esac
-  done < <(_state_jsonl_read "$OSRC_WAKE_QUEUE")
+    [ -n "$line" ] || continue
+    id="$(jq -er '.event_id | strings | select(length > 0)' <<<"$line")" || return 1
+    case $'\n'"$acks"$'\n' in *$'\n'"$id"$'\n'*) ;; *) printf '%s\n' "$line" ;; esac
+  done <<<"$queue"
 }
 
 # _wake_pending <event_id> -> 0 if an UNACKED event with this id is already in the wake queue.

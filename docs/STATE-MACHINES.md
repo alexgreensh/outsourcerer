@@ -766,6 +766,26 @@ bad lines. A settled id has no automatic replay, even on cancel or retry.
 | delivery_unknown | Refuse replay | delivery_unknown | `_obligation_admit` |
 | submitted | Refuse replay | submitted | `_obligation_admit` |
 
+## Wake queue
+
+One event id joins the queue and acknowledgment logs. A missing log starts empty.
+Delivery can repeat after a crash or a competing drain. The heartbeat logs first, then
+acknowledges after attached output succeeds. External notification is best effort.
+Canceling the source job does not retract a queued event.
+
+<!-- machine: wake; files: outsourcerer.sh; start: absent; final: acked; derived: absent -->
+
+| From | Event | To | Code |
+|---|---|---|---|
+| absent | Append event under queue lock | queued | `_wake_append` |
+| absent | Invalid id or lock timeout, retry | absent | `_wake_append` |
+| queued | Failed log, attached output failure or crash before acknowledgment | queued | `_wake_consume` |
+| queued | Delivery complete | acked | `_wake_ack` |
+| queued | Preserve pending entries, abort on damaged queue or ack log | queued | `_wake_queue_compact` |
+| acked | Remove consumed rows, racing append waits | absent | `_wake_queue_compact` |
+| acked | Retire old acknowledgment before reusing id | absent | `_wake_rearm_id` |
+| queued | Resume after restart, ignore torn final line | queued | `_wake_drain` |
+
 ## Lane inbox
 
 Each reader has a cursor per mailbox. Appenders lock the box and drains lock the reader.
