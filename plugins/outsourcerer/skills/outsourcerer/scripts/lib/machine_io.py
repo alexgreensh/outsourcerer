@@ -37,7 +37,7 @@ def ssh(target, mode=""):
         raise SystemExit("machine: invalid ssh destination")
     # Inherit stdin, including for binary bundle responses. Discard even a
     # complete answer if SSH loses the channel before confirming its exit.
-    run(SSH + ["--", target, REMOTE], 2 if mode == "probe" else 30)
+    run(SSH + ["--", target, REMOTE], 4 if mode == "probe" else 30)
 
 
 def active(root):

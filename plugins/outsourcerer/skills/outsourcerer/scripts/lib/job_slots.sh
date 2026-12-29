@@ -130,7 +130,7 @@ _osrc_slots_wait() {
   _osrc_slots_count "$d/run.$id"; [ "$_OSRC_SLOTS_N" = 0 ] || return 0   # a second attempt of the same job
   t="$d/wait.$(date +%s).$id"
   _osrc_slots_mark "$$" > "$t" 2>/dev/null || return 0
-  while { [ -f "$jd/plan-here" ] && ! _osrc_place_slot "$jd"; } || ! _osrc_slots_try "$d" "$t" "$id" "$cap"; do
+  while ! _osrc_slots_try "$d" "$t" "$id" "$cap"; do
     # Our ticket was cleared: take the same place again. Only a folder that is gone lets the job go.
     [ -f "$t" ] || { [ -d "$d" ] && _osrc_slots_mark "$$" > "$t"; } 2>/dev/null || return 0
     if _osrc_job_cancel_requested "$jd"; then rm -f "$t"; [ "$said" = 0 ] || : > "$jd/progress"; return 1; fi

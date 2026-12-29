@@ -139,7 +139,9 @@ class Planner(unittest.TestCase):
         (hosts / "desk").touch()
         fixture = shell.replace('cmd_heavy "$@"', r'''
         for part in load-places heavy cloudrun where; do . "$SCRIPT_ROOT/lib/$part.sh"; done
-        _osrc_checkout_ready() { repo=https://example.invalid/a/b; sha=abc; [ "$FIX" != dirty ]; }
+        exec 3>&2
+        _osrc_checkout_ready() { repo=https://example.invalid/a/b; sha=abc; 
+          if [ "$FIX" = slow ]; then command sleep 2; echo checked >&3; fi; [ "$FIX" != dirty ]; }
         _secret_scan() { OSRC_SECRET_HIT_COUNT=0; }
         _cloudrun_consent_ok() { [ "$FIX" != denied ]; }
         _osrc_spend_libs_ok() { return 0; }
@@ -150,9 +152,9 @@ class Planner(unittest.TestCase):
           rev-parse) if [ "$2" = --verify ]; then echo abc; fi ;; esac; }
         _machine_probes() { printf 'desk\t%s\n' "$DESK"; }
         osrc_mac_load() { echo "load_per_core=0 available_mb=$RAM idle_cores=$IDLE"; }
-        _osrc_load_exec() { echo admitted; }
+        _osrc_load_exec() { echo admitted >&2; }
         polls=0
-        sleep() { polls=$((polls+1)); if [ "$polls" = 2 ]; then IDLE=8; fi; }
+        sleep() { [ "$FIX" = slow ] || wait; polls=$((polls+1)); if [ "$polls" = 2 ]; then IDLE=8; fi; }
         cmd_heavy "$@"
         ''')
         def call(mode, fix, desk="null", idle="0"):
@@ -176,6 +178,10 @@ class Planner(unittest.TestCase):
         self.assertEqual(out.count("cloud start heavy-"), 1, out)
         self.assertIn("--vehicle codex --sha abc", out)
         self.assertEqual(call("run", "denied", desk).count("bg --on desk run"), 1)
+        # Looking for another place used to hold the command back, then suggest canceling a running one.
+        out = call("run", "slow", desk)
+        self.assertLess(out.index("admitted"), out.index("checked"), out)
+        self.assertNotIn("bg --on", out)
 
     def test_last_50_and_peaks(self):
         self.d.mkdir(parents=True)

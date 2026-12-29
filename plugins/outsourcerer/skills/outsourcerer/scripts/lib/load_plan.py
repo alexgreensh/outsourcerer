@@ -295,10 +295,11 @@ def fit(reply, cores, need):
     slots = reply.get("room")
     if type(slots) is not int or not 0 <= slots <= 100000:
         return "unknown job slots", ()
+    gaps = reply.get("gaps")
+    if not isinstance(gaps, list) or any(g != "fixable wait for a free job slot" for g in gaps):
+        return "worker needs attention, run machine doctor", ()
     if not slots:
         return "no free job slot", ()
-    if reply.get("gaps") != []:
-        return "worker needs attention", ()
     data = reply.get("load")
     fields = ("idle_cores", "available_mb", "memory_pressure", "disk_kb", "floor_kb",
               "promised_cores", "queue", "quiet_s", "busy", "exclusive", "usable_cores", "usable_mb",

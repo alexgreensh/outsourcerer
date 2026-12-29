@@ -256,7 +256,6 @@ One delegated run. State: `$OSRC_JOBS/<id>/status`. Words and readers: `lib/job_
 
 | From | Event | To | Code |
 |---|---|---|---|
-| launching | auto stayed here, retry while the local planner reports too little room | launching | `_osrc_slots_wait` |
 | launching | a machine-wide slot is free and the delegate is about to start | running | `_supervise` |
 | launching | refused launch, or no process within the launch grace | failed | `_reconcile_status` |
 | launching | `cancel` | canceled | `_osrc_job_mark_canceled` |
@@ -346,7 +345,7 @@ keeps other heavy jobs out until exit.
 | From | Event | To | Code |
 |---|---|---|---|
 | sized | take a place in the queue | waiting | `_osrc_admit_step` |
-| waiting | compare places once, keep waiting locally even if a probe fails or times out | waiting | `_osrc_place_hint` |
+| waiting | compare places once in the background, say nothing if the command started meanwhile | waiting | `_osrc_place_hint` |
 | waiting | quiet window ends at its deadline or on resume | waiting | `_osrc_admit_step` |
 | waiting | behind another waiter until it starts, leaves or loses priority | waiting | `_osrc_admit_step` |
 | waiting | exclusive loop check, solo startup or another heavy job blocks sharing | waiting | `decide` |

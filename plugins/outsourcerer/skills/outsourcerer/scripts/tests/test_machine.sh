@@ -138,7 +138,9 @@ room_fixture() (
   _mhost_offer gone "$routed" | jq -e '.state=="refused"' >/dev/null || exit 1
   _mhost_offer first "$routed" | jq -e '.state=="accepted"' >/dev/null || exit 1
   _mhost_offer first "$routed" | jq -e '.state=="accepted"' >/dev/null || exit 1
-  _mhost_offer second "$routed" | jq -e '.state=="refused" and (.reason|contains("slot"))' >/dev/null
+  _mhost_offer second "$routed" | jq -e '.state=="refused" and (.reason|contains("slot"))' >/dev/null || exit 1
+  rm "$OSRC_HOME/machine-host/worker.json"
+  _mhost_offer third "$routed" | jq -e '.state=="refused" and (.reason|contains("machine doctor"))' >/dev/null
 )
 room_fixture && ok "numeric doctor, fresh check, refusal and acceptance survive replay" || bad "room recheck"
 
@@ -169,11 +171,8 @@ probe_fixture() (
   idle=0
   [ "$(_machine_pick)" = a ] && [ "$(_machine_pick)" = a ] || exit 1
   [ "$(wc -l < "$OSRC_HOME/count")" -eq 2 ] || exit 1
-  : > "$OSRC_HOME/plan-here"
-  _osrc_place_slot "$OSRC_HOME" && exit 1
-  idle=8 _osrc_place_slot "$OSRC_HOME"
 )
-probe_fixture && ok "local fast path, parallel doctors, cache and local retry" || bad "placement probes"
+probe_fixture && ok "local fast path, parallel doctors, cache" || bad "placement probes"
 
 # Previously a refusal was terminal even in auto mode. Lose the SSH exit on
 # the same answer and the local launch path must stay closed.

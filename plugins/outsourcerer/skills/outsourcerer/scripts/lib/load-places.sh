@@ -4,7 +4,7 @@ _machine_room_probe() (
   local target="$1" cache="$2" answer tmp
   umask 077
   answer="$(_machine_probe "$target" probe | jq -ce '
-    {room,gaps:(if .gaps==[] then [] else [1] end),
+    {room,gaps:(if .gaps-["fixable wait for a free job slot"]==[] then [] else [1] end),
      load:(.load | if type=="object" then
        {idle_cores,available_mb,memory_pressure,disk_kb,floor_kb,promised_cores,
         queue,quiet_s,busy,exclusive,usable_cores,usable_mb,lane_mb,pending}
@@ -41,10 +41,11 @@ _machine_probes() (
   done
 )
 
+# A huge checkout that cannot answer quickly counts as one that cannot move.
 _osrc_checkout_ready() {
   local dirty
   sha="$(git rev-parse --verify HEAD)" && repo="$(git config --get remote.origin.url)" &&
-    dirty="$(git status --porcelain=v1 --untracked-files=all --ignore-submodules=none)" &&
+    dirty="$(_timeout 3 git status --porcelain=v1 --untracked-files=all --ignore-submodules=none)" &&
     [ -z "$dirty" ] && [ "$(git rev-list --count "$sha" --not --remotes=origin)" = 0 ] &&
     jq -cn --arg repo "$repo" --arg base "$sha" \
       '{repo:$repo,base:$base,brief:"check"}' | _machine_valid_job
@@ -66,24 +67,9 @@ _machine_route() {
   if [ "$name" = auto ]; then
     _osrc_has_machines || die "machine: no registered worker has room, check machine doctor NAME"
     name="$(_machine_pick)" || return 1
-    _bg_plan_here=1
     if [ -z "$name" ]; then _bg_on=""; return 0; fi
   fi
   _machine_bg "$name" "$@"
-}
-
-# The job already owns a place in the slot queue. Sample outside its lock,
-# without counting our own ticket. Unknown readings retain the normal gate.
-_osrc_place_slot() {
-  local load why
-  [ "${OSRC_JOBS_FORCE:-0}" != 1 ] || return 0
-  load="$(_osrc_load_room)" || return 0
-  why="$(jq -cn --argjson load "$load" --arg lane "${OSRC_FACTORY_LANE_MB:-768}" \
-    '{room:1,gaps:[],load:($load+{lane_mb:($lane|tonumber),pending:0})}' |
-    _osrc_load_py places check '' '' '')" || return 0
-  case "$why" in ''|unknown*) return 0 ;; esac
-  _OSRC_SLOTS_PRESSURE="$why"; _OSRC_SLOTS_BUSY=0
-  return 1
 }
 
 # Preview only. Never consume a spend marker, ask for a grant, fetch or launch.
@@ -111,7 +97,7 @@ _osrc_compare_places() (
   printf -v check '%q ' "$@"
   check="${check% }"
   if ! _osrc_checkout_ready 2>/dev/null; then
-    move="needs a clean committed checkout available from origin"
+    move="cannot confirm a clean committed checkout on origin"
   elif [ "$(osrc_where Run "$*" | head -1)" != cloud ]; then
     move="needs this computer"
   else
@@ -129,6 +115,7 @@ _osrc_compare_places() (
   result="$({ printf '%s\n' "$preview"; _machine_probes; } |
     _osrc_load_py places "$mode" "$spec" "$move" "$cloud")" || return 1
   if [ "$mode" = where ]; then printf '%s\n' "$result"; return 0; fi
+  _osrc_still_waiting || return 0
   read -r pick name <<< "$result"
   case "$pick" in
     on)
@@ -140,5 +127,15 @@ _osrc_compare_places() (
         "$self" "$id" "$repo" "$base" "$brief" "$cloud" "$sha" ;;
   esac
 )
+
+# The suggestion is worked out in the background, so the command may have started meanwhile.
+_osrc_still_waiting() {
+  local f p
+  for f in "$d"/waiting.*; do
+    p=""; { read -r p; } 2>/dev/null < "$f"
+    [ "$p" != "$me" ] || return 0
+  done
+  return 1
+}
 
 _osrc_place_hint() { _osrc_compare_places hint '{"fits":false}' "$@"; }

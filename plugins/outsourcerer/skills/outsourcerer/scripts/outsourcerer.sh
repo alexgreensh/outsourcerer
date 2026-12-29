@@ -9870,7 +9870,6 @@ _bg_launch() {
     [ "$tries" -ge 8 ] && { echo "bg: could not allocate a unique job dir under $OSRC_JOBS" >&2; return 1; }
   done
   chmod 700 "$jd" 2>/dev/null
-  [ "${_bg_plan_here:-0}" != 1 ] || : > "$jd/plan-here" || return 1
   [ -z "${_dc_body:-}${OSRC_CASHCAP_RESUME_FROM:-}" ] || _difference_save_job "$jd" || die "cannot save difference card"
   type _osrc_created_record >/dev/null 2>&1 && _osrc_created_record "$jd" job "$id" "$(git rev-parse --show-toplevel 2>/dev/null)" || true
   if [ "$PROVIDER" = t3 ]; then : > "$jd/t3-job" || return 1; fi
@@ -10036,7 +10035,7 @@ _bg_capture_provider() {
 # machinery — rebuilds NEXT as the refused command + --spend-ok after the verb).
 
 cmd_bg() {
-  local _bg_on="" _bg_plan_here=0 _team_limit="" _team_total="" _team_seconds="" _team_old="" _team_paid=0
+  local _bg_on="" _team_limit="" _team_total="" _team_seconds="" _team_old="" _team_paid=0
   while :; do case "${1:-}" in
     --lead|--team-total|--team-seconds|--resume-lead)
       [ -n "${2:-}" ] || die "bg: $1 requires a value"

@@ -133,13 +133,9 @@ _osrc_admit() {
       [ "$cpu" != 0 ] || return 0
       _osrc_load_exec "$@"; return
     fi
-    if [ "$previous" != "${reason%% *}" ]; then echo "heavy: waiting: $reason" >&2; fi
-    if [ -z "$previous" ] && [ "$cpu" != 0 ] && _osrc_has_machines; then
-      previous="${reason%% *}"
-      _osrc_place_hint "$@" >&2 || :
-      continue  # Check again immediately after probing, outside the mutex.
-    fi
-    previous="${reason%% *}"
+    # Looking for another place must never delay this one.
+    if [ -z "$previous" ] && [ "$cpu" != 0 ] && _osrc_has_machines; then _osrc_place_hint "$@" >&2 & fi
+    if [ "$previous" != "${reason%% *}" ]; then echo "heavy: waiting: $reason" >&2; previous="${reason%% *}"; fi
     sleep "${OSRC_HEAVY_POLL:-2}" || return 1
   done
 }
