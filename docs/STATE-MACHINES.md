@@ -825,6 +825,57 @@ answer permission questions by itself.
 | uncertain | Disconnect | closed | `close` |
 | idle | Disconnect | closed | `close` |
 
+## T3 Code
+
+One job owns one thread. Only Outsourcerer checks and proof can close a successful job.
+
+<!-- machine: t3; files: lib/t3.py; start: new; final: refused failed checking; derived: new refused -->
+
+| From | Event | To | Function |
+|---|---|---|---|
+| new | User allowed yolo, billing and prompt pass | starting | `launch` |
+| new | Permission or inner model refused | refused | `_t3_validate` |
+| new | Server or client unavailable | refused | `_t3_gate` |
+| new | Billing refused | refused | `_osrc_spend_gate` |
+| new | Cloud consent or secret check fails | refused | `_cloud_disclose` |
+| starting | Thread ID returned | watching | `launch` |
+| starting | Timeout or lost launch reply | uncertain | `recover` |
+| uncertain | Unique matching launch in list and show | watching | `recover` |
+| uncertain | Missing or ambiguous on retry, may have started | uncertain | `recover` |
+| watching | Server gone, thread deleted or response unclear | unknown | `observe` |
+| unknown | Server returns or resume finds same thread | watching | `observe` |
+| watching | Person steers in T3, follow latest turn | watching | `observe` |
+| watching | Input needed | waiting | `observe` |
+| waiting | Answered elsewhere, discard local answer | watching | `observe` |
+| waiting | Same question still open, claim answer before send | waiting | `answer` |
+| waiting | T3 resumes after answer | watching | `observe` |
+| waiting | Delivery uncertain, no replay | waiting | `answer` |
+| waiting | Connection lost | unknown | `observe` |
+| waiting | Answered and finished between polls | checking | `observe` |
+| waiting | Thread stopped while waiting | failed | `observe` |
+| unknown | Reconnected to pending input | waiting | `observe` |
+| unknown | Completed while offline | checking | `observe` |
+| unknown | Failed while offline | failed | `observe` |
+| starting | Stop before launch or confirmed failure | failed | `launch` |
+| starting | Stop during launch | stop_requested | `request_stop` |
+| watching | Cancel or timeout, press Stop in T3 | stop_requested | `request_stop` |
+| waiting | Cancel while waiting | stop_requested | `request_stop` |
+| unknown | Cancel while disconnected | stop_requested | `request_stop` |
+| uncertain | Cancel while launch is unclear | stop_requested | `request_stop` |
+| stop_requested | Still live or unreachable | stop_requested | `observe` |
+| watching | T3 confirms failure or interruption | failed | `observe` |
+| stop_requested | T3 confirms failure or interruption | failed | `observe` |
+| watching | T3 confirms completion | checking | `observe` |
+| stop_requested | T3 confirms completion | checking | `observe` |
+| stop_requested | `cancel --let-go`, T3 cannot confirm an ending | failed | `monitor` |
+| unknown | `cancel --let-go`, server or thread gone for good | failed | `monitor` |
+| uncertain | `cancel --let-go`, launch never found | failed | `monitor` |
+
+Letting go ends the job, never the T3 run. It is refused while T3 answers and no stop was requested.
+
+At `checking` the job machine takes over through `_supervise_finish`. A missing
+completion marker stays unverified. The task's check and proof still apply.
+
 ## Open gaps
 
 | Gap | Effect | Status |

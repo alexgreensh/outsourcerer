@@ -786,10 +786,7 @@ _osrc_hub_need() {
 
 # _osrc_hub_export_run: the export itself; cmd_hub_export (lib/hub-truth.sh) runs it single-flight.
 _osrc_hub_export_run() {
-  # The fast path is the export under `hub serve` (hub_server.py exports with OSRC_HUB_FAST=1):
-  # settled-project caches, memoised tmux/registry reads, stale-while-revalidate screens and queued
-  # done-probes. A plain `hub export` stays synchronous so a one-shot caller never reads a cached
-  # doc as current; OSRC_HUB_FAST=1 opts in, OSRC_HUB_REFRESH=1 still forces a rebuild.
+  # Only hub serve defaults to cached reads. OSRC_HUB_REFRESH=1 forces a rebuild.
   : "${OSRC_HUB_FAST:=0}"; export OSRC_HUB_FAST
   _osrc_hub_need jq date stat sort tr sed cut basename awk grep cat head
   type _osrc_cwd_safe >/dev/null 2>&1 && _osrc_cwd_safe   # git calls below need a cwd that exists
@@ -857,6 +854,9 @@ _osrc_hub_export_run() {
   type _osrc_hub_memo_end >/dev/null 2>&1 && _osrc_hub_memo_end
   local also='[]'; [ -n "$proj" ] || ! type _osrc_hub_also >/dev/null 2>&1 || also="$(_osrc_hub_also)"   # other sessions
   jq -e 'arrays' >/dev/null 2>&1 <<<"$also" || also='[]'
+  if [ -z "$proj" ] && type _t3_external >/dev/null 2>&1 && have t3; then
+    also="$(printf '%s\n' "$also" "$(_t3_external)" | jq -cs '.[0] + (.[1] | map({key:.session_id,name:.task_summary,model:.observed_model,state,harness,read_only}))')"
+  fi
   type _osrc_hub_prof >/dev/null 2>&1 && _osrc_hub_prof "also.done"
   local disk; disk="$(_osrc_inventory status 2>/dev/null)" || disk="Disk status unavailable"
   doc="$(printf '%s\n' "$projects" "$limits" "$also" | jq -cn --argjson now "$now" --arg disk "$disk" 'input as $ps | input as $ls | input as $also | {generated_at:$now, projects:$ps, limits:$ls, also:$also, disk:$disk}' | _osrc_hub_name_finish)"

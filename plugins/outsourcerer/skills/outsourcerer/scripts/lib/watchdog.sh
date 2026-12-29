@@ -189,6 +189,9 @@ _supervise_run() {
   fi
   # Signal trap: kill the delegate tree if the supervisor is signaled.
   trap '_kill_job "$jd" "$pid"; _osrc_slots_release "$jd"; echo interrupted > "$jd/status"; printf "interrupted:signal\n" > "$jd/reason" 2>/dev/null || true; exit 130' TERM INT
+  if [ -f "$jd/t3-job" ]; then
+    trap '_kill_job "$jd" "$pid"; _osrc_slots_release "$jd"; printf "T3 watcher interrupted. Use resume %s.\n" "${jd##*/}" > "$jd/progress"; exit 130' TERM INT
+  fi
   # Exploration-spiral guard: a mutating verb that reads/greps forever grows the log, so the
   # byte-growth timer never trips. Track WRITES too. First expose "exploring?" so it can be steered;
   # if it then remains both write-free AND output-silent for another bounded window, stop it as a
@@ -268,6 +271,8 @@ _supervise_run() {
     # EVENT limit + wrap-up NEXT (deduped per job+spec inside _osrc_cap_poll); the job is never
     # killed for it — "no new work" is enforced by the session-send gate and the pre-launch gate.
     _osrc_cap_poll "$(basename "$jd")" "$_jlane" "$_jmodel"
+    # Killing this CLI cannot stop T3. Request a stop at the deadline and keep observing.
+    if [ "$_jlane" = t3 ] && [ -s "$jd/t3.json" ]; then _t3_tick "$jd" "$hard" "$((now - t0))"; continue; fi
     # Cash cap: 80% warns once, 100% asks for a wrap-up note, then parks the job (rc 3, status blocked).
     if declare -F _osrc_cashcap_poll >/dev/null; then _osrc_cashcap_poll "$jd" "$pid" || return $?; fi
     if [ "$size" -gt "$last_size" ]; then
@@ -557,6 +562,14 @@ _supervise_run() {
   local rc=0
   wait "$pid" || rc=$?
   if [ -f "$jd/team.json" ] && [ -s "$jd/lead.exit" ]; then rc="$(cat "$jd/lead.exit")"; fi
+  if [ "$_jlane" = t3 ] && _t3_pending "$jd"; then
+    printf 'T3 disconnected. Use resume %s to reconnect.\n' "${jd##*/}" > "$jd/progress"; return 2
+  fi
+  _supervise_finish "$jd" "$rc"
+}
+
+_supervise_finish() {
+  local jd="$1" rc="$2"
   echo "$rc" > "$jd/exit"
   # `cancel` kills the delegate out of band and writes `canceled` as the authoritative terminal state.
   # When the loop above exits on that kill, don't overwrite it with a post-mortem verdict (`failed`/
@@ -566,6 +579,9 @@ _supervise_run() {
   [ "$(cat "$jd/status" 2>/dev/null)" = canceled ] && return "$rc"
   if [ -f "$jd/team.json" ] && [ "$(jq -r .state "$jd/team.json")" = expired ]; then
     echo timeout > "$jd/status"; echo team-deadline > "$jd/reason"; echo 124 > "$jd/exit"; return 124
+  fi
+  if [ "$rc" != 0 ] && [ -f "$jd/t3-let-go" ]; then
+    echo failed > "$jd/status"; echo 't3-let-go: unconfirmed, may still be running in T3' > "$jd/reason"; return "$rc"
   fi
   # The delegate stopped on its own after a cash-cap wrap-up request: that is a park, not a finish.
   if declare -F _osrc_cashcap_finish >/dev/null && _osrc_cashcap_finish "$jd"; then return 3; fi

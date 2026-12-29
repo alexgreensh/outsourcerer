@@ -13,6 +13,7 @@ WRITES = {
     "team": r'team\["state"\] = "' + WORD + '"',
     "team_worker": r'worker\["state"\] = "' + WORD + '"',
     "acp_session": r'\bsession\.state = "' + WORD + r'"',
+    "t3": r'phase\(job, info, "' + WORD + r'"|state, note = "' + WORD + r'"',
     "discovery": r'\bresult\["state"\] = "' + WORD + r'"',
     "hub_answer": r'\breturn "' + WORD + r'"',
     "difference": r'coverage\["assignment"\] = "' + WORD + r'"',

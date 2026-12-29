@@ -328,6 +328,7 @@ _cloud_disclose() {
   if [ "$accepted" = 1 ] && [ "${OSRC_CLOUD_ACKED:-0}" = 1 ]; then return 0; fi
   local cwd="${PWD/#$HOME/~}"
   local train="paid/non-training route (no training on your data)"
+  [ "$lane" != t3 ] || train="T3 provider policy unknown. Check its data settings."
   # match :free ANYWHERE — the model arg may be a comma-joined pair (second-opinion), so a leading
   # `hy3:free,deepseek/...` must still disclose may-train (an ends-with test missed the joined case).
   case "$model" in *:free*) train="':free' route — PROVIDER MAY TRAIN on your data" ;; esac

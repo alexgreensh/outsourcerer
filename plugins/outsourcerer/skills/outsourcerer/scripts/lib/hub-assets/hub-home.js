@@ -356,7 +356,12 @@ return TIMELIKE.test(et) ? 'Ships ' + et : '';
         if (list.length) { const s2 = el('section'); s2.append(el('h2', null, active.length ? 'Your projects' : 'Shipped'), Q.rows(list)); main.append(s2); }
         if (quiet.length) main.append(Q.fold('quiet-fold', 'mc-quiet-open', quiet.length + (quiet.length === 1 ? ' quiet project' : ' quiet projects'), Q.rows(quiet), false));
       }
-      // No session lists on Home ("Also running" removed); projects and decisions only.
+      if (ctx.t3Threads && ctx.t3Threads.length) {
+        const list = el('details');
+        list.append(el('summary', null, 'T3 Code threads · read-only (' + ctx.t3Threads.length + ')'));
+        for (const t of ctx.t3Threads) list.append(el('p', null, [t.name, t.model, t.state, t.key].join(' · ')));
+        main.append(list);
+      }
       if (live.length && shipped.length) main.append(el('p', 'foot', shipped.length + ' shipped, listed under Shipped in the sidebar.'));
       ctx.staleCheck(); paint();
     }
