@@ -137,6 +137,14 @@ P run --lane r4 --dir "$TMP/r2" --cmd false >/dev/null 2>&1; P run --lane r4 --d
 [ "$(jq -r .fails "$OSRC_HOME/proof/r4/rounds.json")" = 0 ] && ok "a passing round resets the count" || bad "reset by pass: $(cat "$OSRC_HOME/proof/r4/rounds.json")"
 [ "$(osrc_proof_remote_next r3)" = "osrc proof show r3" ] && ok "a stopped lane's NEXT is proof show, never another sendback" || bad "stopped next: $(osrc_proof_remote_next r3)"
 P reset r3 >/dev/null; [ ! -f "$OSRC_HOME/proof/r3/needs-you.json" ] && ! osrc_proof_stopped r3 && ok "proof reset clears the stop (a person's call)" || bad "reset"
+mkdir -p "$OSRC_HOME/proof/damaged"
+cp "$PF" "$OSRC_HOME/proof/damaged/proof.json"
+for broken in '' '{' '{}'; do
+  printf '%s' "$broken" > "$OSRC_HOME/proof/damaged/rounds.json"
+  gate="$(osrc_proof_gate damaged "$H1")"; rc=$?
+  [ "$rc" = 2 ] && grep -q 'unreadable' <<<"$gate" && ok "rounds damage stops hand-in" || bad "damaged gate rc=$rc: $gate"
+done
+P reset damaged >/dev/null && ! osrc_proof_stopped damaged && ok "reset repairs rounds" || bad "damaged reset"
 
 echo "=== READY/DONE hand-in without proof for the head is sent back ==="
 ( cd "$R" && echo d > d.txt && git add -A && git commit -q -m "after the proof" )   # proof now stale

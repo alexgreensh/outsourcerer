@@ -583,7 +583,26 @@ Listed so nobody takes this map for complete. Tabulate one when you change it.
 - `lib/limits.sh`: plan limits and parked lanes.
 - `lib/screen.sh`: what a live screen shows (idle, working, approval, question).
 - `lib/send.sh`: delivery of a message to a session.
-- Landing steps, proof rounds, session records, obligations, wakes and cloud starts.
+- Landing steps, session records, obligations, wakes and cloud starts.
+
+## Proof rounds
+
+`proof/<lane>/rounds.json` counts failures across heads. The default cap is three. Only a
+verified pass clears failures automatically. The gate also requires successful proof for this
+checkout and head. Each file is replaced separately, so concurrent runs can lose a count.
+
+<!-- machine: proof_round; files: lib/proof.sh; start: clear; final: stopped; derived: clear retry -->
+
+| From | Event | To | Code |
+|---|---|---|---|
+| clear | No rounds yet, or cancel before saving | clear | `_osrc_proof_rounds` |
+| clear | Failed check, timeout counted as failure or stale hand-in | retry | `_osrc_proof_note_fail` |
+| retry | Still under cap, duplicate key or unverified method | retry | `_osrc_proof_exec` |
+| retry | Verified pass | clear | `_osrc_proof_note_pass` |
+| retry | Failure reaches cap or damaged rounds on resume | stopped | `_osrc_proof_rounds` |
+| clear | Cap of one reached or damaged record after crash | stopped | `_osrc_proof_rounds` |
+| stopped | Retry refused even with an earlier good stamp | stopped | `osrc_proof_gate` |
+| stopped | Person reviews and runs proof reset | clear | `cmd_proof` |
 
 ## File leases
 

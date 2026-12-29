@@ -42,11 +42,21 @@ _osrc_proof_put() { # <path> <json>
 
 _osrc_proof_rounds() { # <lane> -> rounds JSON (defaults when missing)
   local f; f="$(_osrc_proof_rounds_file "$1")"
-  jq -c '{fails:(.fails // 0), stopped:(.stopped // false), counted:(.counted // []), last:(.last // null)}' "$f" 2>/dev/null \
-    || printf '{"fails":0,"stopped":false,"counted":[],"last":null}'
+  if [ ! -e "$f" ]; then printf '{"fails":0,"stopped":false,"counted":[],"last":null}'; return; fi
+  # Losing the stop flag must never let a previous passing stamp through.
+  jq -cse 'select(length == 1) | .[0] | objects
+    | if .fails == 0 and (has("stopped") | not) then .stopped = false else . end
+    | select((.fails | type == "number" and . >= 0 and floor == .) and (.stopped | type == "boolean")
+             and ((.counted // []) | type == "array"))
+    | {fails, stopped, counted:(.counted // []), last}' "$f" 2>/dev/null \
+    || printf '{"fails":0,"stopped":true,"damaged":true,"counted":[],"last":{"why":"Unreadable rounds.json. Review before proof reset.","lines":[]}}'
 }
 
 osrc_proof_stopped() { [ "$(_osrc_proof_rounds "$1" | jq -r .stopped)" = true ]; }
+_osrc_proof_stop_reason() {
+  if _osrc_proof_rounds "$1" | jq -e .damaged >/dev/null; then printf 'stopped because rounds.json is unreadable'
+  else printf 'stopped after %s failed proof rounds' "$(_osrc_proof_max)"; fi
+}
 
 # One failed round. <key> dedupes (the same stale hand-in seen twice is one round); empty = always count.
 # Prints the new fail count; sets .stopped when it reaches the cap.
@@ -55,9 +65,10 @@ _osrc_proof_note_fail() { # <lane> <key> <why> [lines-json-array]
   mkdir -p "$(_osrc_proof_dir "$lane")" 2>/dev/null || return 1
   printf '%s' "$lines" | jq -e 'type=="array"' >/dev/null 2>&1 || lines='[]'
   r="$(_osrc_proof_rounds "$lane" | jq -c --arg k "$key" --arg why "$why" --argjson lines "$lines" --argjson max "$(_osrc_proof_max)" '
-    if $k != "" and (.counted | index($k)) != null then .
+    if .damaged then error("unreadable rounds.json")
+    elif $k != "" and (.counted | index($k)) != null then .
     else .fails += 1 | .counted = ((.counted + (if $k == "" then [] else [$k] end))[-20:])
-         | .last = {why:$why, lines:$lines} | .stopped = (.fails >= $max) end')"
+         | .last = {why:$why, lines:$lines} | .stopped = (.fails >= $max) end')" || return 1
   _osrc_proof_put "$(_osrc_proof_rounds_file "$lane")" "$r" || return 1
   printf '%s' "$(printf '%s' "$r" | jq -r .fails)"
 }
@@ -348,7 +359,7 @@ _osrc_proof_exec() { # <lane> <dir> <head> <base> <method> <reason> <source> <cm
   shift 7
   pdir="$(_osrc_proof_dir "$lane")"; mkdir -p "$pdir" 2>/dev/null || { echo "proof: cannot create $pdir" >&2; return 2; }
   if osrc_proof_stopped "$lane"; then
-    echo "proof: lane $lane is stopped after $(_osrc_proof_max) failed proof rounds; a person must look ($(_osrc_self) proof show $lane), then $(_osrc_self) proof reset $lane" >&2
+    echo "proof: lane $lane is $(_osrc_proof_stop_reason "$lane"); a person must look ($(_osrc_self) proof show $lane), then $(_osrc_self) proof reset $lane" >&2
     return 4
   fi
   if [ -n "$dir" ]; then
@@ -628,7 +639,7 @@ osrc_proof_stamp_for() { # <lane> <head>
 # <head> defaults to the current HEAD of the checkout the proof ran in.
 osrc_proof_gate() { # <lane> [head]
   local lane="$1" head="${2:-}" f p
-  if osrc_proof_stopped "$lane"; then printf 'stopped after %s failed proof rounds; needs a person' "$(_osrc_proof_max)"; return 2; fi
+  if osrc_proof_stopped "$lane"; then printf '%s; needs a person' "$(_osrc_proof_stop_reason "$lane")"; return 2; fi
   f="$(_osrc_proof_file "$lane")"
   [ -f "$f" ] || { printf 'no proof.json for %s: run `%s proof run --lane %s` in the lane worktree' "$lane" "$(_osrc_self)" "$lane"; return 1; }
   p="$(cat "$f")"
@@ -792,7 +803,8 @@ osrc_proof_remote_next() { # <id> -> the NEXT for a remote lane whose proof fail
 
 osrc_proof_remote_note() { # <id> -> "; proof round 2 of 3" or "; STOPPED ..." (empty when no rounds)
   local r; r="$(_osrc_proof_rounds "$1")"
-  if [ "$(jq -r .stopped <<<"$r")" = true ]; then printf '; STOPPED after %s failed proof rounds, needs a person (%s proof show %s)' "$(_osrc_proof_max)" "$(_osrc_self)" "$1"
+  if [ "$(jq -r .damaged <<<"$r")" = true ]; then printf '; STOPPED unreadable rounds.json, needs a person (%s proof show %s)' "$(_osrc_self)" "$1"
+  elif [ "$(jq -r .stopped <<<"$r")" = true ]; then printf '; STOPPED after %s failed proof rounds, needs a person (%s proof show %s)' "$(_osrc_proof_max)" "$(_osrc_self)" "$1"
   elif [ "$(jq -r .fails <<<"$r")" -gt 0 ]; then printf '; proof round %s of %s' "$(jq -r .fails <<<"$r")" "$(_osrc_proof_max)"; fi
 }
 
