@@ -70,7 +70,7 @@ class Page:
                     raise ValueError("Oversized handshake")
             accept = hashlib.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()
             fields = {k.lower(): v.strip() for k, _, v in
-                      (line.partition(b":") for line in headers.splitlines()[1:])}
+                      (line.partition(b":") for line in bytes(headers).splitlines()[1:])}
             if (not headers.startswith(b"HTTP/1.1 101 ")
                     or fields.get(b"sec-websocket-accept") != base64.b64encode(accept)):
                 raise ValueError("Browser refused the WebSocket handshake")

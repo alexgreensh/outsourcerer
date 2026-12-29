@@ -22,6 +22,28 @@ from drive_map import read_map, seed
 INSPECT = (LIB / "drive_page.js").read_text(encoding="utf-8")
 RUN_SECONDS = 115
 STEP_SECONDS = 12
+# A busy computer is not a broken product. Text that needs the server gets a long wait.
+TEXT_SECONDS = 40
+ACT_SECONDS = 8
+
+
+def overloaded():
+    """More than two waiting programs per core: missing text then says nothing about the product."""
+    return hasattr(os, "getloadavg") and os.getloadavg()[0] > 2 * (os.cpu_count() or 1)
+
+
+@contextlib.contextmanager
+def scratch(parent):
+    folder = tempfile.mkdtemp(prefix="scratch-", dir=parent)
+    try:
+        yield Path(folder)
+    finally:
+        # A page refresh the server started can still be writing for a moment after it stops.
+        for _ in range(30):
+            shutil.rmtree(folder, ignore_errors=True)
+            if not os.path.exists(folder):
+                break
+            time.sleep(.1)
 
 
 class Failed(Exception):
@@ -75,11 +97,12 @@ def process(argv, env):
     finally:
         if os.name == "posix":
             # The leader can already have died while a child still owns the port.
-            with contextlib.suppress(ProcessLookupError):
+            # macOS answers EPERM, not ESRCH, for a group with only exited members.
+            with contextlib.suppress(ProcessLookupError, PermissionError):
                 os.killpg(proc.pid, signal.SIGTERM)
             with contextlib.suppress(subprocess.TimeoutExpired):
                 proc.wait(timeout=0.7)
-            with contextlib.suppress(ProcessLookupError):
+            with contextlib.suppress(ProcessLookupError, PermissionError):
                 os.killpg(proc.pid, signal.SIGKILL)
         elif proc.poll() is None:
             try:
@@ -199,23 +222,24 @@ def perform(page, step, origin, key, end):
             raise Failed("Expected no console error")
         return
     target = args[0] if args else ""
+    mouse = "Input.dispatchMouseEvent"
     while True:
         result = inspect(page, op, target, end)
         if "problem" not in result:
-            break
+            if op not in ("click", "type"):
+                return
+            point = dict(x=result["x"], y=result["y"])
+            page.call(mouse, end, type="mouseMoved", **point)
+            # Hover may open a menu in front of the button, and a settling page may still
+            # be moving it. Click only a target that stayed put. One that never does fails.
+            result = inspect(page, "hit", target, end)
+            if result == point:
+                break
+            result.setdefault("problem", target + " keeps moving under the pointer")
         if end - time.monotonic() < .35:
             goal = {"click": "to click", "type": "to type in", "wait for text": "text"}.get(op, op[7:])
             raise Failed(f"Expected {goal} {target!r}. " + result["problem"])
         time.sleep(.1)
-    if op not in ("click", "type"):
-        return
-    point = dict(x=result["x"], y=result["y"])
-    mouse = "Input.dispatchMouseEvent"
-    page.call(mouse, end, type="mouseMoved", **point)
-    # Hover may open a menu in front of the button.
-    hit = inspect(page, "hit", target, end)
-    if hit != point:
-        raise Failed(hit.get("problem", target + " moved under the pointer"))
     for action in ("mousePressed", "mouseReleased"):
         page.call(mouse, end, type=action, button="left", clickCount=1, **point)
     if op == "type":
@@ -230,14 +254,18 @@ def drive_one(page, entry, origin, key, check, stop, evidence):
     try:
         for step in [step] + entry["steps"] + entry["proof"]:
             check()
-            limit = STEP_SECONDS if step[0] in ("open", "reload", "wait for text") else 4
+            limit = TEXT_SECONDS if step[0] in ("open", "reload", "wait for text", "expect text") else ACT_SECONDS
             perform(page, step, origin, key, min(stop, time.monotonic() + limit))
             if step[0] in ("click", "type", "press", "reload"):
                 last = {"click": "Clicked", "type": "Typed in", "press": "Pressed",
                         "reload": "Reloaded"}[step[0]] + " " + " ".join(step[1:2]) + ". "
         result["result"] = "passed"
     except Failed as exc:
-        result.update(result="failed", reason=last + str(exc))
+        # The step was cut short by the run limit, so it proved nothing.
+        cut = stop - time.monotonic() < .4
+        busy = step[0] in ("wait for text", "expect text") and overloaded()
+        why = "Ran out of time. " if cut else "This computer is too busy to judge. " if busy else ""
+        result.update(result="could_not_check" if why else "failed", reason=last + why + str(exc))
     except (Exception, KeyboardInterrupt) as exc:
         result.update(result="could_not_check", reason=last + "During " + step[0] + ": " +
                       (str(exc) or "cancelled"))
@@ -272,8 +300,7 @@ def run(args, output, pin):
         transition("starting")
         output.mkdir(parents=True, exist_ok=True, mode=0o700)
         evidence = Path(tempfile.mkdtemp(prefix="run-", dir=output))
-        with tempfile.TemporaryDirectory(prefix="scratch-", dir=evidence) as tmp:
-            folder = Path(tmp)
+        with scratch(evidence) as folder:
             with browser(folder, stop) as (chrome, page):
                 for i, entry in enumerate(entries):
                     site = folder / ("site-" + entry["id"])
@@ -302,7 +329,9 @@ def run(args, output, pin):
         report["reason"] = str(exc) or "Cancelled"
         if not report["states"]:
             transition("starting")
-        transition("could_not_check")
+        # A failure already seen stands, even when the remaining jobs could not be checked.
+        seen = report["states"][-1] == "driving" and any(r["result"] == "failed" for r in report["entries"])
+        transition("failed" if seen else "could_not_check")
     finally:
         if report["states"]:
             report["result"] = report["states"][-1]

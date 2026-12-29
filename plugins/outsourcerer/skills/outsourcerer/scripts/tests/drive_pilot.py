@@ -48,11 +48,10 @@ def drive(repo, env, out):
                                  ["bash", str(SCRIPTS / "outsourcerer.sh"), "drive", "--all", "--json"])
     try:
         result = json.loads(text)
-        if len(result["entries"]) == 10:
-            if code == 1 and result["result"] == "failed":
-                return "yes", elapsed
-            if code == 0 and result["result"] == "passed":
-                return "no", elapsed
+        if code == 1 and result["result"] == "failed":
+            return "yes", elapsed
+        if code == 0 and result["result"] == "passed" and len(result["entries"]) == 10:
+            return "no", elapsed
     except (ValueError, KeyError, TypeError):
         pass
     return "unknown", elapsed

@@ -138,9 +138,22 @@ class Drive(unittest.TestCase):
         self.assertTrue(any(m.startswith("Emulation.") and p["width"] == 360 for m, p in calls))
         self.assertEqual(Path(row["screenshot"]).read_bytes(), base64.b64decode(PNG))
 
-    def interact(self, page):
-        return drive.drive_one(page, DOC["entries"][0], "http://127.0.0.1:9", "", lambda: None,
-                               time.monotonic() + 3, Path.home())
+    def interact(self, page, seconds=8, load=0):
+        with patch.object(drive, "TEXT_SECONDS", 1), patch.object(drive, "ACT_SECONDS", 1), \
+                patch.object(drive.os, "getloadavg", lambda: (load, 0, 0), create=True):
+            return drive.drive_one(page, DOC["entries"][0], "http://127.0.0.1:9", "", lambda: None,
+                                   time.monotonic() + seconds, Path.home())
+
+    def test_slow_is_not_broken(self):
+        with peer("covered") as (_, page):
+            row = self.interact(page, .8)
+        self.assertEqual(row["result"], "could_not_check", row)
+        self.assertIn("Ran out of time", row["reason"])
+        # Missing text on an overloaded computer proves nothing. A covered button still does.
+        for mode, load, expected in (("expect text", 9999, "could_not_check"), ("expect text", 0, "failed"),
+                                     ("covered", 9999, "failed")):
+            with self.subTest(mode=mode, load=load), peer(mode) as (_, page):
+                self.assertEqual(self.interact(page, load=load)["result"], expected)
 
     def test_negative_controls(self):
         for mode in ("covered", "console", "wait for text", "expect text", "expect visible",
@@ -189,6 +202,9 @@ class Drive(unittest.TestCase):
                 with drive.process([sys.executable, "-I", "-c", "import time; time.sleep(20)"], env) as proc:
                     raise KeyboardInterrupt()
             self.assertIsNotNone(proc.poll())
+            # A server that already exited must not turn a finished run into an error.
+            with drive.process([sys.executable, "-I", "-c", ""], env) as proc:
+                time.sleep(.5)
             with self.assertRaisesRegex(RuntimeError, "Server stopped"):
                 drive.alive(proc, "Server")
 
@@ -270,7 +286,9 @@ class Sensitivity(unittest.TestCase):
     def test_break_each_check(self):
         cases = [
             ("drive.py", '("mousePressed", "mouseReleased")', '("mousePressed",)', "mouse_keys_and_evidence"),
-            ("drive.py", 'if hit != point:', 'if False:', "negative_controls"),
+            ("drive.py", 'if result == point:', 'if True:', "negative_controls"),
+            ("drive.py", 'and overloaded()', 'and False', "slow_is_not_broken"),
+            ("drive.py", 'cut = stop - time.monotonic() < .4', 'cut = False', "slow_is_not_broken"),
             ("drive.py", 'if page.errors:', 'if False:', "negative_controls"),
             ("drive.py", 'if "problem" not in result:', 'if True:', "negative_controls"),
             ("drive_map.py", 'if op == "open" and not', 'if False and not', "closed_steps_and_paths"),

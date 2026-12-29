@@ -18,7 +18,7 @@ The ten jobs cover the waiting count, saving an answer across reload, who is bui
 
 Screenshots stay in a unique directory under `$OSRC_HOME/drive` (default `~/.outsourcerer/drive`). A browser uses a disposable profile and mock keychain. Each entry starts a foreground server with an isolated home, state and loopback port. Drive discards the profile and seeded data when it stops. It downloads nothing.
 
-Startup, navigation, reload and waiting for text each get up to 12 seconds. Other actions and expectations get 4 seconds each. The run limit is 115 seconds plus process cleanup. Cancel with Ctrl-C. Resume by naming the unfinished IDs. Each restarts from its seed so a previous answer cannot mask a failure. See the [run states](../../../../../docs/STATE-MACHINES.md#drive-a-product-map).
+Startup gets up to 12 seconds, opening, reloading and text up to 40, other actions 8. Missing text while more than two programs per core are waiting means could not check, never failed. A failure already seen stands if time then runs out. The run limit is 115 seconds plus process cleanup. Cancel with Ctrl-C. Resume by naming the unfinished IDs. Each restarts from its seed so a previous answer cannot mask a failure. See the [run states](../../../../../docs/STATE-MACHINES.md#drive-a-product-map).
 
 ## What a lane can run
 

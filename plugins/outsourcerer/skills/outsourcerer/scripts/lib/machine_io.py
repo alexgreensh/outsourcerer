@@ -23,7 +23,10 @@ def run(argv, timeout, **opts):
             proc.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
             if os.name == "posix":
-                os.killpg(proc.pid, signal.SIGKILL)
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    pass  # It exited on its own. macOS uses EPERM for that.
             else:
                 proc.kill()
             proc.wait()

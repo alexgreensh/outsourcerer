@@ -178,6 +178,8 @@ return TIMELIKE.test(et) ? 'Ships ' + et : '';
     // db.doc('projects/<id>').update() into POST /api/projects/<id>/status.
     async function setShipped(p, on) {
       const db = ctx.db; if (!db) return;
+      // A new move replaces the last one's Undo, or its own result would stay hidden behind it.
+      undoUntil = 0; if ($('utoast')) $('utoast').hidden = true;
       // A pull since the click (Undo comes 0-6 s later) replaces every project object; act on the live one.
       p = ctx.projects.find((x) => x.id === p.id) || p;
       const prev = { status: p.status, shippedAt: p.shippedAt, shippedBy: p.shippedBy, prevStatus: p.prevStatus };

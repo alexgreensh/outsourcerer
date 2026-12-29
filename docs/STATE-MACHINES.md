@@ -1679,10 +1679,10 @@ The checker accepts these lines only with a reason. A passing mention of a filen
 | starting | Local server and browser respond | ready | `run` |
 | ready | Begin selected jobs | driving | `run` |
 | driving | Every check and screenshot completed | passed | `run` |
-| driving | Interaction failed or expected page never appeared | failed | `run` |
+| driving | Interaction failed or expected page never appeared, even if time then ran out | failed | `run` |
 | starting | Missing browser, unsafe map, startup crash, timeout or cancel | could_not_check | `run` |
 | ready | Cancel or lost connection | could_not_check | `run` |
-| driving | Browser or server crash, hung transport, deadline or cancel | could_not_check | `run` |
+| driving | Browser or server crash, hung transport, overloaded computer, deadline or cancel, with no failure seen | could_not_check | `run` |
 | passed | Close browser and server, keep evidence | stopped | `run` |
 | failed | Same cleanup after a product failure | stopped | `run` |
 | could_not_check | Stop owned processes even after partial startup | stopped | `run` |
