@@ -11,9 +11,8 @@
 #      (best-of-n candidates, council advisors) cannot message its sibling copies, and its brief
 #      says not to read their branches or worktrees, until a stage that depends on them starts
 #      (the judge). Peer reading every turn raised same-wrong-answer pairs in the AMS data.
-#   3. Judges come from another family. A reviewer stage ("verdict": true) or a stage marked
-#      "judge": true is moved, at dispatch, to the first allowed candidate whose model family
-#      none of its inputs used. When no candidate qualifies it keeps its pick and says so.
+#   3. Judges prefer another family. Respect pins and explicit flow lists.
+#      Otherwise filter the existing advise ranking at dispatch.
 #
 # Honest ceiling: every lane runs as the same OS user, so rule 2 gates the message channel and
 # tells the lane; it cannot stop a determined lane from reading another worktree off disk.
@@ -44,6 +43,29 @@ _swarm_family() {
   esac
 }
 
+# An unrecognized alias is no evidence that two engines are independent.
+_swarm_known_family() {
+  local family
+  case "${1:-}" in ''|*' default'|*-default|*[[:space:]]*) return 1 ;; esac
+  family="$(_swarm_family "${1:-}")" || return 1
+  case "$family" in ''|other:*) return 1 ;; esac
+  printf '%s' "$family"
+}
+
+# A known overlap settles the question even when another input is missing.
+_swarm_review_fact() {
+  local inputs="${1:-}" reviewer="${2:-}"
+  if [ -z "$inputs" ] || [ -z "$reviewer" ] || [ "$reviewer" = unknown ]; then
+    printf unknown
+  else
+    case " $inputs " in
+      *" $reviewer "*) printf 'same family' ;;
+      *" unknown "*) printf unknown ;;
+      *) printf independent ;;
+    esac
+  fi
+}
+
 # _swarm_judge_pick <current> <input-families> <candidates...> -> the model the judge should run.
 # <input-families> is a space-separated list. Keeps <current> when its family is not among the
 # inputs; otherwise the first candidate that is not excluded and not an input family; otherwise
@@ -63,37 +85,67 @@ _swarm_judge_pick() {
   [ -z "$cur" ] && [ "$fams" = "  " ]
 }
 
-# _swarm_is_judge <task-json> -> 0 for a reviewer (require_verdict) or a stage marked judge.
+# Plain plan rows have a key (title), no verdict protocol. Match exact
+# review roles only, never infer a role from arbitrary prompt text.
 _swarm_is_judge() {
-  printf '%s' "$1" | jq -e '(.require_verdict == true) or (.judge == true)' >/dev/null 2>&1
+  jq -e '.require_verdict == true or .judge == true or
+    (.judge == null and (.flow.name // "") == "" and (.shape // "scout") == "scout"
+     and (.deps | length)>0 and (.title | IN("review","reviewer","judge")))' <<<"$1" >/dev/null 2>&1
 }
 
-# _swarm_judge_apply <plan> <tid> <task-json> <picked-model> -> prints the model to dispatch with.
-# For a judge task, prefers a family none of its finished inputs used (their recorded .model) and
-# stores the switch on the task. Non-judges and judges with no known input models pass through.
+# A flow stores its primary in fallback too. A singleton is still a pin.
+_swarm_pinned() {
+  jq -e '(.model // "") != "" and (.model_pinned == true or
+    (((.fallback // []) | length) <= 1 and .model != .judge_auto_model and .model_pinned != false))' <<<"$1" >/dev/null
+}
+
 _swarm_judge_apply() {
-  local plan="$1" tid="$2" t="$3" cur="$4" all fams cands pick
+  local plan="$1" tid="$2" t="$3" cur="$4" result
   _swarm_is_judge "$t" || { printf '%s' "$cur"; return 0; }
-  all="$(_task_list "$plan" 2>/dev/null)" || { printf '%s' "$cur"; return 0; }
-  fams=""
-  for m in $(printf '%s' "$all" | jq -r --argjson t "$t" \
-      '.[] | select(.id as $i | ($t.deps // []) | index($i) != null) | .model // "" | select(. != "")' 2>/dev/null); do
-    fams="$fams $(_swarm_family "$m")"
-  done
-  fams="$(printf '%s\n' $fams | sort -u | tr '\n' ' ' | sed 's/ $//')"
-  [ -n "$fams" ] || { printf '%s' "$cur"; return 0; }
-  cands="$(printf '%s' "$t" | jq -r '(.fallback // [])[] | select(type == "string" and . != "")' 2>/dev/null)"
-  # shellcheck disable=SC2086
-  if pick="$(set -f; _swarm_judge_pick "$cur" "$fams" $cands)"; then
-    if [ "$pick" != "$cur" ]; then
-      _task_update "$plan" "$tid" 'if .state != "todo" then error("moved") else . end | .model = $m | .judge_family_note = $n' \
-        --arg m "$pick" --arg n "inputs used $fams; judge moved from ${cur:-the router} to $pick" >/dev/null 2>&1 \
-        && printf '  %s: judge on %s instead of %s (its inputs ran on %s)\n' "$tid" "$pick" "${cur:-the router}" "$fams" >&2 \
-        || pick="$cur"
-    fi
+  if result="$(_swarm_judge_decide "$plan" "$tid" "$t" "$cur")"; then
+    printf '%s' "$result"
   else
-    printf '  %s: no allowed judge outside %s; keeping %s (same family as its inputs)\n' "$tid" "$fams" "${cur:-the router}" >&2
+    printf '  %s: review family unknown, could not check. Keeping %s\n' "$tid" "${cur:-the router}" >&2
+    printf '%s' "$cur"
   fi
+}
+
+_swarm_judge_decide() {
+  local plan="$1" tid="$2" t="$3" cur="$4" inputs order pick="$4" why auto="" cands row
+  inputs="$(_swarm_inputs "$plan" "$t" 2>/dev/null)" || return 1
+  if _swarm_pinned "$t"; then
+    pick="$(_osrc_jq_text -r .model <<<"$t")"
+    why="pinned $pick"
+  elif jq -e '(.fallback | length)>0' <<<"$t" >/dev/null; then
+    order="$inputs"
+    case " $inputs " in *" unknown "*) order="$(_swarm_inputs "$plan" "$t" legacy 2>/dev/null)" || return 1 ;; esac
+    cands="$(_osrc_jq_text -r '.fallback[] | strings | select(length>0 and (test("\\s")|not))' <<<"$t")" || return 1
+    # shellcheck disable=SC2086
+    if [ "$order" != unknown ] && row="$(set -f; _swarm_judge_pick "$cur" "$order" $cands)"; then
+      pick="$row"; why="flow selection $pick"
+    else why="no listed alternative, keeping ${cur:-the router}"; fi
+  else
+    auto="$(_osrc_jq_text -r '.judge_auto_model // empty' <<<"$t")"
+    case " $inputs " in
+      *" unknown "*) why="input family unknown, keeping ${cur:-the router}" ;;
+      *)
+        if [ "${OSRC_REVIEW_OTHER_FAMILY:-1}" = 0 ]; then
+          why="automatic choice off, keeping ${cur:-the router}"
+        elif row="$(_swarm_outside "$inputs" "$cur" "$(_osrc_jq_text -r '.tier // empty' <<<"$t")" \
+          "$(_osrc_jq_text -r --arg p "${PROVIDER:-devin}" 'if (.provider // "")=="" then $p else .provider end' <<<"$t")" \
+          "$(_osrc_jq_text -r '.prompt // empty' <<<"$t")" 2>/dev/null)" && [ -n "$row" ]; then
+          pick="${row%%|*}"; auto="$pick"; why="selected $pick"
+        else why="no ready other family at this tier or stronger, keeping ${cur:-the router}"; fi ;;
+    esac
+  fi
+  why="inputs $inputs, $why"
+  _task_update "$plan" "$tid" '
+    if .state != $t.state or (.attempt_token // "") != ($t.attempt_token // "") or
+      (.state != "todo" and (.state != "running" or (.job // "") != "")) then error("moved") else . end
+    | .model=$m | .judge_family_note=$n | .builder_family=$b
+    | if $a!="" then .judge_auto_model=$a else del(.judge_auto_model) end' \
+    --argjson t "$t" --arg m "$pick" --arg n "$why" --arg b "$inputs" --arg a "$auto" >/dev/null 2>&1 || return 1
+  printf '  %s: review family, %s\n' "$tid" "$why" >&2
   printf '%s' "$pick"
 }
 

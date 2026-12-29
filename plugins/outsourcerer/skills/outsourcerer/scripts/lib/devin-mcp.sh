@@ -282,6 +282,8 @@ _dv_sweep_dead_homes() {
 # The headless Devin job, run on a lean MCP HOME (OSRC_SESSION_MCP=full: the real HOME).
 _osrc_dv_job() {
   local rc=0 DV_MCP_MODE=""
+  # Also reached by in-engine retries that bypass the route loop.
+  _swarm_record_route "${MODEL:-}" || true
   _dv_mcp_mode
   DV_STAGED_HOME=""
   if [ "$DV_MCP_MODE" = lean ]; then

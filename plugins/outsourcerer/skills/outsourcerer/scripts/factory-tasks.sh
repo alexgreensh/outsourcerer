@@ -367,10 +367,7 @@ _task_update() {
 # Callers cannot prefill identity, dispatch, proof or landing records.
 _FACTORY_TASK_PROTECTED='["schema","id","plan","attempts","job","jobs","worktree","branch","base_sha","head_sha","evidence","created","updated","landed","landed_into","landed_sha","pr","claimed_at","claimed_by","launch_failed","spend_ok"]'
 
-# _task_new <plan> <json-object> -> allocate the next tid under the lock, merge the fields over the
-# defaults, validate deps exist, write the task, print the tid. Deps can only name tasks that already
-# exist, so the graph is acyclic by construction. Protected fields (see above) are ignored; a new task
-# starts todo, or held when the caller asks for a decision up front (state "held").
+# Allocate under the lock. Dependencies must already exist, so the graph stays acyclic.
 _task_new() {
   local plan="$1" fields="$2" n max=0 f tid now task missing d bad="" st
   fields="$(printf '%s' "$fields" | _ft_jq -c 'if type == "object" then . else error("not an object") end' 2>/dev/null)" \
@@ -665,18 +662,13 @@ _task_claim_stale() {
   return 1
 }
 
-# _task_dispatch_fail <plan> <tid> <reason> <attempt-token> -> a claimed task that cannot start is failed with the
-# reason (so the captain sees it and a wake fires), never left stuck in running. launch_failed:true
-# tells the scheduler this was a launch problem, retryable within the task's retries budget (the
-# attempt stays counted). Guarded: a task canceled meanwhile stays canceled.
+# A failed launch counts against the retry budget. Cancellation still wins.
 _task_dispatch_fail() {
   FACTORY_EVENT_NOTE="launch failed: $3" _task_update "$1" "$2" \
     'if .state != "running" or (.job // "") != "" or (.attempt_token // "") != $tok then error("moved on") else .state = "failed" | .result = ("launch failed: " + $r) | .launch_failed = true end' \
     --arg r "$3" --arg tok "$4" >/dev/null 2>&1 || true
   echo "outsourcerer: $2 could not start: $3" >&2
 }
-
-# _task_worker_prompt moved to lib/factory-parallel.sh (size ratchet; dispatch support).
 
 # Reuse the scheduler's fallback order when loaded; the task store also works alone.
 _task_dispatch_model() {
@@ -697,8 +689,7 @@ _task_dispatch_model() {
   return 0
 }
 
-# _task_dispatch <plan> <tid> -> claim, brief, launch. A cancel or replacement claim
-# wins over the returning launcher, whose unattached job is stopped.
+# Claim before comparing families so task start and plan run use the same attempt.
 _task_dispatch() {
   local plan="$1" tid="$2" t pj repo base shape verb model provider brief prompt wd wt=0 base_sha="" jid out errf rc=0 me now_st tok
   _factory_need_jq
@@ -717,6 +708,10 @@ _task_dispatch() {
   shape="$(printf '%s' "$t" | _ft_jq -r '.shape // "scout"')"
   verb="$(printf '%s' "$t" | _ft_jq -r '.verb // ""')"; [ -n "$verb" ] || { [ "$shape" = ship ] && verb=edit || verb=run; }
   model="$(_task_dispatch_model "$t")"
+  if declare -F _swarm_judge_apply >/dev/null; then
+    local choice
+    choice="$(_swarm_judge_apply "$plan" "$tid" "$t" "$model")" && model="$choice" || echo "  $tid: review family check failed, keeping the pick" >&2
+  fi
   _task_update "$plan" "$tid" \
     'if .state != "running" or (.attempt_token // "") != $tok then error("claim lost") else .model = $m end' \
     --arg tok "$tok" --arg m "$model" >/dev/null 2>&1 || return 1
@@ -1054,7 +1049,7 @@ _task_cli_help() {
 outsourcerer task add "<title>" [--prompt "..." | --prompt-file f] [--shape ship|scout] [--deps t1,t2]
         [--spec file] [--check "cmd"] [--verb run|research|edit|yolo] [-m model] [--provider p]
         [--deliver local|branch|pr] [--retries N] [--hold "question"] [--files a/b.c,c/d/]
-        [--plan p]
+        [--plan p] [--judge true|false]
 outsourcerer task ls [--state s] [--plan p]          outsourcerer task show <tid> [--json] [--plan p]
 outsourcerer task ready [--plan p]                   outsourcerer task start <tid> [--plan p]
 outsourcerer task hold <tid> --reason "..." [--until "..."] [--default "..."] [--risk reversible|irreversible|paid|money|publish|delete|access|public]
@@ -1082,7 +1077,7 @@ _task_cli_args() {
 _task_cli_add() {
   _task_cli_args "$@"; set -- ${_TASK_ARGV[@]+"${_TASK_ARGV[@]}"}
   local _KEYCARD="" plan="$_TASK_PLAN" title="" prompt="" shape="" deps="" spec="" check="" verb="" model="" provider=""
-  local deliver="local" retries=1 hold="" flow="" stage="" files="" fields tid sok="${OSRC_SPEND_OK:-0}"
+  local deliver="local" retries=1 hold="" flow="" stage="" files="" fields tid sok="${OSRC_SPEND_OK:-0}" judge=null
   while [ $# -gt 0 ]; do
     case "$1" in
       --spend-ok) sok=1; shift ;;   # per-task consent: covers exactly this task's -m (lib/spend-paths.sh)
@@ -1093,6 +1088,7 @@ _task_cli_add() {
       --spec) _factory_optval "$1" $#; spec="$2"; shift 2 ;;
       --check) _factory_optval "$1" $#; check="$2"; shift 2 ;;
       --verb) _factory_optval "$1" $#; verb="$2"; shift 2 ;;
+      --judge) case "${2:-}" in true|false) judge="$2"; shift 2 ;; *) die "task add: --judge needs true or false" ;; esac ;;
       --with) _keycard_add "${2:-}"; shift 2 ;;
       -m|--model) _factory_optval "$1" $#; model="$2"
         # Exclude list (#45): refuse at add time, not when the task later fails to launch.
@@ -1126,12 +1122,13 @@ _task_cli_add() {
   files="$(printf '%s' "$files" | tr ',' '\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | sed '/^$/d')"
   for d in $deps; do _task_id_ok "$d" || die "task add: '$d' is not a task id (they look like t1, t2)."; done
   fields="$(printf '%s' "$prompt" | _ft_jq -Rsc --arg title "$title" --arg shape "$shape" --arg deps "$deps" --arg spec "$spec" \
-    --arg grant "$_KEYCARD" --arg check "$check" --arg verb "$verb" --arg model "$model" --arg provider "$provider" --arg deliver "$deliver" \
+    --argjson judge "$judge" --arg grant "$_KEYCARD" --arg check "$check" --arg verb "$verb" --arg model "$model" --arg provider "$provider" --arg deliver "$deliver" \
     --argjson retries "$retries" --arg hold "$hold" --argjson learn "${_rules_add_now:-true}" --arg flow "$flow" --arg stage "$stage" --arg files "$files" --argjson card "${_dc_plan_card:-null}" '
     . as $prompt | {title:$title,prompt:$prompt,shape:$shape,
      deps:($deps | split("\n") | map(select(. != "")) | reduce .[] as $d ([]; if any(.[]; . == $d) then . else . + [$d] end)),
      spec:$spec,check:$check,verb:$verb,model:$model,provider:$provider,deliver:$deliver,retries:$retries,
-     flow:{name:$flow,stage:$stage}}
+     flow:{name:$flow,stage:$stage}} + (if $judge==null then {} else {judge:$judge} end)
+    + (if $model!="" then {model_pinned:true} else {} end)
     + (if $grant == "" then {} else {env_grant:$grant} end)
     + (if $card then {independent:true,difference_card:$card} else {} end)
     + (if $hold != "" then {state:"held",hold:{reason:$hold,until:"",answer:"",learn:$learn,pending_risk:($learn|not)}} else {} end)
@@ -1171,12 +1168,14 @@ _task_cli_show() {
   for a in ${_TASK_ARGV[@]+"${_TASK_ARGV[@]}"}; do [ "$a" = "--json" ] && json=1 || rest+=("$a"); done
   _TASK_ARGV=(${rest[@]+"${rest[@]}"})
   _task_one_arg "task show needs a task id, e.g. outsourcerer task show t3 --plan $_TASK_PLAN"
-  local t; t="$(_task_get "$_TASK_PLAN" "$_TASK_TID")" || exit 1
+  local t view; t="$(_task_get "$_TASK_PLAN" "$_TASK_TID")" || exit 1
+  if view="$(_swarm_task_view "$t" 2>/dev/null)" && [ -n "$view" ]; then t="$view"; fi
   [ "$json" = 1 ] && { printf '%s\n' "$t" | _ft_jq .; return 0; }
   local derived; derived="$(_task_view "$_TASK_PLAN" | _ft_jq -r --arg id "$_TASK_TID" '.[] | select(.id == $id) | .derived + (if (.blocked_by|length) > 0 then " (waiting on " + (.blocked_by | map(.id + " " + .state) | join(", ")) + ")" else "" end)')"
   _rules_view "$t" "$_TASK_PLAN" | _ft_jq -rs --arg d "$derived" --arg bd "$(_task_dir "$_TASK_PLAN" "$_TASK_TID")" "$_RULES_SHOW"'.[1] as $past | .[0] |
     "\(.plan)/\(.id): \(.title)",
     "  state:    \($d)",
+    (if .review_family then "  Review family: \(.review_family) (builder \(.builder_family), reviewer \(.reviewer_family))" + (if .judge_family_note then ". " + .judge_family_note else "" end) else empty end),
     "  shape:    \(.shape)   verb: \(.verb)\(if .model != "" then "   model: " + .model else "" end)\(if .provider != "" then "   provider: " + .provider else "" end)",
     (if (.deps|length) > 0 then "  after:    \(.deps | join(", "))" else empty end),
     (if .check != "" then "  check:    \(.check)" else empty end),

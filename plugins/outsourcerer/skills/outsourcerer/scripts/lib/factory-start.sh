@@ -20,7 +20,7 @@
 
 _osrc_fs_usage() {
   echo 'usage: plan start <plan> <tasks-file|-> [--goal "..."] [--max-parallel N] [--run] [--differ[=KIND]] [--dry-run]'
-  echo '  each line: <key> | <what to do> [| after=k1,k2] [| files=a,b] [| shape=ship|scout] [| hold=question] ...'
+  echo '  each line: <key> | <what to do> [| after=k1,k2] [| files=a,b] [| shape=ship|scout] [| judge=true] [| hold=question] ...'
 }
 
 # _osrc_fs_conflict <list-a> <list-b> (one path per line) -> "a -> b" for the first pair that is equal
@@ -89,10 +89,11 @@ _osrc_fs_parse() {
             case "$seen" in *" $a "*) ;; *) die "plan start: line $n ($key): after=$a names no earlier line (list a task before the tasks that wait for it)" ;; esac
           done ;;
         files) files="$v" ;;
+        judge) case "$v" in true|false) extra="$extra--judge$us$v$us" ;; *) die "plan start: line $n ($key): judge needs true or false" ;; esac ;;
         shape|verb|model|provider|check|retries) extra="$extra--$k$us$v$us" ;;
         hold) hq="$v"; extra="$extra--hold$us$v$us" ;;
         default|until|risk) hold="$hold--$k$us$v$us" ;;
-        *) die "plan start: line $n ($key): unknown field '$k' (after, files, shape, verb, model, provider, check, retries, hold, default, until, risk)" ;;
+        *) die "plan start: line $n ($key): unknown field '$k' (after, files, shape, verb, model, provider, judge, check, retries, hold, default, until, risk)" ;;
       esac
     done
     [ -z "$hold" ] || [ -n "$hq" ] || die "plan start: line $n ($key): default=, until= and risk= belong to a hold=question"

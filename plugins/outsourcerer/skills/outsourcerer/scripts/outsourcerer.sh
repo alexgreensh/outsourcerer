@@ -14733,7 +14733,7 @@ route_delegate() {
       _route_receipt
       _osrc_spend_gate local "$MODEL" local "dispatch $verb"
       [ "${OSRC_PREFLIGHT:-0}" = "1" ] && return 0
-      delegate_local "$tier"; return $?
+      _swarm_record_route "$MODEL" || true; delegate_local "$tier"; return $?
   fi
 
   RESOLVED_ID="$MODEL"; RESOLVED_LANE=""; TTIER=""; local disp="" _or_autoroute_note="" _or_credit_state=""
@@ -15042,10 +15042,8 @@ route_delegate() {
   # The actual dispatch, wrapped so the FOREGROUND path is watchdog-guarded. Defined as a nested
   # fn so it still sees $disp/$tier/$ORIG (bash dynamic scope) when _fg_guard calls it.
   __osrc_fg_dispatch() {
-    # Descriptor-first: dispatch_by_disp pairs first (or's ccor/codexor split), then the
-    # lane's dispatch fn. The case below is the unported-lane fallback. The uniform
-    # call is `"$tier" + ORIG args`: delegate_cc/delegate_codex re-parse ORIG via
-    # _consume_flags; every other delegate_* takes only $1 and ignores the rest.
+    _swarm_record_route || true
+    # Delegate wrappers re-parse ORIG or ignore the arguments after tier.
     local _dl _df=""
     if _dl="$(_lane_by_disp "$disp" 2>/dev/null)"; then _df="$(_lane_dispatch_fn "$_dl" "$disp" 2>/dev/null)"; fi
     if [ -n "$_df" ]; then "$_df" "$tier" ${ORIG[@]+"${ORIG[@]}"}; return; fi

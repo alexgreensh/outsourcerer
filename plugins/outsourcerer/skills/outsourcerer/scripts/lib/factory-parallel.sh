@@ -397,11 +397,10 @@ _ff_dispatch() {   # <plan> <max-parallel>
     fi
     # Model: skip one the exclude list now names; the stored fallbacks keep the stage's intent.
     m="$(_ff_next_model "$t" dispatch)"
-    if [ "$m" != "$(printf '%s' "$t" | _ff_jq -r '.model // ""')" ]; then
+    if [ "$m" != "$(printf '%s' "$t" | _ff_jq -r '.model // ""')" ] && ! { declare -F _swarm_is_judge >/dev/null && _swarm_is_judge "$t"; }; then
       _task_update "$plan" "$tid" 'if .state != "todo" then error("moved") else . end | .model = $m' --arg m "$m" >/dev/null 2>&1 \
         && printf '  %s: model %s is excluded now; using %s\n' "$tid" "$(printf '%s' "$t" | _ff_jq -r '.model // "(none)"')" "${m:-whatever the router picks}"
     fi
-    declare -F _swarm_judge_apply >/dev/null && m="$(_swarm_judge_apply "$plan" "$tid" "$t" "$m")"   # judges from another family
     if [ "$(printf '%s' "$t" | _ff_jq -r '.require_verdict // false')" = true ]; then
       target="$(_ff_review_target "$t" "$(_task_list "$plan")")"
       if [ -n "$target" ]; then
@@ -411,6 +410,7 @@ _ff_dispatch() {   # <plan> <max-parallel>
       fi
     fi
     out="$( _task_dispatch "$plan" "$tid" 2>&1 )"; rc=$?
+    printf '%s\n' "$out" | grep -F "  $tid: review family" >&2 || true
     if [ "$rc" -eq 0 ]; then
       active=$((active + 1))
       printf '  %s: started job %s\n' "$tid" "$(printf '%s' "$out" | tail -1)"

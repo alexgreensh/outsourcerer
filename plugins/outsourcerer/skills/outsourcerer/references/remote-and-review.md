@@ -80,6 +80,17 @@ review show|ack|requeue|drop|sendback <item> | rotate | events
 ```
 
 - READY lanes auto-enqueue, deduped by lane + head sha. Item id is `<lane>-<sha7>`.
+- `outsourcerer review next` and the brief show the same family comparison as `review queue ls`
+  and the Mission Control lane note. Each item stores `builder_family`, `reviewer_family` and
+  `review_family` (`independent`, `same family` or `unknown`). The builder is captured for the
+  queued commit. A manual branch must match one job's branch and full commit. The reviewer
+  is checked again at send time. An untracked session, unspecified hosted default or
+  missing job evidence can leave the comparison unknown.
+- When the builder is known and independence isn't confirmed, the line suggests an exact
+  `session start` command if another eligible family is available. Only the operator runs it.
+  Stop the previous reviewer before registering the new name with `outsourcerer review reviewer <name>`.
+  The comparison never blocks sending or changes a verdict. Set `OSRC_REVIEW_OTHER_FAMILY=0`
+  to suppress suggestions and disable [automatic plan selection](factory-flow-cli.md#give-the-reviewer-a-different-model-family).
 - `review requeue <item>` on an in-flight item is refused while the reviewer is working or inside the
   send grace (it would be sent twice); `--force` overrides.
 - `review next` sends only to an idle reviewer (`osrc_screen_state` when L3 lands, otherwise a
