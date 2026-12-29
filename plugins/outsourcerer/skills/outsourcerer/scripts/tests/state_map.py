@@ -10,6 +10,7 @@ WORD = r"([a-z][a-z_-]*\??)"
 JSON_STATE = r'(?<!check)\.state *= *\\?"' + WORD + r'\\?"'
 # How each machine writes its state in the code.
 WRITES = {
+    "send_queue": r'\.(msg|sending)\b',
     "cloud_start": r'\$\d\.(orphan)\b',
     "proof_round": r'\.(stopped) = \(\.fails >= \$max\)',
     "lease": r'\b(?:lease_)?state[:=]\s*"' + WORD + '"',

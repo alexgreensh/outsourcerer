@@ -34,7 +34,8 @@ osrc_sendq_put() { # <sid> <message>  -> OSRC_SENDQ_LAST = the exact file it que
   while :; do
     f="$d/$(date +%s)-$(printf '%06d' "$(( $(osrc_sendq_count "$sid") + 1 ))")-$$${RANDOM}.msg"
     ln "$t" "$f" 2>/dev/null && break
-    [ -d "$d" ] || { rm -f "$t"; return 1; }
+    # Only a name collision can be fixed by choosing another name.
+    [ -e "$f" ] || { rm -f "$t"; return 1; }
   done
   rm -f "$t"; OSRC_SENDQ_LAST="$f"
 }

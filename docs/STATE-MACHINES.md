@@ -622,6 +622,23 @@ checkout and head. Each file is replaced separately, so concurrent runs can lose
 | stopped | Retry refused even with an earlier good stamp | stopped | `osrc_proof_gate` |
 | stopped | Person reviews and runs proof reset | clear | `cmd_proof` |
 
+## Session menu queue
+
+Each message in `sendq/<session>` is published by linking a private file. A rename claims it
+for one flusher. There is no per-message cancel or queue deadline. Canceling a send can leave
+a claim for the next flush. Receipt tracking is separate.
+
+<!-- machine: send_queue; files: lib/composer_menu.sh; start: absent; final: submitted; derived: absent submitted -->
+
+| From | Event | To | Code |
+|---|---|---|---|
+| absent | Publish fails or crash before link, no visible message | absent | `osrc_sendq_put` |
+| absent | Open menu, queue or retry | msg | `osrc_sendq_put` |
+| msg | First flusher wins rename | sending | `osrc_sendq_flush` |
+| sending | Send fails, menu persists, or resume after flusher dies | msg | `osrc_sendq_flush` |
+| sending | Damaged owner suffix, leave claim alone | sending | `osrc_sendq_flush` |
+| sending | Verified or text left composer, retire file | submitted | `osrc_sendq_flush` |
+
 ## File leases
 
 `leases.json` holds one array. Membership and the expiry time determine ownership. The ledger
@@ -979,6 +996,7 @@ completion marker stays unverified. The task's check and proof still apply.
 
 | Gap | Effect | Status |
 |---|---|---|
+| A queue flusher dies after Enter but before removing its claim | A later flush can send twice. A damaged claim can also be skipped indefinitely. | Open. Tie the claim to a durable receipt before choosing whether to replay. |
 | Two cloud starts pass the id check together, or a launcher dies before recording its result | A session may run without a warning or a lane. Check the provider dashboard before retrying. | Open. Reserve the id before writing the shared pack and reconcile interrupted starts with the provider. |
 | A killed worker guard can leave its group alive | The slot stays occupied and shutdown reports the survivor | Confirm ownership before manual cleanup. A stale record cannot authorize a signal. |
 | On Windows a loop stops everything it started, shared helpers included | Mission Control may need a restart there | open: needs a real Windows check |
