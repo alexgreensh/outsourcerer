@@ -5001,9 +5001,7 @@ record_ledger() {
   # epoch. Additive field; existing readers ignore it, and pre-epoch rows fall back to parsing `ts`.
   local epoch; epoch="$(date +%s)"
   local hash; hash="$(printf '%s' "$task" | cksum | cut -d' ' -f1)"
-  # Learning keys. run_id joins this cost row to its later outcome row; task_class + repo_key are
-  # the advise-learning bucket. All additive JSON fields (existing readers ignore unknown keys).
-  # Prefer pre-set env (a bg/loop child sets the real task_class before this fires) then derive.
+  # run_id joins cost and outcome. task_class + repo_key identify the learning bucket.
   local run_id task_class repo_key
   run_id="${OSRC_LOOP_RUN_ID:-${OSRC_RUN_ID:-$(_ensure_run_id)}}"   # a loop names each attempt (lib/verdict.sh)
   task_class="${OSRC_TASK_CLASS:-$(_classify_task "$task")}"
@@ -5023,7 +5021,8 @@ record_ledger() {
   local _line; _line="$(jq -cn --arg ts "$ts" --argjson ep "$epoch" --arg p "$prov" --arg m "$model" --arg t "$tier" --arg v "$verb" \
      --arg c "$cost" --argjson it "$intok" --arg h "$hash" --arg lane "$lane" \
      --arg rid "$run_id" --arg tc "$task_class" --arg rk "$repo_key" --arg cc "$(! declare -F _osrc_cashcap_ledger_json >/dev/null || _osrc_cashcap_ledger_json)" \
-     '{ts:$ts,epoch:$ep,provider:$p,model:$m,tier:$t,verb:$v,in_tokens:$it,cost_usd:$c,task_hash:$h,run_id:$rid,task_class:$tc,repo_key:$rk}
+     --arg usage "${_job_usage:-}" '{ts:$ts,epoch:$ep,provider:$p,model:$m,tier:$t,verb:$v,in_tokens:$it,cost_usd:$c,task_hash:$h,run_id:$rid,task_class:$tc,repo_key:$rk}
+      + (($usage | fromjson?) // {} | {weekly_pct,started_epoch,wall_seconds} | with_entries(select(.value|type=="number")))
       + (if $lane=="" then {} else {lane:$lane} end) + (($cc | fromjson?) // {})')" || return 0
   [ -n "$_line" ] || return 0
   if [ "${OSRC_FORCE_MKDIR_ELECTION:-0}" != 1 ] && command -v flock >/dev/null 2>&1; then
@@ -7855,6 +7854,7 @@ _heartbeat_housekeeping_failure() { # <operation> <path>
 _heartbeat_tick() {
   local snapshot generation wake_cursor render_cursor item event_id line state wake_ok=1 maintenance_ok=1 pinned_items='[]' pinned
   _loop_tick || true
+  _survival_tick >/dev/null 2>&1 || true
   [ ! -d "$OSRC_HOME/sendq/.fleet" ] || _main_locked tick >/dev/null 2>&1 || true
   _obligation_recover_stranded >/dev/null 2>&1 || true
   # Session lifecycle housekeeping (P0): reap dead harnesses (writes the `end` event every
@@ -10623,6 +10623,7 @@ run_job() {
   # authorization check in cmd_bg refuses before minting when depth >= max; this guard is the
   # backstop inside the child.
   local -a _run_provider=()
+  local _weekly_start _job_usage=""; _weekly_start="$(_survival_meter "$lane")" || _weekly_start=""
   [ "${PROVIDER_EXPLICIT:-0}" = "1" ] && _run_provider=(--provider "$prov")
   # OSRC_PROVIDER_ARG propagates whether --provider was typed on the USER's command line (the
   # limit gate's consent signal) into the job child; OSRC_PROVIDER_INJECTED marks the re-injected
@@ -10638,6 +10639,7 @@ run_job() {
     _supervise "$jd" "$warn" "$kill" "$hard" -- \
     "$SCRIPT_PATH" --osrc-job-child-internal ${_OSRC_PIN_ARGS[@]+"${_OSRC_PIN_ARGS[@]}"} ${_run_provider[@]+"${_run_provider[@]}"} ${_run_spend[@]+"${_run_spend[@]}"} "$verb" "$@"
   local sc=$?
+  _job_usage="$(_survival_usage "$lane" "$_weekly_start" "$_started")" || _job_usage=""
   # The child may have auto-isolated itself (issue #51, _cloud_autoisolate): it left the initial
   # receipt in the job dir. Adopt it so the job gets the same receipt and cleanup as --worktree.
   if [ "$lane" = t3 ] && _t3_pending "$jd"; then return 2; fi
@@ -10647,8 +10649,7 @@ run_job() {
     wbase="$(jq -r '.base_sha // ""' "$jd/worktree.json" 2>/dev/null)"
     [ -d "$wt" ] || wt=""
   fi
-  # Worktree receipt: record base/head SHA + dirty/ahead so the orchestrator can inspect or integrate
-  # deterministically. NEVER auto-remove — the worktree is preserved until an explicit `cleanup`.
+  # Keep the worktree for inspection and explicit cleanup.
   if [ -n "$wt" ]; then
     local hsha dirty=false ahead
     hsha="$(git -C "$wt" rev-parse HEAD 2>/dev/null)"
@@ -10673,10 +10674,7 @@ run_job() {
     local real_cost; real_cost="$(_resolve_run_cost "$lane" "$_started" "$jd/out.log")"
     OSRC_LEDGER_FORCE=1 OSRC_JOB_DIR="$jd" record_ledger "$prov" "$id2" "$tier" "$verb" "job:$id" "$real_cost" "$lane"
   fi
-  # Record the delegation OUTCOME, correlated by run_id (= job id), for advise learning.
-  # Infra/permission/provider failures map to blocked/abandoned so they NEVER teach model quality
-  # (only passed/failed/reverted feed the fold). A checkless success is completed_unverified (excluded);
-  # true check-backed passed/failed comes from the free gate / loop judges, not from a bare run.
+  # Only checked outcomes teach advise. Job failures alone never grade a model.
   _record_job_outcome "$id" "$jd" "$sc" "$lane" "$id2"   # lib/outcome_map.sh
   return "$sc"
 }
@@ -17805,6 +17803,7 @@ main() {
     hub)         cmd_hub "$@" ;;
     mc|mission-control) cmd_hub_mc "$@" ;;                             # mission control: export (SCHEMA json) | serve (local page, 127.0.0.1+token)
     tab)         cmd_tab "$@" ;;                           # the Tab: ledger / savings summary
+    outcomes)    _survival report "$@" ;;
     sanitize)    cmd_sanitize "$@" ;;                      # scrub fallback-trigger vocab from prose/state/commit files (--write applies)
     estimate)    cmd_estimate "$@" ;;                      # quote table across the chain + Opus
     suggest|deals) cmd_suggest "$@" ;;                     # live low-cash and plan-included models

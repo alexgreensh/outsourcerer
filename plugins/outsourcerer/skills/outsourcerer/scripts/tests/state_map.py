@@ -11,6 +11,7 @@ WORD = r"([a-z][a-z_-]*\??)"
 JSON_STATE = r'(?<!check)\.state *= *\\?"' + WORD + r'\\?"'
 # How each machine writes its state in the code.
 WRITES = {
+    "survival": r'\["state"\] = "' + WORD + '"',
     "fleet_main": r'_main_state ' + WORD,
     "fleet_message": r'_main_receipt ' + WORD,
     "main_wait": r'wait\["phase"\] = "' + WORD + '"',

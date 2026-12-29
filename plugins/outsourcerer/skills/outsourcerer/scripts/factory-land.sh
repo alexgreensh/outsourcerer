@@ -569,8 +569,7 @@ EOF2
 
 cmd_land() { ( _land_run "$@" ); local rc=$?; _pa_poke land; return "$rc"; }   # a failed land is the plan's next event
 
-# _land_run -- body of `land`, always in a subshell so its EXIT trap (integration worktree + lock
-# cleanup) never replaces the main script's traps, and a die() anywhere still cleans up.
+# The subshell keeps the integration cleanup trap local to land.
 _land_run() {
   local target="" plan_arg="" check="" check_set=0 nocheck=0 setup="" into="" pr=0 dry=0 force=0
   while [ $# -gt 0 ]; do
@@ -773,7 +772,6 @@ _land_run() {
   trap 'exit 130' INT TERM
   _land_lock_acquire "$root" "land $label into $into" || exit 1
   _land_prune_stale "$root"
-  # The task may have been held or canceled while we waited in the queue.
   if [ "$mode" = task ]; then
     _land_assert_current "$plan" "$tid" "$force" "$head"
     [ "$dry" = 1 ] || { type _task_event >/dev/null 2>&1 && _task_event "$plan" "$tid" land_started "into $into" >/dev/null 2>&1; }
@@ -952,8 +950,8 @@ _land_run() {
   busy="$(_land_branch_busy "$root" "$into")"
   [ -z "$busy" ] || die "land: $into is in the middle of $busy. Finish or abort it there (git rebase --continue/--abort, or git bisect reset), then run land again. Nothing was changed."
   co="$(_land_checkout_of "$root" "$into")"
-  intent="$(_fl_jq -cn --arg t "$into" --arg h "$head" --arg m "$merged" --arg ts "$(_fl_now)" \
-    '{target:$t,verified_head:$h,merged_sha:$m,ts:$ts}')"
+  intent="$(_fl_jq -cn --arg t "$into" --arg h "$head" --arg m "$merged" --arg b "$before" --arg ts "$(_fl_now)" \
+    '{target:$t,verified_head:$h,merged_sha:$m,target_before:$b,ts:$ts}')"
   if [ "$mode" = task ]; then
     _task_update "$plan" "$tid" \
       "if $_LAND_OK_JQ and ([.attempt_token // \"\", .job // \"\", .worktree // \"\", .branch // \"\", .base_sha // \"\", .attempts // 0] == \$owner)
@@ -993,11 +991,9 @@ _land_run() {
   return 0
 }
 
-# _land_record <evidence.json> <land-json> -> merge {land: ...} into the evidence file (atomic).
 _land_record() {
-  local evf="$1" cur="{}"
-  [ -s "$evf" ] && cur="$(cat "$evf" 2>/dev/null)"
-  printf '%s' "$cur" | jq -e . >/dev/null 2>&1 || cur="{}"
+  local evf="$1" cur; cur="$(_fl_jq -ce . "$evf" 2>/dev/null)" || cur="{}"
+  if jq -e '.verdict=="landed"' >/dev/null <<<"$2"; then _survival_landed "$2" "$intent" "$root" "$plan" "$tid" "$jid" || true; fi
   _fl_write_json "$evf" "$(jq -cn --argjson c "$cur" --argjson l "$2" '$c + {land:$l}')" \
     || { echo "warning: could not record the land result in $evf" >&2; return 1; }
 }

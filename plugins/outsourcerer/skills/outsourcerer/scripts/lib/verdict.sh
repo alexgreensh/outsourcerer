@@ -83,14 +83,15 @@ _verdict_gate() { _verdict_job "${1:-}" "${_FG_CHECK_RC:-}" "${_FG_HEAD:-}" "${_
 # never kills the fold, and a run counts once: its newest verdict.
 _history_fold() {
   local cat="$1" rk="$2"; shift 2
-  jq -rR --arg cat "$cat" --arg rk "$rk" '
+  jq -rR --arg cat "$cat" --arg rk "$rk" --arg learn "${OSRC_LEARN_REVERTS:-0}" '
     fromjson? // empty
+    | select(.survival_sha == null or $learn=="1")
     | select(.event=="outcome" and .task_class==$cat and (.lane|type)=="string"
            and (.outcome=="passed" or .outcome=="failed" or .outcome=="reverted" or .outcome=="blocked"))
     | (try (.ts|fromdateiso8601) catch null) as $t | select($t != null)
     | ((now - $t) / 86400) as $age | select($age <= 90)
     | [ .lane, (if .repo_key==$rk then 1 else 0 end), (if $age<0 then 0 else $age end),
-        (if .outcome=="passed" then 1 else 0 end), .outcome, (.reason//""|tostring), (.model//""|tostring), (.run_id//""|tostring) ]
+        (if .outcome=="passed" then 1 else 0 end), .outcome, (.reason//""|tostring), (.model//""|tostring), (.run_id//""|tostring), (.survival_sha // "") ]
     | @tsv' "$@" 2>/dev/null | awk -F'\t' '
     function add(k,r,w,p){ tw[k]+=w; tp[k]+=w*p; tc[k]++; if(r==1){ rw[k]+=w; rp[k]+=w*p; rc[k]++ } }
     function fold(k,   K,prior,m){ K=8; prior=0.70
@@ -99,13 +100,19 @@ _history_fold() {
       return sprintf("%.2f|%.2f|%.2f|%s",m,n,s,sc) }
     NF<8 { next }
     $5=="blocked" { if($6=="provider_error" && $3<=1){ bf[$1]++; lanes[$1]=1 } next }
+    $9!="" { reverted[$8]=$0; next }
     { row[($8=="")?"line " NR:$8]=$0 }
     END{
-      for(id in row){ split(row[id],F,"\t"); w=0.5^(F[3]/60); lanes[F[1]]=1; add(F[1],F[2],w,F[4])
+      for(id in row){ split(row[id],F,"\t"); lanes[F[1]]=1; add(F[1],F[2],0.5^(F[3]/60),F[4]) }
+      # A revert replaces that job only for this model. Other models keep the lane prior.
+      for(id in reverted) row[id]=reverted[id]
+      for(id in row){ split(row[id],F,"\t"); w=0.5^(F[3]/60)
         m=F[7]; sub(/@[^@]*$/,"",m); gsub(/\|/,"",m)
-        if(m!=""){ k=F[1] "|" m; models[k]=1; add(k,F[2],w,F[4]) } }
+        if(m!=""){ k=F[1] "|" m; models[k]=1; add(k,F[2],w,F[4])
+          if(id in reverted){ rev[k]++; local_rev[k]+=F[2] } } }
       for(l in lanes) if(tw[l]>0) printf "H|%s|%s|%d\n",l,fold(l),bf[l]+0; else printf "H|%s|1.00|0.00|0.00|none|%d\n",l,bf[l]+0
-      for(k in models) if(tc[k]>=3) printf "HM|%s|%s\n",k,fold(k) }'
+      for(k in models) if(tc[k]>=3){ result=fold(k)
+        printf "HM|%s|%s%s\n",k,result,((sc=="repo"?local_rev[k]:rev[k])>0?"|revert":"") } }'
 }
 
 # _history_pick <rows> <lane> <resolved-model> -> "mult|n_eff|passed_eff|scope" as the scorer used it.

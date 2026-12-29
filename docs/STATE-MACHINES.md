@@ -1648,6 +1648,39 @@ Letting go ends the job, never the T3 run. It is refused while T3 answers and no
 At `checking` the job machine takes over through `_supervise_finish`. A missing
 completion marker stays unverified. The task's check and proof still apply.
 
+## Landed change survival
+
+Only the latest due checkpoint runs. The day 14 check includes the revert check.
+An interrupted read leaves the previous checkpoint intact for the next heartbeat.
+
+<!-- machine: survival; files: lib/survival.py; start: waiting; final: kept partly_rewritten mostly_rewritten followed_up reverted unknown cancelled -->
+
+| From | Event | To | Code |
+|---|---|---|---|
+| waiting | Day 1, including a failed read. Retry at day 7 | day_one | `check` |
+| waiting | Day 7, including a failed read. Retry at day 14 | day_seven | `check` |
+| day_one | Day 7, including a failed read. Retry at day 14 | day_seven | `check` |
+| waiting | Day 14, history readable and no named revert | day_fourteen | `check` |
+| waiting | Day 14 could not read history | unknown | `check` |
+| waiting | Named revert at a due check | reverted | `check` |
+| waiting | Crash, clock rollback or resume before due, keep checkpoint | waiting | `tick` |
+| waiting | Cancel future checks | cancelled | `cancel` |
+| day_one | Day 14, history readable and no named revert | day_fourteen | `check` |
+| day_one | Day 14 could not read history | unknown | `check` |
+| day_one | Named revert at a due check | reverted | `check` |
+| day_one | Crash, clock rollback or resume before due, keep checkpoint | day_one | `tick` |
+| day_one | Cancel future checks | cancelled | `cancel` |
+| day_seven | Day 14, history readable and no named revert | day_fourteen | `check` |
+| day_seven | Day 14 could not read history | unknown | `check` |
+| day_seven | Named revert at a due check | reverted | `check` |
+| day_seven | Crash, clock rollback or resume before due, keep checkpoint | day_seven | `tick` |
+| day_seven | Cancel future checks | cancelled | `cancel` |
+| day_fourteen | All additions remain, including formatting changes | kept | `measure` |
+| day_fourteen | Up to half replaced | partly_rewritten | `measure` |
+| day_fourteen | More than half replaced | mostly_rewritten | `measure` |
+| day_fourteen | Later work in this plan replaced additions | followed_up | `measure` |
+| day_fourteen | Timeout, repo moved, missing or rewritten history, or no measurable lines | unknown | `check` |
+
 ## Readers and displays
 
 The checker accepts these lines only with a reason. A passing mention of a filename does not count.

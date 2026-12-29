@@ -56,7 +56,7 @@ $1=="B"{ p=$2; if(!(p in bs)){ bseq[p]=++nb; bs[p]=$3; bpin[p]=$4; bpout[p]=$5 }
 $1=="R"{ if($3!="") rslug[$2]=$3; next }
 $1=="M"{ if(!($2 in mpin)){ mpin[$2]=$3; mpout[$2]=$4 } next }
 $1=="H"{ if($3 ~ /^[0-9.]+$/) hm[$2]=$3+0; hbf[$2]=$7+0; next }
-$1=="HM"{ if($4 ~ /^[0-9.]+$/) hmm[$2"|"$3]=$4+0; next }
+$1=="HM"{ if($4 ~ /^[0-9.]+$/) hmm[$2"|"$3]=$4+0; if($8=="revert") reverted[$2"|"$3]=1; next }
 $1=="D"{ deny[$2]=1; next }
 $1=="X"{ excl[$2]=1; next }
 $1=="V"{ bill[$2"|"$3]=1; next }
@@ -97,6 +97,7 @@ END{
     else { score=((tier in px)?px[tier]:35); if(res in mpin){ pin=mpin[res]; pout=mpout[res] } }
     print "B|" res "|" score
     rb=res; sub(/@[^@]*$/,"",rb); m=(((lane"|"rb) in hmm)?hmm[lane"|"rb]:((lane in hm)?hm[lane]:1.00)); score=sprintf("%.4f",score*m)
+    if((lane"|"rb) in reverted) print "N|R|" rb
     adj=0
     if(tier=="capable"){ adj+=8; if(eff=="high"||eff=="xhigh") adj+=2 }
     if(res=="kimi-k3" && dif=="hard" && cat=="reasoning") adj+=20
@@ -451,7 +452,7 @@ $(_adv_bench_slug_rows "$_pool")
 
   # Demux the scored stream: results_p keeps the hidden plan column for the cohort pick;
   # results is the 9-col shape every downstream reader expects.
-  local _line _n
+  local _line _n _used_revert=""
   while IFS= read -r _line; do
     case "$_line" in
       R\|*) results_p="${results_p}${_line#R|}
@@ -459,6 +460,7 @@ $(_adv_bench_slug_rows "$_pool")
       B\|*) base_map="${base_map}${_line#B|}
 " ;;
       N\|C\|*) _n="${_line#N|C|}"; conserve_notes="${conserve_notes:+$conserve_notes; }$_n" ;;
+      N\|R\|*) _used_revert=1 ;;
       W\|*) _w_rows="${_w_rows}${_line}
 " ;;
       N\|L\|*) _n="${_line#N|L|}"
@@ -765,6 +767,7 @@ $(_adv_bench_slug_rows "$_pool")
     die "advise: every candidate lane is at/over OSRC_LANE_LIMIT_PCT (${_limit_notes}). Wait for a window reset, or set OSRC_LANE_LIMIT_GATE=0."
   fi
   [ -n "$rec_alias" ] || die "advise: no models found in the alias table to score"
+  [ -z "$_used_revert" ] || rec_reason="$rec_reason. Model history included a reverted landing for this kind of work"
 
   # Recompute the recommended model's history for the human/json explanation (raw + effective).
   # Pulled from the same _hist_rows map the scorer folded — one fold, no per-candidate re-query.

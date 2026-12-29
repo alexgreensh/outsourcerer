@@ -858,7 +858,7 @@ _osrc_hub_export_run() {
   fi
   type _osrc_hub_prof >/dev/null 2>&1 && _osrc_hub_prof "also.done"
   local disk; disk="$(_osrc_inventory status 2>/dev/null)" || disk="Disk status unavailable"
-  doc="$(printf '%s\n' "$projects" "$limits" "$also" | jq -cn --argjson now "$now" --arg disk "$disk" 'input as $ps | input as $ls | input as $also | {generated_at:$now, projects:$ps, limits:$ls, also:$also, disk:$disk}' | _osrc_hub_name_finish)"
+  doc="$(printf '%s\n' "$projects" "$limits" "$also" "$(_survival_export "$proj" || echo null)" | jq -cn --argjson now "$now" --arg disk "$disk" 'input as $ps | input as $ls | input as $also | {generated_at:$now, projects:$ps, limits:$ls, also:$also, disk:$disk, outcomes:input}' | _osrc_hub_name_finish)"
   # An empty answer is a failed export, never "nothing is running": the server then keeps its last good one.
   case "$doc" in '{'*) printf '%s\n' "$doc" ;; *) echo "hub export: could not assemble the export" >&2; return 1 ;; esac
 }
