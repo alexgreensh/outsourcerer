@@ -293,7 +293,7 @@ def scan(home):
         except space.ERRORS as exc:
             warnings.append(f"could not read sizes: {exc}")
         parents = {p for folder in found for p in folder.parents}
-        discovery.discover(roots, found, problems, start + 2)
+        progress = discovery.discover(roots, found, problems, start + 2, home=home)
         rows = []
         # Check claims and discovered output before routine job records.
         for path, source in sorted(found.items(), key=lambda pair: set(pair[1]) == {"manifest", "owner"}):
@@ -306,10 +306,11 @@ def scan(home):
     finally:
         claims.DEADLINE = None
     try:
-        space.queue(root, rows, bool(warnings))
+        space.queue(root, rows, bool(warnings) or progress["state"] != "complete")
     except space.ERRORS as exc:
         warnings.append(f"could not schedule size refresh: {exc}")
-    return dict(items=rows, warnings=warnings, partial=bool(warnings), gone=gone,
+    return dict(items=rows, warnings=warnings, partial=bool(warnings) or progress["state"] != "complete",
+                gone=gone, discovery=progress,
                 watched=list(map(str, roots)), gone_watched=problems.gone_watched,
                 free_kb=space.free_kb(home), note=space.NOTE)
 
@@ -331,7 +332,7 @@ def display(report):
                 size = "size pending"
             print(f"  {ascii(row['path'])} ({row['kind']}, {size}, age {space.age(row['age_s'])}, "
                   f"owner {ascii(row['owner'])}) | {ascii(row['reason'])}")
-    if not report["items"]:
+    if not report["items"] and not report["partial"]:
         print("No folders listed. Use disk watch ROOT to include a project.")
     for name in report["gone"]:
         print("Missing from disk, still on the keep list:", ascii(name))

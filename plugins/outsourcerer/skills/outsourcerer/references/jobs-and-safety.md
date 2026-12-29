@@ -296,7 +296,12 @@ as one absolute or `~/` path per line. Use a tab before a note. Blank lines and
 never edited. An unreadable list blocks candidates.
 
 The scan budgets 4 seconds for checks, including up to 2 seconds for discovery.
-It allows another second for `df`. Discovery stops after 100,000 entries. A build
+It allows another second for `df`. Discovery saves its place after 100,000 new
+entries or the time limit. Repeat `disk scan --json` while `discovery.next`
+names a folder. `discovery.entries` counts entries visited so far across watched
+roots, including files. Only `discovery.state` of `complete` means the walk
+finished. A changed watch or root starts a new walk. Earlier finds appear
+again with fresh safety checks. The scan never removes anything. A build
 tree gets up to 10,000 entries or 0.2 seconds to verify inactivity. Check
 `partial` and `warnings` before interpreting a short list. `age_s` measures time
 since the newest change for fully checked build output, otherwise since the

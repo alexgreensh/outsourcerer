@@ -449,9 +449,25 @@ in the registry. Only manual release persists across changes to the evidence.
 | ended | Activity resumes or the condition no longer holds | claimed | `check` |
 | ended | Lost evidence or changed folder | kept | `check` |
 
+## Watched folder discovery
+
+`disk scan` saves the remaining directories, the position inside a wide
+directory and the marked paths already found. Only discovery resumes.
+Claims, protections and eligibility are checked afresh on each scan.
+
+<!-- machine: discovery; files: lib/disk_cursor.py; start: partial; final: complete -->
+
+| From | Event | To | Code |
+|---|---|---|---|
+| partial | Entry budget or timeout, save position and resume on the next scan | partial | `advance` |
+| partial | Cancel or failed write, retry from the last committed position | partial | `discover` |
+| partial | Watch changes or saved position no longer matches, restart discovery | partial | `advance` |
+| partial | All directories visited without discovery errors | complete | `advance` |
+| complete | Next scan starts a fresh walk | partial | `discover` |
+
 ## Disk inventory
 
-Each scan starts fresh. Only watch roots, claims and measurements persist.
+Each scan checks the discovered folders again.
 Cancel leaves the last complete snapshot available. Retry with `disk scan`.
 No result grants permission to remove a folder.
 
