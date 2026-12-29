@@ -14,18 +14,28 @@ def text(value):
     return clean(value) if isinstance(value, str) else ""
 
 
-def items(cards, owner):
+def items(cards, owner, bad):
+    """Damaged answers go to `bad`: one broken file must not hide the other questions."""
     for key, row in cards.questions(owner).items():
         if state(row) != "wait" or not SLUG.fullmatch(key):
             continue
         path = cards.hub / "answers" / (owner + "--" + key + ".json")
-        rec = read(path, {})
+        try:
+            rec = read(path, {})
+        except (OSError, ValueError):
+            rec = None
         if not isinstance(rec, dict) or (rec.get("project", owner), rec.get("decision", key)) != (owner, key):
-            raise ValueError("Invalid answer file for %s %s" % (owner, key))
+            bad.append("%s %s" % (owner, key))
+            continue
         status = answer_state(row, rec)
         if status == "superseded":
             status, rec = "asked", {}
         yield row, status, rec, path
+
+
+def warn(bad):
+    for name in bad:
+        print("hub: cannot read the saved data for %s, skipped" % name, file=sys.stderr)
 
 
 def waiting(cards):
@@ -37,11 +47,16 @@ def waiting(cards):
         if root.is_symlink():
             raise ValueError("Refusing linked hub data")
         owners.update(p.stem for p in root.glob("*.json") if SLUG.fullmatch(p.stem))
-    result = []
+    result, bad = [], []
     for owner in sorted(owners):
-        project = read(cards.path("projects", owner), {})
-        reminders = read(cards.path("cards", owner), {}).get("reminders", {})
-        for row, status, _, _ in items(cards, owner):
+        try:
+            project = read(cards.path("projects", owner), {})
+            reminders = read(cards.path("cards", owner), {}).get("reminders", {})
+            found = list(items(cards, owner, bad))
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            bad.append(owner)
+            continue
+        for row, status, _, _ in found:
             if status == "delivered":
                 continue
             reminder = reminders.get(row["id"], {})
@@ -55,6 +70,7 @@ def waiting(cards):
                                options=[text(x) for x in options] if isinstance(options, list) else [],
                                risk=text(row.get("risk")) or None, askedAt=text(row.get("askedAt")),
                                state=status))
+    warn(bad)
     return sorted(result, key=lambda r: (epoch(r["askedAt"]), r["owner"], r["id"]))
 
 
@@ -97,10 +113,12 @@ def content(rec):
 
 
 def answers(cards, owner, args):
+    bad = []
     result = [dict(owner=owner, id=row["id"], revision=revision(row), question=text(row["q"]),
                    risk=text(row.get("risk")) or None, at=rec.get("at"), deliveredAt=rec["deliveredAt"],
-                   **content(rec)) for row, status, rec, _ in items(cards, owner) if status == "delivered"]
+                   **content(rec)) for row, status, rec, _ in items(cards, owner, bad) if status == "delivered"]
     result.sort(key=lambda r: epoch(r["deliveredAt"]))
+    warn(bad)
     if args == ["--json"]:
         print(json.dumps(result))
     elif args:
@@ -114,9 +132,9 @@ def answers(cards, owner, args):
 
 def deliver(cards, owner, engine):
     # Called under supervise's delivery lock. The card lock also excludes a simultaneous edit or close.
-    printed = pending = False
+    printed, pending, bad = False, False, []
     with cards.lock(owner):
-        for row, status, rec, path in items(cards, owner):
+        for row, status, rec, path in items(cards, owner, bad):
             if status == "asked":
                 pending = True
             if status != "answered":
@@ -128,7 +146,7 @@ def deliver(cards, owner, engine):
             rec["deliveredAt"] = stamp(time.time())
             write(path, rec)
             printed = True
-    return 0 if printed else 4 if pending else 1
+    return 0 if printed else 5 if bad else 4 if pending else 1
 
 
 def main(home, command, *args):

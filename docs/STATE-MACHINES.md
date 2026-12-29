@@ -683,6 +683,7 @@ Each revision has its own life. Only a successful print by the owner's waiter co
 | asked | Question changes, show current text on stale reply | superseded | `answer_state` |
 | answered | Same words retried, or new words replace and preserve the old | answered | `save_answer` |
 | answered | Owner gone, waiter canceled, timeout, print failure or crash before wake, retry on resume | answered | `deliver` |
+| answered | Saved file is damaged: skipped with a warning, the watch goes on | answered | `items` |
 | answered | Owner's waiter prints the answer | delivered | `deliver` |
 | answered | Question changes before delivery | superseded | `answer_state` |
 | answered | Owner closes before delivery | handled | `answer_state` |

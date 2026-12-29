@@ -66,7 +66,7 @@ cmd_hub_answers() {
 
 _osrc_answer_deliver() {
   local rc=0
-  _osrc_answer_data deliver "$1" "$SCRIPT_PATH" || rc=$?
+  _osrc_answer_data deliver "$1" "$SCRIPT_PATH" 2>/dev/null || rc=$?
   if [ "$rc" = 0 ]; then
     (umask 077; _sv_append answer card "Answer delivered to the owner's waiter" "$SCRIPT_PATH hub answers" hub-delivered "$1") ||
       printf '%s\n' "Answer delivered, but could not log the receipt." >&2

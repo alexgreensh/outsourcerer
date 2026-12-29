@@ -193,6 +193,20 @@ class Wake(unittest.TestCase):
         once()
 
     @unittest.skipIf(os.name == "nt", "symlink privileges vary")
+    def test_damaged_answer_hides_nothing_else(self):
+        self.ask("Pick a date?", owner="second")
+        self.file.parent.mkdir(exist_ok=True)
+        self.file.write_text("{broken")
+        shown = json.loads(self.cli("waiting", "--json"))
+        self.assertEqual([x["owner"] for x in shown], ["second"])
+        (self.home / "hub/projects/writer.json").write_text("{broken")
+        self.assertEqual([x["owner"] for x in self.waiting()], ["second"])
+        with contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaises(ValueError):
+                hub_answers.deliver(hub_answers.Cards(self.home), "writer", "engine")
+            (self.home / "hub/projects/writer.json").unlink()
+            self.assertEqual(hub_answers.deliver(hub_answers.Cards(self.home), "writer", "engine"), 5)
+
     def test_linked_target(self):
         victim = self.home / "victim"
         victim.write_text("{}")

@@ -795,7 +795,7 @@ $w" ;;
 
 _sv_main() { # <sid> <once> [ids...]
   local sid="$1" once="$2"; shift 2
-  local explicit="$*" seen="" pend=0 key dir cursor size targets tj now poll settle first="" maxs t0 id out=0 new nl idle_list stopped_list="" asking
+  local explicit="$*" seen="" pend=0 key dir cursor size targets tj now poll settle first="" maxs t0 id out=0 new nl idle_list stopped_list="" asking ansbad=""
   local scope="${scope:-${sid:+ --session $sid}}" fowner gen cgen older="" real f armed ledger drc newer head rc
   key="${_SV_SIDE_KEY:-${sid:-ids-$(printf '%s' "$explicit" | cksum | awk '{print $1}')}}"
   [ "${_sv_all:-0}" = 0 ] || key="@all"
@@ -837,7 +837,9 @@ _sv_main() { # <sid> <once> [ids...]
         1) ;;
         2|4) asking=1 ;;  # Busy ledger or unanswered question. Stay armed even with no lanes.
         3) _sv_superseded_exit "$(_sv_superseded "$dir")" ;;
-        *) _sv_fail "cannot deliver hub answers" "$SCRIPT_PATH supervise$scope"; exit 11 ;;
+        *) asking=1   # A damaged answer or a missing python3 must never end the watch on the lanes.
+           [ -n "$ansbad" ] || printf '[outsourcerer] supervise: some saved answers cannot be read; still watching. See: %s hub waiting\n' "$SCRIPT_PATH" >&2
+           ansbad=1 ;;
       esac
     fi
     # The refresh probes agent CLIs; bounded so a hung probe cannot starve the observe loop below.
