@@ -11,13 +11,20 @@ WORD = r"([a-z][a-z_-]*\??)"
 JSON_STATE = r'(?<!check)\.state *= *\\?"' + WORD + r'\\?"'
 # How each machine writes its state in the code.
 WRITES = {
+    "screen_cache": (r'(?P<fresh>mv -f "\$pf\.\$\$" "\$pf")'
+                     r'|(?P<stale>hub/cache/scr/\.wanted)'),
+    "export": (r'(?P<warming>self\.warming = True)|(?P<running>self\.export_lock\.acquire)'
+               r'|(?P<cached>self\.cache = data)|(?P<failed>self\.export_error = msg)'),
+    "probe": (r'(?P<fresh>mv -f "\$f\.\$\$" "\$f")|(?P<failed>"ok":false)'
+              r'|(?P<stale>_osrc_probe_refresh_bg "\$id")|(refresh_failed):'),
+    "proof_stamp": r'(?P<passed>\bok=true)|(?P<failed>\bok=false)',
     "session_consent": r"printf '(granted):",
     "wake": r'(?P<queued>_state_append "\$OSRC_WAKE_QUEUE")|(?P<acked>_state_append "\$OSRC_WAKE_ACK")',
     "connection": r'S\.(dead) = true',
     "cleanup_ack": r'cleanup/(ask-ack)',
     "reminder": r'hub/(card-nag)|underused\.(seen)',
     "escalation": r'\bstatus(?::| = )"' + WORD + '"',
-    "landing": r'_land_json ' + WORD + r'|verdict:"(conflict|landed)"|\.delivered=\\"' + WORD,
+    "landing": r'_land_json ' + WORD + r'|verdict:"(conflict|landed)"|\.delivered=\\"' + WORD + r'|\.(land_intent)=',
     "done_cache": r'\bstate=' + WORD,
     "registry": r'_session_registry_append (?:start|effort|end) \S+ \S+ \S+ ' + WORD,
     "obligation": r'state:"(pending)"|_obligation_append "\$\w+" "\$\w+" ' + WORD,
@@ -29,7 +36,7 @@ WRITES = {
     "disk_pause": r'\.(resuming)\.|_osrc_disk_keepalive "\$jd" "(paused)\b',
     "cleanup": r"printf '([A-Z]+)\\t",
     "orch_view": r'\bstate=' + WORD,
-    "project_report": r"\b(building|review|waiting|shipped)\b(?=[|)])",
+    "project_report": r"(?<=\|)" + WORD + r"(?=[|)])",
     "shipping": r'''(?:\["status"\] = |["']?status["']?:\s*)["']''' + WORD,
     "refresh": r"dataset\.state = '" + WORD,
     "advice": r'(?:\\nstatus=|meta\.update\(status=")' + WORD,
@@ -82,7 +89,7 @@ WRITES = {
 }
 # Only these functions count, where the same words mean something else in the rest of the file.
 INSIDE = {"loop": {"cmd_loop", "cmd_loop_escalate", "_loop_claim", "_loop_ladder_launch", "_loop_ladder_open"},
-          "hub_answer": {"answer_state"}}
+          "hub_answer": {"answer_state"}, "project_report": {"cmd_hub_report"}}
 # Lines that write some machine's state; a file with one must be on the map.
 ANY_WRITE = re.compile(
     r'\.(?:state|status|phase)\s*=(?!=)|[{,]\s*["\x27]?(?:state|status|phase)["\x27]?\s*:\s*["$]'
@@ -95,6 +102,7 @@ JS_WRITE = re.compile(
     rf'''|\.set\s*\(\s*['"]{FIELD}['"]\s*,'''
     r'''|\b(?:append|write)File(?:Sync)?\s*\([^,;]*?['"\x60/](?:state|status|phase)['"\x60]''')
 JS_EXT = {".js", ".mjs", ".cjs"}
+HEAD = re.compile(r"<!-- machine: (\w+); files: ([^;]+); start: (\S+); final: ([^;]*?)(?:; derived: ([^;]*?))? -->")
 
 
 def python_writer(source):
@@ -114,7 +122,7 @@ def python_writer(source):
                 return True
             if isinstance(node, ast.Subscript):
                 key = node.slice
-                if isinstance(key, ast.Index):  # Python 3.8
+                if sys.version_info < (3, 9) and isinstance(key, ast.Index):
                     key = key.value
                 if field(getattr(key, "value", None)):
                     return True
@@ -139,7 +147,6 @@ def writes_state(path):
         source = re.sub(r'(?m)^\s*//[^\n]*|/\*[\s\S]*?\*/', '', source)
         return JS_WRITE.search(source)
     return any(ANY_WRITE.search(line) for line in code_lines(path))
-HEAD = re.compile(r"<!-- machine: (\w+); files: ([^;]+); start: (\S+); final: ([^;]*?)(?:; derived: ([^;]*?))? -->")
 
 
 def code_lines(path):
@@ -155,6 +162,8 @@ def written(machine, files):
             opened = re.match(r"def (\w+)\(" if path.suffix == ".py" else r"(\w+)\(\)", line)
             function = opened[1] if opened else function
             if machine in INSIDE and function not in INSIDE[machine]:
+                continue
+            if machine == "project_report" and not line.strip().startswith('case "$st" in'):
                 continue
             for match in re.finditer(WRITES[machine], line):
                 # Named captures identify a file marker or a field instead of a literal state.
@@ -180,7 +189,7 @@ def check(doc, scripts):
         p.read_text(encoding="utf-8", errors="replace") for p in sources if p.suffix == ".sh"), re.M))
     heads = list(HEAD.finditer(text))
     problems = [f"{name}: machine missing from the map" for name in WRITES if name not in {h[1] for h in heads}]
-    for index, head in enumerate(heads):
+    for head in heads:
         name, start, final, derived = head[1], head[3], set(head[4].split()), set((head[5] or "").split())
         if name not in WRITES:
             problems.append(f"{name}: no rule for finding its writes")
@@ -219,7 +228,8 @@ def check(doc, scripts):
             if owner not in owners:
                 problems.append(f"{name}: {row[0]} -> {row[2]} names '{owner}', which is not a function")
     mapped = {file for head in heads for file in head[2].split()}
-    readers = set(re.findall(r"^- `([^`]+)` (?:reads|displays|copies|reports) \S.+$", text, re.M))
+    notes = text.partition("\n## Readers and displays\n")[2].partition("\n## ")[0]
+    readers = set(re.findall(r"^- `([^`]+)` (?:reads|displays|copies|reports) \S.+$", notes, re.M))
     for path in sources:
         relative = path.relative_to(scripts).as_posix()
         if relative not in mapped and relative not in readers:
