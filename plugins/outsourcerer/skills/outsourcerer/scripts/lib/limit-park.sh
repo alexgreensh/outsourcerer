@@ -133,8 +133,8 @@ _osrc_limit_hop() {
   note="[handoff] This work was running in session $id on $(_lane_plan_display "$lane" 2>/dev/null || printf '%s' "$lane") (${model:-its default model}) and stopped at that harness's plan limit.${hf:+ Its screen history (the brief and the progress so far) is saved at $hf: read it first.} Continue from the CURRENT repo state: inspect git status and git diff, keep everything already done, finish only what remains. Do not redo completed steps and do not revert existing changes."
   cmd="$(printf '%q ' "$SCRIPT_PATH" --provider "$prov" session start)"
   [ -n "$tm" ] && cmd="$cmd$(printf -- '-m %q ' "$tm")"
-  cmd="$cmd$(printf '%q' "$note")"
-  [ -n "$cwd" ] && cmd="cd $(printf '%q' "$cwd") && $cmd"
+  cmd="$cmd$(_osrc_q "$note")"
+  [ -n "$cwd" ] && cmd="cd $(_osrc_q "$cwd") && $cmd"
   LP_NEXT="$cmd"
   mode="$(_mode_read 2>/dev/null)"
   if [ "$mode" = auto ] && [ "${OSRC_LIMIT_HOP_AUTO:-1}" != 0 ] && [ -n "$cwd" ] && [ -d "$cwd" ]; then

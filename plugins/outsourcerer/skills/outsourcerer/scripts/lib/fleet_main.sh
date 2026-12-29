@@ -116,23 +116,31 @@ _main_sweep() {
   all="$(_main_rows)" || return 1
   while IFS= read -r row; do
     [ -n "$row" ] || continue
-    _main_bind "$row" || return 1
+    # One damaged record must not take every other session down with it.
+    _main_bind "$row" || { echo "fleet: skipped a main session record that cannot be read" >&2; continue; }
     # A different tmux server cannot decide that this pane has disappeared.
     _main_local_socket || continue
     if [ "$(jq -r .main.state <<<"$row")" = opening ]; then
-      _main_abort "$row" || return 1
+      _main_abort "$row" || echo "fleet: could not clean up $_mid, inspect it by hand" >&2
     elif ! _main_live; then
-      SESSION_NAME="$_mid" _session_registry_end crash-reap || return 1
-      _main_unown "$_mid" || return 1
+      SESSION_NAME="$_mid" _session_registry_end crash-reap && _main_unown "$_mid" ||
+        echo "fleet: could not record that $_mid is gone" >&2
     fi
   done < <(jq -c '.[] | select(.event!="end")' <<<"$all")
   case "$action" in tick|sent|reconcile) _main_drain ;; esac
 }
 
 _main_local_socket() {
-  local socket="${TMUX:-}"
-  [ -n "$socket" ] || socket="$(tmux display-message -p '#{socket_path}' 2>/dev/null)" || socket=""
-  [ "${socket%%,*}" = "$_socket" ] || [ ! -S "$_socket" ]
+  # "Gone" needs proof. A sandbox that blocks tmux or ps looks just like a dead session,
+  # and a crashed server leaves its socket file behind.
+  if [ "$(tmux display-message -p '#{socket_path}' 2>/dev/null)" = "$_socket" ]; then
+    _pid_start_identity "$$" >/dev/null
+  else
+    case "$(LC_ALL=C tmux -S "$_socket" list-sessions 2>&1 >/dev/null)" in
+      'no server running'*|*'(No such file or directory)'*) return 0 ;;
+      *) return 1 ;;
+    esac
+  fi
 }
 
 _main_open() {
@@ -143,7 +151,7 @@ _main_open() {
   local OSRC_SPEND_NEXT=""
   # Only the refusal text shows the command for a person to authorize.
   if [ "${_OSRC_USER_ARGV+set}" = set ]; then
-    printf -v OSRC_SPEND_NEXT '%q ' "$0" --spend-ok "${_OSRC_USER_ARGV[@]}"
+    OSRC_SPEND_NEXT="$(_session_shell_command "$0" --spend-ok "${_OSRC_USER_ARGV[@]}")"
   fi
   SESSION_NAME="main-$(python3 -I -c 'import uuid; print(uuid.uuid4().hex)')" || return 1
   OUTSOURCERER_TMUX="$SESSION_NAME"
@@ -161,9 +169,11 @@ _main_open() {
   for ((i=0; i<80; i++)); do
     _main_live || break
     _main_ready && break
+    # A startup question waits for a person. More polling cannot answer it.
+    [ "$OSRC_SCR_STATE" != approval ] || break
     sleep 0.25
   done
-  if ! _main_live || ! _main_ready || ! _main_queue "$row" brief || [ "$_result" != landed ]; then
+  if ! _main_live || ! _main_queue "$row" brief; then
     _main_status
     _main_abort "$row" || echo "fleet open: could not clean up the original pane, inspect $SESSION_NAME" >&2
     action=reconcile _main_flush "$OSRC_HOME/sendq/.fleet/$SESSION_NAME"
@@ -174,7 +184,12 @@ _main_open() {
     _main_live && _main_commit_open "$meta" || {
       _main_abort "$row"; return 1
     }
-  printf '%s opened by %s. Brief landed. Attach with tmux attach -t %s\n' "$name" "$_main_sender" "$SESSION_NAME"
+  if [ "$_result" = queued ]; then
+    printf '%s opened by %s. The brief is waiting (%s) and goes in once the screen is free. Attach with tmux attach -t %s\n' \
+      "$name" "$_main_sender" "${OSRC_SCR_EVIDENCE:-still starting}" "$SESSION_NAME"
+  else
+    printf '%s opened by %s. Brief landed. Attach with tmux attach -t %s\n' "$name" "$_main_sender" "$SESSION_NAME"
+  fi
 }
 
 _main_commit_open() {
@@ -242,13 +257,15 @@ _main_flush() {
   local file msg text sender rc doorfile
   for file in "$1"/*.msg; do
     [ -f "$file" ] && [ ! -L "$file" ] || continue
-    msg="$(cat "$file")" || return 1
+    msg="$(cat "$file")" || continue
+    jq -e '(.target | type)=="object"' <<<"$msg" >/dev/null 2>&1 ||
+      { mv "$file" "$file.bad" || return 1; continue; }
     case "$(jq -r .state <<<"$msg")" in
       sending) _main_retire 'interrupted, delivery unconfirmed' || return 1; continue ;;
       queued) ;;
       *) mv "$file" "$file.sent" || return 1; continue ;;
     esac
-    _main_bind "$(jq -c .target <<<"$msg")" || return 1
+    _main_bind "$(jq -c .target <<<"$msg")" || { _main_retire 'target cannot be read' || return 1; continue; }
     _main_local_socket || return 0
     if ! _main_live; then
       _main_retire 'original pane gone' || return 1
@@ -291,8 +308,9 @@ _main_drain() {
   local d
   for d in "$OSRC_HOME"/sendq/.fleet/*; do
     [ -d "$d" ] && [ ! -L "$d" ] || continue
-    _main_flush "$d" || return 1
+    _main_flush "$d" || echo "fleet: messages for ${d##*/} could not be processed" >&2
   done
+  return 0
 }
 
 _main_queue() {
@@ -319,7 +337,7 @@ _main_sent() {
   local f
   for f in "$OSRC_HOME"/sendq/.fleet/*/*.msg{,.sent}; do
     [ -f "$f" ] && [ ! -L "$f" ] || continue
-    cat "$f"; printf '\n'
+    jq -c . "$f" 2>/dev/null || :
   done | jq -sr --arg n "$name" 'sort_by(.at)[] | select($n=="" or .name==$n) |
     [.at,.name,.sender,(if .state=="undelivered" then "not delivered" else .state end),
      .kind,.words,.reason] | @tsv'
@@ -502,7 +520,8 @@ _main_composed() {
 _main_fleet_items() {
   local mains
   mains="$(_main_rows)" || return 1
-  jq -c --argjson mains "$mains" '
+  # Every past opening is in here, so it goes in as input: an argument has a size limit.
+  { printf '%s\n' "$mains"; cat; } | jq -cs '.[0] as $mains | .[1] |
     reduce ($mains | group_by(.main.name)[] | sort_by(.event!="end",.main.opened_at) | last) as $r (.;
       ($r.main | del(.pane,.socket)) as $m |
       ([range(0; length) as $i | select(.[$i].session_id==$r.session_id) | $i] | first) as $i |

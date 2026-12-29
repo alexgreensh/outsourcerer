@@ -8479,7 +8479,7 @@ cmd_bearings() {
 
 _fleet_snapshot_refresh() {
   local snapshot
-  [ ! -d "$OSRC_HOME/sendq/.fleet" ] || _main_locked reconcile || return 1
+  [ ! -d "$OSRC_HOME/sendq/.fleet" ] || _main_locked reconcile || true   # busy opening one: the list still works
   snapshot="$(_fleet_snapshot_collect)" || return 1
   _fleet_snapshot_write "$snapshot" || return 1
   printf '%s' "$snapshot"
@@ -10321,7 +10321,7 @@ _autodetach_run() {
   [ "${PROVIDER_EXPLICIT:-0}" = "1" ] && _ad_full="$_ad_full --provider $(printf '%q' "$PROVIDER")"
   _ad_full="$_ad_full $(printf '%q' "$_ar_verb")"
   for _a in "$@"; do
-    _ad_full="$_ad_full $(printf '%q' "$_a")"
+    _ad_full="$_ad_full $(_osrc_q "$_a")"
   done
   # Create the tmux session (same shape as `session start`). Handle failure: a unique name makes
   # collision astronomically unlikely, but tmux serializes new-session and a duplicate fails nonzero.

@@ -39,6 +39,8 @@ _external_session_observations() { echo '[]'; }
 have() { case "$1" in t3) return 1 ;; *) command -v "$1" >/dev/null ;; esac; }
 tmux() {
   case "$1" in
+    -S) if [ -e "$T/blocked" ]; then echo "error connecting to /mock (Operation not permitted)" >&2
+        else echo "no server running on /mock" >&2; fi; return 1 ;;
     new-session)
       printf '%s\n' "$4" >"$T/live"
       printf '%s\n' "$@" >"$T/argv"
@@ -46,7 +48,7 @@ tmux() {
       : >"$T/draft"; : >"$T/history"; echo "%8" ;;
     has-session) [ -s "$T/live" ] ;;
     display-message)
-      [ -s "$T/live" ] || return 1
+      [ -s "$T/live" ] && [ ! -e "$T/blocked" ] || return 1
       case "${!#}" in
         *pane_dead*pid*) printf '%%8 0 %s /mock\n' "$$" ;;
         *pane_pid*) echo "$$" ;;
@@ -169,6 +171,23 @@ open || fail reopen
 cmd_fleet stop "$n" || fail stop
 [ ! -s "$T/live" ] && grep -q /exit "$T/keys" || fail 'graceful exit'
 pass 'scoped adoption, split-pane refusal, pid reuse, queued retirement, reopen and graceful stop'
+
+: >"$T/keys"; : >"$T/menu"
+open | grep -q 'brief is waiting' || fail 'startup question'
+[ -s "$T/live" ] && [ ! -s "$T/keys" ] || fail 'a startup question killed the session or got keys'
+rm "$T/menu"; _main_locked tick && grep -q 'Take over.' "$T/history" || fail 'brief after the question'
+pass 'a startup question keeps the session and the brief waits for it'
+
+: >"$T/blocked"; cmd_fleet show "$n" --json | jq -e '.main.state=="open"' >/dev/null || fail 'blocked tmux read as gone'
+rm "$T/blocked"
+mkdir -p "$OSRC_HOME/sendq/.fleet/broken"; echo '{half' >"$OSRC_HOME/sendq/.fleet/broken/1.msg"
+jq -cn '{event:"start",session_id:"main-bad",ts:"2026-01-01T00:00:00Z",main:{name:"Bad",state:"open"}}' >>"$OSRC_SESSION_REGISTRY"
+cmd_fleet tell "$n" 'after damage' 2>/dev/null | grep -q landed || fail 'one damaged record blocked the others'
+cmd_fleet sent "$n" 2>/dev/null | grep -q 'after damage' || fail 'damaged history'
+mkdir -p "$OSRC_SESSIONS"
+(_main_locked() { return 1; }; cmd_fleet ls --json >/dev/null) || fail 'fleet ls failed while another operation ran'
+cmd_fleet stop "$n" >/dev/null 2>&1 || fail 'stop after damage'
+pass 'a blocked tmux, a damaged record and a busy lock do not lose or block other sessions'
 
 : >"$T/drop"
 if open; then fail 'unconfirmed brief'; fi

@@ -34,13 +34,20 @@ _session_probe_help() {
   rm -f "$probe_file"
 }
 
+# Quote one word for a shell. bash 3.2 '%q' escapes only some bytes of an emoji or a Hebrew
+# letter, which leaves broken text in tmux, in JSON and on screen.
+_osrc_q() {
+  local LC_ALL=C quoted
+  case "$1" in
+    *[[:cntrl:]]*) printf '%q' "$1" ;;
+    *[!\ -~]*) quoted="$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; printf "'%s'" "$quoted" ;;
+    *) printf '%q' "$1" ;;
+  esac
+}
+
 _session_shell_command() {
-  local arg quoted out=""
-  for arg in "$@"; do
-    printf -v quoted '%q' "$arg"
-    [ -n "$out" ] && out="$out "
-    out="$out$quoted"
-  done
+  local arg out=""
+  for arg in "$@"; do out="$out${out:+ }$(_osrc_q "$arg")"; done
   printf '%s\n' "$out"
 }
 

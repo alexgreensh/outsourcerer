@@ -8,8 +8,10 @@ and the decisions waiting on Alex. Two ways to look at it.
 Use `fleet open` to start a named Claude session with your configured tools, normal
 permission prompts and the same plan, cap and spend checks as `session start`.
 Choose an exact, unique name. Use the printed tmux command to attach and answer
-any startup prompt yourself. The launcher checks for a ready input up to 80 times,
-with a quarter-second pause between checks, then verifies that the brief landed.
+any startup prompt yourself, such as folder trust. The brief waits behind it and goes
+in once the screen is free. Otherwise the launcher verifies that the brief landed.
+Logins held back from workers are held back here too, including `SSH_AUTH_SOCK` and
+`GH_TOKEN`. Allow the ones you want in `keycards.json`.
 
 ```sh
 outsourcerer fleet open "🌱 Garden" --dir ./garden --brief HANDOVER.md -m opus

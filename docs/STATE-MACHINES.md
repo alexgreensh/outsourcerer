@@ -21,10 +21,10 @@ the name again. A new opening never inherits the previous one's messages.
 
 | From | Event | To | Code |
 |---|---|---|---|
-| opening | Launcher and brief delivery verified | open | `_main_open` |
+| opening | Pane verified, brief landed or waiting behind a startup question | open | `_main_open` |
 | opening | Launch failed, timed out or cancelled | failed | `_main_abort` |
 | opening | Interrupted opening reconciled | failed | `_main_reconcile` |
-| open | Resume with matching pane or refuse unsafe stop | open | `_main_sweep` |
+| open | Resume with matching pane, refuse unsafe stop, or tmux cannot be asked | open | `_main_sweep` |
 | open | Original pane disappeared | gone | `_main_reconcile` |
 | open | Program exited or person forced stop | stopped | `_main_stop` |
 
