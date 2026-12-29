@@ -50,6 +50,9 @@ FIX="$FIXTURE/fix"
 
 # A fresh fleet snapshot with one delegate that needs attention, so the guard WILL refuse wherever
 # it runs. This is the state the recorded jobs launched into.
+export CLAUDE_CODE_SESSION_ID=guard-control
+mkdir -p "$OSRC_HOME/owners/guard-control"
+: > "$OSRC_HOME/owners/guard-control/other-job"
 blocked='{"owner":"managed","job_id":"other-job","session_id":null,"state":"unresponsive?","state_label":"Maybe stuck","waiting_for":null,"display_name":"unrelated","cwd":"/repo"}'
 ( umask 077; jq -cn --argjson it "$blocked" '{schema_version:"1",generation:"g",captured_at:(now|todateiso8601),items:[$it]}' > "$OSRC_FLEET_SNAPSHOT" )
 

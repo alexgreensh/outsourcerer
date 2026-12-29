@@ -16483,18 +16483,12 @@ session() {
 # A blocked delegate is reported DISTINCTLY from a working one (silence) and from a stalled one
 # (maybe-stuck). A quiet pane with a live process is NOT healthy when it is parked on a prompt.
 #
-# BACKSTOP, not the only mechanism: the heartbeat watches on a cadence, _warn_unwatched nags at next
-# contact, and wait/watch/rundown exist for active supervision. This is the one that fires at the
-# exact moment of walking away. Silence when everything is genuinely working. OSRC_BLIND_TURN_GUARD=0
-# disables it (escape hatch for tests / headless pipelines that don't want a turn-end refusal).
-#
-# Reads the snapshot AS-IS. It does NOT re-collect: it assumes the heartbeat (and the registry fix
-# on fix/0.10.1-hb that records end events and filters dead PIDs) keeps the fleet view fresh. This
-# guard never touches the registry writer. Returns 0 (healthy / no view / disabled) or 7 (refuse).
+# Read the heartbeat snapshot once. Only owned targets can cause a refusal (7).
 _blind_turn_guard() {
   [ "${OSRC_BLIND_TURN_GUARD:-1}" = "0" ] && return 0
   have jq || return 0
-  local snapshot needs
+  local snapshot needs targets; targets="$(_osrc_guard_targets)" || return 0
+  [ -n "$targets" ] || return 0
   snapshot="$(_fleet_snapshot_read 2>/dev/null)" || return 0   # no view yet -> heartbeat owns collection
   if ! _fleet_snapshot_fresh "$snapshot"; then
     printf '>>> [outsourcerer] blind-turn guard: fleet snapshot freshness is UNKNOWN, so stale blocked state was not used. Refresh supervision before relying on this view.\n' >&2
@@ -16517,8 +16511,8 @@ _blind_turn_guard() {
     # row's pid; there the sid match alone must keep excluding, as before.
     [ "$(printf '%s' "$self_anc" | wc -w | tr -d ' ')" -ge 2 ] 2>/dev/null && self_anc_usable=true ;;
   esac
-  # One bounded pass over the snapshot. Tab-separated: class \t owner \t id \t name \t waiting_for \t cwd
-  needs="$(printf '%s' "$snapshot" | jq -r --arg self_sid "$self_sid" --arg self_anc "$self_anc" --argjson self_anc_usable "$self_anc_usable" --arg others "$(_osrc_owned_by_others 2>/dev/null)" '
+  # Match complete IDs. An interactive peer may be busy for longer than the stall window.
+  needs="$(printf '%s' "$snapshot" | jq -r --arg self_sid "$self_sid" --arg self_anc "$self_anc" --argjson self_anc_usable "$self_anc_usable" --arg targets "$targets" '
     def clean(v): (v // "") | tostring | gsub("[[:cntrl:]]"; " ") | gsub(" +"; " ") | .[0:80];
     def caller: (.pid // null) as $p | .owner == "cc-peer"
       and (($p != null and ($self_anc | contains(" " + ($p | tostring) + " ")))
@@ -16526,18 +16520,23 @@ _blind_turn_guard() {
                and ($self_anc_usable == false
                     or $p == null
                     or ($self_anc | contains(" " + ($p | tostring) + " ")))));
-    .items[]
-    | select(caller | not) | select(((.job_id // .session_id // "") | tostring) as $i | $i == "" or ($others | contains(" " + $i + " ") | not))   # lib/owner_scope.sh
+    ($targets | split("\n")) as $owned
+    | .items[]
+    | select(caller | not)
+    | (.job_id // .session_id // "") as $id
+    | select(($id | type) == "string" and ($owned | index($id)) != null)
+    | select(.state != "unresponsive?" or
+        (((.owner == "cc-peer" or .owner == "external" or .kind == "interactive")
+          and (.cc_status == "busy" or .cc_status == "working")) | not))
     | select(.state == "blocked?" or .state == "blocked" or .state == "unresponsive?")
     | (if (.state == "blocked?" or .state == "blocked") then "needs-you" else "maybe-stuck" end) + "\t"
       + (.owner // "unknown") + "\t"
-      + ((.job_id // .session_id // "unknown") | tostring) + "\t"
+      + $id + "\t"
       + clean(.display_name // .task_summary // "(unnamed)") + "\t"
       + clean(.waiting_for // "") + "\t"
       + clean(.cwd // "-")' 2>/dev/null)" || return 0
   [ -n "$needs" ] || return 0
-  local n
-  n="$(printf '%s\n' "$needs" | grep -c .)"
+  local n; n="$(printf '%s\n' "$needs" | grep -c .)"
   printf '>>> [outsourcerer] blind-turn guard: %s live delegate(s) need you before you walk away:\n' "$n" >&2
   local cls owner id name why cwd
   while IFS=$'\t' read -r cls owner id name why cwd; do
