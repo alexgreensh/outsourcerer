@@ -11,6 +11,7 @@ WORD = r"([a-z][a-z_-]*\??)"
 JSON_STATE = r'(?<!check)\.state *= *\\?"' + WORD + r'\\?"'
 # How each machine writes its state in the code.
 WRITES = {
+    "session_consent": r"printf '(granted):",
     "wake": r'(?P<queued>_state_append "\$OSRC_WAKE_QUEUE")|(?P<acked>_state_append "\$OSRC_WAKE_ACK")',
     "connection": r'S\.(dead) = true',
     "cleanup_ack": r'cleanup/(ask-ack)',

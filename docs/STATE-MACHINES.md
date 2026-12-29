@@ -336,6 +336,23 @@ State: `$OSRC_HOME/review/items/<lane>-<sha7>.json`. One in flight, ever.
 
 - A push while `inflight` or `verdict` marks the item `stale`, so an old MERGE never counts for a new head.
 
+## Hosted session consent
+
+A regular `cloud-session-consent` file grants hosted launches independently of model API
+consent. Presence is the signal even if the text is damaged. There is no expiry. Concurrent
+changes use the last filesystem operation and do not cancel a session already launched.
+
+<!-- machine: session_consent; files: lib/cloudrun.sh; start: absent; final: absent; derived: absent -->
+
+| From | Event | To | Code |
+|---|---|---|---|
+| absent | Interactive yes or explicit grant | granted | `_cloudrun_consent_grant` |
+| absent | Decline, EOF, missing grant or symlink | absent | `_cloudrun_consent` |
+| absent | Failed save or crash before rename, retry | absent | `_cloudrun_consent_grant` |
+| granted | Resume with remembered consent | granted | `_cloudrun_consent_ok` |
+| granted | Revoke failed or a concurrent grant is visible, report failure | granted | `cmd_cloud` |
+| granted | Revoke succeeds | absent | `cmd_cloud` |
+
 ## Cloud start
 
 The launcher owns the attempt through registration. A log alone cannot prove the provider started

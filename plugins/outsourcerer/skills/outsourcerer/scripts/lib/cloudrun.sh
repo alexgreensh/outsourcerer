@@ -828,7 +828,12 @@ cmd_cloud() {
     consent)
       case "${2:-}" in
         grant) _cloudrun_consent_grant && echo "cloud session consent: granted in $(_cloudrun_consent_file) (hosted-session key only; model-API consent is separate). Revoke: $0 cloud consent revoke" ;;
-        revoke) rm -f "$(_cloudrun_consent_file)" 2>/dev/null; echo "cloud session consent: revoked." ;;
+        revoke)
+          if ! rm -f "$(_cloudrun_consent_file)" 2>/dev/null || _cloudrun_consent_ok; then
+            echo "cloud session consent: could not revoke. Check cloud consent status." >&2
+            return 1
+          fi
+          echo "cloud session consent: revoked." ;;
         status) if _cloudrun_consent_ok; then echo "cloud session consent: GRANTED"; else echo "cloud session consent: not granted"; fi ;;
         *) die "cloud consent: grant|revoke|status" ;;
       esac ;;
