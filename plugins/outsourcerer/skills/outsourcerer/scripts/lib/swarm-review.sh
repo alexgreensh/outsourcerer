@@ -45,8 +45,8 @@ _swarm_review_next_line() {
 _swarm_job_review() {
   local job="$1" file="$OSRC_JOBS/$1/worktree.json" branch head item
   _osrc_id_ok "$job" && [ -d "$OSRC_HOME/review/items" ] && [ -f "$file" ] || return 1
-  branch="$(_osrc_jq_text -er '.branch | strings' "$file")" || return 1
-  head="$(_osrc_jq_text -er '.head_sha | strings' "$file")" || return 1
+  # One read: the board asks this for every job on every export.
+  IFS=$'\037' read -r branch head < <(_osrc_jq_text -r '[.branch, .head_sha] | map(strings) | select(length==2) | join("\u001f")' "$file" 2>/dev/null) || return 1
   case "$head" in ''|*[!a-fA-F0-9]*) return 1 ;; esac
   item="$OSRC_HOME/review/items/${branch//\//-}-${head:0:7}.json"
   [ -f "$item" ] || return 1
@@ -81,9 +81,13 @@ _swarm_hub_note() {
   else
     if [[ "$ref" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]*/t[0-9]+$ ]]; then
       file="$OSRC_HOME/plans/${ref%/*}/tasks/${ref#*/}.json"
-      if [ -f "$file" ] && jq -e --arg id "$id" '.job==$id and has("builder_family")' "$file" >/dev/null; then
-        fact="$(_swarm_task_view "$(cat "$file")" | _osrc_jq_text -r '.review_family // empty')"
-      fi
+      item=""
+      [ ! -f "$file" ] || IFS= read -r -d '' item < "$file" || :
+      case "$item" in *'"builder_family"'*)
+        if jq -e --arg id "$id" '.job==$id' <<<"$item" >/dev/null; then
+          fact="$(_swarm_task_view "$item" | _osrc_jq_text -r '.review_family // empty')"
+        fi ;;
+      esac
     fi
     [ -n "$fact" ] || fact="$(_swarm_job_review "$id" | _osrc_jq_text -r '.review_family // empty')"
   fi

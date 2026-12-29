@@ -114,8 +114,9 @@ _swarm_judge_decide() {
   local plan="$1" tid="$2" t="$3" cur="$4" inputs order pick="$4" why auto="" cands row
   inputs="$(_swarm_inputs "$plan" "$t" 2>/dev/null)" || return 1
   if _swarm_pinned "$t"; then
-    pick="$(_osrc_jq_text -r .model <<<"$t")"
-    why="pinned $pick"
+    why="pinned $(_osrc_jq_text -r .model <<<"$t")"
+    # Dispatch has already replaced a model that was excluded after it was pinned.
+    [ "$why" = "pinned $cur" ] || why="$why is excluded now, using ${cur:-the router}"
   elif jq -e '(.fallback | length)>0' <<<"$t" >/dev/null; then
     order="$inputs"
     case " $inputs " in *" unknown "*) order="$(_swarm_inputs "$plan" "$t" legacy 2>/dev/null)" || return 1 ;; esac
@@ -138,6 +139,8 @@ _swarm_judge_decide() {
         else why="no ready other family at this tier or stronger, keeping ${cur:-the router}"; fi ;;
     esac
   fi
+  # The flow can still choose on what was planned when the model that really ran is not on record.
+  [ -z "${order:-}" ] || [ "$order" = "$inputs" ] || why="planned $order, $why"
   why="inputs $inputs, $why"
   _task_update "$plan" "$tid" '
     if .state != $t.state or (.attempt_token // "") != ($t.attempt_token // "") or

@@ -160,10 +160,10 @@ first_item="$(jq -r 'select(.state=="inflight") | .id' "$OSRC_HOME"/review/items
 grep -q "Review request $first_item: read $OSRC_HOME/review/$first_item.md" "$FAKE_TMUX/rv.sent" && grep -q "$first_item.VERDICT" "$FAKE_TMUX/rv.sent" \
   && ok "the instruction points at the brief file and names the VERDICT path" || bad "instruction text wrong: $(cat "$FAKE_TMUX/rv.sent")"
 b="$OSRC_HOME/review/$first_item.md"
-line="$(grep '^Review family:' "$b")"
+line="$(grep '^Review family:' <<<"$out")"
 [[ "$line" == *'same family'*'OUTSOURCERER_TMUX=review-codex-'*' osrc session start --provider codex -m sol' ]] &&
-  grep -Fxq "$line" <<<"$out" && jq -e '.reviewer_family=="anthropic" and .review_family=="same family"' "$fp" >/dev/null \
-  && ok "observed reviewer wins, next and brief agree on a runnable suggestion" || bad "family line: $line / $out"
+  grep -Fxq "${line%%. *}" "$b" && ! grep -q 'session start' "$b" && jq -e '.reviewer_family=="anthropic" and .review_family=="same family"' "$fp" >/dev/null \
+  && ok "observed reviewer wins, next suggests a command and the brief carries only the fact" || bad "family line: $line / $out"
 [[ "$(cmd_review queue ls)" == *'Review family: same family'* ]] &&
   [[ "$(_osrc_hub_lane_remote cloud1 | jq -r .note)" == *'Review family: same family'* ]] \
   && ok "queue and Mission Control agree on this head" || bad "family missing from queue or hub"
