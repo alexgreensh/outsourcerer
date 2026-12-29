@@ -3,6 +3,7 @@
 set -eu
 . "$(dirname "$0")/lib_scratch.sh"
 here="$(cd "$(dirname "$0")" && pwd)"
+export HOME="$(mktemp -d)"; trap 'rm -rf "$HOME"' EXIT
 # Every lib/*.sh is loaded at startup. One that exits ends every command in silence.
 load_log="$(mktemp)"
 ( set +eu; HOME="$load_log.none"; OSRC_HOME="$HOME/o"

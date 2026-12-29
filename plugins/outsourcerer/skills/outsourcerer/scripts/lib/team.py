@@ -92,7 +92,7 @@ def process_table():
     try:
         out = subprocess.check_output(["ps", "-A", "-o", "pid=,ppid=,stat=,lstart="],
                                       env=dict(os.environ, LC_ALL="C", TZ="UTC0"),
-                                      stderr=subprocess.PIPE, text=True, timeout=10)
+                                      stderr=subprocess.PIPE, encoding="utf-8", errors="replace", timeout=10)
     except subprocess.TimeoutExpired:
         raise NoProcessTable("ps timed out after 10 seconds while checking delegation, try again") from None
     except FileNotFoundError:
@@ -125,10 +125,10 @@ def ancestors(parents=None):
 
 def status(jd):
     path = jd / "status"
-    state = path.read_text().strip()
+    state = path.read_text(encoding="utf-8").strip()
     if not state:  # The shell may be between truncation and a write.
         time.sleep(.02)
-        state = path.read_text().strip()
+        state = path.read_text(encoding="utf-8").strip()
     return state
 
 
@@ -401,7 +401,7 @@ def report(jd, owner, args):
     # Pass question fields directly to the report parser, never to global launch flags.
     run = 'OSRC_SOURCED=1 . "$0" && cmd_hub_report "$@"'
     proc = subprocess.run(["bash", "-c", run, str(script), *args], env=env,
-                          capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=10)
+                          capture_output=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=10)
     require(proc.returncode == 0, proc.stderr.strip() or "cannot send question to Mission Control")
     print(proc.stdout, end="")
 

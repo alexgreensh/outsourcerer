@@ -60,7 +60,7 @@ def search(source, mark, names, keep, name_only):
 
 def read(job, mode, source):
     try:
-        mark = (job / "mark").read_text().strip()
+        mark = (job / "mark").read_text(encoding="utf-8").strip()
         if not re.fullmatch("[a-zA-Z0-9_-]+", mark):
             return
     except FileNotFoundError:

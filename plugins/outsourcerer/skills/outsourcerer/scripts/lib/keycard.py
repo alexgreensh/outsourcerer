@@ -125,7 +125,7 @@ def filtered(lane, model, grant, config):
         allow.update(names(grant.split(",") if grant else []))
         allow.update(standing(config))
     # Same EREs as cloudgate.sh. Python's re uses \s for the POSIX space class.
-    patterns = Path(__file__).with_name("secret-patterns").read_text("ascii").splitlines()
+    patterns = Path(__file__).with_name("secret-patterns").read_text(encoding="ascii").splitlines()
     report, value = (re.compile(p.replace("[:space:]", r"\s"), re.ASCII) for p in patterns)
     if not report.pattern or not value.pattern:
         raise ValueError

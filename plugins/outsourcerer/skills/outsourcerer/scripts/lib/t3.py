@@ -303,7 +303,7 @@ def monitor(job, home, selected=None):
         if info is None:
             if not selected:
                 raise ValueError("No saved T3 launch")
-            info = launch(job, selected, sys.stdin.read())
+            info = launch(job, selected, sys.stdin.buffer.read().decode("utf-8"))
         else:
             os.chdir(info["cwd"])
         while info["phase"] not in ("failed", "checking"):

@@ -59,7 +59,7 @@ def hook_parent():
     for _ in range(4):
         try:
             info = subprocess.run(["ps", "-p", str(pid), "-o", "ppid=", "-o", "comm="],
-                                  capture_output=True, text=True, timeout=1).stdout.split(None, 1)
+                                  capture_output=True, encoding="utf-8", errors="replace", timeout=1).stdout.split(None, 1)
             if len(info) != 2:
                 break
             if Path(info[1].strip()).name.lower() in ("claude", "claude-code"):
@@ -261,7 +261,7 @@ def main(action, home):
             return 0
         if not ((root / "installed").is_file() or (root / "run.lock/pid").is_file()):
             return 0
-        event = json.load(sys.stdin)
+        event = json.load(sys.stdin.buffer)
         if not isinstance(event, dict) or event.get("agent_id"):
             return 0
         sid = valid(event.get("session_id"))

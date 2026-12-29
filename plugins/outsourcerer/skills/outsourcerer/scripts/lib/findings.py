@@ -75,7 +75,7 @@ def records(path):
 
 def main(op, *args):
     if op == "roles":
-        return 0 if roles(sys.stdin.read()) else 1
+        return 0 if roles(sys.stdin.buffer.read().decode("utf-8")) else 1
     if op == "post":
         print(json.dumps(post(*args), ensure_ascii=False))
     elif op == "read":

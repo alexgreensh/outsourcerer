@@ -137,8 +137,8 @@ grep -q 'Do not delegate through T3, Outsourcerer' "$HOME/prompt"
 grep -q 'private handoff' "$HOME/prompt"
 if grep -q 'private handoff' "$HOME/calls"; then exit 1; fi
 "$src" status "$id" --json | jq -e '.provider == "t3" and .t3.threadId == "owned"'
-"$src" result "$id" | grep -q 'T3 Code owned'
-"$src" resume "$id" | grep -q 'no proof'
+got="$("$src" result "$id")"; grep -q 'T3 Code owned' <<<"$got"
+got="$("$src" resume "$id")"; grep -q 'no proof' <<<"$got"
 [ "$(grep -c "$id" "$OSRC_HOME/ledger.jsonl")" = 1 ]
 # A deleted thread must have a way out, with a live watcher and with a dead one.
 for watcher in live dead; do
@@ -153,7 +153,7 @@ for watcher in live dead; do
     kill -TERM "$(cat "$jd/supervisor_pid")"
     for i in {1..40}; do kill -0 "$(cat "$jd/supervisor_pid")" 2>/dev/null || break; sleep 0.25; done
   fi
-  "$src" cancel "$id" --let-go | grep -q 'may have kept running'
+  got="$("$src" cancel "$id" --let-go)"; grep -q 'may have kept running' <<<"$got"
   [ "$(cat "$jd/status")" = failed ] && grep -q t3-let-go "$jd/reason"
 done
 echo 'PASS let go: refused while live, honest failure with and without a watcher'

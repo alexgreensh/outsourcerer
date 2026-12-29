@@ -51,12 +51,12 @@ class Failed(Exception):
 
 
 def browser_path():
-    mac_apps = ("Google Chrome", "Chromium", "Microsoft Edge", "Brave Browser")
+    mac_apps = ("Google Chrome", "Chromium", "Microsoft Edge", "Brave Browser")   # names only; launched with --use-mock-keychain
     for name in mac_apps:
         app = Path("/Applications") / (name + ".app/Contents/MacOS") / name
         if app.is_file() and os.access(app, os.X_OK):
             return str(app)
-    commands = ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser",
+    commands = ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser",   # names only; launched with --use-mock-keychain
                 "microsoft-edge", "brave-browser", "chrome.exe", "msedge.exe")
     for name in commands:
         path = shutil.which(name)
@@ -146,7 +146,7 @@ def browser(folder, stop):
         end = min(stop, time.monotonic() + STEP_SECONDS)
 
         def tab():
-            lines = (profile / "DevToolsActivePort").read_text().splitlines()
+            lines = (profile / "DevToolsActivePort").read_text(encoding="utf-8").splitlines()
             if lines and lines[0].isdigit():
                 port = int(lines[0])
                 path = endpoint(port, end)
@@ -177,7 +177,7 @@ def server(folder, start, kind, stop):
 
         def listening():
             if key:
-                info = json.loads((state / "hub/serve.json").read_text())
+                info = json.loads((state / "hub/serve.json").read_text(encoding="utf-8"))
                 if info["port"] != port or (os.name == "posix" and info["pid"] != proc.pid):
                     raise RuntimeError("Unexpected Mission Control server")
             return local_get(port, "/", end)[0] > 0

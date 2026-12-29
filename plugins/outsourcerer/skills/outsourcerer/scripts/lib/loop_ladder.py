@@ -114,7 +114,7 @@ def main(directory, action, args):
     if action == "inspect":
         if data["phase"] in ("passed", "exhausted"):
             # A kill can land after the receipt but before the final state.
-            require((directory / "state").read_text().strip() == "running", "ladder already finished")
+            require((directory / "state").read_text(encoding="utf-8").strip() == "running", "ladder already finished")
         print(rung, int(data.get("pending", {}).get("attempt", 0)))
         return
     if action == "load":
@@ -129,7 +129,7 @@ def main(directory, action, args):
             job = f"{directory.name}-a{n}-check"
             status = directory / ("exit-" + job)
             if status.is_file():
-                rc = int(status.read_text())
+                rc = int(status.read_text(encoding="utf-8"))
                 result = {0: "pass", 125: "notrun"}.get(rc, "fail")
             elif (directory / ("timeout-" + job)).exists():
                 result = "fail"
@@ -183,7 +183,7 @@ if __name__ == "__main__":
                 import fcntl
                 fcntl.flock(lock, fcntl.LOCK_EX)
             if sys.argv[2] not in ("inspect", "init"):
-                require((directory / "pid").read_text().strip() == os.environ["LOOP_OWNER"],
+                require((directory / "pid").read_text(encoding="utf-8").strip() == os.environ["LOOP_OWNER"],
                         "another runner owns the ladder")
             main(directory, sys.argv[2], sys.argv[3:])
     except (OSError, KeyError, ValueError, InvalidOperation, TypeError, IndexError) as exc:

@@ -2,7 +2,8 @@
 # Real signals and fake delegates only. Python starts Bash with SIGINT enabled.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-. "$HERE/lib_sandbox.sh" && osrc_test_sandbox || exit 1
+. "$HERE/lib_sandbox.sh" || { echo "FAIL: sandbox library" >&2; exit 1; }
+osrc_test_sandbox || { echo "FAIL: sandbox" >&2; exit 1; }
 export HOME="$OSRC_TEST_ROOT/h" OSRC_HOME="$OSRC_TEST_ROOT/o"
 export OSRC_HEARTBEAT_DISABLED=1 OSRC_CLOUD_ACK=1 OSRC_NO_ADVISE=1 OSRC_NOTIFY=0
 unset OSRC_JOB_DIR OSRC_CASH_CAP OSRC_SPEND_OK OSRC_CAPS

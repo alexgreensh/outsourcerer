@@ -111,7 +111,7 @@ def finish_call(proc, directory, start, draft):
     code = directory / ("exit-" + job)
     if (directory / ("timeout-" + job)).exists():
         raise ValueError("Worker timed out.")
-    if proc.returncode or not code.exists() or code.read_text().strip() != "0":
+    if proc.returncode or not code.exists() or code.read_text(encoding="utf-8").strip() != "0":
         raise ValueError("Worker or launch gate failed. Check the dispatch diagnostics.")
     return parse(answer.decode("utf-8", "replace"), draft), elapsed
 
@@ -140,8 +140,8 @@ def pair(root, start_at, prompts, draft, args):
                 directory = root / f"call-{start_at+i}"
                 work = directory / "work"
                 work.mkdir(parents=True)
-                (directory / "pid").write_text(str(os.getpid()))
-                (directory / "attempt").write_text("1")
+                (directory / "pid").write_text(str(os.getpid()), encoding="utf-8")
+                (directory / "attempt").write_text("1", encoding="utf-8")
                 start = time.monotonic()
                 proc = subprocess.Popen(
                     [sys.executable, "-I", "-B", str(LIB / "loop_guard.py"), "run",

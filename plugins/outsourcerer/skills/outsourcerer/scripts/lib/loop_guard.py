@@ -23,7 +23,7 @@ def identity(pid):
         return None
     info = subprocess.run(["ps", "-p", str(pid), "-o", "stat=,lstart="],
                           env=dict(os.environ, LC_ALL="C", TZ="UTC0"),
-                          stdout=subprocess.PIPE, text=True, timeout=3)
+                          stdout=subprocess.PIPE, encoding="utf-8", errors="replace", timeout=3)
     if info.returncode and not info.stdout.strip():
         try:
             os.kill(pid, 0)
@@ -54,7 +54,7 @@ def survivors(group):
 
 
 def job_id(directory, kind):
-    attempt = (directory / "attempt").read_text().strip()
+    attempt = (directory / "attempt").read_text(encoding="utf-8").strip()
     require(attempt.isascii() and attempt.isdigit() and kind in ("delegate", "check"))
     return f"{directory.name}-a{attempt}-{kind}"
 
@@ -65,7 +65,7 @@ def reap(directory):
     doc = json.loads(record.read_bytes())
     if active.exists():
         require(json.loads(active.read_bytes()) == doc)
-    require(doc["owner"] == int((directory / "pid").read_text()))
+    require(doc["owner"] == int((directory / "pid").read_text(encoding="utf-8")))
     pid, start, nonce = doc["pid"], doc["start"], doc["nonce"]
     require(type(pid) is int and pid > 1 and isinstance(start, str) and start)
     require(re.fullmatch("[0-9a-f]{32}", nonce))
@@ -130,7 +130,7 @@ def run(directory, kind, owner, timeout, command):
         json.dump(doc, out)
     # Publish before checking parentage. A concurrent resume now sees either
     # this job or a guardian that cannot launch after losing its parent.
-    if int((directory / "pid").read_text()) != owner or (os.name != "nt" and os.getppid() != owner):
+    if int((directory / "pid").read_text(encoding="utf-8")) != owner or (os.name != "nt" and os.getppid() != owner):
         record.unlink()
         return 125
     interrupted = directory / ("cancel-" + job)
@@ -161,7 +161,7 @@ def run(directory, kind, owner, timeout, command):
     # Save the actual exit separately. A broken guard must never grade as a pass.
     status = directory / ("exit-" + job)
     temp = status.with_suffix(".new")
-    temp.write_text(str(rc if rc >= 0 else 128 - rc))
+    temp.write_text(str(rc if rc >= 0 else 128 - rc), encoding="utf-8")
     os.replace(temp, status)
     # A delegate can exit before its own background workers.
     if survivors(pid):

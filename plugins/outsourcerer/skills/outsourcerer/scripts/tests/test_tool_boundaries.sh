@@ -2,7 +2,7 @@
 # Offline regressions for project-local imports, login answers, UTF-8 and retention.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
-. "$HERE/lib_scratch.sh" || exit 1
+. "$(dirname "${BASH_SOURCE[0]}")/lib_scratch.sh" || exit 1
 python3 -I "$HERE/tool_boundaries.py" || exit 1
 echo "PASS shipped scripts and hooks"
 

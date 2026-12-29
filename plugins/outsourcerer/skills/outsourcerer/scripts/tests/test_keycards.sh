@@ -2,8 +2,8 @@
 # Offline. Only the fake engine observes the environment, and writes names only.
 set -uo pipefail
 D="$(cd "$(dirname "$0")" && pwd)"
-. "$D/lib_sandbox.sh" || exit 1
-osrc_test_sandbox || exit 1
+. "$D/lib_sandbox.sh" || { echo "FAIL: sandbox library" >&2; exit 1; }
+osrc_test_sandbox || { echo "FAIL: sandbox" >&2; exit 1; }
 T="$OSRC_TEST_ROOT"
 export XDG_CONFIG_HOME="$HOME/.config" GIT_CEILING_DIRECTORIES="$T"
 export HOME OSRC_HOME

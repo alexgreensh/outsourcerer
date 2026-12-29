@@ -157,23 +157,23 @@ def seed(state, kind, key):
     hub = state / "hub"
     hub.mkdir(mode=0o700)
     # Supply a new test key before startup. No need to read any user's hub link.
-    (hub / "token").write_text(key)
+    (hub / "token").write_text(key, encoding="utf-8")
     now = int(time.time())
     iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now))
     windows = {"claude5h": {"left": 70, "renews_at": now + 10800},
                "claude7d": {"left": 45, "renews_at": now + 300000}}
     limits = [{"name": "Claude Code", "id": "claude", "state": "ok", "left": "45% left",
                "updatedAt": iso, "windows": windows}]
-    (hub / "limits-cache.json").write_text(json.dumps([] if kind == "hub-empty" else limits))
+    (hub / "limits-cache.json").write_text(json.dumps([] if kind == "hub-empty" else limits), encoding="utf-8")
     if kind == "hub-empty":
         return
     # Like the hub rehearsal, use a live PID we own for the running lane.
     job = state / "jobs" / "job-alerts"
     job.mkdir(parents=True)
-    (job / "pid").write_text(str(os.getpid()) + "\n")
-    (job / "status").write_text("running\n")
-    (job / "task_ref").write_text("Delivery alerts\n")
-    (job / "meta.json").write_text(json.dumps(dict(provider="codex", model="Codex", lane="codex", verb="edit")))
+    (job / "pid").write_text(str(os.getpid()) + "\n", encoding="utf-8")
+    (job / "status").write_text("running\n", encoding="utf-8")
+    (job / "task_ref").write_text("Delivery alerts\n", encoding="utf-8")
+    (job / "meta.json").write_text(json.dumps(dict(provider="codex", model="Codex", lane="codex", verb="edit")), encoding="utf-8")
     owner = state / "owners" / "parcel"
     owner.mkdir(parents=True)
     (owner / job.name).touch()
@@ -186,4 +186,4 @@ def seed(state, kind, key):
                     status="wait", weight="High", askedAt=iso)
     for folder, data in (("projects", card), ("decisions", [decision])):
         (hub / folder).mkdir()
-        (hub / folder / "parcel.json").write_text(json.dumps(data))
+        (hub / folder / "parcel.json").write_text(json.dumps(data), encoding="utf-8")

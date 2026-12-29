@@ -119,7 +119,7 @@ def dispatch(jd, team, argv, children):
             continue
         directory = jd / "workers" / name
         if team["paid"]:
-            (directory / "cashcap.json").write_text(json.dumps(dict(lane="or", carry=0)))
+            (directory / "cashcap.json").write_text(json.dumps(dict(lane="or", carry=0)), encoding="utf-8")
         with (directory / "out.log").open("ab") as log:
             children[name] = subprocess.Popen(
                 [sys.executable, "-I", __file__, "work", str(jd), name, row["nonce"], *argv],

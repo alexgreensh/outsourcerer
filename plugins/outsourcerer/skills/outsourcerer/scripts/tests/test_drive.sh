@@ -3,7 +3,7 @@
 # Loopback only. The Python suite substitutes the browser before dispatch.
 set -eu
 here="$(cd "$(dirname "$0")" && pwd -P)"
-. "$here/lib_scratch.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/lib_scratch.sh"
 work="$(mktemp -d "${TMPDIR%/}/drive-test.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 export HOME="$work/home" OSRC_HOME="$work/state" TMPDIR="$work"

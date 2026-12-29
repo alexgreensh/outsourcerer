@@ -131,7 +131,7 @@ _osrc_hub_lane_for "$id" '{}' | jq -e '.main.opener=="door.helper" and .main.pur
 pass 'normal named main, delivery, duplicate exclusion, owner and both displays'
 
 : >"$T/keys"; : >"$T/busy"
-cmd_fleet tell "$n" 'literal $(false)' --as helper | grep -q queued || fail queue
+got="$(cmd_fleet tell "$n" 'literal $(false)' --as helper)"; grep -q queued <<<"$got" || fail queue
 refuse stop "$n"
 rm "$T/busy"; printf 'my draft' >"$T/draft"
 _main_locked tick || fail tick
@@ -144,7 +144,7 @@ OSRC_DOOR=helper refuse stop "$n" --force
 [ ! -s "$T/keys" ] || fail 'typed while busy, draft, menu or forced by a door'
 rm "$T/menu"
 _main_locked tick || fail delivery
-cmd_fleet sent "$n" | grep -F 'literal $(false)' | grep -q 'door.helper.*landed' || fail history
+got="$(cmd_fleet sent "$n" | grep -F 'literal $(false)')"; grep -q 'door.helper.*landed' <<<"$got" || fail history
 [ "$(grep -Fc 'literal $(false)' "$T/history")" = 1 ] || fail 'duplicate or changed message'
 pass 'busy, draft and permission blockers, then exactly one attributed delivery'
 
@@ -153,7 +153,7 @@ refuse tell "$n" 'race with approval'
 ! grep -q Enter "$T/keys" || fail 'menu opened between paste and Enter'
 rm "$T/menu" "$T/race"; : >"$T/draft"
 : >"$T/drop"; refuse tell "$n" 'no reaction'; rm "$T/drop"
-cmd_fleet sent | grep -q 'not delivered.*no reaction' || fail 'unproved submission reported as landed'
+got="$(cmd_fleet sent)"; grep -q 'not delivered.*no reaction' <<<"$got" || fail 'unproved submission reported as landed'
 pass 'prompt race and unverified landing never succeed'
 
 : >"$OSRC_HOME/owners/fleet-door.helper/sibling"
@@ -163,7 +163,7 @@ CLAUDE_CODE_SESSION_ID=next cmd_fleet adopt "$n" || fail adopt
 : >"$T/busy"; cmd_fleet tell "$n" stranded >/dev/null || fail stranded
 echo reused >"$T/birth"
 cmd_fleet show "$n" --json | jq -e '.main.state=="gone"' >/dev/null || fail 'pid reuse'
-cmd_fleet sent | grep -q 'not delivered.*stranded' || fail 'stranded message'
+got="$(cmd_fleet sent)"; grep -q 'not delivered.*stranded' <<<"$got" || fail 'stranded message'
 [ -s "$T/live" ] || fail 'killed replacement'
 : >"$T/live"; rm "$T/busy"
 open || fail reopen
@@ -173,7 +173,7 @@ cmd_fleet stop "$n" || fail stop
 pass 'scoped adoption, split-pane refusal, pid reuse, queued retirement, reopen and graceful stop'
 
 : >"$T/keys"; : >"$T/menu"
-open | grep -q 'brief is waiting' || fail 'startup question'
+got="$(open)"; grep -q 'brief is waiting' <<<"$got" || fail 'startup question'
 [ -s "$T/live" ] && [ ! -s "$T/keys" ] || fail 'a startup question killed the session or got keys'
 rm "$T/menu"; _main_locked tick && grep -q 'Take over.' "$T/history" || fail 'brief after the question'
 pass 'a startup question keeps the session and the brief waits for it'
@@ -182,8 +182,8 @@ pass 'a startup question keeps the session and the brief waits for it'
 rm "$T/blocked"
 mkdir -p "$OSRC_HOME/sendq/.fleet/broken"; echo '{half' >"$OSRC_HOME/sendq/.fleet/broken/1.msg"
 jq -cn '{event:"start",session_id:"main-bad",ts:"2026-01-01T00:00:00Z",main:{name:"Bad",state:"open"}}' >>"$OSRC_SESSION_REGISTRY"
-cmd_fleet tell "$n" 'after damage' 2>/dev/null | grep -q landed || fail 'one damaged record blocked the others'
-cmd_fleet sent "$n" 2>/dev/null | grep -q 'after damage' || fail 'damaged history'
+got="$(cmd_fleet tell "$n" 'after damage' 2>/dev/null)"; grep -q landed <<<"$got" || fail 'one damaged record blocked the others'
+got="$(cmd_fleet sent "$n" 2>/dev/null)"; grep -q 'after damage' <<<"$got" || fail 'damaged history'
 mkdir -p "$OSRC_SESSIONS"
 (_main_locked() { return 1; }; cmd_fleet ls --json >/dev/null) || fail 'fleet ls failed while another operation ran'
 cmd_fleet stop "$n" >/dev/null 2>&1 || fail 'stop after damage'
@@ -208,7 +208,7 @@ ps() {
   case "$*" in *tpgid*) printf '123 123 s001 claude\n' ;; *) return 1 ;; esac
 }
 _fleet_cc_session_for_pane() { printf 'outside-1\t123\n'; }
-cmd_fleet tell Outside 'read this' | grep -q landed || fail 'proved independent pane'
+got="$(cmd_fleet tell Outside 'read this')"; grep -q landed <<<"$got" || fail 'proved independent pane'
 _fleet_cc_session_for_pane() { printf 'another-session\t123\n'; }
 refuse tell Outside 'wrong session'
 refuse stop Outside

@@ -53,8 +53,8 @@ mail() {
   output="$(read_as "$on-1")" && [[ "$output" = *"Unverified claims"* ]] &&
     [ "$(printf '%s\n' "$output" | grep -c 'port = 17')" = 1 ] &&
     [[ "$output" = *"$on-0"*app.py:2* ]] && [ "$(wc -l < "$box")" -eq 2 ] &&
-    ! read_as "$other-1" | grep -q 'port = 17' &&
-    ! read_as "$on-0" | grep -q 'port = 17' &&
+    ! grep -q 'port = 17' <<<"$(read_as "$other-1")" &&
+    ! grep -q 'port = 17' <<<"$(read_as "$on-0")" &&
     ! read_as "$off-0" >/dev/null 2>&1
 }
 break_mail() { other="$on"; }

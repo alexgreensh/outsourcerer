@@ -2,6 +2,46 @@
 
 All notable changes to the Outsourcerer plugin are documented here.
 
+## 0.22.0
+
+**Check these when you update**
+
+- **Workers no longer get your logins by default.** Variables such as `GH_TOKEN`, `NPM_TOKEN`, `DATABASE_URL` and `SSH_AUTH_SOCK` are withheld from every worker and from sessions opened with `fleet open`. Give a job what it needs with `--with env=GH_TOKEN`. An unsandboxed worker still runs as you and can read your login files. `references/keycards.md`.
+- **A revoked cloud consent stays revoked.** A nested launch or a retry could grant it again after `consent revoke`. `OSRC_CLOUD_ACK=0` now blocks cloud launches even with the flag.
+
+**Fewer interruptions**
+
+- **Reminders spread out.** An unresolved event repeated every 5 or 20 minutes for as long as it stayed open, even for a session that died weeks ago. The gap now doubles up to an hour, then becomes once a day, and a session that is gone goes quiet after a week. `OSRC_SUPERVISE_REMIND` still sets a fixed gap.
+- **Asking for help never starts a job**, and a plan you paused on purpose is no longer reported as underused.
+- **Warnings stay with their owner.** The end-of-turn check no longer calls another busy session stuck, and a job is no longer shown as blocked because its own test text contains that word.
+- **Mission Control question cards remember.** An unanswered question keeps one card with its history, can be snoozed, and takes feedback such as "shorter". Different questions stay separate cards.
+- **An answer wakes the session that asked**, from the page or from `hub answer`.
+- **The Undo button** no longer hides the result after you move a project back.
+
+**Planning and load**
+
+- **Heavy local commands take turns.** Builds and test suites are planned from measured free capacity, learned peaks and project priority, and `status` says how long a job has waited.
+- **Jobs on another computer you own.** `machine add`, then `bg --on desk` or `--on auto`. The other computer returns a branch for review. A lost connection means unknown, and a second copy is never started on a guess.
+- **Team leads.** `bg --lead 3` lets one job run a small team with a shared limit on workers and time. Stopping the lead stops the team.
+- **A killed loop can be resumed**, `loop escalate` included, and ending a loop stops the workers it started.
+- **Plan tasks launch again on the Bash that ships with macOS.**
+
+**Checking work**
+
+- **Reviewers come from another model family** than the builder when one is ready. Exclusions win over pins.
+- **`outcomes` shows what lasted.** Landed changes are checked through day 14, with cost per finished change by model, lane or kind. Checks that passed or failed also inform `advise`.
+- **`drive` checks a product in a real browser**, and **`repro` tries a bug report twice in clean copies** before anyone starts a fix.
+- **Proof is recorded by default** on ship tasks, in report-only mode.
+- **`docs/STATE-MACHINES.md` maps every state**, and a test fails when the code and the map disagree.
+
+**Early, try with care**
+
+- **T3 Code**, both ways: T3 as a lane (`--provider t3`) and Outsourcerer as an agent inside T3 (`outsourcerer acp`). Tested against stand-ins, not yet against the real app.
+- **Live rooms** (`room open`): an encrypted chat for two browser tabs and a read-only agent, on one Mac.
+- **Main sessions** (`fleet open`, `tell`, `stop`) and **an always-on watcher** you install yourself.
+- **A door for your own chat assistant** (`hub door`) to relay answers. Closed until you open it in a terminal.
+- **Build folder cleanup** and **findings shared between parallel workers**. Both are off until you switch them on.
+
 ## 0.21.0
 
 - **A started plan advances by itself.** A plan used to move only while someone ran `plan run`, so a finished job could wait for hours. Now a small background process per plan checks each finished job, lands it if you asked for `--auto-land`, and starts what is ready, about once a minute.

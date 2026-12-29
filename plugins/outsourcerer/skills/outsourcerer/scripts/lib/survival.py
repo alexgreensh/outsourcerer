@@ -169,7 +169,7 @@ def main(home, action, args):
     os.umask(0o077)
     now = int(time.time())
     if action == "land":
-        land, intent = json.load(sys.stdin)
+        land, intent = json.load(sys.stdin.buffer)
         register(queue(home), home, *args, land, intent or {})
     elif action == "tick":
         tick(queue(home), home, now)
