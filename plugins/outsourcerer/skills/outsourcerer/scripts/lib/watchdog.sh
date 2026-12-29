@@ -90,7 +90,15 @@ _agy_fs_activity() {
 # _supervise <job-dir> <stall_warn> <stall_kill> <hard_timeout> -- <cmd...>
 # Byte-growth watchdog + OSRC:: semantic layer + exit contract (0 done / 2 done? / 3 blocked /
 # 124 timeout / 125 wedged / other = delegate rc).
-_supervise() { _supervise_run "$@"; local rc=$?; _osrc_slots_release "$1"; return "$rc"; }   # its slot: lib/job_slots.sh
+_supervise() {
+  _supervise_run "$@"; local rc=$?
+  _osrc_slots_release "$1"
+  if [ -f "$1/team.json" ]; then
+    _team_record finish "${1##*/}"
+    if [ "$(_osrc_cashcap_get "$1" .applied)" = true ]; then _osrc_cashcap_spent "$1" >/dev/null; fi
+  fi
+  return "$rc"
+}
 _supervise_run() {
   local jd="$1" warn="$2" kill_after="$3" hard="$4"; shift 4
   [ "${1:-}" = "--" ] && shift
@@ -101,7 +109,11 @@ _supervise_run() {
   _mkdir_private "$jd"
   : > "$jd/out.log"; chmod 600 "$jd/out.log" 2>/dev/null || true
   # One cap for the whole machine (lib/job_slots.sh): may wait here, before the clock of this job starts.
-  _osrc_slots_wait "$jd" || true
+  local slot_rc=0
+  _osrc_slots_wait "$jd" || slot_rc=$?
+  if [ "$slot_rc" = 124 ]; then
+    echo timeout > "$jd/status"; echo team-deadline > "$jd/reason"; echo 124 > "$jd/exit"; return 124
+  fi
   if _osrc_job_cancel_requested "$jd"; then _osrc_job_mark_canceled "$jd"; echo 130 > "$jd/exit"; return 130; fi
   echo running > "$jd/status"
   # Launch the delegate as its OWN process-group leader so a wedged descendant that
@@ -126,6 +138,12 @@ _supervise_run() {
   if [ -n "$_ccr" ]; then
     echo failed > "$jd/status"; printf 'cash-cap-refused: %s\n' "$_ccr" > "$jd/reason" 2>/dev/null || true; echo 1 > "$jd/exit"
     printf '>>> [cash-cap] job %s refused before launch: %s\n' "${jd##*/}" "$_ccr" >&2; return 1
+  fi
+  if [ -f "$jd/team.json" ]; then
+    if ! _team_arm "$jd"; then
+      echo failed > "$jd/status"; echo team-policy-refused > "$jd/reason"; echo 1 > "$jd/exit"; return 1
+    fi
+    set -- python3 -I "$_OSRC_FACTORY_DIR/lib/team_guard.py" serve "$jd" "$@"
   fi
   local _mon=0; case "$-" in *m*) _mon=1 ;; esac
   [ "$_mon" = 1 ] || set -m
@@ -544,6 +562,9 @@ _supervise_run() {
   # The marker, not the word: cancel writes the word only after its kill, which this loop can outrun.
   if _osrc_job_cancel_requested "$jd"; then _osrc_job_mark_canceled "$jd"; return "$rc"; fi
   [ "$(cat "$jd/status" 2>/dev/null)" = canceled ] && return "$rc"
+  if [ -f "$jd/team.json" ] && [ "$(jq -r .state "$jd/team.json")" = expired ]; then
+    echo timeout > "$jd/status"; echo team-deadline > "$jd/reason"; echo 124 > "$jd/exit"; return 124
+  fi
   # The delegate stopped on its own after a cash-cap wrap-up request: that is a park, not a finish.
   if declare -F _osrc_cashcap_finish >/dev/null && _osrc_cashcap_finish "$jd"; then return 3; fi
   # A clean process exit is not a successful delegation when it emitted only launcher/disclosure

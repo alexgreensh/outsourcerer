@@ -5,6 +5,7 @@ fan out. This is a baseline expectation: every provider supports it, and `fanout
 
 ## Contents
 
+- [Give a feature to one lead with a bounded team](team-leads.md)
 - Headless tool capability
 - [Different angles on one question](#different-angles-on-one-question)
 - Usage (sources, knobs, per-agent routing, worktrees, lifecycle)

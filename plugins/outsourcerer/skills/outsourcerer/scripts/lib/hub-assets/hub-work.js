@@ -34,7 +34,7 @@
   // One track run as several pieces (plan, build, speed, review) is one row that names its pieces.
   function join(xs) {
     const seen = new Map();
-    xs.forEach((l) => { const k = [l.orch].concat(l.session || l.unnamed ? l.id : [l.short, l.status, l.pct]).join('\n'); if (seen.has(k)) seen.get(k).push(l); else seen.set(k, [l]); });
+    xs.forEach((l) => { const k = [l.orch].concat(l.session || l.unnamed || l.team ? l.id : [l.short, l.status, l.pct]).join('\n'); if (seen.has(k)) seen.get(k).push(l); else seen.set(k, [l]); });
     return [...seen.values()].map((ls) => (ls.length < 2 ? ls[0] : Object.assign({}, ls[0], { pieces: ls })));
   }
 
@@ -63,6 +63,12 @@
       const th = uniq(ls.map((x) => x.theme && ((themes.find((t) => t.k === x.theme) || {}).t || (themes.length ? '' : x.theme))));
       const sub = [g === 'you' ? WHY[l.attention] : '', long ? st : '', l.pieces ? l.pieces.length + ' pieces' + (th ? ': ' + th : '') : th, uniq(ls.map((x) => x.model))].filter(Boolean).join(' · ');
       if (sub) main.append(el('span', 'w-sub', sub));
+      if (l.team && Array.isArray(l.team.workers)) {
+        const t = l.team;
+        main.append(el('span', 'w-sub', 'Team · ' + t.used + '/' + t.total + ' started · ' + t.limit + ' at once · $' + t.spent + '/$' + t.cap));
+        t.workers.forEach((w) => main.append(el('span', 'w-sub',
+          '↳ ' + [w.name, w.model, w.state, w.exit == null ? '' : 'exit ' + w.exit].filter(Boolean).join(' · '))));
+      }
       const side = el('div', 'w-side');
       if (g !== 'done' && g !== 'wait' && pctOk(l)) side.append(el('span', 'w-pct', l.pct + '%'));   // "merged, 95%" says two things at once
       if (st && !long && !PLAIN.test(st)) side.append(chip(st.charAt(0).toUpperCase() + st.slice(1)));

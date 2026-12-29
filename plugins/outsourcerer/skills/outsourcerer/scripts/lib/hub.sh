@@ -125,18 +125,18 @@ EOF
   local mstat="${mapped%%|*}"; mapped="${mapped#*|}"; local mpct="${mapped%%|*}"; note="${mapped#*|}"
   note="$(_osrc_hub_note "$note")"
   case "$mstat" in Building|Paused) local pn; pn="$(_osrc_disk_paused_note "$id" 2>/dev/null)" && { mstat=Paused; note="$pn"; } ;; esac   # the exact floor, never a generic "paused; paused"
-  local short="${task_ref:-}"
+  local short="${task_ref:-}" team=null
+  [ ! -f "$jd/team.json" ] || team="$(_team_view "$id" json)"
   [ -n "$short" ] || short="${lane:-$prov} ${verb:-run} ${id##*-}"
-  jq -cn --arg id "$id" --arg short "$short" --arg status "$mstat" --arg pct "$mpct" \
+  jq -cn --arg id "$id" --arg short "$short" --arg status "$mstat" --arg pct "$mpct" --argjson team "$team" \
     --arg note "$note" --arg model "$model" --arg br "$br" --arg wt "$wt" --arg ll "${_OSRC_LL:-}" \
-    '{id:$id, short:$short, status:$status}
+    '{id:$id, short:$short, status:$status} + (if $team then {team:$team} else {} end)
      + (if $pct=="" then {} else {pct:($pct|tonumber)} end)
      + (if $note=="" then {} else {note:$note} end)
      + ({model:$model, lane:$ll} | with_entries(select(.value != "")))
      + (if $br=="" then {} else {branch:$br} end)
      + (if $wt=="" then {} else {worktree:$wt} end)'
 }
-
 _osrc_hub_lane_session() { # <id> -> lane json or nothing (tmux/autodetach target)
   local id="$1" st model state
   type _osrc_hub_prof >/dev/null 2>&1 && _osrc_hub_prof "ls.$id.pre"
@@ -985,7 +985,7 @@ cmd_hub() {
     serve) shift; cmd_hub_serve "$@" ;;
     limits) shift; type cmd_hub_limits >/dev/null 2>&1 || die "hub limits: lib/hub-limits.sh is missing"; cmd_hub_limits "$@" ;;
     link) shift; type cmd_hub_link >/dev/null 2>&1 || die "hub link: lib/hub-phone.sh is missing"; cmd_hub_link "$@" ;;
-    report) shift; type cmd_hub_report >/dev/null 2>&1 || die "hub report: lib/hub-report.sh is missing"; cmd_hub_report "$@" ;;
+    report) shift; type cmd_hub_report >/dev/null 2>&1 || die "hub report: lib/hub-report.sh is missing"; if [ -n "${OSRC_TEAM_JOB:-}" ]; then _team_hub_report "$@"; else cmd_hub_report "$@"; fi ;;
     *) die "hub: export [--project SLUG] | serve [--port N] [--no-open] [--new-token] | limits | report --status/--pct/--eta/--next/--name/--ask/--done-ask | waiting [--json] | answer --help | answers [--json] | door open|close|ls | cards --help | link [<url>|off|on|synced [<id>]|--clear]" ;;
   esac
 }

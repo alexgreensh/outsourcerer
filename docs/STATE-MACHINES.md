@@ -739,11 +739,39 @@ A program that is not a session, such as a chat assistant, can relay answers onl
 door: `hub/doors/NAME` exists. A person in a terminal opens it (`_osrc_door`) and anyone at the
 shell can close it. A missing, closed or linked door, a worker, a job or CI is refused and the question stays asked.
 
+## Team leads
+
+The launcher owns one budget across attempts. Closing admission comes before stopping workers.
+
+<!-- machine: team; files: lib/team.py; start: active; final: closed expired -->
+
+| From | Event | To | Function |
+|---|---|---|---|
+| active | Worker starts or finishes, retry within budget | active | `reserve` |
+| active | Lead parks, fails or disappears | parked | `close_team` |
+| active | Lead finishes or is canceled | closed | `close_team` |
+| active | Deadline passes or lead times out | expired | `close_team` |
+| parked | Watchdog confirms completion or cancellation | closed | `close_team` |
+| parked | Resume with remaining budget | active | `resume` |
+| parked | Deadline passes | expired | `close_team` |
+
+## Team workers
+
+<!-- machine: team_worker; files: lib/team.py; start: reserved; final: finished stopped abandoned -->
+
+| From | Event | To | Function |
+|---|---|---|---|
+| reserved | Supervisor proves ownership | running | `claim` |
+| reserved | Failed start, crash, cancel or lease timeout, retry with fresh reservation | abandoned | `reconcile` |
+| running | Worker completes or fails | finished | `reconcile` |
+| running | Lead ends, parks, cancels or times out | stopped | `reconcile` |
+
+Resume never restarts a worker. The lead can request replacements within the original limits.
+
 ## Open gaps
 
 | Gap | Effect | Status |
 |---|---|---|
 | On Windows a loop stops everything it started, shared helpers included | Mission Control may need a restart there | open: needs a real Windows check |
-| A background job started by a loop attempt shares its group | it stops with the attempt; workers cannot start jobs today, team leads will | open: fix with team leads |
 | A hosted worker that dies leaves its job `running` or `canceling` there | the sender waits for an ending that never comes | open: the worker must tie the record to its bg job before `--on` ships |
 | A job the other computer accepted and then lost the record of | stays `unknown`; `cancel` closes it, but cannot prove nothing still runs there | open |

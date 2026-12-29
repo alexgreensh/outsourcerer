@@ -1,0 +1,361 @@
+"""One launcher's admission record. Only the live lead can enqueue a task."""
+from contextlib import contextmanager
+from decimal import Decimal
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import loop_guard as guard
+from loop_guard import require
+
+LEASE = 15
+LIVE = ("reserved", "running")
+WORKING = ("running", "stalled?", "exploring?", "no-progress-writes")
+ID = r"[A-Za-z0-9][A-Za-z0-9_.-]{0,99}"
+
+
+def job(home, name):
+    require(re.fullmatch(ID, name), "invalid lead id")
+    path = home / name
+    require(path.is_dir() and not path.is_symlink(), "no such lead job")
+    return path
+
+
+def save(path, data):
+    tmp = path.with_suffix(".new")
+    tmp.write_text(json.dumps(data), encoding="ascii")
+    os.replace(tmp, path)
+
+
+@contextmanager
+def locked(jd):
+    # Kernel releases the lock even if the caller crashes during reservation.
+    with (jd / "team.lock").open("a+b") as lock:
+        if os.name == "nt":
+            import msvcrt
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        team = json.loads((jd / "team.json").read_bytes())
+        require(team["id"] == jd.name, "wrong lead record")
+        before = json.dumps(team)
+        yield team
+        if before != json.dumps(team):
+            save(jd / "team.json", team)
+
+
+def stamp(pid):
+    start = guard.identity(pid)
+    require(start, "process already gone")
+    return [pid, start]
+
+
+def alive(pair):
+    return bool(pair and pair[0] > 1 and pair[1] and guard.identity(pair[0]) == pair[1])
+
+
+def ancestors():
+    if os.name == "nt":
+        import ctypes as ct
+        from ctypes import wintypes as wt
+        class Entry(ct.Structure):
+            _fields_ = [(k, wt.DWORD) for k in ("size", "usage", "pid")] + [
+                ("heap", ct.c_size_t), ("module", wt.DWORD), ("threads", wt.DWORD),
+                ("parent", wt.DWORD), ("priority", wt.LONG), ("flags", wt.DWORD),
+                ("exe", wt.WCHAR * 260)]
+        k = guard.kernel
+        k.CreateToolhelp32Snapshot.restype = wt.HANDLE
+        snap = wt.HANDLE(k.CreateToolhelp32Snapshot(2, 0))
+        parents = {}
+        try:
+            entry = Entry(ct.sizeof(Entry))
+            require(k.Process32FirstW(snap, ct.byref(entry)))
+            while True:
+                parents[entry.pid] = entry.parent
+                if not k.Process32NextW(snap, ct.byref(entry)):
+                    break
+        finally:
+            k.CloseHandle(snap)
+    else:
+        out = subprocess.check_output(["ps", "-A", "-o", "pid=,ppid="], timeout=3)
+        parents = dict(tuple(map(int, row.split())) for row in out.splitlines())
+    pid = os.getpid()
+    chain = []
+    while pid > 1 and pid not in chain:
+        chain.append(pid)
+        pid = parents.get(pid, 0)
+    return chain
+
+
+def status(jd):
+    path = jd / "status"
+    state = path.read_text().strip()
+    if not state:  # The shell may be between truncation and a write.
+        time.sleep(.02)
+        state = path.read_text().strip()
+    return state
+
+
+def boundary(home, action):
+    # A child can delete depth from its environment. The dispatch shell stays
+    # in its ancestry even when a provider strips all Outsourcerer variables.
+    directory = home / "delegates"
+    if action == "enter":
+        directory.mkdir(mode=0o700, exist_ok=True)
+        pid = os.getppid()
+        save(directory / str(pid), stamp(pid))
+        return
+    if directory.is_dir() and any(directory.iterdir()):
+        for pid in ancestors()[1:]:
+            try:
+                pair = json.loads((directory / str(pid)).read_bytes())
+            except FileNotFoundError:
+                continue
+            require(pair[0] == pid and not alive(pair), "a delegate cannot launch another job")
+
+
+def active(jd, team):
+    return (team["state"] == "active" and not team.get("stop") and time.time() < team["deadline"]
+            and status(jd) in WORKING
+            and not any((jd / key).exists() for key in
+                        ("cancel-requested", "WRAPUP_NOW", ".cashcap.req", "disk-paused"))
+            and alive(team.get("broker")) and alive(team.get("lead")))
+
+
+def caller(jd, team):
+    require(active(jd, team), "team is no longer accepting work")
+    chain = ancestors()
+    require(team["broker"][0] in chain, "outside this team")
+    if team["lead"][0] in chain:
+        return "lead"
+    for name, worker in team["workers"].items():
+        if worker["state"] == "running" and worker["guard"][0] in chain and alive(worker["guard"]):
+            return name
+    raise ValueError("not a member of this team")
+
+
+def reconcile(team):
+    for worker in team["workers"].values():
+        if worker["state"] == "reserved":
+            if team["state"] != "active" or time.time() >= worker["until"]:
+                worker["state"] = "abandoned"
+        elif worker["state"] == "running" and not alive(worker["guard"]):
+            require(not guard.survivors(worker["guard"][0]), "worker group has no proven leader")
+            if "exit" in worker:
+                worker["state"] = "finished"
+            else:
+                worker["state"] = "stopped"
+
+
+def close_team(jd, team):
+    state = status(jd)
+    if team["state"] in ("closed", "expired"):
+        reconcile(team)
+        return
+    if state == "timeout" or time.time() >= team["deadline"]:
+        team["state"] = "expired"
+    elif state in ("done", "done?", "canceled") or (jd / "cancel-requested").exists():
+        team["state"] = "closed"
+    else:
+        team["state"] = "parked"
+    reconcile(team)
+
+
+def request_stop(jd, pid):
+    # The live group leaders do the signaling. A stale job record can only
+    # produce an unacknowledged request, never a kill of a reused PID.
+    with locked(jd) as team:
+        broker = team.get("broker")
+        if not broker:
+            close_team(jd, team)
+            return
+        if os.name != "nt":
+            require(broker[0] == int(pid))
+        if alive(broker):
+            team["stop"] = team["nonce"]
+    end = time.monotonic() + 5
+    while True:
+        with locked(jd) as current:
+            require(current["broker"] == broker and current["nonce"] == team["nonce"])
+            reconcile(current)
+            if not alive(broker) and not any(w["state"] == "running" for w in current["workers"].values()):
+                require(not guard.survivors(broker[0]), "lead group still alive without a proven leader")
+                return
+        require(time.monotonic() < end, "team did not acknowledge shutdown")
+        time.sleep(.1)
+
+
+def resume(jd, old, team):
+    with locked(old) as prior:
+        require(status(old) in ("blocked", "interrupted", "failed", "permission-blocked", "wedged"),
+                "only a parked or failed lead can resume")
+        close_team(old, prior)
+        require(prior["state"] == "parked" and not prior.get("successor"), "expired or already resumed")
+        require(not any(w["state"] in LIVE for w in prior["workers"].values()), "workers still stopping")
+        require(team["route"] == prior["route"], "resume needs the original lane, model and verb")
+        require(Decimal(team["carry"]) >= Decimal(prior["spent"]), "missing previous spend")
+        require(Decimal(team["cap"]) >= Decimal(prior["cap"]), "cannot discard the old cap")
+        team.update(limit=prior["limit"], total=prior["total"], used=prior["used"],
+                    deadline=prior["deadline"], previous=old.name, owner=prior["owner"],
+                    exclude=prior["exclude"] + "," + team["exclude"])
+        team["state"] = "active"
+        prior["successor"] = jd.name
+        save(jd / "team.json", team)
+
+
+def create(jd, limit, total, seconds, old, owner, lane, model, dispatch, verb, cap, carry, paid):
+    require(verb in ("run", "edit", "research"), "team leads support run, research or edit")
+    require(lane in ("cc", "cx", "gm", "or"), "choose a native subscription or OpenRouter lane")
+    require((lane == "or") == (paid == "1"), "paid teams need explicit spend approval")
+    require(Decimal(cap) >= 0 and Decimal(carry) >= 0, "invalid team budget")
+    if paid == "1":
+        require(Decimal(cap) > Decimal(carry), "no cash budget left")
+    team = dict(id=jd.name, owner=owner or "team-" + jd.name, workers={}, used=0,
+                route=[lane, model, dispatch, verb], paid=paid == "1", cap=cap, carry=carry,
+                spent=carry, exclude=os.environ.get("OSRC_EXCLUDE_MODELS", ""))
+    team["state"] = "active"
+    if old:
+        resume(jd, job(jd.parent, old), team)
+    else:
+        require(all(re.fullmatch("[1-9][0-9]{0,5}", n) for n in (limit, total, seconds)),
+                "team limits must be positive integers")
+        require(int(limit) <= 32 and int(total) <= 500, "maximum 32 at once and 500 total")
+        team.update(limit=int(limit), total=int(total), deadline=int(time.time()) + int(seconds))
+        save(jd / "team.json", team)
+    print(summary(team), file=sys.stderr)
+
+
+def reserve(jd, team, name, task):
+    require(caller(jd, team) == "lead", "only the lead can launch a worker")
+    require(re.fullmatch(ID, name) and name != "lead", "choose a short worker name")
+    require(task.strip() and len(task) <= 32000, "give the worker a task of 1 to 32000 characters")
+    reconcile(team)
+    workers = team["workers"]
+    require(name not in workers, "choose a fresh worker name")
+    require(sum(w["state"] in LIVE for w in workers.values()) < team["limit"], "team full")
+    require(team["used"] + sum(w["state"] == "reserved" for w in workers.values())
+            < team["total"], "team launch budget spent")
+    if team["paid"]:
+        require(Decimal(team["spent"]) < Decimal(team["cap"]), "team cash cap reached")
+    directory = jd / "workers" / name
+    directory.mkdir(parents=True)
+    (directory / "task").write_text(task, encoding="utf-8")
+    worker = dict(until=time.time() + LEASE, nonce=os.urandom(16).hex(), model=team["route"][1])
+    worker["state"] = "reserved"
+    workers[name] = worker
+    print(name)
+
+
+def claim(jd, team, name, nonce):
+    reconcile(team)
+    worker = team["workers"][name]
+    require(active(jd, team) and team["broker"][0] == os.getppid())
+    require(worker["state"] == "reserved" and worker["nonce"] == nonce)
+    require(team["used"] < team["total"], "launch budget spent")
+    if team["paid"]:
+        require(Decimal(team["spent"]) < Decimal(team["cap"]), "team cash cap reached")
+    worker["guard"] = stamp(os.getpid())
+    worker["state"] = "running"
+    team["used"] += 1
+    return worker["guard"]
+
+
+def summary(team):
+    return (f"Team {team['id']} {team['state']} | {team['limit']} at once | "
+            f"{team['used']}/{team['total']} launched | deadline {time.strftime('%Y-%m-%d %H:%M:%S UTC', time.gmtime(team['deadline']))}"
+            f" | ${team['spent']}/${team['cap']} | {team['route'][0]} {team['route'][1]} {team['route'][3]}")
+
+
+def public(team):
+    view = {k: team[k] for k in ("state", "limit", "used", "total", "deadline", "spent", "cap")}
+    view["workers"] = [dict(name=n, model=w["model"], state=w["state"], exit=w.get("exit"))
+                       for n, w in team["workers"].items()]
+    return view
+
+
+def show(team):
+    print("  " + summary(team))
+    for w in public(team)["workers"]:
+        code = "" if w["exit"] is None else f" (exit {w['exit']})"
+        print(f"    {w['name']}  {w['model']}  {w['state']}{code}")
+
+
+def message(jd, team, op, *args):
+    who = caller(jd, team)
+    workers = team["workers"]
+    if op == "scope":
+        print(who, team["owner"])
+    elif op == "inbox":
+        for name, w in workers.items():
+            if who in ("lead", name) and "question" in w:
+                print(json.dumps([name, w["question"], w.get("answer")], ensure_ascii=False))
+    elif op == "ask":
+        require(who != "lead" and len(args) == 1 and args[0].strip(), "use hub report --ask")
+        w = workers[who]
+        require("question" not in w or "answer" in w, "a question is already pending")
+        w["question"] = args[0]
+        w.pop("answer", None)
+    elif op == "reply":
+        require(who == "lead" and len(args) == 2 and args[1].strip(), "only the lead can reply")
+        w = workers[args[0]]
+        require("question" in w and "answer" not in w, "no pending question")
+        w["answer"] = args[1]
+    elif op == "result":
+        require(who == "lead" and len(args) == 1 and args[0] in workers)
+        folder = jd / "workers" / args[0]
+        log = folder / "last.txt"
+        if not log.is_file():
+            log = folder / "out.log"
+        with log.open("rb") as stream:
+            stream.seek(max(0, log.stat().st_size - 32000))
+            print(stream.read().decode("utf-8", "replace"))
+    else:
+        raise ValueError("unknown team action")
+
+
+def main(op, jobs, name, *args):
+    if op == "boundary":
+        return boundary(Path(jobs).parent, name)
+    jd = job(Path(jobs), name)
+    if op == "create":
+        return create(jd, *args)
+    if op == "stop":
+        return request_stop(jd, *args)
+    with locked(jd) as team:
+        if op == "worker":
+            reserve(jd, team, *args)
+        elif op == "finish":
+            close_team(jd, team)
+        elif op == "meter":
+            spent = max(Decimal(team["spent"]), Decimal(args[0]))
+            team["spent"] = str(spent)
+            print(spent)
+        elif op in ("json", "show", "list"):
+            if op == "list":
+                caller(jd, team)
+            if (status(jd) not in WORKING + ("launching", "queued", "")
+                    or time.time() >= team["deadline"] or
+                    (team.get("broker") and not alive(team["broker"]))):
+                close_team(jd, team)
+            reconcile(team)
+            if op == "json":
+                print(json.dumps(public(team)))
+            else:
+                show(team)
+        else:
+            message(jd, team, op, *args)
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    try:
+        main(*sys.argv[1:])
+    except (OSError, ValueError, KeyError, TypeError, ArithmeticError, subprocess.SubprocessError) as exc:
+        sys.exit(f"team: {exc}")
