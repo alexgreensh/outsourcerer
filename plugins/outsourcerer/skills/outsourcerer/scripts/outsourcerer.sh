@@ -8387,15 +8387,14 @@ _heartbeat_start() {
     return 1
   fi
   # 7>&- 8>&- 9>&- : the caller holds the election flock on fd 8, and fds 7 (endpoint mutation
-  # lock) and 9 (state lock) are this process's other lock descriptors. A backgrounded child
-  # inherits open fds, so without this the beacon would carry a duplicate of a lock fd for its
-  # whole life. That is worse than hygiene: if the parent dies between the spawn and its own
-  # release, the inherited handle keeps the election flock held for as long as the beacon lives and
-  # supervision can never re-arm. Close them all in the child; the beacon opens its own when it
-  # needs one. (No-op on hosts without flock, where the election is a directory claim.)
+  # lock) and 9 (state lock) are this process's lock descriptors. A child that inherited one would
+  # hold that flock for its whole life, and supervision could never re-arm. Close them all here.
+  # Own group: the loop or job that happens to start the shared beacon must not take it down.
+  local _mon=0; case "$-" in *m*) _mon=1 ;; *) set -m ;; esac
   OSRC_HEARTBEAT_TOKEN="$token" OSRC_HEARTBEAT_SINK="$sink" \
-    nohup "$executable" __heartbeat-beacon "$token" 7>&- 8>&- 9>&- >/dev/null 2>&1 &
+    nohup "$executable" __heartbeat-beacon "$token" </dev/null 7>&- 8>&- 9>&- >/dev/null 2>&1 &
   child_pid=$!
+  [ "$_mon" = 1 ] || set +m
   if ! _heartbeat_election_release "$lock"; then
     kill "$child_pid" 2>/dev/null || true
     return 1

@@ -429,7 +429,7 @@ _ws_spawn() { # start the detached loop unless one runs; never blocks the caller
   if command -v setsid >/dev/null 2>&1; then
     setsid nohup "$SCRIPT_PATH" watcher run </dev/null >>"$(_ws_root)/service.log" 2>&1 7>&- 8>&- 9>&- &
   else
-    nohup "$SCRIPT_PATH" watcher run </dev/null >>"$(_ws_root)/service.log" 2>&1 7>&- 8>&- 9>&- &
+    ( set -m; nohup "$SCRIPT_PATH" watcher run </dev/null >>"$(_ws_root)/service.log" 2>&1 7>&- 8>&- 9>&- & )
   fi
   return 0
 }

@@ -142,7 +142,7 @@ _osrc_limit_hop() {
     # the watcher already continued is never given a second agent in the same worktree
     if owner_of="$(_osrc_limit_claim "$id" hop)"; then
       lg="$(_sv_lanes)/handoff/$id.hop.log"
-      ( cd "$cwd" && CLAUDE_CODE_SESSION_ID="${owner:-${CLAUDE_CODE_SESSION_ID:-}}" nohup bash -c "$cmd" > "$lg" 2>&1 < /dev/null & ) 2>/dev/null
+      ( set -m; cd "$cwd" && CLAUDE_CODE_SESSION_ID="${owner:-${CLAUDE_CODE_SESSION_ID:-}}" nohup bash -c "$cmd" > "$lg" 2>&1 < /dev/null & ) 2>/dev/null
       LP_ACT=launched
       LP_DETAIL="moved to $to (${tm:-its default model}, ${why}): auto mode launched a fresh session that resumes from the repo state and the saved screen (log: $lg)"
       LP_NEXT="$SCRIPT_PATH fleet ls"
