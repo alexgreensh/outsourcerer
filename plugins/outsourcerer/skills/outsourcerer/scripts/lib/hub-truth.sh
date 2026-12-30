@@ -232,17 +232,20 @@ _osrc_hub_truth() {
     | (if ($al | length) > 0 then .alerts = ((.alerts // []) + $al) else . end)
     # One attention per lane.
     | ([.alerts[]? | select(.lane != null and ((.kind // "") | IN("unreviewed", "unpicked") | not)) | .lane]) as $st
-    | (if has("lanes") then .lanes |= map(. + {attention: lattn($st)} | . + {attentionState: attn_hub}) else . end)   # lib/attention.sh
+    | (if has("lanes") then .lanes |= map(. + {attention: lattn($st)} | . + {attentionState: attn_hub, ask: attn_ask}) else . end)
     # A board lists tracks, not jobs. A job under it that waits on a person marks the track that names it (its
     # lane or id), else it is listed in jobsWaiting, so a held approval never hides behind a board.
     | def over: dcat | IN("done", "merged", "canceled");
       def names($j): (.lane == $j.id or .id == $j.id) and .orch == $j.orch and (over | not);
-      [._jobs[]? | . + {attention: lattn($st)} | select(.attention | IN("approval", "question", "proof", "review", "stalled", "limit")) | . + {attentionState: attn_hub}] as $jw
+      [._jobs[]? | . + {attention: lattn($st)} | select(.attention | IN("approval", "question", "proof", "review", "stalled", "limit")) | . + {attentionState: attn_hub, ask: attn_ask}] as $jw
+    | if ._jobs then .sessionsNow = ([._jobs[] | select(dnow and lattn($st) == "working")] | length)
+        + ([.lanes[]? | select(.state == "working" and .attention == "working" and .ended != true)] | length) else . end
     | del(._jobs, .derived)
     | if ($jw | length) == 0 then . else
         (.lanes // []) as $ls
         | .lanes = [$ls[] | . as $t | ([$jw[] | . as $j | select($t | names($j))] | first) as $j
-            | if $j == null then . else . + ($j | {attention, attentionState} + (if .session then {session} else {} end)) end]
+            | if $j == null then . else . + ($j | {attention, attentionState, ask, session, activeAt, note, prompt, action}
+              | with_entries(select(.value != null))) end]
         | [$jw[] | . as $j | select(any($ls[]; names($j)) | not)] as $rest
         | if ($rest | length) > 0 then .jobsWaiting = $rest else . end end
   ' <<<"$1" 2>/dev/null || printf '%s' "$1"
@@ -286,7 +289,7 @@ _osrc_hub_group() {
         | ($m[0] | del(.reported, .reportedAt, .pct, .eta, .etaNote, .next, .summary, .summaryAt, .cardStale, .cardAgeMin)
                  | if $user == "user" then . else del(.status) end)
         + ($rep | {reported, reportedAt, pct, eta, etaNote, next, summary, summaryAt, cardStale, cardAgeMin}
-                + (if $user == "user" then {} else {status} end) | with_entries(select(.value != null)))
+                + (if $user == "user" then {} else {status, shippedAt} end) | with_entries(select(.value != null)))
         # The board comes from the newest session that has one, also when another session leads the card.
         + ([$m[] | select((.boardTracks // 0) > 0)] | if length == 0 then {} else max_by(.boardUpdated // "")
             | {boardTracks, flow, themes, freeze, boardUpdated, pctSource} + (if .pctSource == "board" then {pct} else {} end)

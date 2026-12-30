@@ -26,8 +26,8 @@ touch "$H/seen/s-b/.beat"; job j-perm permission-blocked; job j-ask blocked; job
 jq -n --arg at "$now" '{name:"Boarded", status:"building", reportedAt:$at, board:{tasks:[{id:"t1", short:"One", status:"Building", lane:"j-named"},
   {id:"t2", short:"Two", status:"Merged", lane:"j-ask"}], decisions:[]}}' > "$H/projects/s-b.json"
 doc="$(lib cmd_hub_export 2>/dev/null | jq -c '.projects[] | select(.id == "s-b")')"
-t "a job that waits on a person is listed although the board shows tracks" '[.jobsWaiting[] | "\(.id)=\(.attention)=\(.attentionState)"] | sort == ["j-ask=question=needs-you","j-perm=approval=needs-you"]' "$doc"
-t "a job named by an open track marks that track instead of being listed twice" '.lanes[] | select(.id == "t1") | .attention == "question" and .attentionState == "needs-you"' "$doc"
+t "stopped jobs without an actionable prompt go to the lead" '[.jobsWaiting[] | "\(.id)=\(.attention)=\(.attentionState)=\(.ask)"] | sort == ["j-ask=question=stuck=lead","j-perm=approval=stuck=lead"]' "$doc"
+t "a job named by an open track marks that track instead of being listed twice" '.lanes[] | select(.id == "t1") | .attention == "question" and .attentionState == "stuck" and .ask == "lead"' "$doc"
 t "a merged track is not reopened by an old job" '.lanes[] | select(.id == "t2") | .attention == "finished"' "$doc"
 t "no working field leaks into the export" 'has("_jobs") | not' "$doc"
 two="$(lib _osrc_hub_group '[{"id":"a","projectKey":"k","lanes":[],"decisions":[],"_jobs":[{"id":"x","state":"approval"}]},{"id":"b","projectKey":"k","lanes":[{"id":"y","status":"Building","proof":{"stopped":true}}],"decisions":[],"proofStops":[]}]')"
