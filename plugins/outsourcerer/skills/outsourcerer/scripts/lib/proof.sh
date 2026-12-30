@@ -95,6 +95,7 @@ _osrc_proof_clear_fails() {
 _osrc_proof_settle() { # <lane> <pass|fail|keep> <record> [<dir> <its inode>]: rc 125 when that folder is gone
   local lane="$1" rec="$3" f n
   [ -z "${5:-}" ] || [ "$(ls -di "$4" 2>/dev/null)" = "$5" ] || return 125
+  _osrc_proof_current "$lane" "$rec" || return 125
   f="$(_osrc_proof_file "$lane")"
   case "$2" in
     pass) osrc_proof_stopped "$lane" || _osrc_proof_clear_fails "$lane" || return 1 ;;
@@ -238,8 +239,11 @@ _osrc_proof_lane_check() { # <lane> <dir> [start|force]
     [ "$ended" = true ] && [ "${3:-}" = start ] || return 0
   fi
   echo "proof: $lane was ${b:-detached} at $d$( [ "$ended" != true ] || printf ' (its session ended)'); this is ${br:-detached} at $top, a new lane: its old pin, rounds and proof are cleared" >&2
-  rm -f "$(_osrc_proof_dir "$lane")"/{base.json,proof.json,rounds.json,needs-you.json,SENDBACK.md,blocked.json} 2>/dev/null
-  return 0
+  _osrc_proof_clear_lane "$lane"
+}
+
+_osrc_proof_clear_lane() {
+  rm -f "$(_osrc_proof_dir "$1")"/{base.json,proof.json,rounds.json,needs-you.json,SENDBACK.md,blocked.json} 2>/dev/null
 }
 
 # The checkout continues the lane that pinned <sha> on <branch>: same branch, the old lane had moved past
@@ -380,11 +384,11 @@ _osrc_proof_stamp_of() { # <proof-json> -> one line for review items and Mission
 }
 
 _osrc_proof_gone() { # <proof-dir>: drop what the run left there
-  rm -f "$1"/run.$$.*.log 2>/dev/null; rmdir "$1" 2>/dev/null; echo "proof: the checkout was removed during the run; nothing recorded" >&2
+  rm -f "$1"/run."${_PR_RUN:-$$}".*.log 2>/dev/null; rmdir "$1" 2>/dev/null; echo "proof: the checkout or registration changed during the run; nothing recorded" >&2
 }
 
 # The engine behind `proof run` and the remote READY runner. Writes proof.json, counts the round.
-# rc 0 proved | 1 failed | 2 usage | 4 stopped after the round cap.
+# rc 0 proved | 1 failed | 2 usage | 4 stopped after the round cap | 125 canceled.
 # Inputs via _PR_* globals so the remote runner (bash 3.2, no namerefs) can call it too.
 _osrc_proof_exec() { # <lane> <dir> <head> <base> <method> <reason> <source> <cmd>...
   local lane="$1" dir="$2" head="$3" base="$4" method="$5" reason="$6" source="$7" pdir log i=0 c ok=true rc dirty=false
@@ -405,9 +409,9 @@ _osrc_proof_exec() { # <lane> <dir> <head> <base> <method> <reason> <source> <cm
   _PR_CMDS='[]'; _PR_GUARDS='"unavailable"'
   local own=""; [ -z "$dir" ] || own="$(ls -di "$dir" 2>/dev/null)"
   for c in "$@"; do
-    i=$((i + 1)); log="$pdir/run.$$.$i.log"
+    i=$((i + 1)); log="$pdir/run.${_PR_RUN:-$$}.$i.log"
     case "$c" in
-      verify@*) vtmp="$pdir/verify.$$"
+      verify@*) vtmp="$pdir/verify.${_PR_RUN:-$$}"
         git -C "$dir" show "${c#verify@}:.outsourcerer/verify" > "$vtmp" 2>/dev/null && chmod 700 "$vtmp" \
           && _osrc_proof_one "$dir" "$(_osrc_q "$vtmp")" "$log" ".outsourcerer/verify (from ${c#verify@})" \
           || { ok=false; [ -s "$vtmp" ] || why="could not read .outsourcerer/verify from ${c#verify@}"; }
@@ -437,7 +441,8 @@ _osrc_proof_exec() { # <lane> <dir> <head> <base> <method> <reason> <source> <cm
     + {reviewer_required:((($guards|type) == "object" and $guards.reviewer_required == true) or $changed
                           or $method == "none" or $method == "review")}')"
   stamp="$(_osrc_proof_stamp_of "$rec")"
-  rec="$(jq -c --arg s "$stamp" '. + {stamp:$s}' <<<"$rec")"
+  rec="$(jq -c --arg s "$stamp" --arg reg "${_PR_REGISTRATION:-}" --arg run "${_PR_RUN:-}" '
+    . + {stamp:$s} + (if $reg == "" then {} else {registration:$reg,run:$run} end)' <<<"$rec")"
   local drive_report with_drive
   if declare -F _osrc_drive_proof >/dev/null && drive_report="$(_osrc_drive_proof "$dir" "$base")" \
       && with_drive="$(printf '%s\n%s\n' "$rec" "$drive_report" | jq -ecs '.[0] + {drive:.[1]}')"; then
@@ -448,11 +453,11 @@ _osrc_proof_exec() { # <lane> <dir> <head> <base> <method> <reason> <source> <cm
     # Only a run that proved something resets the count; an unverified hand-in never clears failed rounds.
     case "$method" in none|review) ;; *) count=pass ;; esac
   elif [ -z "$nocount" ]; then count=fail; fi
-  rc=0; rec="$(_osrc_proof_locked "$lane" _osrc_proof_settle "$lane" "$count" "$rec" "$dir" "$own")" || rc=$?
+  rc=0; rec="$(_osrc_proof_for_run "$lane" _osrc_proof_locked "$lane" _osrc_proof_settle "$lane" "$count" "$rec" "$dir" "$own")" || rc=$?
   [ "$rc" != 125 ] || { _osrc_proof_gone "$pdir"; return 125; }
   [ "$rc" = 0 ] && [ -n "$rec" ] \
     || { echo "proof: could not save $(_osrc_proof_file "$lane")" >&2; return 2; }
-  rm -f "$pdir"/run.$$.*.log 2>/dev/null
+  rm -f "$pdir"/run."${_PR_RUN:-$$}".*.log 2>/dev/null
   _PR_RECORD="$rec"
   if declare -F osrc_proof_observe_run >/dev/null; then osrc_proof_observe_run "$lane" "$dir" "$head" "$base" "$rec"; fi
   if ! osrc_proof_stopped "$lane"; then [ "$ok" = true ] && return 0; return 1; fi
@@ -538,6 +543,7 @@ _osrc_proof_branch_start() { # <dir>
 
 _osrc_proof_run() {
   local lane="" dir="" base="" method="" reason="" json="" head src vb cc rc=0
+  local _PR_RECORD="" _PR_REGISTRATION="" _PR_RUN=""
   _PR_ARGS=()
   while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -557,6 +563,7 @@ _osrc_proof_run() {
   if [ -z "$lane" ]; then lane="${OUTSOURCERER_TMUX:-}"; fi
   if [ -z "$lane" ]; then lane="$(git -C "$dir" rev-parse --abbrev-ref HEAD 2>/dev/null | tr '/' '-')"; fi
   _osrc_proof_id_ok "$lane" || die "proof run: bad lane id '$lane' (pass --lane, letters/digits/._- only)"
+  _PR_REGISTRATION="$(jq -r '.registration // ""' "$OSRC_HOME/remote/$lane.json" 2>/dev/null)" || _PR_REGISTRATION=""
   local pin pinned="" want="" prc=0 ls
   _osrc_proof_lane_check "$lane" "$dir" || exit 4
   # Inside a lane the pinned base is the base: --base is ignored (never an error, so the lane's rerun works).
@@ -621,8 +628,8 @@ _osrc_proof_run() {
   esac
   if [ "${#_PR_ARGS[@]}" -gt 0 ]; then _osrc_proof_exec "$lane" "$dir" "$head" "$base" "$method" "$reason" "$src" "${_PR_ARGS[@]}" || rc=$?
   else _osrc_proof_exec "$lane" "$dir" "$head" "$base" "$method" "$reason" "$src" || rc=$?; fi
-  case "$rc" in 2|4) return "$rc" ;; esac
-  if [ -n "$json" ]; then cat "$(_osrc_proof_file "$lane")"; return "$rc"; fi
+  case "$rc" in 2|4|125) return "$rc" ;; esac
+  if [ -n "$json" ]; then printf '%s\n' "$_PR_RECORD"; return "$rc"; fi
   printf '%s @ %s: %s\n' "$lane" "${head:0:7}" "$(jq -r .stamp <<<"$_PR_RECORD")"
   printf 'proof: %s\n' "$(_osrc_proof_file "$lane")"
   if [ "$rc" != 0 ]; then
@@ -676,7 +683,7 @@ _osrc_proof_same_repo() { # <lane> <proof-dir>
 # The stamp for exactly <head>: a proof of another sha says nothing about this one.
 osrc_proof_stamp_for() { # <lane> <head>
   local f; f="$(_osrc_proof_file "$1")"
-  if [ -f "$f" ] && [ "$(jq -r '.head // ""' "$f")" = "$2" ]; then jq -r '.stamp // ""' "$f"; else printf 'unproved at %s' "${2:0:7}"; fi
+  if [ -f "$f" ] && [ "$(jq -r '.head // ""' "$f")" = "$2" ] && _osrc_proof_current "$1" "$(cat "$f")"; then jq -r '.stamp // ""' "$f"; else printf 'unproved at %s' "${2:0:7}"; fi
 }
 
 # The READY / done gate. rc 0 prints the stamp; rc 1 prints why the hand-in goes back; rc 2 = stopped.
@@ -687,6 +694,7 @@ osrc_proof_gate() { # <lane> [head]
   f="$(_osrc_proof_file "$lane")"
   [ -f "$f" ] || { printf 'no proof.json for %s: run `%s proof run --lane %s` in the lane worktree' "$lane" "$(_osrc_self)" "$lane"; return 1; }
   p="$(cat "$f")"
+  _osrc_proof_current "$lane" "$p" || { printf 'proof belongs to a previous registration, rerun proof'; return 1; }
   if [ -z "$head" ]; then
     head="$(git -C "$(jq -r '.dir // ""' <<<"$p")" rev-parse -q --verify HEAD 2>/dev/null)" \
       || { printf 'the proof checkout %s is gone; rerun proof' "$(jq -r .dir <<<"$p")"; return 1; }
@@ -771,6 +779,31 @@ osrc_proof_handin() { # <lane> <fingerprint>
 }
 
 # ---- remote lanes (lib/remote.sh): the orchestrator proves a cloud lane's READY sha itself --------------
+osrc_proof_remote_register() {
+  local d; d="$(_osrc_proof_dir "$1")"
+  [ -d "$d" ] || return 0
+  _osrc_proof_locked "$1" _osrc_proof_clear_lane "$1"
+}
+
+_osrc_proof_current() { # <lane> <record>
+  local f="$OSRC_HOME/remote/$1.json" reg=""
+  [ ! -f "$f" ] || reg="$(jq -r '.registration // ""' "$f")" || return 1
+  [ "$(jq -r '.registration // ""' <<<"$2")" = "$reg" ]
+}
+
+# The poller already owns the lane for synchronous proofs. Background runners reacquire
+# it only while pinning the base or committing proof, never while running the command.
+_osrc_proof_for_run() {
+  local id="$1" lk="$OSRC_HOME/remote/$1.lock" rc=125; shift
+  if [ -z "${_PR_RUN:-}" ]; then "$@"; return $?; fi
+  _osrc_lock "$lk" || return 2
+  if _osrc_lane_owns_check "$id" "$_PR_REGISTRATION" "$_PR_RUN"; then
+    rc=0; "$@" || rc=$?
+  fi
+  _osrc_unlock "$lk" || return 2
+  return "$rc"
+}
+
 # A cloud lane cannot write this machine's proof folder, so READY runs the proof here, in the throwaway
 # worktree remote.sh already makes for --done-when. The base branch is fetched into the lane cache as
 # refs/heads/osrc-base so .outsourcerer/verify is read from the base, never from the lane's branch.
@@ -787,12 +820,14 @@ _osrc_proof_remote_base() { # <id> <lane-json> <cache> -> prints the pinned base
 # No --done-when on the lane: with a verify script on base, run it (rc0, _PR_REMOTE_CHECK set); with
 # nothing to run, record an honest method-none proof so the lane is reviewed and stamped unverified.
 osrc_proof_remote_ready() { # <id> <lane-json> <head>
-  local _PR_OBSERVE_STAGE=ready
+  local _PR_OBSERVE_STAGE=ready _PR_REGISTRATION
   local id="$1" f="$2" head="$3" cache
+  _PR_REGISTRATION="$(jq -r '.registration // ""' "$f")" || return 2
   _PR_REMOTE_CHECK=""; _PR_REMOTE_DETECTED=""; _PR_BASE_REF=""
   _osrc_proof_id_ok "$id" || return 1
   # Proved by hand on this sha already: keep that proof. A failing one sends the READY back (rc 2).
-  if [ "$(jq -r '.head // ""' "$(_osrc_proof_file "$id")" 2>/dev/null)" = "$head" ]; then
+  if jq -e --arg h "$head" --arg reg "$_PR_REGISTRATION" '.head == $h and (.registration // "") == $reg' \
+      "$(_osrc_proof_file "$id")" >/dev/null 2>&1 && ! jq -e '.ended == true' "$(_osrc_proof_dir "$id")/base.json" >/dev/null 2>&1; then
     ! declare -F osrc_proof_observe_ready >/dev/null || osrc_proof_observe_ready "$id" "$head"
     osrc_proof_gate "$id" "$head" >/dev/null && return 1
     OSRC_PROOF_NO_SEND=1 osrc_proof_sendback "$id" "READY ${head:0:7}: $(osrc_proof_gate "$id" "$head")" "remote:$head"
@@ -805,12 +840,12 @@ osrc_proof_remote_ready() { # <id> <lane-json> <head>
   local bsha
   if cache="$(_osrc_lane_cache "$id" "$f" 2>/dev/null)" && bsha="$(_osrc_proof_remote_base "$id" "$f" "$cache")" \
      && git --git-dir="$cache" cat-file -e "$bsha:.outsourcerer/verify" 2>/dev/null; then
-    _PR_REMOTE_CHECK=__osrc_verify__; return 0
+    _PR_REMOTE_BASE="$bsha"; _PR_REMOTE_CHECK=__osrc_verify__; return 0
   fi
   local looked="the base could not be fetched, so nothing was looked for"
   if [ -n "${bsha:-}" ] && declare -F _osrc_proof_detect >/dev/null 2>&1; then   # lib/proof-detect.sh
     if _osrc_proof_detect "$cache" "$bsha"; then
-      _PR_REMOTE_CHECK="$_PR_DETECT_CMD"; _PR_REMOTE_DETECTED="$_PR_DETECT_CMD"; return 0
+      _PR_REMOTE_BASE="$bsha"; _PR_REMOTE_CHECK="$_PR_DETECT_CMD"; _PR_REMOTE_DETECTED="$_PR_DETECT_CMD"; return 0
     fi
     looked="$_PR_DETECT_WHY"
   fi
@@ -822,7 +857,12 @@ osrc_proof_remote_run() { # <id> <worktree> <head> <check|__osrc_verify__> <log>
   local _PR_OBSERVE_STAGE=ready _PR_RECORD=""
   local id="$1" wt="$2" head="$3" check="$4" log="$5" cache="$6" base="" method=tests rc=0 src=remote-check _PR_WATCH=""
   _PR_ARGS=()
-  base="$(_osrc_proof_remote_base "$id" "$(_osrc_lane_json "$id")" "$cache")" || base=""
+  base="${_PR_REMOTE_BASE:-}"
+  if [ -z "$base" ]; then
+    base="$(_osrc_proof_for_run "$id" _osrc_proof_remote_base "$id" "$(_osrc_lane_json "$id")" "$cache")" || {
+      case $? in 1) base="" ;; *) return 125 ;; esac
+    }
+  fi
   _PR_BASE_REF="$(jq -r '.base // "main"' "$(_osrc_lane_json "$id")" 2>/dev/null)"
   if [ -n "$base" ] && git -C "$wt" cat-file -e "$base:.outsourcerer/verify" 2>/dev/null; then _PR_ARGS+=("verify@$base"); method=verify-run; fi
   [ "$check" = __osrc_verify__ ] || _PR_ARGS+=("$check")
@@ -836,7 +876,7 @@ osrc_proof_remote_run() { # <id> <worktree> <head> <check|__osrc_verify__> <log>
   fi
   OSRC_PROOF_CMD_SECS="${OSRC_CHECK_TIMEOUT:-900}" _osrc_proof_exec "$id" "$wt" "$head" "$base" "$method" "" "$src" "${_PR_ARGS[@]}" >>"$log" 2>&1 || rc=$?
   if [ -z "$_PR_RECORD" ] && declare -F osrc_proof_observe >/dev/null; then osrc_proof_observe ready "$id" "$wt" "$head" "$base" "$rc"; fi
-  jq -r '.stamp, (.commands[] | "--- " + .cmd + " (exit " + (.exit|tostring) + ")", .tail[])' "$(_osrc_proof_file "$id")" >>"$log" 2>/dev/null
+  [ -z "$_PR_RECORD" ] || jq -r '.stamp, (.commands[] | "--- " + .cmd + " (exit " + (.exit|tostring) + ")", .tail[])' <<<"$_PR_RECORD" 2>/dev/null >>"$log"
   return "$rc"
 }
 

@@ -923,29 +923,35 @@ that record, without the network.
 | ready | MERGE or BLOCK, or the head already landed | done | `_osrc_remote_state_rec` |
 | failed | a new push | live | `_osrc_remote_state_rec` |
 | live | no push and no review verdict for a day: listed as stale, shown as parked, not counted as working | live | `_osrc_lane_moving` |
-| live | branch deleted after its head merged | done | `_osrc_remote_state_rec` |
-| failed | its deleted head proves merged: landed record, base branch, or the merged PR of an approved head | done | `_osrc_remote_state_rec` |
-| live | `lane rm` | gone | `osrc_remote_state` |
+| live | deleted head is in the configured base, even without a review item | done | `_osrc_remote_state_rec` |
+| failed | deleted head has a landed record, merged review, base ancestry, or approval and a merged PR matching repo, branch, full head and base | done | `_osrc_remote_state_rec` |
+| live | `lane rm` under the poll lock, after any collection and enqueue | gone | `osrc_remote_state` |
 | failed | `lane rm` | gone | `osrc_remote_state` |
 | ready | `lane rm` | gone | `osrc_remote_state` |
 
 ## Remote check
 
-The lane lock serializes collection of `check.state`. A lost pid leaves room for a late
+Registration, removal and polling through review enqueue all hold the lane lock.
+A new lane has `check: null` until its first check. Each check has its own checkout,
+log and result under `remote/checks/<id>/`.
+The run name includes the registration. Only pre-existing lanes without a registration
+read the old head-based result, until their next check starts. A lost pid leaves room for a late
 result for the check timeout (default 900 seconds) plus 60 seconds. Expiry records a failure
 without signaling or relaunching an unidentified process. Only a current passing head queues review.
 
-<!-- machine: remote_check; files: lib/remote.sh; start: absent; final: done; derived: absent -->
+<!-- machine: remote_check; files: lib/remote.sh; start: absent; final: done -->
 
 | From | Event | To | Code |
 |---|---|---|---|
 | absent | READY needs a check | running | `_osrc_lane_check_start` |
 | absent | Cannot fetch branch, record 125 | done | `_osrc_lane_check_start` |
 | running | Resume polling without result, runner live or within grace | running | `_osrc_lane_check_collect` |
-| running | A result left by another run of the same lane and head is ignored | running | `_osrc_lane_check_result` |
+| running | Another run can only publish to its own result path | running | `_osrc_lane_check_result` |
+| running | A new READY push starts a separate check, retiring the previous run | running | `_osrc_lane_check_start` |
 | running | Pass, failure, timeout, canceled runner or invalid result | done | `_osrc_lane_check_collect` |
 | running | Crash before pid saved, missing result past grace or damaged timestamp without pid | done | `_osrc_lane_check_collect` |
-| running | `lane rm`: the runner sees its folder gone, stops its own group and writes no result | absent | `_osrc_lane_check_run` |
+| running | Removed before setup or proof publication, ownership check fails | absent | `_osrc_lane_owns_check` |
+| running | Removed during execution, the runner sees its folder gone and stops its own group | absent | `_osrc_lane_check_run` |
 | done | `lane rm` | absent | `_osrc_lane_rm` |
 | done | Retry on a new READY head | running | `_osrc_lane_check_start` |
 
@@ -1481,9 +1487,11 @@ It has no timer or cancellation command. The critical disk floor still applies.
 
 The check record and failure counter have different lifetimes. A valid stamp requires the same
 checkout and head. Review-only methods leave the counter alone and still require review.
-A canceled or interrupted run can leave a previous stamp. Concurrent writers replace whole files.
+A canceled run returns 125 without emitting a previous stamp. The old record can remain on disk.
+Remote proof requires the current registration. A background writer checks run ownership
+under the lane lock before pinning the base or saving proof and rounds.
 
-<!-- machine: proof_stamp; files: lib/proof.sh; start: missing; final: passed; derived: missing stale -->
+<!-- machine: proof_stamp; files: lib/proof.sh; start: missing; final: passed; derived: stale -->
 
 | From | Event | To | Code |
 |---|---|---|---|
@@ -1491,6 +1499,9 @@ A canceled or interrupted run can leave a previous stamp. Concurrent writers rep
 | missing | Run accepted and stamp saved | passed | `_osrc_proof_exec` |
 | failed | Retry succeeds | passed | `_osrc_proof_exec` |
 | passed | Changed checkout or head | stale | `osrc_proof_gate` |
+| passed | Registration ended, even at the same head | stale | `_osrc_proof_current` |
+| stale | Registration starts with a fresh pin and proof history | missing | `osrc_proof_remote_register` |
+| passed | Retry canceled before saving, previous record unchanged | passed | `_osrc_proof_run` |
 | passed | Later check fails | failed | `_osrc_proof_exec` |
 | stale | Resume with a new run | passed | `_osrc_proof_exec` |
 | passed | Missing or damaged proof cannot establish a pass | missing | `osrc_proof_gate` |
@@ -1511,11 +1522,13 @@ count but cannot leave an older pass standing.
 | clear | Failed check, timeout counted as failure or stale hand-in | retry | `_osrc_proof_note_fail` |
 | retry | Still under cap, duplicate key or unverified method | retry | `_osrc_proof_exec` |
 | retry | Verified pass | clear | `_osrc_proof_note_pass` |
+| retry | New remote registration starts a separate round count | clear | `osrc_proof_remote_register` |
 | stopped | Another run that was already going passes | stopped | `_osrc_proof_settle` |
 | retry | Failure reaches cap or damaged rounds on resume | stopped | `_osrc_proof_rounds` |
 | clear | Cap of one reached or damaged record after crash | stopped | `_osrc_proof_rounds` |
 | stopped | Retry refused even with an earlier good stamp | stopped | `osrc_proof_gate` |
 | stopped | Person reviews and runs proof reset | clear | `cmd_proof` |
+| stopped | A separate remote registration starts with no failed rounds | clear | `osrc_proof_remote_register` |
 
 ## Default proof observations
 

@@ -116,6 +116,12 @@ _osrc_net() { # <command> [args...]
   python3 -I - "${OSRC_NET_TIMEOUT:-20}" "$@" <<'PY'
 import os, signal, subprocess, sys
 secs, argv = float(sys.argv[1]), sys.argv[2:]
+# The hub's cached PR list must identify both sides of each merge.
+if argv[:3] == ["gh", "pr", "list"] and "--json" in argv:
+    i = argv.index("--json") + 1
+    fields = argv[i].split(",")
+    if "mergedAt" in fields and "headRefName" in fields:
+        argv[i] = ",".join(fields + [f for f in ("headRefOid", "baseRefName") if f not in fields])
 try:
     p = subprocess.Popen(argv, stdin=subprocess.DEVNULL, start_new_session=True)
 except OSError as e:
@@ -201,6 +207,7 @@ _osrc_lane_poll() {
   f="$(_osrc_lane_json "$id")"; [ -f "$f" ] || return 1
   lk="$OSRC_HOME/remote/$id.lock"
   _osrc_lock "$lk" || return 0
+  [ -f "$f" ] || { _osrc_unlock "$lk"; return 1; }
   now="$(_osrc_now)"; poll="${OSRC_REMOTE_POLL_SECS:-60}"
   _osrc_lane_check_collect "$id" "$f" "$now"
   last="$(jq -r '.last_poll_ts // 0' "$f")"
@@ -390,11 +397,11 @@ _osrc_lane_poll_err() { # <id> <json> <now> <kind> <msg>
 # Done contract: run `--done-when check:"CMD"` on the READY sha in a throwaway worktree before the
 # reviewer is spent on it. The check runs in the BACKGROUND, detached from the caller's pipes, so
 # osrc_remote_events never blocks on it: the lane reads `live` with check.state=running until the
-# runner writes remote/<id>-<sha7>.rc, which the next poll collects. Pass -> enqueue; fail or a dead
+# runner writes its own result, which the next poll collects. Pass -> enqueue; fail or a dead
 # runner -> `failed` event, no review spent. NOTE the command executes code pushed by the remote lane,
 # on this machine, with the user's own rights and no sandbox.
 _osrc_lane_check_and_enqueue() { # <id> <json> <head> <now>
-  local id="$1" f="$2" head="$3" now="$4" check
+  local id="$1" f="$2" head="$3" now="$4" check _PR_REMOTE_BASE="" _PR_REMOTE_DETECTED=""
   check="$(jq -r '.done_when // ""' "$f")"
   if [ -z "$check" ] && type osrc_proof_remote_ready >/dev/null 2>&1; then
     osrc_proof_remote_ready "$id" "$f" "$head"; case $? in 0) check="$_PR_REMOTE_CHECK" ;; 2) _osrc_jq_set "$f" --arg h "$head" '.proof_back=$h'; return 0 ;; esac   # lib/proof.sh
@@ -404,42 +411,56 @@ _osrc_lane_check_and_enqueue() { # <id> <json> <head> <now>
   _osrc_review_enqueue "$id" "$head" "$(jq -r '.brief // ""' "$f")" auto >/dev/null 2>&1 || true
 }
 
+_osrc_lane_token() { python3 -I -c 'import uuid; print(uuid.uuid4().hex)'; }
+
 _osrc_lane_check_start() { # <id> <json> <head> <now> <command>
-  local id="$1" f="$2" head="$3" now="$4" check="$5" sha7 cache log rcfile pid run="$4-$RANDOM$RANDOM"
-  sha7="${head:0:7}"; log="$OSRC_HOME/remote/$id-$sha7.check.log"; rcfile="$OSRC_HOME/remote/$id-$sha7.rc"
-  if ! cache="$(_osrc_lane_cache "$id" "$f")"; then
+  local id="$1" f="$2" head="$3" now="$4" check="$5" cache log rcfile pid run reg dir
+  reg="$(jq -r '.registration // ""' "$f")"
+  if [ -z "$reg" ]; then
+    # Upgrade a legacy lane only when launching its next check. Its old runner can still finish.
+    reg="$(_osrc_lane_token)" && _osrc_jq_set "$f" --arg r "$reg" '.registration=$r' || return 1
+  fi
+  dir="$OSRC_HOME/remote/checks/$id"
+  if ! run="$(_osrc_lane_token)" || ! mkdir -p "$dir" || ! cache="$(_osrc_lane_cache "$id" "$f")"; then
     ! declare -F osrc_proof_observe >/dev/null || osrc_proof_observe ready "$id" "" "$head" "" 125
-    _osrc_jq_set "$f" --arg h "$head" --argjson now "$now" '.check={head:$h,state:"done",rc:125,ts:$now,log:"",pid:0,why:"could not fetch the branch to run the check"}'
+    _osrc_jq_set "$f" --arg h "$head" --argjson now "$now" '.check={head:$h,state:"done",rc:125,ts:$now,log:"",pid:0,why:"could not prepare the branch for the check"}'
     return 0
   fi
-  rm -f "$rcfile"
-  _osrc_jq_set "$f" --arg h "$head" --argjson now "$now" --arg log "$log" --arg run "$run" '.check={head:$h,state:"running",rc:null,ts:$now,log:$log,pid:0,why:"",run:$run}'
-  ( trap '' HUP; _osrc_lane_check_run "$id" "$cache" "$head" "$check" "$log" "$rcfile" "$run" ) </dev/null >/dev/null 2>&1 &
+  run="$reg-$run"; log="$dir/$run.check.log"; rcfile="$dir/$run.rc"
+  _osrc_jq_set "$f" --arg h "$head" --argjson now "$now" --arg log "$log" --arg run "$run" \
+    '.check={head:$h,state:"running",rc:null,ts:$now,log:$log,pid:0,why:"",run:$run}' || return 1
+  ( trap '' HUP; _osrc_lane_check_run "$id" "$cache" "$head" "$check" "$log" "$rcfile" "$run" "$reg" ) </dev/null >/dev/null 2>&1 &
   pid=$!; disown 2>/dev/null || true
   _osrc_jq_set "$f" --argjson pid "$pid" '.check.pid=$pid'
 }
 
-_osrc_lane_check_run() { # <id> <cache> <head> <command> <log> <rcfile> <run>   (background)
+_osrc_lane_owns_check() { # <lane> <registration> <run>
+  jq -e --arg reg "$2" --arg run "$3" '
+    (.registration // "") == $reg and .check.run == $run and .check.state == "running"
+  ' "$(_osrc_lane_json "$1")" >/dev/null 2>&1
+}
+
+_osrc_lane_check_run() { # <id> <cache> <head> <command> <log> <rcfile> <run> <registration>
   local id="$1" cache="$2" head="$3" check="$4" log="$5" rcfile="$6" run="${7:-}" wt rc=0 own=""
-  wt="$OSRC_HOME/remote/wt/$id-${head:0:7}"
-  mkdir -p "$OSRC_HOME/remote/wt"; rm -rf "$wt"
-  git --git-dir="$cache" worktree prune >/dev/null 2>&1   # a checkout `lane rm` deleted is still registered and would refuse this one
+  local _PR_REGISTRATION="$8" _PR_RUN="$run"
+  _osrc_lane_owns_check "$id" "$8" "$run" || return 0
+  wt="$OSRC_HOME/remote/checks/$id/$run"
   if git --git-dir="$cache" worktree add -q --detach "$wt" "$head" >"$log" 2>&1; then
     own="$(ls -di "$wt" 2>/dev/null)"
-    if type osrc_proof_remote_run >/dev/null 2>&1; then osrc_proof_remote_run "$id" "$wt" "$head" "$check" "$log" "$cache" || rc=$?
+    if ! _osrc_lane_owns_check "$id" "$8" "$run"; then rc=125
+    elif type osrc_proof_remote_run >/dev/null 2>&1; then osrc_proof_remote_run "$id" "$wt" "$head" "$check" "$log" "$cache" || rc=$?
     else _osrc_run_timeout "${OSRC_CHECK_TIMEOUT:-900}" "$wt" "$check" >>"$log" 2>&1 || rc=$?; fi
     # `lane rm` took the folder: no result to leave, and one there now belongs to a newer check of the same lane
     [ -n "$own" ] && [ "$(ls -di "$wt" 2>/dev/null)" = "$own" ] || { [ -e "$wt" ] || rm -f "$log"; return 0; }
     git --git-dir="$cache" worktree remove --force "$wt" >/dev/null 2>&1 || rm -rf "$wt"
-    git --git-dir="$cache" worktree prune >/dev/null 2>&1
   else
     rc=125
+    _osrc_lane_owns_check "$id" "$8" "$run" || return 0
     ! declare -F osrc_proof_observe >/dev/null || osrc_proof_observe ready "$id" "$cache" "$head" "" 125
   fi
-  # The lane may have been removed, or added again with another check, since this one ended. The result
-  # names its run, so even one written in that instant is never taken for the newer check's.
-  [ "$(jq -r '.check.run // ""' "$(_osrc_lane_json "$id")" 2>/dev/null)" = "$run" ] || return 0
-  printf '%s %s' "$rc" "$run" > "$rcfile.$run" && mv -f "$rcfile.$run" "$rcfile"
+  # Even a replacement after this read has a different result path.
+  _osrc_lane_owns_check "$id" "$8" "$run" || return 0
+  printf '%s %s' "$rc" "$run" > "$rcfile.tmp" && mv -f "$rcfile.tmp" "$rcfile"
 }
 
 _osrc_lane_check_result() { # <rcfile> <run> -> sets the caller's rc; rc 1 when this run has left no result yet
@@ -450,7 +471,9 @@ _osrc_lane_check_result() { # <rcfile> <run> -> sets the caller's rc; rc 1 when 
 _osrc_lane_check_collect() { # <id> <json> <now>   (called under the lane lock)
   local id="$1" f="$2" head sha7 rcfile rc="" pid run by=""
   [ "$(jq -r '.check.state // ""' "$f")" = running ] || return 0
-  head="$(jq -r '.check.head' "$f")"; sha7="${head:0:7}"; rcfile="$OSRC_HOME/remote/$id-$sha7.rc"; pid="$(jq -r '.check.pid // 0' "$f")"; run="$(jq -r '.check.run // ""' "$f")"
+  head="$(jq -r '.check.head' "$f")"; sha7="${head:0:7}"; pid="$(jq -r '.check.pid // 0' "$f")"; run="$(jq -r '.check.run // ""' "$f")"
+  if jq -e '.registration != null' "$f" >/dev/null; then rcfile="$OSRC_HOME/remote/checks/$id/$run.rc"
+  else rcfile="$OSRC_HOME/remote/$id-$sha7.rc"; fi
   _osrc_lane_check_result "$rcfile" "$run" || {
     # runner gone without a result (killed, reaped by a sandbox)? say so instead of waiting forever
     local why="check runner died before writing a result" limit="${OSRC_CHECK_TIMEOUT:-900}"
@@ -471,7 +494,7 @@ _osrc_lane_check_collect() { # <id> <json> <now>   (called under the lane lock)
     return 0
   }
   case "$rc" in ''|*[!0-9]*) rc=125 ;; esac
-  _osrc_jq_set "$f" --argjson rc "$rc" '.check.state="done" | .check.rc=$rc'
+  _osrc_jq_set "$f" --argjson rc "$rc" '.check.state="done" | .check.rc=$rc' || return 1
   [ "$rc" -eq 0 ] || ! type osrc_proof_sendback >/dev/null 2>&1 || OSRC_PROOF_NO_SEND=1 osrc_proof_sendback "$id" "proof failed on ${sha7}: $(osrc_proof_stamp "$id")" "remote:$head" counted
   # only a check on the CURRENT head may enqueue; a lane that has pushed since moved on
   if [ "$rc" -eq 0 ] && [ "$(jq -r '.head' "$f")" = "$head" ] && type _osrc_review_enqueue >/dev/null 2>&1; then
@@ -741,19 +764,26 @@ _osrc_lane_add() {
   transport="${rr%%	*}"; url="${rr#*	}"
   [ -z "$repo" ] || [ ! -d "$repo" ] || repo="$(cd "$repo" && pwd)"   # a local clone is read by later polls from any cwd
   mkdir -p "$(_osrc_rdir)" || die "cannot create $(_osrc_rdir)"
-  [ ! -e "$(_osrc_lane_json "$id")" ] || die "lane '$id' already exists (lane rm $id first)"
+  local lk="$OSRC_HOME/remote/$id.lock" reg
+  reg="$(_osrc_lane_token)" || die "cannot identify lane registration"
+  _osrc_lock "$lk" || die "lane '$id' is busy, try again"
+  [ ! -e "$(_osrc_lane_json "$id")" ] || { _osrc_unlock "$lk"; die "lane '$id' already exists (lane rm $id first)"; }
+  if declare -F osrc_proof_remote_register >/dev/null && ! osrc_proof_remote_register "$id"; then
+    _osrc_unlock "$lk"; die "cannot retire previous proof for '$id'"
+  fi
   now="$(_osrc_now)"
-  jq -n --arg id "$id" --arg branch "$branch" --arg repo "${repo:-$PWD}" --arg transport "$transport" --arg url "$url" \
+  jq -n --arg id "$id" --arg reg "$reg" --arg branch "$branch" --arg repo "${repo:-$PWD}" --arg transport "$transport" --arg url "$url" \
     --arg marker "$marker" --arg base "$base" --arg brief "$brief" --arg dw "$donewhen" --argjson now "$now" '
-    {id:$id, branch:$branch, repo:$repo, transport:$transport, url:$url, ready_marker:$marker, base:$base, brief:$brief,
+    {id:$id, registration:$reg, branch:$branch, repo:$repo, transport:$transport, url:$url, ready_marker:$marker, base:$base, brief:$brief,
      done_when:$dw, created_ts:$now, last_poll_ts:0, last_ok_ts:0, err_count:0, err_kind:"", err_msg:"",
      seen_branch:false, branch_deleted:false, head:"", head_msg:"", head_ready:false, last_push_ts:$now,
      ready_head:"", ready_ts:0, check:null}' > "$(_osrc_lane_json "$id").new" && mv -f "$(_osrc_lane_json "$id").new" "$(_osrc_lane_json "$id")" \
-    || die "could not write lane record"
-  [ -s "$(_osrc_lane_json "$id")" ] || die "lane record was not written"
-  _owner_record "$id" || { rm -f "$(_osrc_lane_json "$id")"; die "cannot register owner for $id"; }
+    || { _osrc_unlock "$lk"; die "could not write lane record"; }
+  [ -s "$(_osrc_lane_json "$id")" ] || { _osrc_unlock "$lk"; die "lane record was not written"; }
+  _owner_record "$id" || { rm -f "$(_osrc_lane_json "$id")"; _osrc_unlock "$lk"; die "cannot register owner for $id"; }
   printf 'lane %s registered: %s %s branch %s (READY marker: %s%s)\n' "$id" "$transport" "$url" "$branch" "$marker" "${donewhen:+, done-when check set}"
-  _osrc_lane_poll "$id" force
+  _osrc_lane_poll_locked "$id" "$(_osrc_lane_json "$id")" "$now"
+  _osrc_unlock "$lk"
   printf 'state: %s   (events: %s lane events)\n' "$(osrc_remote_state "$id")" "$(_osrc_self)"
 }
 
@@ -773,16 +803,22 @@ _osrc_lane_rm() {
   local id="${1:-}" d w h7='[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]'
   [ -n "$id" ] || die "lane rm <id>"
   _osrc_id_ok "$id" || die "bad lane id"
-  [ -f "$(_osrc_lane_json "$id")" ] || die "no lane '$id'"
-  rm -f "$(_osrc_lane_json "$id")"
-  rm -rf "$OSRC_HOME/remote/$id.git" "$OSRC_HOME/remote/$id.lock" "$OSRC_HOME/remote/.ev/$id"
+  local lk="$OSRC_HOME/remote/$id.lock" pending='^[0-9a-f]{7}\.rc\.[0-9]+-[0-9]+$'
+  _osrc_lock "$lk" || die "lane '$id' is busy, try again"
+  [ -f "$(_osrc_lane_json "$id")" ] || { _osrc_unlock "$lk"; die "no lane '$id'"; }
+  rm -f "$(_osrc_lane_json "$id")" || { _osrc_unlock "$lk"; die "cannot remove lane '$id'"; }
+  rm -rf "$OSRC_HOME/remote/checks/$id" "$OSRC_HOME/remote/$id.git" "$OSRC_HOME/remote/.ev/$id"
   rm -rf "$OSRC_HOME/cloud/$id.verify.git"   # the done check's scratch clone (lib/cloudrun.sh), ~70 MB
   rm -f "$OSRC_HOME/cloud/$id.done.sh"; ! type osrc_done_clear >/dev/null 2>&1 || { osrc_done_clear "$id" || echo "lane $id: done contract not cleared" >&2; }   # else a later done read re-clones it
   # exactly <id>-<sha7>: a bare "$id-*" glob would also hit lane "$id-other"
   for w in "$OSRC_HOME/remote/wt/$id"-$h7; do [ -e "$w" ] && rm -rf "$w"; done
-  for w in "$OSRC_HOME/remote/$id"-$h7.check.log "$OSRC_HOME/remote/$id"-$h7.rc "$OSRC_HOME/remote/$id"-$h7.rc.*; do [ -e "$w" ] && rm -f "$w"; done
+  for w in "$OSRC_HOME/remote/$id"-$h7.check.log "$OSRC_HOME/remote/$id"-$h7.rc; do [ -f "$w" ] && rm -f "$w"; done
+  for w in "$OSRC_HOME/remote/$id"-$h7.rc.*; do
+    [ -f "$w" ] && [[ "${w#"$OSRC_HOME/remote/$id-"}" =~ $pending ]] && rm -f "$w"
+  done
   for d in "$OSRC_HOME"/owners/*/"$id"; do [ -f "$d" ] && rm -f "$d" && { type osrc_hub_seen_lane >/dev/null 2>&1 && osrc_hub_seen_lane "$(basename "$(dirname "$d")")" "$id"; }; done
   type _osrc_review_lane_removed >/dev/null 2>&1 && _osrc_review_lane_removed "$id"
+  _osrc_unlock "$lk" || die "cannot release lane '$id'"
   echo "lane $id removed"
 }
 
