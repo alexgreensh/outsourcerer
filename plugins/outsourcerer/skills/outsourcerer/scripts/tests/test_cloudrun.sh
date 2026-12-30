@@ -86,7 +86,16 @@ case "${1:-}" in
   # Like the real CLI: the status line goes to STDERR, and signed out exits non-zero.
   login)  if [ "${FAKE_CODEX_SIGNED_OUT:-}" = 1 ]; then echo "Not logged in" >&2; exit 1; fi
           echo "Logged in using ChatGPT" >&2; exit 0 ;;
+  exec)
+    # 0.175+ surface: `codex exec --cloud [--env ENV_ID]`. FAKE_CODEX_LEGACY=1 is a 0.174 CLI,
+    # which has neither --cloud nor a working `codex cloud`.
+    for a in "$@"; do [ "$a" = "--help" ] && {
+        echo "codex exec [OPTIONS] [PROMPT]"
+        [ "${FAKE_CODEX_LEGACY:-}" = 1 ] || { echo "  --cloud"; echo "  --env <ENV_ID>"; }
+        echo "  --json"; exit 0; }; done
+    echo "Codex task started: https://chatgpt.com/codex/tasks/task_cloudrun1"; exit 0 ;;
   cloud)
+    [ "${FAKE_CODEX_LEGACY:-}" = 1 ] || { echo "error: unrecognized subcommand 'cloud'" >&2; exit 2; }
     for a in "$@"; do [ "$a" = "--help" ] && { echo "codex cloud exec [OPTIONS] [QUERY]"; echo "  --env <ENV_ID>"; echo "  --branch <BRANCH>"; exit 0; }; done
     echo "Codex task started: https://chatgpt.com/codex/tasks/task_cloudrun1"; exit 0 ;;
 esac
@@ -538,13 +547,14 @@ out="$( cd "$WORK" && bash -c '
 [ $rc -ne 0 ] && grep -q 'no usable hosted-session vehicle' <<<"$out" \
   && ok "vehicle: all missing -> auto refuses" || bad "vehicle: all-missing not refused (rc=$rc)"
 
-# claude missing -> auto skips to devin
+# claude missing -> auto skips to devin. A 0.175+ codex would take the lane here without an env
+# (it infers the project from the GitHub origin), so this pins a 0.174 CLI for the fallback path.
 : > "$OSRC_STUB_LOG"
 out="$( cd "$WORK" && OSRC_CLOUD_ACK=1 OSRC_CLOUD_LAUNCH_WAIT=8 bash -c '
   source "'"$SRC"'" >/dev/null 2>&1
   have() { case "$1" in claude) return 1 ;; *) command -v "$1" >/dev/null 2>&1 ;; esac; }
   SCRIPT_PATH="'"$SRC"'"; OSRC_HOME="'"$OSRC_HOME"'"; OSRC_STUB_LOG="'"$OSRC_STUB_LOG"'"
-  PATH="'"$STUB"':$PATH" _cloudrun_start t-skip --repo "'"$WORK"'" --base main --brief "'"$BRIEF"'" --vehicle auto --spend-ok
+  FAKE_CODEX_LEGACY=1 PATH="'"$STUB"':$PATH" _cloudrun_start t-skip --repo "'"$WORK"'" --base main --brief "'"$BRIEF"'" --vehicle auto --spend-ok
 ' 2>&1 )"; rc=$?
 [ $rc -eq 0 ] && grep -q 'devin session started' <<<"$out" \
   && ok "vehicle: missing claude -> auto skips to devin" || { bad "vehicle: skip-to-devin failed (rc=$rc)"; echo "SKIPDEBUG: $out" >&2; echo "STUBLOG: $(cat "$OSRC_STUB_LOG")" >&2; }
@@ -635,16 +645,25 @@ pf="$(echo "$sec" | grep -A1 -- '--prompt-file' | sed -n '2p' | tr -d '<>')"
 out="$(start_cloud t-codex --repo "$WORK" --base main --brief "$BRIEF" --vehicle codex --env env-test-9 2>&1)"; rc=$?
 [ $rc -eq 0 ] && ok "launch: codex start rc=0" || { bad "launch: codex rc=$rc"; echo "$out"; }
 sec="$(awk '/=== codex/{f=1;next}/=== /{f=0}f' "$OSRC_STUB_LOG")"
-grep -qx -- '<cloud>' <<<"$sec" && grep -qx -- '<exec>' <<<"$sec" && grep -q -- '<--env>' <<<"$sec" \
-  && ok "launch: codex argv = cloud exec --env" || bad "launch: codex argv wrong"
-grep -q 'env-test-9' <<<"$sec" && grep -qx -- '<--branch>' <<<"$sec" && grep -qx -- '<main>' <<<"$sec" \
-  && ok "launch: codex env id + branch passed" || bad "launch: codex env/branch missing"
+grep -qx -- '<exec>' <<<"$sec" && grep -qx -- '<--cloud>' <<<"$sec" && grep -q -- '<--env>' <<<"$sec" \
+  && ok "launch: codex argv = exec --cloud --env" || bad "launch: codex argv wrong"
+grep -q 'env-test-9' <<<"$sec" && ok "launch: codex env id passed" || bad "launch: codex env id missing"
+grep -qx -- '<--branch>' <<<"$sec" && bad "launch: --branch sent to a CLI that dropped it" \
+  || ok "launch: no --branch (0.175 removed it; the base travels in the task text)"
 grep -q 'Codex plan' <<<"$out" && ok "quota: codex plan disclosed" || bad "quota: codex plan missing"
 
 # codex without env id -> refused
 out="$(start_cloud t-codexnoenv --repo "$WORK" --base main --brief "$BRIEF" --vehicle codex 2>&1)"; rc=$?
+[ $rc -eq 0 ] && ok "codex 0.175+: no --env is fine (project inferred from the GitHub origin)" \
+  || { bad "codex 0.175+: launch without env failed (rc=$rc)"; echo "$out"; }
+: > "$OSRC_STUB_LOG"
+out="$(FAKE_CODEX_LEGACY=1 start_cloud t-codexlegacy --repo "$WORK" --base main --brief "$BRIEF" --vehicle codex --env env-legacy-1 2>&1)"; rc=$?
+sec="$(awk '/=== codex/{f=1;next}/=== /{f=0}f' "$OSRC_STUB_LOG")"
+grep -qx -- '<cloud>' <<<"$sec" && grep -q -- '<--branch>' <<<"$sec" && grep -qx -- '<main>' <<<"$sec" \
+  && ok "codex 0.174: legacy cloud exec still gets --env and --branch" || bad "codex 0.174: legacy argv wrong"
+out="$(FAKE_CODEX_LEGACY=1 start_cloud t-codexlegacy2 --repo "$WORK" --base main --brief "$BRIEF" --vehicle codex 2>&1)"; rc=$?
 [ $rc -ne 0 ] && grep -q 'environment id' <<<"$out" \
-  && ok "codex: missing --env refuses with reason" || bad "codex: missing env not refused (rc=$rc)"
+  && ok "codex 0.174: missing --env still refuses with reason" || bad "codex 0.174: missing env not refused (rc=$rc)"
 
 # ============================== registration hooks =====================================
 # L2 present: stub cmd_lane -> it is called with the lane-add contract
@@ -672,7 +691,7 @@ out="$(start_cloud t-l2fail --repo "$WORK" --base main --brief "$BRIEF" --vehicl
 # (a) lane-posture down marker on the claude-native lane (key cc)
 mkdir -p "$OSRC_HOME/lane-posture"
 printf '%s\n' "$(( $(date +%s) + 3600 ))" > "$OSRC_HOME/lane-posture/cc.down"
-out="$(start_cloud t-conserve --repo "$WORK" --base main --brief "$BRIEF" --vehicle auto --spend-ok 2>&1)"; rc=$?
+out="$(FAKE_CODEX_LEGACY=1 start_cloud t-conserve --repo "$WORK" --base main --brief "$BRIEF" --vehicle auto --spend-ok 2>&1)"; rc=$?
 rm -f "$OSRC_HOME/lane-posture/cc.down"
 [ $rc -eq 0 ] && grep -q 'devin session started' <<<"$out" \
   && ok "conserve: lane-posture cc.down -> auto picks devin" || bad "conserve: posture marker ignored (rc=$rc): $out"
@@ -681,7 +700,7 @@ rm -f "$OSRC_HOME/lane-posture/cc.down"
 out="$( cd "$WORK" && OSRC_CLOUD_ACK=1 OSRC_CLOUD_LAUNCH_WAIT=8 OSRC_CC_PRESSURE=80 bash -c '
   . "'"$SRC"'" >/dev/null 2>&1
   SCRIPT_PATH="'"$SRC"'"
-  PATH="'"$STUB"':$PATH" _cloudrun_start t-conserve2 --repo "'"$WORK"'" --base main --brief "'"$BRIEF"'" --vehicle auto --spend-ok
+  FAKE_CODEX_LEGACY=1 PATH="'"$STUB"':$PATH" _cloudrun_start t-conserve2 --repo "'"$WORK"'" --base main --brief "'"$BRIEF"'" --vehicle auto --spend-ok
 ' 2>&1 )"; rc=$?
 [ $rc -eq 0 ] && grep -q 'devin session started' <<<"$out" \
   && ok "conserve: claude window >= threshold -> auto picks devin" || bad "conserve: pressure ignored (rc=$rc): $out"
