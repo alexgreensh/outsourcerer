@@ -381,7 +381,7 @@ jq -cn --arg h "$dhead" '{prs:[{number:1,mergedAt:"then",headRefName:"cloud/del"
 [ "$(pr_state)" = $'STATE failed\nApproved' ] && ok "old PR, missing SHA and wrong base prove no merge" || bad "unrelated PR: $(pr_state)"
 jq -cn --arg h "$dhead" '[{number:4,mergedAt:"now",headRefName:"cloud/del",headRefOid:$h,baseRefName:"main"}]' > "$TMP/prs"
 GH_OUT="$TMP/prs" _osrc_hub_gh_fetch o/r "$prcache"
-grep 'pr list -R o/r' "$GH_LOG" | grep headRefOid | grep -q baseRefName && [ "$(pr_state)" = $'STATE done\nMerged' ] &&
+grep -q 'pr list -R o/r.*headRefOid.*baseRefName' "$GH_LOG" && [ "$(pr_state)" = $'STATE done\nMerged' ] &&
   ok "cache fetch and lane readers agree on exact merged PR" || bad "squash merge fields missing: $(pr_state)"
 ( _osrc_review_item_merged() { return 0; }; [ "$(osrc_remote_state del)" = done ] ) && ok "deleted after its head reached the base: done" || bad "a merged head reads failed"
 rm -f "$di"; jq '.landed=true' "$TMP/del.json" > "$OSRC_HOME/remote/del.json"
