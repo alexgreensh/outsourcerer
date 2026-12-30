@@ -18,9 +18,10 @@ generated brief, so the orchestrator never relays context by hand. Needs `jq`.
 
 | Command | What it does |
 |---|---|
-| `plan new <name> [--goal "..."] [--repo <path> \| --no-repo] [--base <branch>] [--no-use]` | Create a plan. Repo defaults to the git repo you are in (absolute toplevel); base defaults to its current branch. Becomes the current plan unless `--no-use`. Without a repo, ship tasks can be recorded but are refused at dispatch. |
+| `plan new <name> [--goal "..."] [--repo <path> \| --no-repo] [--base <branch>] [--no-use] [--share-findings \| --no-share-findings]` | Create a plan. Repo defaults to the git repo you are in (absolute toplevel); base defaults to its current branch. Becomes the current plan unless `--no-use`. Without a repo, ship tasks can be recorded but are refused at dispatch. |
 | `plan ls` | All plans, `*` on the current one, task counts by state. |
-| `plan show [name] [--json]` | Four buckets: **Captain's Call** (held + failed, with the release/retry command), **Done** (done, landed, canceled), **Underway** (running, verifying, with job id), **Next** (ready, and blocked with the blocking task and its state named). Then a `Dependencies` list (`t3 <- t1, t2`). |
+| `plan share <name> on\|off\|auto` | Set [sharing](parallel-and-fanout.md#share-findings-across-different-tasks) for future launches. Off also stops new posts. |
+| `plan status [name] [--json]` or `plan show [name] [--json]` | Finding counts and four buckets. **Captain's Call** (held + failed, with the release/retry command), **Done** (done, landed, canceled), **Underway** (running, verifying, with job id), **Next** (ready, and blocked with the blocking task and its state named). Then a `Dependencies` list (`t3 <- t1, t2`). |
 | `plan use <name>` | Set the current plan (`$OSRC_HOME/plans/current`; for an orchestrator session, its own pointer, see below). |
 | `plan rm <name> [--force]` | Delete a plan's records. Refuses while a task is running or verifying unless `--force`. Never touches git worktrees or branches. |
 | `plan run ...` | The scheduler, provided by `factory-flow.sh`. If that script is missing, it stops with "plan run needs factory-flow.sh next to outsourcerer.sh". |

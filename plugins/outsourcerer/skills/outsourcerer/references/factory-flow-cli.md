@@ -2,15 +2,18 @@
 
 Source: `scripts/factory-flow.sh`. Tests: `scripts/tests/test_factory_flow.sh` and `test_factory_flow_l5.sh`.
 
-## `plan start <plan> <tasks-file|-> [--goal "..."] [--max-parallel N] [--run] [--differ[=KIND]] [--dry-run]`
+## `plan start <plan> <tasks-file|-> [--goal "..."] [--max-parallel N] [--run] [--share-findings|--no-share-findings] [--differ[=KIND]] [--dry-run]`
 
 The one entry from a list of tasks to a running plan. One task per line; blank lines and `#` lines are skipped:
 
 ```
 <key> | <what to do> [| after=k1,k2] [| files=a/b.sh,docs/] [| shape=ship|scout] [| verb=...] [| model=...]
-      [| provider=...] [| judge=true|false] [| check="cmd"] [| retries=N] [| hold=question [| default=answer | until=+2h] [| risk=paid]]
+      [| provider=...] [| judge=true|false] [| independent=true|false] [| share=on|off] [| check="cmd"] [| retries=N] [| hold=question [| default=answer | until=+2h] [| risk=paid]]
 ```
 
+- Eligible workers can [share checked facts](parallel-and-fanout.md#share-findings-across-different-tasks).
+  Use `plan share <plan> on|off|auto` to change the saved choice. `share=off` excludes one task.
+  `independent=true` and review roles stay excluded even with an explicit request.
 - For independent opinions, `plan start opinions questions.txt --differ=plan --dry-run` previews
   [difference cards](parallel-and-fanout.md#different-angles-on-one-question). Give 2 to 8 rows
   distinct keys and the same question. Only `shape=scout`, `model` and `provider` are optional

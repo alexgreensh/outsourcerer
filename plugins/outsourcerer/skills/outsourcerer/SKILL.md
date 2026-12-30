@@ -26,6 +26,7 @@ Decide these yourself every time, without putting them to the user:
 - Which lane, model, effort, and verb a task gets, and whether to delegate it at all.
 - Branch, worktree, and version strategy. Which commit to cut from, what the next version number is.
 - Task order, parallelism, and when to fan out. Cut work into the most independent lanes and launch them together, never one by one; give ETAs in hours, never days, for work already in flight.
+- Leave [shared findings](references/parallel-and-fanout.md#share-findings-across-different-tasks) on for mapping one codebase, hunting related bugs, porting a change across consumers or splitting a feature. Use `--no-share-findings` for unrelated tasks, independent opinions, reviews or when one wrong claim could spread.
 - Cleanup of junk your own tooling produced: test litter, stale locks, stray job dirs, unrotated logs.
 - Whether a result is good enough, or goes back to the delegate for another pass.
 - Which bug to fix first when you find several.

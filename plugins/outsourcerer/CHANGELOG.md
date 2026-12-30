@@ -4,6 +4,7 @@ All notable changes to the Outsourcerer plugin are documented here.
 
 ## 0.23.0
 
+- **Related workers can share checked facts automatically** in a plan or a fanout task list. Independent opinions and reviews stay separate. Use `--no-share-findings` for unrelated work, or `plan share <plan> off` to stop new posts mid-run. Status shows how many findings were posted and read.
 - **New claim directories start in `own`.** Existing homes with a claims directory and no switch stay off. Confirm `disk sweep own` to enable cleanup of Outsourcerer's own output or narrow an earlier opt-in. Expanding to all claims still requires typing `disk sweep on`. Explicit `disk sweep off` survives upgrades.
 - **Finished lanes** can give back clean, merged worktrees after seven days at normal free space. If the job record is gone, `disk sweep` keeps the worktree and points to `cleanup`.
 - **Disk status** runs checks together, prints free space first and names unfinished checks within about 10 seconds. A listing timeout leaves the pressure monitor running.

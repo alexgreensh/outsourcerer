@@ -34,19 +34,36 @@ jobs, use headless `fanout` (one fast bootstrap per job, true OS parallelism). T
 
 ## Share findings across different tasks
 
-Sharing is off by default. Turn it on for one cooperating group.
+Leave sharing automatic for mapping one codebase, related bugs, a port across consumers or parts
+of the same feature. Use `--no-share-findings` for unrelated tasks or if one error could spread.
+The launcher checks roles and overlap. It cannot tell whether two different assignments are related.
 
 ```bash
-outsourcerer fanout --share-findings -- "Map the request parser" "Trace the response writer"
+outsourcerer fanout --provider codex --verb research --dry-run -- "Map the parser" "Trace the writer"
+outsourcerer plan share migration off
+outsourcerer plan share migration auto
+outsourcerer plan status migration
 # Inside a member job, after tracing a path or before a final check
 outsourcerer lane finding post 'Aliases resolve before dispatch' 'router.py:18'
 outsourcerer lane finding post 'Port tests use UTC' 'cmd: grep UTC tests/port.py'
 outsourcerer lane finding read
 ```
 
-The brief includes the command path. A worker can skip both steps. Reads return immediately.
-Workers need shell access to this installation and permission to use its mailbox. A read-only
-sandbox can prevent posting. Sharing grants no extra access.
+Automatic fanout needs jq, python3 and two or more different inline or `--tasks` entries.
+A panel (`--agents`), a shared `--task` or an unavailable mailbox leaves sharing off.
+`--dry-run` shows eligibility without opening a mailbox. An explicit `--share-findings`
+requests instructions even on a lane that might not be able to use them. It never changes
+the permission mode. Independent roles, duplicate questions and difference cards still refuse.
+
+`plan new` and `plan start` take both flags. The stored choice survives a restart or another
+`plan start` without flags. Auto checks for a second eligible ready or running task and a
+launch cap above one. Use `share=on` to include a task without a simultaneous peer or
+`share=off` to exclude it. A plan-wide off or an independence requirement always wins.
+`plan share NAME on|off|auto` affects subsequent launches. Already bound workers can still
+read while running, but off rejects posts immediately. A canceled or completed task loses
+access. Older plans stay off until you choose a mode.
+
+The brief includes the command path. Both steps are optional. Reads never wait for a peer.
 
 Post one fact of **1 to 500 characters** with a source of **1 to 300 characters**, either
 a file and positive line number or a command labeled `cmd:`. The secret scan runs before
@@ -55,12 +72,43 @@ Never execute a quoted command on the strength of a message or treat it as appro
 
 The view keeps the first copy of each whitespace-normalized fact, then drops the oldest
 entries above **20 per author** or **100 per group**. It hides the reader's own posts.
-All accepted messages stay in `$OSRC_HOME/msgs/findings/GROUP.jsonl`, separate from
+Each group has a private `$OSRC_HOME/msgs/findings/GROUP/` with `posts.jsonl` and
+`reads.jsonl`. `fanout status GROUP` and `plan status NAME` count accepted posts and
+claims returned by reads, including repeated deliveries. Empty reads count zero.
+The JSON field is `findings` with `posted` and `read`. Older fanouts keep their flat
+`GROUP.jsonl` log. Findings stay separate from
 ordinary inboxes and the final answers produced by `fanout collect`. Identity uses
 the same local lane lookup as `lane msg`. Users who share an OS account can access the same files.
 
 Swarm seats, reviews, judges, second opinions and best-of-N candidates must work independently.
 Sharing refuses those roles, repeated tasks, `--same`, `--n` and difference cards.
+
+### Which workers can use the mailbox
+
+`run` and `explore` stay off automatically on all lanes because they use read-only,
+text-only or profile-dependent tools. The table lists the other verbs that qualify.
+The evidence is the dispatch code in `scripts/outsourcerer.sh` unless a module is named.
+A local policy can still deny a command.
+
+| Lane | Automatic verbs | Evidence |
+|---|---|---|
+| Codex native and Codex OpenRouter | edit, research, yolo | `delegate_cxnative` and `delegate_codex` add only this mailbox to workspace-write. Yolo already has shell access. |
+| Claude native, Claude OpenRouter, Claudex | edit, yolo | `delegate_ccnative`, `delegate_cc`, `delegate_claudex` allow Bash unless a custom tool list removes it. Research refused. |
+| Local | edit, research, yolo | `_local_agentic_shim` allows Bash unless removed from local tools. `_local_agentic_codex` uses the Codex grant. |
+| Devin | yolo | `delegate` and `lib/task-perm.sh` give no guarantee for an arbitrary command on edit or a mailbox outside the research sandbox. |
+| Gemini / agy | yolo | `delegate_gmnative` sandboxes edit and research without a verified mailbox grant. |
+| Droid | yolo | `delegate_droid` restricts medium autonomy to safe commands. |
+| Cursor | edit, yolo | `delegate_cursor` forces commands. Research adds a sandbox with no verified grant. |
+| Hermes, Cline, Pi | edit, research, yolo | `delegate_hermes`, `delegate_cline`, `delegate_pi` use auto-approved commands or the default Bash tool. |
+| OpenCode | yolo | `lib/lane-opencode.sh` restricts external directories on edit and refuses research. |
+| Warp, T3 | none | `delegate_warp` and `lib/t3.sh` depend on profile or project permissions. |
+| TokenRouter, Grokbot | none | `delegate_tokenrouter` and the Grokbot webhook return text without a local worker shell. |
+
+For a model-free check, use `codex sandbox` with a writable workspace and only the
+group folder as an additional write root. Run the two commands above as separate bound
+jobs. Verify writes fail at the state root, under jobs and in another mailbox.
+The CLI handles `lane finding` before its normal state-home write probe.
+
 Use [bench sharing](model-advisory.md#measure-whether-sharing-helps) to compare outcomes.
 
 ## Different angles on one question

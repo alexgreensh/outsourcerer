@@ -222,8 +222,8 @@ the cheapest option. Use `estimate` when you already know the model and want a c
 ## Measure whether sharing helps
 
 `outsourcerer bench sharing` previews the experiment for free. The result is advice.
-Only [fanout --share-findings](parallel-and-fanout.md#share-findings-across-different-tasks)
-enables sharing for a job set.
+[Plans and fanout](parallel-and-fanout.md#share-findings-across-different-tasks) decide
+sharing separately. Their defaults do not affect the experiment.
 
 ```bash
 outsourcerer bench sharing
