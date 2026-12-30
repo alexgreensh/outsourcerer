@@ -18,9 +18,22 @@
 # plan to the end. A rerun reuses the plan and skips keys that are already task titles in it; a line
 # that changed since its task was added is refused (the plan would silently run the old spec).
 
+_plan_cli_help() {
+  cat <<'EOF'
+outsourcerer plan new <name> [--goal "..."] [--repo <path> | --no-repo] [--base <branch>] [--no-use] [--share-findings|--no-share-findings]
+outsourcerer plan ls
+outsourcerer plan show|status [name]
+outsourcerer plan share <name> on|off|auto
+outsourcerer plan use <name>
+outsourcerer plan rm <name> [--force]
+outsourcerer plan run [name] ...        plan auto [status|on|off] [name]   (needs factory-flow.sh)
+outsourcerer plan start <name> <tasks-file|-> [--dry-run] [--run] [--share-findings|--no-share-findings]
+EOF
+}
+
 _osrc_fs_usage() {
-  echo 'usage: plan start <plan> <tasks-file|-> [--goal "..."] [--max-parallel N] [--run] [--differ[=KIND]] [--dry-run]'
-  echo '  each line: <key> | <what to do> [| after=k1,k2] [| files=a,b] [| shape=ship|scout] [| judge=true] [| hold=question] ...'
+  echo 'usage: plan start <plan> <tasks-file|-> [--goal "..."] [--max-parallel N] [--run] [--share-findings|--no-share-findings] [--differ[=KIND]] [--dry-run]'
+  echo '  each line: <key> | <what to do> [| after=k1,k2] [| files=a,b] [| shape=ship|scout] [| judge=true] [| share=on|off] [| hold=question] ...'
 }
 
 # _osrc_fs_conflict <list-a> <list-b> (one path per line) -> "a -> b" for the first pair that is equal
@@ -89,11 +102,13 @@ _osrc_fs_parse() {
             case "$seen" in *" $a "*) ;; *) die "plan start: line $n ($key): after=$a names no earlier line (list a task before the tasks that wait for it)" ;; esac
           done ;;
         files) files="$v" ;;
+        share) case "$v" in on|off) extra="$extra--share$us$v$us" ;; *) die "plan start: line $n ($key): share needs on or off" ;; esac ;;
+        independent) case "$v" in true|false) extra="$extra--independent$us$v$us" ;; *) die "plan start: line $n ($key): independent needs true or false" ;; esac ;;
         judge) case "$v" in true|false) extra="$extra--judge$us$v$us" ;; *) die "plan start: line $n ($key): judge needs true or false" ;; esac ;;
         shape|verb|model|provider|check|retries) extra="$extra--$k$us$v$us" ;;
         hold) hq="$v"; extra="$extra--hold$us$v$us" ;;
         default|until|risk) hold="$hold--$k$us$v$us" ;;
-        *) die "plan start: line $n ($key): unknown field '$k' (after, files, shape, verb, model, provider, judge, check, retries, hold, default, until, risk)" ;;
+        *) die "plan start: line $n ($key): unknown field '$k' (after, files, shape, verb, model, provider, judge, independent, share, check, retries, hold, default, until, risk)" ;;
       esac
     done
     [ -z "$hold" ] || [ -n "$hq" ] || die "plan start: line $n ($key): default=, until= and risk= belong to a hold=question"
@@ -136,9 +151,10 @@ EOF
 cmd_plan_start() {
   local plan="" file="" goal="" max="" run=0 dry=0 rows key prompt after files extra hold tid deps a map=" " us out reuse=0 lh
   local -a args
-  local differ="" batch="" _dc_plan_card=null
+  local share_flag="" differ="" batch="" _dc_plan_card=null
   while [ $# -gt 0 ]; do
     case "$1" in
+      --share-findings|--no-share-findings) share_flag="$1"; shift ;;
       --differ) differ=auto; shift ;; --differ=?*) differ="${1#*=}"; shift ;;
       --goal) _factory_optval "$1" $# || return 1; goal="$2"; shift 2 ;;
       --max-parallel) _factory_optval "$1" $# || return 1; max="$2"; shift 2 ;;
@@ -156,6 +172,7 @@ cmd_plan_start() {
   if [ "$file" = - ]; then rows="$(_osrc_fs_parse /dev/stdin)" || return 1
   else [ -f "$file" ] || die "plan start: no such tasks file: $file"; rows="$(_osrc_fs_parse "$file")" || return 1; fi
   if [ -n "$differ" ]; then
+    [ "$share_flag" != --share-findings ] || _finding_refuse
     batch="$(_difference_plan "$differ")" || return 1
     if [ "$dry" = 1 ]; then printf '%s' "$batch" | _osrc_fp_jq -r '.cards[] | .label + "\n" + .body + "\n"'; fi
   fi
@@ -188,7 +205,8 @@ $rows
 EOF
     [ -z "$changed" ] || die "plan start: these lines changed since their tasks were added:$changed. The plan keeps the first version of each task. To add more tasks, put those lines back as they were and append the new lines, then rerun: outsourcerer plan start $plan $file (or add one task with: outsourcerer task add <key> --plan $plan --prompt \"...\"). Change an existing task with the task commands, or start the edited list under a new plan name."
     echo "plan '$plan' exists; tasks already in it are kept, the rest are added."
-  else _plan_cli_new "$plan" ${goal:+--goal "$goal"} >/dev/null || return 1; fi
+    case "$share_flag" in --share-findings) cmd_plan_share "$plan" on || return 1 ;; --no-share-findings) cmd_plan_share "$plan" off || return 1 ;; esac
+  else _plan_cli_new "$plan" ${share_flag:+"$share_flag"} ${goal:+--goal "$goal"} >/dev/null || return 1; fi
   us="$(printf '\037')"
   while IFS="$(printf '\036')" read -r key prompt after files extra hold; do
     if [ "$reuse" = 1 ]; then

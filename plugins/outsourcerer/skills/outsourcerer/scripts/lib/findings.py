@@ -1,8 +1,8 @@
 """Validate a single fact and project a bounded view of its lane mailbox."""
 import json
 import os
-import stat
 import re
+import stat
 import sys
 import unicodedata
 from collections import Counter, deque
@@ -43,6 +43,7 @@ def peers(tasks, tid):
         print("independent")
         return
     prompt = (current.get("prompt") or current["title"]).strip()
+    routes = []
     for task in tasks:
         if task["id"] == tid or task["derived"] not in ("ready", "running"):
             continue
@@ -54,7 +55,9 @@ def peers(tasks, tid):
         verb = task.get("verb") or ("edit" if task.get("shape") == "ship" else "run")
         fields = [verb, task.get("provider"), task.get("model"), task.get("job")]
         if all(not re.search(r"[\x00-\x1f]", value or "") for value in fields):
-            print("\x1f".join(value or "" for value in fields))
+            routes.append("\x1f".join(value or "" for value in fields))
+    for route in routes:
+        print(route)
 
 
 def post(fact, source):
@@ -201,6 +204,8 @@ def valid_post(row):
 
 
 def main(op, *args):
+    if os.name == "nt":
+        sys.stdout.reconfigure(newline="\n")  # Git Bash reads paths and job ids literally.
     if op == "roles":
         return 0 if roles(sys.stdin.buffer.read().decode("utf-8")) else 1
     if op == "post":

@@ -51,13 +51,13 @@ _finding_fanout_checks() {
 _finding_plan_checks() {
   local candidates v p m j
   reason="independent work"
-  _finding_tool eligible <<<"$t" && ! _swarm_is_judge "$t" || return 1
+  ! _swarm_is_judge "$t" || return 1
+  candidates="$(_task_view "$plan" | _finding_tool peers "$tid")" || return 1
+  [ "$candidates" != independent ] || return 1
   [ "$choice" != on ] || return 0
   _finding_reach "$provider" "$verb" "$model" || return 1
   reason="no other eligible task can run alongside this one"
   [ "${max:-2}" != 1 ] || return 1
-  candidates="$(_task_view "$plan" | _finding_tool peers "$tid")" || return 1
-  case "$candidates" in *independent*) reason="independent work"; return 1 ;; esac
   while IFS=$'\037' read -r v p m j; do
     [ -n "$v" ] || continue
     if [ -n "$j" ]; then
@@ -89,7 +89,10 @@ _finding_decide() {
 
 _finding_announce() {
   local tip=""
-  [ "$decision" != on ] || tip=" Turn it off with --no-share-findings."
+  if [ "$decision" = on ]; then
+    if [ -n "${1:-}" ]; then tip=" Turn it off with plan share $1 off."
+    else tip=" Turn it off with --no-share-findings."; fi
+  fi
   printf 'Sharing findings: %s (%s).%s\n' "$decision" "$reason" "$tip" >&2
 }
 

@@ -57,8 +57,7 @@ _finding_authorize() {
       pj="$(_plan_dir "${ref%/*}")/plan.json"
       jq -e --arg g "$gid" '.finding_group == $g' "$pj" >/dev/null || return 1
       if [ "$1" = post ] && ! jq -e '.share == "auto" or .share == "on"' "$pj" >/dev/null; then
-        echo "Sharing findings is off for this plan. Nothing posted." >&2
-        return 1
+        die "Sharing findings is off for this plan. Nothing posted."
       fi ;;
     *) return 1 ;;
   esac

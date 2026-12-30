@@ -754,6 +754,8 @@ _task_dispatch() {
   _osrc_task_spend_own "$t" "$model" && args+=(--spend-ok)
   [ -n "$model" ] && args+=(-m "$model")
   _keycard_task_args "$t" || { _task_dispatch_fail "$plan" "$tid" "invalid environment grant" "$tok"; return 1; }
+  local _finding_group=""
+  _finding_plan_launch
   args+=("$prompt")
 
   errf="$(_task_dir "$plan" "$tid")/launch.log"
@@ -838,7 +840,7 @@ cmd_plan() {
   case "$sub" in
     new)  _plan_cli_new "$@" ;;
     ls|list) _plan_cli_ls "$@" ;;
-    show) _plan_cli_show "$@" ;;
+    show|status) _plan_cli_show "$@" ;;
     use)  _plan_cli_use "$@" ;;
     rm|remove|delete) _plan_cli_rm "$@" ;;
     -h|--help|help) _plan_cli_help ;;
@@ -849,20 +851,8 @@ cmd_plan() {
       case "$sub" in *[!a-z_]*) ;; *)
         if type "cmd_plan_$sub" >/dev/null 2>&1; then "cmd_plan_$sub" "$@"; return $?; fi ;;
       esac
-      die "unknown plan command '$sub'. Try: plan new|ls|show|use|rm|run|start|auto" ;;
+      die "unknown plan command '$sub'. Try: plan new|ls|show|status|share|use|rm|run|start|auto" ;;
   esac
-}
-
-_plan_cli_help() {
-  cat <<'EOF'
-outsourcerer plan new <name> [--goal "..."] [--repo <path> | --no-repo] [--base <branch>] [--no-use]
-outsourcerer plan ls
-outsourcerer plan show [name]
-outsourcerer plan use <name>
-outsourcerer plan rm <name> [--force]
-outsourcerer plan run [name] ...        plan auto [status|on|off] [name]   (needs factory-flow.sh)
-outsourcerer plan start <name> <tasks-file|-> [--dry-run] [--run]   (one list -> a running plan)
-EOF
 }
 
 # _plan_new_abort <plan-dir> <why> -> remove the plan folder this `plan new` just created, then die.
@@ -872,13 +862,14 @@ _plan_new_abort() {
 }
 
 _plan_cli_new() {
-  local name="" goal="" repo="" repo_set=0 base="" use=1 pd now top
+  local share=auto name="" goal="" repo="" repo_set=0 base="" use=1 pd now top
   while [ $# -gt 0 ]; do
     case "$1" in
       --goal) _factory_optval "$1" $#; goal="$2"; shift 2 ;;
       --repo) _factory_optval "$1" $#; repo="$2"; repo_set=1; shift 2 ;;
       --no-repo) repo=""; repo_set=2; shift ;;
       --base) _factory_optval "$1" $#; base="$2"; shift 2 ;;
+      --share-findings) share=on; shift ;; --no-share-findings) share=off; shift ;;
       --no-use) use=0; shift ;;
       -*) die "plan new: unknown option '$1'" ;;
       *) [ -z "$name" ] && name="$1" || goal="${goal:-$1}"; shift ;;
@@ -906,8 +897,8 @@ _plan_cli_new() {
   # plan (no plan.json) never blocks the name or confuses plan ls.
   _mkdir_claim "$pd/tasks" || _plan_new_abort "$pd" "could not create $pd/tasks"
   now="$(_factory_now)"
-  _factory_write_json "$pd/plan.json" "$(_ft_jq -cn --arg n "$name" --arg g "$goal" --arg r "$repo" --arg b "$base" --arg now "$now" \
-    '{schema:1,name:$n,goal:$g,repo:$r,base_branch:$b,created:$now,updated:$now}')" || _plan_new_abort "$pd" "could not save $pd/plan.json"
+  _factory_write_json "$pd/plan.json" "$(_ft_jq -cn --arg share "$share" --arg gid "plan-$(_new_job_id)" --arg n "$name" --arg g "$goal" --arg r "$repo" --arg b "$base" --arg now "$now" \
+    '{schema:1,share:$share,finding_group:$gid,name:$n,goal:$g,repo:$r,base_branch:$b,created:$now,updated:$now}')" || _plan_new_abort "$pd" "could not save $pd/plan.json"
   ( : > "$pd/events.jsonl" ) 2>/dev/null || _plan_new_abort "$pd" "could not create $pd/events.jsonl"
   _task_event_full "$name" "" plan-created "" "" "$goal" || true
   local cnote=""; if [ "$use" = 1 ]; then cnote="$(_plan_set_current "$name" new)" || _plan_new_abort "$pd" "could not make '$name' the current plan ($(_plans_root)/current)"; fi
@@ -977,9 +968,8 @@ _plan_cli_show() {
   local pj view
   pj="$(_ft_jq -c . "$(_plan_dir "$plan")/plan.json" 2>/dev/null)" || pj="{\"name\":\"$plan\",\"goal\":\"(plan.json is damaged)\"}"
   view="$(_task_view "$plan")"
-  if [ "$json" = 1 ]; then
-    _ft_jq -n --argjson p "$pj" --argjson t "$view" '{plan:$p,tasks:$t}'; return 0
-  fi
+  _finding_plan_status || return 1
+  [ "$json" != 1 ] || return 0
   _rules_view "$view" "$plan" | _ft_jq -rs --argjson p "$pj" '
     def line(s): "  - \(.id) [\(s)] \(.title)";
     def first(s): (s // "" | tostring | split("\n")[0] | if length > 100 then .[0:100] + "..." else . end);
@@ -1077,7 +1067,7 @@ _task_cli_args() {
 _task_cli_add() {
   _task_cli_args "$@"; set -- ${_TASK_ARGV[@]+"${_TASK_ARGV[@]}"}
   local _KEYCARD="" plan="$_TASK_PLAN" title="" prompt="" shape="" deps="" spec="" check="" verb="" model="" provider=""
-  local deliver="local" retries=1 hold="" flow="" stage="" files="" fields tid sok="${OSRC_SPEND_OK:-0}" judge=null
+  local deliver="local" retries=1 hold="" flow="" stage="" files="" fields tid sok="${OSRC_SPEND_OK:-0}" judge=null share="" independent=false
   while [ $# -gt 0 ]; do
     case "$1" in
       --spend-ok) sok=1; shift ;;   # per-task consent: covers exactly this task's -m (lib/spend-paths.sh)
@@ -1088,6 +1078,8 @@ _task_cli_add() {
       --spec) _factory_optval "$1" $#; spec="$2"; shift 2 ;;
       --check) _factory_optval "$1" $#; check="$2"; shift 2 ;;
       --verb) _factory_optval "$1" $#; verb="$2"; shift 2 ;;
+      --share) case "${2:-}" in on|off) share="$2"; shift 2 ;; *) die "task add: --share needs on or off" ;; esac ;;
+      --independent) case "${2:-}" in true|false) independent="$2"; shift 2 ;; *) die "task add: --independent needs true or false" ;; esac ;;
       --judge) case "${2:-}" in true|false) judge="$2"; shift 2 ;; *) die "task add: --judge needs true or false" ;; esac ;;
       --with) _keycard_add "${2:-}"; shift 2 ;;
       -m|--model) _factory_optval "$1" $#; model="$2"
@@ -1122,7 +1114,7 @@ _task_cli_add() {
   files="$(printf '%s' "$files" | tr ',' '\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | sed '/^$/d')"
   for d in $deps; do _task_id_ok "$d" || die "task add: '$d' is not a task id (they look like t1, t2)."; done
   fields="$(printf '%s' "$prompt" | _ft_jq -Rsc --arg title "$title" --arg shape "$shape" --arg deps "$deps" --arg spec "$spec" \
-    --argjson judge "$judge" --arg grant "$_KEYCARD" --arg check "$check" --arg verb "$verb" --arg model "$model" --arg provider "$provider" --arg deliver "$deliver" \
+    --arg share "$share" --argjson independent "$independent" --argjson judge "$judge" --arg grant "$_KEYCARD" --arg check "$check" --arg verb "$verb" --arg model "$model" --arg provider "$provider" --arg deliver "$deliver" \
     --argjson retries "$retries" --arg hold "$hold" --argjson learn "${_rules_add_now:-true}" --arg flow "$flow" --arg stage "$stage" --arg files "$files" --argjson card "${_dc_plan_card:-null}" '
     . as $prompt | {title:$title,prompt:$prompt,shape:$shape,
      deps:($deps | split("\n") | map(select(. != "")) | reduce .[] as $d ([]; if any(.[]; . == $d) then . else . + [$d] end)),
@@ -1130,7 +1122,8 @@ _task_cli_add() {
      flow:{name:$flow,stage:$stage}} + (if $judge==null then {} else {judge:$judge} end)
     + (if $model!="" then {model_pinned:true} else {} end)
     + (if $grant == "" then {} else {env_grant:$grant} end)
-    + (if $card then {independent:true,difference_card:$card} else {} end)
+    + (if $share!="" then {share:$share} else {} end)
+    + (if $card then {independent:true,difference_card:$card} elif $independent then {independent:true} else {} end)
     + (if $hold != "" then {state:"held",hold:{reason:$hold,until:"",answer:"",learn:$learn,pending_risk:($learn|not)}} else {} end)
     + (if $files != "" then {files:($files | split("\n") | map(gsub("^\\s+|\\s+$";"") | sub("^\\./+";"") | sub("/+$";"") | select(. != "")) | unique)} else {} end)')"
   tid="$(_task_new "$plan" "$fields")" || exit 1

@@ -410,7 +410,7 @@ _ff_dispatch() {   # <plan> <max-parallel>
       fi
     fi
     out="$( _task_dispatch "$plan" "$tid" 2>&1 )"; rc=$?
-    printf '%s\n' "$out" | grep -F "  $tid: review family" >&2 || true
+    printf '%s\n' "$out" | grep -F -e "  $tid: review family" -e 'Sharing findings:' >&2 || true
     if [ "$rc" -eq 0 ]; then
       active=$((active + 1))
       printf '  %s: started job %s\n' "$tid" "$(printf '%s' "$out" | tail -1)"
