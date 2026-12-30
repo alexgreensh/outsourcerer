@@ -2031,6 +2031,6 @@ The checker accepts these lines only with a reason. A passing mention of a filen
 |---|---|---|
 | Both pause receipts and the link to the job or registration are lost | An orphan cannot be attributed to this job. | No automatic signal without matching identity. |
 | A killed worker guard can leave its group alive | The slot stays occupied and shutdown reports the survivor | Confirm ownership before manual cleanup. A stale record cannot authorize a signal. |
-| On Windows a loop stops everything it started, shared helpers included | Mission Control may need a restart there | open: needs a real Windows check |
+| On Windows nothing can leave a loop step's group, so a shared helper started inside one would stop with it | Mission Control, the plan driver, the disk pass and the watcher do not start inside a step there; the next command outside the loop starts them | accepted limit |
 | A background job started by a loop attempt shares its group | it stops with the attempt, by design; workers cannot start jobs, and a lead's workers run in the broker's own group | accepted limit |
 | Someone deletes the job record on the other computer | stays `unknown`, nothing there deletes it by itself; `cancel` closes it but cannot prove nothing still runs | accepted limit |

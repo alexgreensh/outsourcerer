@@ -223,6 +223,7 @@ _pa_fresh() { [ $(( $(date +%s) - $(_pa_changed "$1") )) -lt $(( $(_ff_num "${OS
 
 _pa_ensure() { # <plan>: start its driver unless one is alive
   local pd m; _pa_enabled || return 0
+  [ -z "${OSRC_STEP_GROUP:-}" ] || return 0   # it would stop with this loop step (lib/loop_guard.py)
   pd="$(_plan_dir "$1")"; [ -f "$pd/auto.json" ] || return 0
   ! _pa_alive "$pd" || return 0
   case "$(_pa_get "$1" mode):$(_pa_get "$1" finished)" in on:true|check:true|capped:true|off:*|:*) return 0 ;; esac

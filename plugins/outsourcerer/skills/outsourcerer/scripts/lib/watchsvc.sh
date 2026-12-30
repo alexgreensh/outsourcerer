@@ -447,6 +447,7 @@ _ws_spawn() { # start the detached loop unless one runs; never blocks the caller
   local l target; l="$(_ws_root)/launch"
   [ ! -e "$(_ws_root)/stopping" ] || return 1
   [ -n "$(_ws_daemon_pid)" ] && return 0
+  [ -z "${OSRC_STEP_GROUP:-}" ] || return 1   # it would stop with this loop step (lib/loop_guard.py)
   target="$(sed -n 's/^# script: //p' "$l" 2>/dev/null)"
   [ -f "$target" ] && _ws_follows "$target" || return 1
   if command -v setsid >/dev/null 2>&1; then

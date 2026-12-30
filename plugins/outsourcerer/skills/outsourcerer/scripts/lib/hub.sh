@@ -950,6 +950,7 @@ cmd_hub_mc() {
   # _osrc_mc_stale_hub kills only a process verified as this OSRC_HOME's hub server.
   local ru; type _osrc_mc_hub_reuse >/dev/null 2>&1 && { ru="$(_osrc_mc_hub_reuse "${url:+$p}")" && url="${ru:-$url}" || url=""; }   # also stops a wedged hub of ours (lib/mc_alive.sh)
   if [ -z "$url" ]; then
+    [ -z "${OSRC_STEP_GROUP:-}" ] || die "mc: Mission Control would stop with this loop step; run \`mc\` outside the loop"
     mkdir -p "$OSRC_HOME/hub" && chmod 700 "$OSRC_HOME/hub" 2>/dev/null
     [ -L "$log" ] && die "mc: $log is a symlink, refusing to write it"
     : >"$log" 2>/dev/null || die "mc: cannot write $log"   # empty first: never read a dead hub's URL

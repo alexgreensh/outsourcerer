@@ -408,7 +408,7 @@ cmd_review requeue "$inf" --force >/dev/null 2>&1 && [ "$(jq -r .state "$OSRC_HO
 
 # ---- 24b. a lane removed while its check runs ---------------------------------------------------------------------------
 cmd_lane add busy --branch cloud/busy --repo "$REMOTE" >/dev/null
-bcache="$TMP/busy.git"; git clone -q --bare "$REMOTE" "$bcache" 2>/dev/null; bhead="$(git --git-dir="$bcache" rev-parse HEAD)"
+bcache="$TMP/busy.git"; git clone -q --bare "$REMOTE" "$bcache" 2>/dev/null; bhead="$(git --git-dir="$bcache" for-each-ref --count=1 --format="%(objectname)" refs/heads)"
 blog="$OSRC_HOME/remote/busy-${bhead:0:7}.check.log" brc="$OSRC_HOME/remote/busy-${bhead:0:7}.rc"
 _osrc_lane_check_run busy "$bcache" "$bhead" "echo \$\$ > '$TMP/busy.pid'; exec sleep 60" "$blog" "$brc" & brun=$!
 for _ in $(seq 100); do [ -s "$TMP/busy.pid" ] && break; sleep 0.1; done

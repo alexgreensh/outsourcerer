@@ -79,7 +79,7 @@ const h = mk(); hv(h); const out = []; const walk = (n) => { if (n.text) out.pus
 console.log(out.join(' | '));
 EOF
   c="$(node "$TMP/card.js" "$HERE/../lib/hub.html" 2>&1)"
-  case "$c" in *"Opus 5.5"*"Lane: Claude cloud"*"Reviewed by: Fable"*"#84 #80 #82"*) ok "the hover card shows model, lane, reviewer and issue + PR links ($c)" ;;
+  case "$c" in *"Opus 5.5"*"Runs on: Claude cloud"*"Reviewed by: Fable"*"#84 #80 #82"*) ok "the hover card shows model, lane, reviewer and issue + PR links ($c)" ;;
     *) bad "hover card: $c" ;; esac
 else ok "hover card: node not installed, skipped"; fi
 

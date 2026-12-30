@@ -240,7 +240,7 @@ _ALL_SUITES="$_ALL_SUITES test_retry_search"   # retries search, not repeat: Tri
 _ALL_SUITES="$_ALL_SUITES test_swarm test_difference_cards"   # independent peers, judges and finding coverage
 _ALL_SUITES="$_ALL_SUITES test_hub_phone test_hub_phone_ack"   # Mission Control on the phone: hub link pin, EVENT mc-sync, payload caps; baseline moves only on hub link synced, owned lock (M9/M10)
 _ALL_SUITES="$_ALL_SUITES test_conformance_zero_suites test_devin_probe_ratelimit"   # a filter selecting no suite fails; doctor + sibling probe know the free-model rate limit
-_ALL_SUITES="$_ALL_SUITES test_preflight_gate test_conformance_shards"   # the local gate and this list: silent crashes, missing files, even shards
+_ALL_SUITES="$_ALL_SUITES test_preflight_gate test_conformance_shards test_step_helpers"   # the local gate and this list: silent crashes, missing files, even shards
 _ALL_SUITES="$_ALL_SUITES test_devin_mcp_reap test_devin_harvest test_sendq_races"   # D8 + D21 sendq races (torture); D8: Devin jobs get a lean MCP home (only --with mcp= servers)
 # test_devin_harvest (torture H12): overlay harvest keeps symlinks, never clobbers concurrent user edits, keeps Devin config.json writes
 _PYTHON_SUITES="test_approval_audit test_shim test_sealed_runner test_sealed_fixes test_review_packet test_supervise_signal test_lean_launch test_rotation_context test_supervise_auto test_agentic_local_cert test_review_lifecycle test_supervise_tick test_sandbox_final test_shell_scratch test_hub_post_body test_hub_life test_team_leads test_survival"

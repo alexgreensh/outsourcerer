@@ -108,6 +108,10 @@ def run(directory, kind, owner, timeout, command):
     pid = os.getpid()
     if os.name == "nt":
         win_group(pid)
+        # Nothing can leave this group on Windows, and it ends with the step. A helper that other
+        # work shares must not start in here: its starters check this mark and leave it to the next
+        # command outside the loop.
+        os.environ["OSRC_STEP_GROUP"] = "1"
     else:
         os.setsid()
     stop = False

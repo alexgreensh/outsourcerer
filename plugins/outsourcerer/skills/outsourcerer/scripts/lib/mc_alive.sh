@@ -238,6 +238,7 @@ osrc_mc_auto_open() {
   fi
   # No hub yet, or one on older code (the `mc` below stops it as it starts the new one): at most once per
   # 2 minutes, detached so work never waits. The limit comes before anything is stopped.
+  [ -z "${OSRC_STEP_GROUP:-}" ] || return 0   # it would stop with this loop step (lib/loop_guard.py)
   m="$d/autostart"
   mkdir -p "$d" 2>/dev/null || return 0
   [ -n "$(find "$m" -mmin -2 2>/dev/null)" ] && return 0

@@ -544,6 +544,15 @@ printf '{"id":"j-seen1","owner":"s-fresh","started":1}\n' > "$N3T/osrc/jobs/j-se
 echo done > "$N3T/osrc/jobs/j-seen1/status"
 touch -t 202001010000.00 "$N3T/osrc/jobs/j-seen1" 2>/dev/null || touch -d '2020-01-01' "$N3T/osrc/jobs/j-seen1" 2>/dev/null || true
 
+# A session used a moment ago is working, never quiet. These three were last used 10 minutes ago.
+python3 -I - "$N3T" <<'PY'
+import os, sys, time
+root, old = sys.argv[1], time.time() - 10 * 60
+for path in ["osrc/hub/seen/s-%s/.beat" % n for n in ("prompt", "long", "quiet")] + [
+        "home/.claude/projects/-n3-prompts/s-prompt.jsonl", "home/.claude/projects/-n3-app/s-long.jsonl"]:
+    os.utime(os.path.join(root, path), (old, old))
+PY
+
 ex16="$(HOME="$N3T/home" OSRC_HOME="$N3T/osrc" OSRC_CLAUDE_PROJECTS_DIR="$N3T/home/.claude/projects" OSRC_HUB_FAST=0 bash "$SRC" hub export 2>/dev/null)"
 jq -e '.projects[] | select(.id == "s-stale") | .cardStale == true and (has("next") | not) and .cardAgeMin >= 595' >/dev/null 2>&1 <<<"$ex16" \
   && ok "export marks 10h card cardStale=true and hides stale Next text" || bad "stale card export: $(jq -c '.projects[]|select(.id=="s-stale")|{cardStale,next,cardAgeMin,reportedAt}' <<<"$ex16")"
@@ -614,6 +623,8 @@ const host = mk('header', 'ph'); H.projFresh(sp, host);
 const stEl = byCls(host, 'stamp-top')[0] || null, staleEl = byCls(host, 'pt-stale')[0] || null;
 console.log(JSON.stringify({
   tpOrder: tpRows.map((r) => byCls(r, 'qq')[0].text),
+  tpAges: tpRows.map((r) => (byCls(r, 'qa')[0] || {}).text || ''),
+  tileState: (byCls(staleTile, 'pr-st')[0] || {}).text || '',
   tpStaleLines: tpRows.map((r) => (byCls(r, 'tp-stale')[0] || {}).text || ''),
   staleTileStaleLine: (byCls(staleTile, 'pt-stale')[0] || {}).text || '',
   staleTileHasNext: byCls(staleTile, 'pt-next').length,
@@ -645,15 +656,15 @@ EOF
 )"
   jq -e '.tpOrder == ["Fresh re-confirmed question?","Code-word affects as a string?","Mixed affects array?","Old question from 13h ago?"]
     and .tpStaleLines[0] == ""
-    and (.tpStaleLines[3] | test("^Not re-confirmed for 1[23] h, may be out of date$"))' >/dev/null 2>&1 <<<"$n3r" \
-    && ok "Home top-priority: fresh High decision sorts above stale Critical; stale shows 'Not re-confirmed for 13 h, may be out of date'" || bad "top-priority order/stale: $n3r"
-  jq -e '(.staleTileStaleLine | test("^Last update from its session: 10 h ago$"))
+    and (.tpAges[3] | test("^1[23] h"))' >/dev/null 2>&1 <<<"$n3r" \
+    && ok "Home top-priority: fresh High decision sorts above stale Critical; its row says how long ago it was asked" || bad "top-priority order/stale: $n3r"
+  jq -e '(.tileState | test("^Ended (9|10) h ago$"))
     and .staleTileHasNext == 0 and .staleTileHasPsum == 0 and .staleTileTextHas90Lanes == false
     and .freshTileHasNext == 1 and .freshTileHasStale == 0' >/dev/null 2>&1 <<<"$n3r" \
-    && ok "Home tile: stale card shows 'Last update from its session: 10 h ago', hides Next, and removes '90 lanes...' count; fresh card keeps Next" || bad "stale/fresh tile: $n3r"
+    && ok "Home tile: a project whose session ended says 'Ended 10 h ago', hides Next, and removes '90 lanes...' count; fresh card keeps Next" || bad "stale/fresh tile: $n3r"
   jq -e '.activeTiles == ["tile-s-fresh","tile-s-stale"] and .qFoldCollapsed == true and .qFoldSummary == "3 quiet projects" and .qTiles == ["tile-s-long","tile-s-prompt","tile-s-quiet"]' >/dev/null 2>&1 <<<"$n3r" \
     && ok "Home hides quiet projects in a collapsed '3 quiet projects' fold (not deleted)" || bad "quiet fold: $n3r"
-  jq -e '(.dc1Stale | test("^Not re-confirmed for 1[23] h, may be out of date$")) and .dc2Stale == "" and .rawCleanName == "My repo" and .rawCleanHasNext == false' >/dev/null 2>&1 <<<"$n3r" \
+  jq -e '(.dc1Stale | test("^Asked 1[23] h ago, so check it still matters$")) and .dc2Stale == "" and .rawCleanName == "My repo" and .rawCleanHasNext == false' >/dev/null 2>&1 <<<"$n3r" \
     && ok "hub-decide.js shows stale note on old decision only; OSRC_HUB_CLEAN cleans prompt title & strips stale Next" || bad "decide/clean: $n3r"
   jq -e '.shipEta == ["Ships target 17:00 today","Ships Friday","","","Ships target 18:00"]' >/dev/null 2>&1 <<<"$n3r" \
     && ok "shipEta never doubles the ship verb ('Ships Ship target…' -> 'Ships target…') and hides status-word etas" || bad "shipEta: $n3r"

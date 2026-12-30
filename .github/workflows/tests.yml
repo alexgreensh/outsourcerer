@@ -86,7 +86,7 @@ jobs:
           for s in test_stderr_capture test_windows_portability test_codex_windows_sandbox \
                    test_no_phantom_jobs test_bg_provider_after_verb test_p56_r2 \
                    test_tool_bugs_062 test_no_pipe_grep_q test_opencode_lane test_windows_drive_script_path \
-                   test_winpty_session test_windows_jq_lines; do
+                   test_winpty_session test_windows_jq_lines test_step_helpers; do
             k=$((k + 1)); [ $(( k % 3 )) -eq ${{ matrix.shard }} ] || continue
             echo "::group::$s"
             start=$(date +%s)
