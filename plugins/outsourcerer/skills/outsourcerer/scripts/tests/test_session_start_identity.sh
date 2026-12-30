@@ -6,6 +6,7 @@ set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"; SRC="$SCRIPT_DIR/../outsourcerer.sh"
 command -v tmux >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 || { echo "SKIP: needs tmux and jq"; exit 0; }
 TMP="$(mktemp -d "${TMPDIR%/}/osrc-startid.XXXXXX")"; SOCK="osrc-startid-$$"
+unset TMUX TMUX_PANE
 REAL_TMUX="$(command -v tmux)"; mkdir -p "$TMP/bin" "$TMP/z"
 printf '#!/bin/sh\nexec "%s" -L %s -f /dev/null "$@"\n' "$REAL_TMUX" "$SOCK" > "$TMP/bin/tmux"; chmod +x "$TMP/bin/tmux"
 export PATH="$TMP/bin:$PATH"
