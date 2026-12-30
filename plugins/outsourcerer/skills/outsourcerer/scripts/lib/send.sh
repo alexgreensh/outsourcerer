@@ -122,6 +122,14 @@ _obligation_admit() { # <id> <session-id>
     _obligation_write_locked "$record" )
 }
 
+_obligation_delivery_unknown() { # <id> <session-id>
+  local id="$1" session_id="$2"
+  _obligation_append "$id" "$session_id" delivery_unknown "" >/dev/null 2>&1 || true
+  # The queue publishes one actionable notice for the retained message.
+  case "$id" in queue.*) [ "${3:-}" = unverified ] || return 0 ;; esac
+  _wake_append "$(jq -cn --arg event_id "obligation.$id" --arg id "$id" '{event_id:$event_id,kind:"delivery",state:"unknown",task_summary:("delivery unknown: " + $id)}')" >/dev/null 2>&1 || true
+}
+
 _managed_composer_state() { # <session-id> <pane> -> empty|unknown|unreadable (a prompt is open)
   local session_id="$1" pane="$2" prov
   case "$(_external_probe_configured "${OSRC_EXTERNAL_COMPOSER_PROBE:-}"; echo $?)" in
@@ -258,7 +266,7 @@ _osrc_send_verify_screen() { # <pane> <engine> <snippet> [base_state] [base_hist
     elif [ "$OSRC_SCR_COMPOSER_FOUND" = 1 ] && [ -n "$OSRC_SCR_COMPOSER" ]; then
       run=0
       # Text still sitting in the composer (or a "[Pasted text ...]" chip). One more Enter, once.
-      if [ "${_fleet_strict:-0}" != 1 ] && [ "$retried" = 0 ] && [ "$i" -ge 6 ]; then
+      if [ -z "${_sendq_claim:-}" ] && [ "${_fleet_strict:-0}" != 1 ] && [ "$retried" = 0 ] && [ "$i" -ge 6 ]; then
         tmux send-keys -t "$pane" Enter 2>/dev/null; retried=1; seen=1
       elif [ "$retried" = 1 ] && [ "$i" -ge 14 ]; then
         OSRC_SEND_EVIDENCE="text still in the composer after Enter x2: $(printf '%s' "$OSRC_SCR_COMPOSER" | cut -c1-80)"
@@ -304,7 +312,8 @@ _osrc_send_menu_requeue() { # <session-id> <pane> <engine> <message> <when>
 # failure (nothing typed, send failed, or the text never left the composer). OSRC_SEND_EVIDENCE holds
 # the reason for the caller. The obligation log records `submitted` with a "screen:" receipt on rc 0.
 _managed_session_send() { # <session-id> <message> [pinned fleet pane]
-  local _fleet_strict=0 lock_target="$1"
+  local _fleet_strict=0 lock_target="$1" resume_draft=0 retry=0
+  case "${_sendq_claim:-}" in *.retry.msg.sending.*) retry=1 ;; esac
   local session_id="$1" message="$2" pane="$1" oid key composer receipt generation typed_tail sub_rc tail_rc eng snip spilled spillf="" base bhist seen cap
   OSRC_SEND_EVIDENCE=""
   if [ -n "${3:-}" ]; then
@@ -316,6 +325,7 @@ _managed_session_send() { # <session-id> <message> [pinned fleet pane]
   fi
   # E6: one obligation per send. A repeated identical message is a new send, not a replay.
   oid="send.$session_id.$(printf '%s' "$message" | cksum | awk '{print $1}').$(date +%s).$$$RANDOM"
+  [ -z "${_sendq_claim:-}" ] || oid="queue.$oid"
   _obligation_admit "$oid" "$session_id" || { OSRC_SEND_EVIDENCE="obligation ledger refused the send"; return 1; }
   # Long message: spill only once the send is admitted; a refusal before typing removes the file.
   if [ "$_fleet_strict" = 0 ] && [ "${#message}" -gt "${OSRC_SEND_MAX_CHARS:-1500}" ]; then
@@ -344,11 +354,18 @@ _managed_session_send() { # <session-id> <message> [pinned fleet pane]
   fi
   _obligation_append "$oid" "$session_id" typing_started "" || { _endpoint_mutation_unlock "$key"; [ -n "$spillf" ] && rm -f "$spillf"; return 1; }
   _obligation_guard_begin "$oid" "$session_id"
-  [ "$_fleet_strict" = 1 ] || _tmux_reset_input "$pane"
-  if [ "$_fleet_strict" = 1 ]; then
+  if [ "$retry" = 1 ]; then
+    # A killed flusher may have left a draft. Never wipe it or type over it.
+    composer=unknown
+    if [ -n "$cap" ] && [ "${OSRC_SCR_COMPOSER_FOUND:-0}" = 1 ]; then
+      if [ -z "$OSRC_SCR_COMPOSER" ]; then composer="$(_managed_composer_state "$session_id" "$pane")"
+      elif [ "$OSRC_SCR_COMPOSER" = "$message" ]; then resume_draft=1; composer=empty; fi
+    fi
+  elif [ "$_fleet_strict" = 1 ]; then
     composer=unknown
     _main_live && _main_ready && composer=empty
   else
+    _tmux_reset_input "$pane"
     composer="$(_managed_composer_state "$session_id" "$pane" 2>/dev/null)"
   fi
   [ "$composer" = empty ] || { OSRC_SEND_EVIDENCE="composer not empty before typing (unsent text or unreadable)"; [ -n "$spillf" ] && rm -f "$spillf"; _obligation_delivery_unknown "$oid" "$session_id"; _obligation_guard_end; _endpoint_mutation_unlock "$key"; return 1; }
@@ -356,7 +373,7 @@ _managed_session_send() { # <session-id> <message> [pinned fleet pane]
     _main_paste "$message" && _main_composed "$message" || {
       _obligation_delivery_unknown "$oid" "$session_id"; _obligation_guard_end; _endpoint_mutation_unlock "$key"; return 1
     }
-  else
+  elif [ "$resume_draft" = 0 ]; then
     tmux send-keys -t "$pane" -l -- "$message" || { _obligation_delivery_unknown "$oid" "$session_id"; _obligation_guard_end; _endpoint_mutation_unlock "$key"; return 1; }
   fi
   # Before Enter: did the text land in the composer, or did a prompt open and take the keys?
@@ -383,8 +400,14 @@ _managed_session_send() { # <session-id> <message> [pinned fleet pane]
   if [ "$tail_rc" -eq 2 ]; then
     OSRC_SEND_EVIDENCE="pane unreadable before Enter"; _obligation_delivery_unknown "$oid" "$session_id"; _obligation_guard_end; _endpoint_mutation_unlock "$key"; return 1
   fi
+  if [ "$resume_draft" = 1 ] && { [ -z "$cap" ] || [ "${OSRC_SCR_COMPOSER_FOUND:-0}" != 1 ] || [ "$OSRC_SCR_COMPOSER" != "$message" ]; }; then
+    OSRC_SEND_EVIDENCE="draft changed before Enter"; _obligation_delivery_unknown "$oid" "$session_id"; _obligation_guard_end; _endpoint_mutation_unlock "$key"; return 1
+  fi
   if [ "$_fleet_strict" = 1 ] && ! _main_composed "$message"; then
     _obligation_delivery_unknown "$oid" "$session_id"; _obligation_guard_end; _endpoint_mutation_unlock "$key"; return 1
+  fi
+  if [ -n "${_sendq_claim:-}" ] && ! _sendq_submitting; then
+    OSRC_SEND_EVIDENCE="queue could not save submitting phase"; _obligation_delivery_unknown "$oid" "$session_id"; _obligation_guard_end; _endpoint_mutation_unlock "$key"; return 1
   fi
   tmux send-keys -t "$pane" Enter || { _obligation_delivery_unknown "$oid" "$session_id"; _obligation_guard_end; _endpoint_mutation_unlock "$key"; return 1; }
   _osrc_send_verify_screen "$pane" "$eng" "$snip" "$base" "$bhist" "$seen"; sub_rc=$?
@@ -423,7 +446,7 @@ _managed_session_send() { # <session-id> <message> [pinned fleet pane]
     _obligation_append "$oid" "$session_id" submitted "screen:$(printf '%s' "$OSRC_SEND_EVIDENCE" | cut -c1-120)" >/dev/null 2>&1 || true
     _obligation_guard_end; _endpoint_mutation_unlock "$key"; return 0
   fi
-  _obligation_delivery_unknown "$oid" "$session_id"; _obligation_guard_end; _endpoint_mutation_unlock "$key"; return 2
+  _obligation_delivery_unknown "$oid" "$session_id" unverified; _obligation_guard_end; _endpoint_mutation_unlock "$key"; return 2
 }
 
 # Resolve provider/model for a session subcommand from its start record when --provider/-m were not

@@ -6628,12 +6628,6 @@ _claimed_endpoint_live() { # <pane> <claimed-pid> <claimed-start>
   [ "$(_pid_start_identity "$live" 2>/dev/null)" = "$start" ]
 }
 
-_obligation_delivery_unknown() { # <id> <session-id>
-  local id="$1" session_id="$2"
-  _obligation_append "$id" "$session_id" delivery_unknown "" >/dev/null 2>&1 || true
-  _wake_append "$(jq -cn --arg event_id "obligation.$id" --arg id "$id" '{event_id:$event_id,kind:"delivery",state:"unknown",task_summary:("delivery unknown: " + $id)}')" >/dev/null 2>&1 || true
-}
-
 _obligation_recover_stranded() {
   local oid sid
   while IFS=$'\t' read -r oid sid; do
@@ -7434,7 +7428,7 @@ _wake_consume() {
   while IFS= read -r event; do
     [ -n "$event" ] || continue
     id="$(printf '%s' "$event" | jq -r '.event_id // empty')"; [ -n "$id" ] || continue
-    line="wake[$id] $(printf '%s' "$event" | jq -r '(.task_summary // .kind // "unknown") | tostring | gsub("[[:cntrl:]]"; " ") | .[0:80]')"
+    line="wake[$id] $(printf '%s' "$event" | jq -r '(if .kind=="send-queue" then 4096 else 80 end) as $limit | (.task_summary // .kind // "unknown") | tostring | gsub("[[:cntrl:]]"; " ") | .[0:$limit]')"
     _heartbeat_log_append "$line" || return 1
     _wake_notify_external "$event" || true   # ACTIVE push for async orchestrators; best-effort, non-gating
     _heartbeat_emit_attached "$line" || continue
@@ -16070,6 +16064,7 @@ _winpty_session() {
 session() {
   _validate_session_name
   _osrc_disk_session_gate "$@" || die "disk gate not loaded; refusing launch"; _osrc_fo_session_nudge "$@"   # every platform; FAN OUT: lib/underused.sh
+  if [ "${1:-}" = queue ]; then shift; _osrc_session_queue "$@"; return; fi
   if [ "$OSRC_PLATFORM" = "windows" ]; then
     _winpty_session "$@"
     return

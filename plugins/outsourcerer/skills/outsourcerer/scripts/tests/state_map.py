@@ -51,7 +51,8 @@ WRITES = {
     "owner": r'(?P<owned>: > "\$OSRC_HOME/owners/\$s/\$1")',
     "owner_view": r"(?:printf '|_OLS_ST=)" + WORD + r"\b",
     "stop_guard": r'decision:"' + WORD + '"',
-    "send_queue": r'\.(msg|sending)\b',
+    "send_queue": (r'\.(msg)\b|tag="(claimed|submitting)\.'
+                   r'|_sendq_review "\$\w+" (uncertain|damaged)\b|_sendq_move .*"\$review/(dropped)"'),
     "cloud_start": r'\$\d\.(orphan)\b',
     "proof_round": r'\.(stopped) = \(\.fails >= \$max\)',
     "lease": r'(?P<held>holder:\$h,ttl:\$ttl,until:)',

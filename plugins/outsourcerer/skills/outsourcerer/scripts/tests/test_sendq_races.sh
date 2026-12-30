@@ -50,11 +50,20 @@ n="$(osrc_sendq_count lane-r)"
 [ "$rc" != 0 ] && [ "$n" = 1 ] && [ "$(cat "$OSRC_HOME"/sendq/lane-r/*.msg)" = "please rebase" ] \
   && ok "flush interrupted by a menu leaves exactly one queued copy" || bad "flush into a new menu: rc=$rc queued=$n"
 
-# ---- 4. a flusher killed mid-send does not swallow the message --------------------------------------
+# A legacy claim has no Enter boundary. Its payload needs a decision.
 rm -rf "$OSRC_HOME/sendq"; osrc_sendq_put lane-s "survive a crash"
-f="$(ls "$OSRC_HOME"/sendq/lane-s/*.msg)"; sh -c 'exit 0' & dead=$!; wait "$dead"
+f="$(ls "$OSRC_HOME"/sendq/lane-s/*.msg)"; sleep 60 & dead=$!
 mv "$f" "$f.sending.$dead"
+kill -9 "$dead" || exit 1
+wait "$dead" 2>/dev/null
+( _osrc_screen_capture() { echo screen; }
+  _osrc_screen_analyze_text() { OSRC_SCR_STATE="$menu"; OSRC_SCR_COMPOSER="survive a crash"; }
+  tmux() { menu=approval; }
+  menu=menu-unsent
+  _osrc_composer_unblock_locked lane-s cc ) && [ ! -e "$OSRC_HOME/sendq/lane-s/"*.msg ] \
+  && ok "answering a menu preserves the claimed draft without adding a copy" || bad "answer duplicated the interrupted send"
 ( _managed_session_send() { printf '%s\n' "$2" > "$TMP/typed4"; return 0; }; osrc_sendq_flush lane-s ) 2>/dev/null
-[ "$(cat "$TMP/typed4" 2>/dev/null)" = "survive a crash" ] && ok "a message claimed by a dead flusher is delivered by the next flush" || bad "dead flusher's claim was lost"
+[ ! -e "$TMP/typed4" ] && [ "$(cat "$OSRC_HOME"/sendq/lane-s/.review-*/uncertain)" = "survive a crash" ] \
+  && ok "legacy claim preserved without replay" || bad "legacy claim replayed or lost"
 
 echo "----"; echo "sendq-races: $pass passed, $fail failed"; [ "$fail" -eq 0 ]

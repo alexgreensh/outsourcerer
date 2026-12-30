@@ -22,7 +22,7 @@ reserve() {
 for id in pending1 typed; do
   reserve "$id" & child=$!
   for ((i=0;i<100;i++)); do [ ! -f "$root/$id" ] || break; sleep 0.05; done
-  [ -f "$root/$id" ] || { echo "FAIL child readiness"; exit 1; }
+  [ -f "$root/$id" ] || { kill -9 "$child" 2>/dev/null; wait "$child" 2>/dev/null; echo "FAIL child readiness"; exit 1; }
   check "$(jq -r 'select(.state=="pending") | .pid' "$OSRC_OBLIGATIONS" | tail -1)" "$child" "records actual $id sender"
   _obligation_admit "$id" lane
   check "$?" 2 "live $id stays closed"
