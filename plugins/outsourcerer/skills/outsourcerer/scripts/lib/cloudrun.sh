@@ -255,7 +255,19 @@ _cloudrun_consent() { # <vehicle> <quota-desc>
 #          description must come FIRST after --cloud; session URL prints to stdout.
 # devin  : devin --cloud -p --prompt-file <file> [--model <m>]
 #          session persists after -p exits; repo chosen by /repo or org default.
-# codex  : codex cloud exec --env <ENV_ID> [--branch <br>] "<query>"   (EXPERIMENTAL; --env required)
+# codex  : 0.175+  codex exec --cloud [--env <ENV_ID>] "<query>"   (no --branch: the task text names the base)
+#          legacy  codex cloud exec --env <ENV_ID> [--branch <br>] "<query>"   (removed in Codex 0.175.0)
+# _cloudrun_codex_surface -> exec-cloud (0.175+: `codex exec --cloud`) | legacy (`codex cloud exec`,
+# removed in 0.175.0) | none. Read from --help so one install works across the change.
+_cloudrun_codex_surface() {
+  local out
+  out="$(codex exec --help 2>/dev/null)"
+  grep -q -- '--cloud' <<<"$out" && { printf 'exec-cloud'; return 0; }
+  out="$(codex cloud exec --help 2>/dev/null)"
+  grep -q -- '--env' <<<"$out" && { printf 'legacy'; return 0; }
+  printf 'none'; return 1
+}
+
 _cloudrun_vehicle_quota() { # <vehicle> -> which plan the launch spends
   case "$1" in
     claude) printf 'Claude subscription (plan limits)' ;;
@@ -343,9 +355,11 @@ _cloudrun_vehicle_ok() {
         || { echo "devin not signed in (devin auth login)" >&2; return 1; } ;;
     codex)
       have codex || { echo "codex CLI not on PATH" >&2; return 1; }
-      out="$(codex cloud exec --help 2>/dev/null)"; grep -q -- '--env' <<<"$out" \
-        || { echo "codex cloud exec has no --env (EXPERIMENTAL surface changed)" >&2; return 1; }
-      [ -n "$env" ] || { echo "codex cloud needs an environment id (--env or OSRC_CODEX_CLOUD_ENV; see 'codex cloud')" >&2; return 1; }
+      case "$(_cloudrun_codex_surface)" in
+        exec-cloud) : ;;   # --env is optional: without it Codex infers the project from the GitHub origin
+        legacy) [ -n "$env" ] || { echo "codex cloud needs an environment id (--env or OSRC_CODEX_CLOUD_ENV; see 'codex cloud')" >&2; return 1; } ;;
+        *) echo "codex has neither 'exec --cloud' (0.175+) nor 'cloud exec' (legacy): cannot start a Cloud lane" >&2; return 1 ;;
+      esac
       _osrc_logged_in "${OSRC_BRIEF_TIMEOUT:-5}" codex login status \
         || { echo "codex not signed in (codex login)" >&2; return 1; } ;;
     *) echo "unknown vehicle '$v' (claude|devin|codex)" >&2; return 1 ;;
@@ -465,7 +479,16 @@ _cloudrun_launch() {
       cmd=(devin --cloud -p --prompt-file "$packfile")
       [ -n "$model" ] && cmd=(devin --cloud --model "$model" -p --prompt-file "$packfile") ;;
     codex)
-      cmd=(codex cloud exec --env "$cxenv" --branch "$base" "$packtext") ;;
+      case "$(_cloudrun_codex_surface)" in
+        exec-cloud)
+          # 0.175+ dropped --branch: the base branch travels in the task text, which already names it
+          # ("base branch: <b>", "base your work on branch `<b>`"). The lane still verifies the push.
+          cmd=(codex exec --cloud)
+          [ -n "$cxenv" ] && cmd+=(--env "$cxenv")
+          cmd+=("$packtext") ;;
+        legacy) cmd=(codex cloud exec --env "$cxenv" --branch "$base" "$packtext") ;;
+        *) echo "codex has neither 'exec --cloud' nor 'cloud exec': cannot launch" >&2; return 1 ;;
+      esac ;;
   esac
   local KEYCARD_CMD=() _KEYCARD=""
   _keycard_vector "$v" "$model" || return 1
@@ -650,7 +673,7 @@ _cloudrun_ls() {
     veh="$(jq -r '.vehicle // "-"' "$f" 2>/dev/null)"
     if type _osrc_lane_status >/dev/null 2>&1; then st="$(_osrc_lane_status "$id" 2>/dev/null)"; st="${st%%	*}"
     elif type osrc_remote_state >/dev/null 2>&1; then st="$(osrc_remote_state "$id" 2>/dev/null)"
-    else st="$(jq -r 'if .head_ready then "ready" elif .head != "" then "live" else "pending" end' "$f" 2>/dev/null)"; fi
+    else st="$(_osrc_jq_text -r 'if .head_ready then "ready" elif .head != "" then "live" else "pending" end' "$f" 2>/dev/null)"; fi
     printf '%-24s %-8s %-10s %s\n' "$id" "${veh:--}" "${st:-?}" "$(jq -r '.branch // "?"' "$f" 2>/dev/null)"
   done
   [ "$any" = 1 ] || echo "(no remote lanes; add one with: cloud start <id> --repo <owner/name> --base <branch> --brief <file>)"
@@ -749,7 +772,10 @@ _cloudrun_start() {
   claude_bin="$(_cloudrun_claude_path)" || claude_bin=""
   local veh; veh="$(_cloudrun_pick_vehicle "$vehicle" "$env" "$claude_bin")" \
     || die "cloud: no usable hosted-session vehicle"
-  [ "$veh" = codex ] && [ -z "$env" ] && die "cloud: codex vehicle needs --env <id> or OSRC_CODEX_CLOUD_ENV"
+  # 0.175+ infers the project from the GitHub origin, so --env is optional there; the legacy
+  # `codex cloud exec` still requires it.
+  [ "$veh" = codex ] && [ -z "$env" ] && [ "$(_cloudrun_codex_surface)" = legacy ] \
+    && die "cloud: codex vehicle needs --env <id> or OSRC_CODEX_CLOUD_ENV"
   # Spend gate, FAIL CLOSED + per-launch consent export (L10-r3 verdict finding C):
   # --spend-ok exports OSRC_SPEND_OK=1 for THIS process so L7's gate (which consents on
   # that var) sees this command's approval; OSRC_SPEND_NEXT carries the runnable `cloud
