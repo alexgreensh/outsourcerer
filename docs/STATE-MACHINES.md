@@ -1020,26 +1020,48 @@ timeout belong to the command reading it.
 
 ## Session menu queue
 
-Each message in `sendq/<session>` is published by linking a private file. A rename claims it
-for one flusher. There is no per-message cancel or queue deadline. Canceling a send can leave
-a claim for the next flush. Receipt tracking is separate.
+Each file in `sendq/<session>` holds one message. Its claim name records the phase, pid,
+UTC start time and a checksum. A flush checks claims even when no other messages are
+waiting. There is no age timeout or per-message cancel. A stopped flusher is recovered
+on the next flush only when its death or pid reuse is proven.
 
-<!-- machine: send_queue; files: lib/composer_menu.sh; start: absent; final: submitted; derived: absent submitted -->
+An uncertain submission needs a person. Check the saved message and pane history first.
+Use the exact `outsourcerer session queue <session> <ticket> resend` or
+`outsourcerer session queue <session> <ticket> drop` from the wake notice. Resend queues
+one new attempt. Drop archives the bytes. Damaged claims stay available for inspection.
+
+<!-- machine: send_queue; files: lib/composer_menu.sh lib/send_queue.sh lib/send.sh; start: absent; final: submitted dropped damaged; derived: absent submitted -->
 
 | From | Event | To | Code |
 |---|---|---|---|
 | absent | Publish fails or crash before link, no visible message | absent | `osrc_sendq_put` |
 | absent | Open menu, queue or retry | msg | `osrc_sendq_put` |
-| msg | First flusher wins rename | sending | `osrc_sendq_flush` |
-| sending | Send fails, menu persists, or resume after flusher dies | msg | `osrc_sendq_flush` |
-| sending | Damaged owner suffix, leave claim alone | sending | `osrc_sendq_flush` |
-| sending | Verified or text left composer, retire file | submitted | `osrc_sendq_flush` |
+| msg | Lock timeout or busy flusher, wait | msg | `_sendq_locked` |
+| msg | Rename and sync before any key | claimed | `_sendq_take` |
+| claimed | Live or unreadable owner, wait | claimed | `_sendq_recover` |
+| claimed | Answer a menu over the saved draft without queueing a second copy | claimed | `_osrc_composer_unblock_locked` |
+| claimed | Before Enter, failure, menu, or dead owner after crash or cancel | msg | `_sendq_return` |
+| claimed | Retry sees a different draft or cannot read the composer, leave it untouched | msg | `_managed_session_send` |
+| claimed | Type into an empty composer or resume an exact draft, save phase before Enter | submitting | `_sendq_submitting` |
+| submitting | Verified or text left composer, retire intact claim | submitted | `_sendq_finish` |
+| submitting | Live or unreadable owner, wait | submitting | `_sendq_recover` |
+| submitting | Crash, cancel, timeout or failed verification, retain for a decision | uncertain | `_sendq_review` |
+| claimed | Dead legacy owner without an Enter boundary | uncertain | `_sendq_recover` |
+| claimed | Invalid metadata or checksum, set aside | damaged | `_sendq_review` |
+| submitting | Invalid metadata or checksum, set aside | damaged | `_sendq_review` |
+| damaged | Publish one wake, retry failed notification on resume | damaged | `_sendq_notice` |
+| uncertain | Publish one wake, retry failed notification on resume | uncertain | `_sendq_notice` |
+| uncertain | Explicit resend | msg | `_sendq_decide` |
+| uncertain | Explicit drop | dropped | `_sendq_decide` |
 
 ## Delivery obligations
 
 A locked admission reserves one id. An external reply reuses its id for identical text,
 while a managed send gets a fresh id. Missing ledger means no history. The reader skips
 bad lines. A settled id has no automatic replay, even on cancel or retry.
+The sender records its own pid and UTC start time before taking any action in the pane.
+There is no expiry. Retry checks the last row under the ledger lock and replaces a dead
+owner in one append. A missing, invalid or unreadable identity never authorizes replay.
 
 <!-- machine: obligation; files: lib/send.sh outsourcerer.sh; start: absent; final: submitted delivery_unknown pending; derived: absent -->
 
@@ -1048,8 +1070,9 @@ bad lines. A settled id has no automatic replay, even on cancel or retry.
 | absent | Lock timeout or write failure before admission | absent | `_obligation_lock` |
 | absent | Reply or model restore cannot lock or confirm endpoint, safe to retry | absent | `_endpoint_mutation_lock` |
 | absent | Admit once after endpoint check for reusable ids | pending | `_obligation_admit` |
-| pending | Duplicate, cancel, crash or managed send refused before typing | pending | `_obligation_admit` |
-| pending | Record attempt under endpoint lock | typing_started | `_obligation_append` |
+| pending | Live or unproven owner, lock timeout or failed intent write, refuse keys | pending | `_obligation_admit` |
+| pending | Retry after crash or cancel, prove death or pid reuse and recheck before replacing owner | pending | `_obligation_admit` |
+| pending | Save intent under endpoint lock before even a reset key | typing_started | `_obligation_append` |
 | typing_started | Receipt or screen confirms submission | submitted | `_managed_session_send` |
 | typing_started | Failed verification, timeout, signal or uncertain submit | delivery_unknown | `_obligation_delivery_unknown` |
 | typing_started | Heartbeat resumes after interrupted typing | delivery_unknown | `_obligation_recover_stranded` |
@@ -1816,10 +1839,8 @@ The checker accepts these lines only with a reason. A passing mention of a filen
 
 | Gap | Effect | Status |
 |---|---|---|
-| A sender dies after admission but before saving typing intent | The reserved id cannot replay. An in-flight sender and an abandoned reservation look alike. | Open. Decide how to prove abandonment before releasing a reservation. |
 | A stopped session loses its handoff owner or the replacement fails to start | A second automatic attempt could edit the checkout twice. The claim therefore stays closed. | Open. Check both sessions before deciding who may resume. |
 | A disk pause record disappears or loses process identities | A stopped process can outlive its receipt. | Open. Require independent process identity before manual recovery. |
-| A queue flusher dies after Enter but before removing its claim | A later flush can send twice. A damaged claim can also be skipped indefinitely. | Open. Tie the claim to a durable receipt before choosing whether to replay. |
 | A killed worker guard can leave its group alive | The slot stays occupied and shutdown reports the survivor | Confirm ownership before manual cleanup. A stale record cannot authorize a signal. |
 | On Windows a loop stops everything it started, shared helpers included | Mission Control may need a restart there | open: needs a real Windows check |
 | A background job started by a loop attempt shares its group | it stops with the attempt; workers cannot start jobs today, team leads will | open: fix with team leads |

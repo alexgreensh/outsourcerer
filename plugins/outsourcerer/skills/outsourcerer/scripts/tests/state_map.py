@@ -34,7 +34,7 @@ WRITES = {
     "landing": r'_land_json ' + WORD + r'|verdict:"(conflict|landed)"|\.delivered=\\"' + WORD + r'|\.(land_intent)=',
     "done_cache": r'\bstate=' + WORD,
     "registry": r'_session_registry_append (?:start|effort|end) \S+ \S+ \S+ ' + WORD,
-    "obligation": r'state:"(pending)"|_obligation_append "\$\w+" "\$\w+" ' + WORD,
+    "obligation": r'state:"(pending)",pid:\$pid,pid_start:\$start|_obligation_append "\$\w+" "\$\w+" ' + WORD,
     "inbox": r'\$1\.(read)\b',
     "screen": r'(?:_osrc_scr_set |OSRC_SCR_STATE=)' + WORD,
     "allowance": r'\bstate=' + WORD,
@@ -51,7 +51,8 @@ WRITES = {
     "owner": r'(?P<owned>: > "\$OSRC_HOME/owners/\$s/\$1")',
     "owner_view": r"(?:printf '|_OLS_ST=)" + WORD + r"\b",
     "stop_guard": r'decision:"' + WORD + '"',
-    "send_queue": r'\.(msg|sending)\b',
+    "send_queue": (r'\.(msg)\b|tag="(claimed|submitting)\.'
+                   r'|_sendq_review "\$\w+" (uncertain|damaged)\b|_sendq_move .*"\$review/(dropped)"'),
     "cloud_start": r'\$\d\.(orphan)\b|_cloudrun_claim_write "\$\w+" "\$\w+" ' + WORD,
     "proof_round": r'\.(stopped) = \(\.fails >= \$max\)',
     "lease": r'(?P<held>holder:\$h,ttl:\$ttl,until:)',

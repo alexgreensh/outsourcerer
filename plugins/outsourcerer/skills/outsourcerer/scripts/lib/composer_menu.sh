@@ -45,38 +45,11 @@ osrc_sendq_put() { # <sid> <message>  -> OSRC_SENDQ_LAST = the exact file it que
 
 osrc_sendq_count() { # <sid>
   local d n=0 f; d="$(_osrc_sendq_dir "$1" "${2:-}")"
-  for f in "$d"/*.msg; do [ -f "$f" ] && n=$((n + 1)); done
+  for f in "$d"/*.msg "$d"/*.msg.sending*; do [ -f "$f" ] && n=$((n + 1)); done
+  for f in "$d"/.review-*/uncertain "$d"/.review-*/damaged; do
+    [ ! -f "$f" ] || [ -d "${f%/*}/reported" ] || n=$((n + 1))
+  done
   printf '%s' "$n"
-}
-
-# Oldest first; stops at the first message that does not land (it stays queued, order kept).
-# Each message is claimed (renamed to .sending.<pid>) before it is typed, so supervise and
-# `session send` flushing at once never type it twice; a dead flusher's claim is handed back.
-osrc_sendq_flush() { # <sid>
-  local sid="$1" d f c msg rc owner
-  d="$(_osrc_sendq_dir "$sid")"; [ -d "$d" ] || return 0
-  type _managed_session_send >/dev/null 2>&1 || return 1
-  for c in "$d"/*.msg.sending.*; do
-    [ -f "$c" ] || continue
-    owner="${c##*.sending.}"
-    case "$owner" in ''|*[!0-9]*) continue ;; esac
-    kill -0 "$owner" 2>/dev/null || mv -f "$c" "${c%.sending.*}" 2>/dev/null
-  done
-  for f in "$d"/*.msg; do
-    [ -f "$f" ] || continue
-    c="$f.sending.$$"
-    mv "$f" "$c" 2>/dev/null || continue   # another flusher claimed it
-    msg="$(cat "$c")"
-    OSRC_SEND_REQUEUE=0 _managed_session_send "$sid" "$msg"; rc=$?
-    case "$rc" in
-      0) rm -f "$c"; printf '[outsourcerer] %s: delivered a message queued while a menu was open\n' "$sid" >&2 ;;
-      2) rm -f "$c"; printf '[outsourcerer] %s: submitted a message queued while a menu was open (delivery not verified: %s)\n' "$sid" "${OSRC_SEND_EVIDENCE:-no reaction seen yet}" >&2 ;;
-      *) mv -f "$c" "$f" 2>/dev/null
-         printf '[outsourcerer] %s: %s queued message(s) still waiting (%s)\n' "$sid" "$(osrc_sendq_count "$sid")" "${OSRC_SEND_EVIDENCE:-not delivered}" >&2; return 1 ;;
-    esac
-  done
-  rmdir "$d" 2>/dev/null
-  return 0
 }
 
 # rc 0 = keys may be typed; 1 = an approval menu or picker is open and would take them; 2 = the pane
@@ -126,7 +99,7 @@ _osrc_composer_keys_only() { case "$1" in *[!0-9yYnN\ ]*) return 1 ;; esac; retu
 # Caller holds the endpoint mutation lock. rc 0 = no blocked menu (or now unblocked), rc 1 = still
 # blocked; OSRC_UNBLOCK_EVIDENCE says what happened, OSRC_UNBLOCK_QUEUED=1 when text was kept.
 _osrc_composer_unblock_locked() { # <pane> [engine] [queue 1|0]
-  local pane="$1" eng="${2:-}" q="${3:-1}" cap text f="" tries=0
+  local pane="$1" eng="${2:-}" q="${3:-1}" cap text f="" tries=0 saved=0
   OSRC_UNBLOCK_EVIDENCE=""; OSRC_UNBLOCK_QUEUED=0
   [ -n "$eng" ] || eng="$(_osrc_screen_engine_of "$pane" 2>/dev/null)"
   cap="$(_osrc_screen_capture "$pane")" || { OSRC_UNBLOCK_EVIDENCE="pane unreadable"; return 1; }
@@ -134,7 +107,14 @@ _osrc_composer_unblock_locked() { # <pane> [engine] [queue 1|0]
   [ "$OSRC_SCR_STATE" = menu-unsent ] || return 0
   text="$OSRC_SCR_COMPOSER"
   if [ "$q" = 1 ] && [ -n "$text" ] && ! _osrc_composer_keys_only "$text"; then
-    osrc_sendq_put "${pane%%:*}" "$text" && { OSRC_UNBLOCK_QUEUED=1; f="$OSRC_SENDQ_LAST"; }
+    _sendq_has_draft "${pane%%:*}" "$text" || saved=$?
+    if [ "$saved" = 2 ]; then
+      # Keep the draft on screen if it cannot be saved.
+      osrc_sendq_put "${pane%%:*}" "$text" || { OSRC_UNBLOCK_EVIDENCE="could not save the draft"; return 1; }
+      OSRC_UNBLOCK_QUEUED=1; f="$OSRC_SENDQ_LAST"
+    elif [ "$saved" != 0 ]; then
+      OSRC_UNBLOCK_EVIDENCE="could not check the queued draft"; return 1
+    fi
   fi
   # C-u kills one composer line; wrapped text needs one per row (live: a 2-row draft kept its first row).
   while [ "$tries" -lt "${OSRC_COMPOSER_CLEAR_TRIES:-8}" ]; do
