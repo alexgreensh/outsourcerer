@@ -47,6 +47,7 @@
   const movement = l => ms(l.since) || ms(l.activeAt) || (Number.isFinite(l.stateAgeMin) ? Date.now() - l.stateAgeMin * 60000 : ms(l.startedAt));
   function grouped(p) {
     const g = { stuck: [], progress: [], waiting: [], finished: [] };
+    const stalls = new Map((p.alerts || []).filter(a => a.kind === 'stalled' && a.lane).map(a => [a.lane, a]));
     const lanes = p.lanes || [];
     const known = new Set(lanes.map(l => (l.orch || p.id) + '/' + l.id));
     const jobs = [...(p.jobsWaiting || []), ...(p.proofStops || [])].filter(l => {
@@ -56,13 +57,22 @@
       return true;
     });
     const list = window.OSRC_HUB_WORK.join(lanes);
-    for (const l of list.concat(jobs)) {
+    for (let l of list.concat(jobs)) {
+      const alert = stalls.get(l.id) || stalls.get(l.lane);
+      if (alert) {
+        stalls.delete(alert.lane);
+        if (!l.since && l.attention === 'stalled') l = { ...l, since: alert.since };
+      }
       const stage = window.OSRC_HUB_STAGE(l);
       if (l.proof?.stopped || l.reviewNeedsYou) g.stuck.push({ ...l, attention: l.proof?.stopped ? 'proof' : 'review' });
       else if (reasons[l.attention] || reasons[l.state] || stage === 'failed' || /^blocked\b/i.test(l.status) && stage !== 'done' || l.ask === 'lead' && !l.ended && stage !== 'done') g.stuck.push(l);
       else if (stage === 'done' || l.ended || l.state === 'done') g.finished.push(l);
       else if (stage === 'wait' || /^not moving yet/i.test(l.status)) g.waiting.push(l);
       else g.progress.push(l);
+    }
+    for (const alert of stalls.values()) {
+      if (p.status === 'shipped' && ms(alert.since) <= ms(p.shippedAt)) continue;
+      g.stuck.push({ id: alert.lane, short: 'Stopped task', attention: 'stalled', since: alert.since });
     }
     for (const d of p.decisions || []) {
       if ((d.mainWait || d.ask === 'lead') && d.status !== 'done' && d.q)
@@ -73,7 +83,8 @@
   function project(p, open, sessions) {
     const g = grouped(p), linked = sessions.filter(s => s.projectId === p.id);
     const live = !!(linked.length || p.active || p.sessionsNow || p.counts?.working ||
-      (p.active == null && (p.liveLanes || g.progress.some(l => l.state === 'working' || l.session && l.attention === 'working'))));
+      (p.active == null && (p.liveLanes || p.orchestrators?.some(o => o.state === 'working') ||
+        g.progress.some(l => l.state === 'working' || l.session && l.attention === 'working'))));
     const shippedAt = ms(p.shippedAt), shipped = p.status === 'shipped';
     if (shipped && !p.reopened && !live) {
       g.stuck = g.stuck.filter(l => p.shippedBy !== 'user' && movement(l) > shippedAt);

@@ -172,7 +172,7 @@
     return {
       async card(obj) {
         await api('/api/cards', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(obj) });
-        await pull('projects');
+        await pull('projects', await api('/api/projects'));
       },
       collection(name) {
         return {
@@ -193,7 +193,7 @@
           return { update(patch) {
             return json('/api/projects/' + encodeURIComponent(path.slice(9)) + '/status', { status: patch && patch.status === 'shipped' ? 'shipped' : 'restore' })
               .catch((e) => { e.final = e.status >= 400 && e.status < 500; throw e; })
-              .then((r) => pull('projects').then(() => r));
+              .then(async r => { await pull('projects', await api('/api/projects')); return r; });
           } };
         }
         if (/^refresh\//.test(path)) {

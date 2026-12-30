@@ -50,24 +50,6 @@
     if (min < lim) return null;
     return { min, text: 'Last update from its session: ' + ageSpan(min) + ' ago' };
   }
-  function decStaleInfo(p, d, nowMs) {
-    if (!d || d.status === 'done') return null;
-    const limH = (p && typeof p.decisionStaleH === 'number' && isFinite(p.decisionStaleH)) ? p.decisionStaleH : 2;
-    const now = nowMs || Date.now();
-    const raw = d.snooze && Date.parse(d.snooze.until) <= now ? d.snooze.until : d.confirmedAt || d.askedAt || (p && p.reportedAt) || '';
-    const ts = Date.parse(raw);
-    if (isNaN(ts)) {
-      if (!d.stale) return null;
-      const h0 = Math.max(limH, Math.floor(d.staleHours || limH));
-      const s0 = h0 >= 48 ? Math.floor(h0 / 24) + ' days' : h0 + ' h';
-      return { hours: h0, text: 'Not re-confirmed for ' + s0 + ', may be out of date' };
-    }
-    const ageH = (now - ts) / 3600000;
-    if (!(ageH >= limH)) return null;
-    const h = Math.max(limH, Math.floor(ageH));
-    const s = h >= 48 ? Math.floor(h / 24) + ' days' : h + ' h';
-    return { hours: h, text: 'Not re-confirmed for ' + s + ', may be out of date' };
-  }
   // A project name keeps its human parts ("Widget Core · total-recall-85" -> "Widget Core").
   // Prompt-text titles (starting with '[', over 40 chars, or containing 'READ BEFORE') fall back to the folder name in sentence case.
   function cleanName(s, fallback) {
@@ -108,16 +90,7 @@ return TIMELIKE.test(et) ? 'Ships ' + et : '';
     }
     return null;
   }
-  // One rule for "still waiting on you", shared by the headline, the sidebar, the tab title and the queue.
-  // A week without a word folds a question under "older"; two days hid real ones over a weekend.
-  function decOld(p, d) { const x = decStaleInfo(p, d); return !!x && x.hours >= 168; }   // age decides, never the project's status: a shipped project can ask something new
-  // A leading emoji draws wider than the space it is given, so it sits in its own box.
-  function nameInto(n, text, el) {
-    const m = /^(\p{Extended_Pictographic}\S*)\s+(.+)$/u.exec(String(text || ''));
-    if (m) n.append(el('span', 'nemo', m[1]), document.createTextNode(m[2])); else n.textContent = String(text || '');
-    return n;
-  }
-  window.OSRC_HUB_CLEAN = { decOld, nameInto, timelike: (x) => TIMELIKE.test(String(x || '')), idlike, renewText, limit: cleanLimit, project: cleanProject, name: cleanName, sentenceCase, isPromptTitle, cardStale: cardStaleInfo, decStale: decStaleInfo, shipEta, sessionStamp };
+  window.OSRC_HUB_CLEAN = { timelike: (x) => TIMELIKE.test(String(x || '')), idlike, renewText, limit: cleanLimit, project: cleanProject, name: cleanName, sentenceCase, isPromptTitle, cardStale: cardStaleInfo, shipEta, sessionStamp };
 
   window.OSRC_HUB_HOME = function (ctx) {
     const { $, el, ic, paint, openDecs } = ctx;
@@ -210,23 +183,19 @@ return TIMELIKE.test(et) ? 'Ships ' + et : '';
       const other = sessions.filter(s => !projects.some(v => v.p.id === s.projectId));
       return { projects, other };
     }
-    function link(p, cls, name) {
-      const b = el('button', cls, name || p.name);
-      b.addEventListener('click', () => ctx.go(p.id));
-      return b;
-    }
     function projectRows(rows, kind) {
       const list = el('div', 'projects');
       for (const v of rows) {
         const { p } = v;
-        const b = link(p, 'prow', '');
-        b.textContent = '';
+        const b = el('button', 'prow');
+        b.addEventListener('click', () => ctx.go(p.id));
         b.id = kind + '-' + p.id;
         const name = el('strong', 'pt-name', p.name);
         if (kind === 'stuck') {
           const l = v.stuck[0];
+          const since = V.movement(l) || p.reportedAt || p.updatedAt;
           b.append(name, el('span', '', [v.stuck.length > 1 ? V.number(v.stuck.length, 'task') + ' stopped' : V.reason(l),
-            V.age(V.movement(l)), 'Lead session to resume'].filter(Boolean).join(' · ')));
+            V.age(since), l.mainWait ? 'Open the original session' : 'Lead session to resume'].filter(Boolean).join(' · ')));
         } else {
           b.append(name, el('span', '', v.summary));
           if (kind === 'working' && v.eta) b.append(el('span', 'meta', 'Estimated finish ' + v.eta));
@@ -257,15 +226,20 @@ return TIMELIKE.test(et) ? 'Ships ' + et : '';
         }
         return;
       }
-      const live = projects.filter(v => v.live), stalled = projects.filter(v => v.stuck.length);
+      const named = projects.filter(v => v.p.id !== 'unowned');
+      const loose = projects.find(v => v.p.id === 'unowned');
+      const live = named.filter(v => v.live), stalled = named.filter(v => v.stuck.length);
+      const stuckCounts = [stalled.length || !loose?.stuck.length ? V.number(stalled.length, 'project') : '',
+        loose?.stuck.length ? V.number(loose.stuck.length, 'other run') : ''].filter(Boolean);
+      const workingCounts = [live.length || !other.length && !loose?.live ? V.number(live.length, 'project') : '',
+        other.length ? V.number(other.length, 'other session') : '', loose?.live ? 'other runs' : ''].filter(Boolean);
       const questions = projects.flatMap(v => v.open), n = questions.length;
       const old = questions.every(d => V.ms(d.askedAt) && Date.now() - V.ms(d.askedAt) > 7 * 86400000);
       const head = !n ? 'Nothing needs you' : V.number(n, 'question') + (n === 1 ? ' is open' : ' are open') +
         (old ? (n > 1 ? ', all over a week old' : ', over a week old') : '');
       const counts = el('p', 'lede');
-      counts.append(el('span', stalled.length ? 'warning' : '', 'Stuck: ' + V.number(stalled.length, 'project')),
-        el('span', '', 'Working: ' + [live.length || !other.length ? V.number(live.length, 'project') : '',
-          other.length ? V.number(other.length, 'other session') : ''].filter(Boolean).join(', ')));
+      counts.append(el('span', stalled.length || loose?.stuck.length ? 'warning' : '', 'Stuck: ' + stuckCounts.join(', ')),
+        el('span', '', 'Working: ' + workingCounts.join(', ')));
       header.append(el('h1', '', head), counts);
       Q.decisions(main, projects, true);
       function section(title, cls, rows) {
@@ -287,10 +261,9 @@ return TIMELIKE.test(et) ? 'Ships ' + et : '';
         }
       }
       if (!projects.length) return;
-      const named = projects.filter(v => v.p.id !== 'unowned');
       const sec = section('Projects', 'tile', named.filter(v => !v.closed && !v.quiet));
       for (const [title, rows] of [['Quiet', named.filter(v => v.quiet)], ['Shipped', named.filter(v => v.closed)],
-        ['Runs without a project', projects.filter(v => v.p.id === 'unowned')]]) {
+        ['Runs without a project', loose ? [loose] : []]]) {
         if (rows.length) sec.append(Q.fold('home-' + title.split(' ')[0], title, projectRows(rows, 'tile')));
       }
     }

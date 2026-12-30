@@ -103,7 +103,8 @@
     if (head && head.dataset && S.lastGood) {
       if (S.err || S.exportErr) {
         if (!head.dataset.original) head.dataset.original = head.textContent;
-        head.textContent = 'Not connected. Showing ' + hhmm(S.exportedAt || S.lastGood);
+        const message = 'Not connected. Showing ' + hhmm(S.exportedAt || S.lastGood);
+        if (head.textContent !== message) head.textContent = message;
         if (!S.dead && !document.getElementById('retry-load')) {
           const retry = document.createElement('button');
           retry.id = 'retry-load'; retry.textContent = 'Try again';
@@ -116,6 +117,7 @@
         document.getElementById('retry-load')?.remove();
       }
     }
+    if (!S.dead) document.getElementById('main')?.querySelector('.al-reopen')?.remove();
     if (S.dead) { setLoadingText('This tab is from an older Mission Control', 'Its key no longer opens the data. Press Reopen, or run "outsourcerer mc".'); mainReopen(); }
     else if (S.err && !S.lastGood) setLoadingText('Mission Control is not answering', S.err + '. Run "outsourcerer mc" to start or reopen it.');
   }

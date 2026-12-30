@@ -94,7 +94,7 @@
       if (k === 'n' || k === 'p') { move(k === 'n' ? 1 : -1); e.preventDefault(); return; }
       const c = cardOf(); if (!c) return;
       if (/^[1-9]$/.test(k)) { if (!ready(c)) return; const b = c.querySelectorAll('.opt')[Number(k) - 1]; if (b) { b.click(); e.preventDefault(); } return; }
-      if (k === 'Enter' && e.target === c) { if (!ready(c)) return; const g = c.querySelector('.go'); if (g && !g.disabled) { g.click(); e.preventDefault(); } }
+      if (k === 'Enter' && e.target === c) { if (!ready(c)) return; const g = c.querySelector('.go'); if (g && !g.disabled && !c.querySelector('.ans')?.hidden) { g.click(); e.preventDefault(); } }
     }
     doc.addEventListener('keydown', onKey);
     return { refresh, onKey };
