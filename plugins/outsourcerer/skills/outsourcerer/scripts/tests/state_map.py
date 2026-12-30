@@ -46,6 +46,7 @@ WRITES = {
     "cleanup": r"printf '([A-Z]+)\\t",
     "orch_view": r'\bstate=' + WORD,
     "project_report": r"(?<=\|)" + WORD + r"(?=[|)])",
+    "hub_audience": r'(?:\["ask"\] = "|ask="| if owner else ")' + WORD + '"',
     "shipping": r'''(?:\["status"\] = |["']?status["']?:\s*)["']''' + WORD,
     "refresh": r"dataset\.state = '" + WORD,
     "advice": r'(?:\\nstatus=|meta\.update\(status=")' + WORD,

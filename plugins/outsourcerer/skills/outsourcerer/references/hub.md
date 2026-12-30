@@ -111,7 +111,7 @@ says how old its reading is and draws no bar. Click a plan for all its windows, 
 header reads "at HH:MM", and the same 45-minute stale alarm applies. `hub limits` prints only these rows
 (`{generated_at, limits}`) without building the projects; `hub serve` polls it every `OSRC_HUB_LIMITS_SECS` (15).
 
-Projects with `status: "shipped"` move out of "Running now" into a folded
+Projects with `status: "shipped"` and no `reopened` reason move out of "Running now" into a folded
 "Shipped" section below it (hidden when empty, state remembered in
 `localStorage` `mc-shipped-open`, auto-open while a shipped project is open).
 
@@ -371,6 +371,31 @@ that owner a card event for unread feedback. The feedback itself stays in
 The local page uses `POST /api/cards`. The separate hosted artifact has no
 connection to this local endpoint.
 
+## Reading a Mission Control export
+
+Use project `counts` for both the list and the totals. `decide`, `stuck` and `working`
+describe decisions, stopped work and live sessions. Board progress uses a separate
+count of displayed tracks. `total` sums `inProgress` (including review), `notStarted`
+and `finished`. Stopped tasks shown separately do not count twice.
+
+Each lane or waiting job carries `ask` (`owner` or `lead`), a short `why` and `since`
+in epoch seconds. Movement falls back to the last report when no finer time exists.
+Only a clear match gives an `also` session a `projectId`. A working session or live
+lane sets `active`. A shipped project gets a `reopened` reason for live work or a
+new owner question. Newer stuck work can also reopen a session shipment. Mark done
+clears older stall alerts in the view and takes precedence over later stalls.
+
+`etaSaid` is the report time in epoch seconds. `etaPast` becomes true after the
+reported duration, or after 24 hours for an unreadable estimate. A known GitHub
+origin supplies `repo` as `owner/name` on the project and its tracks.
+Both export and `hub limits` give `usable` in percentage points. The tightest
+measured window wins. A binding cap is numeric in `cap`, with the original
+window rule in `capSpec`.
+
+Finished decisions keep `answer` and `answeredAt` when known. `closedBy: "session"`
+means no answer was recorded. Repeats with the same question collapse without
+losing distinct choices. A refused answer returns `error` and a readable `reason`.
+
 ## Attention
 
 Each export gives every lane one `attention` value, from signals it already has (the page counts open
@@ -392,15 +417,16 @@ Boards write statuses in their own words. Case never matters, and a word followe
 ("Merged, main green"), so `done`, `Landed` and `Checked and merged` are all finished. `error` and `timed out`
 are failed, `stopped` is finished, "blocked by ..." and "waiting for ..." are `waiting`.
 
-**What counts as waiting on you**, the same on Home, the sidebar, the project page and the tab title: open
-questions asked or confirmed in the last week, plus agents at 1 to 6. A note, an answered question and a rule
-never count. An answer belongs to its question: when a board reuses an id for a new question, the new one is open.
+**Decide** counts open, readable owner questions and held approvals with text and an action.
+Age alone never closes a question. **Stuck** covers stalled work, limits, stopped checks,
+reviews without a verdict, failed work and runs asking the launching session for help.
+**Working** counts live work. An answer stays with its question and revision.
 When a project has a board, the page shows the board's tracks; a job under it that waits on you goes to its
 track, or into the project's `jobsWaiting` list when no track names it, so it is never hidden. A project whose
 record cannot be read carries `exportError` and says so on its card.
 
 Each lane also gets `attentionState`, the words `fleet ls` prints plus `waiting` (lib/attention.sh):
-`needs-you` (1, 2, 4, 6), `stuck` (3, 5, 8), `working` (9), `waiting` (10), and for 7 and 11 `done-verified` when a
+`needs-you` (actionable 1), `stuck` (other 1, 2 to 6, 8), `working` (9), `waiting` (10), and for 7 and 11 `done-verified` when a
 passing proof ran real checks (method not none or review), the review said MERGE, or it merged, else
 `done-unchecked`. `attention` stays as the reason.
 

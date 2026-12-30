@@ -276,6 +276,10 @@ The page shows the click immediately. The server reapplies the saved choice over
 A restore remembers the card's status and shipping stamp until a new shipment. Concurrent clicks
 use the last saved override. A client timeout calls for reading back the project before retrying.
 
+The export keeps the saved shipment. A separate `reopened` reason brings live work or a
+new owner question back into view. Newer stuck work also reopens a session shipment.
+Mark done closes older stall alerts in the view and takes precedence over later stalls.
+
 <!-- machine: shipping; files: lib/hub_server.py lib/hub-assets/hub-home.js; start: card; final: restored; derived: card restored -->
 
 | From | Event | To | Code |
@@ -289,6 +293,20 @@ use the last saved override. A client timeout calls for reading back the project
 | shipped | Override missing or damaged on resume | card | `_read_project_file` |
 | shipped | Restart after successful save | shipped | `_with_status` |
 | card | Rejected request, restore prior view | card | `setShipped` |
+
+## Mission Control audience
+
+Each export derives the audience again from the current question or held prompt.
+Answer delivery and the saved shipping override have independent lifecycles.
+
+<!-- machine: hub_audience; files: lib/hub_facts.py; start: lead; final: lead -->
+
+| From | Event | To | Code |
+|---|---|---|---|
+| lead | Session posts an answerable question | owner | `decisions` |
+| lead | A readable approval is held with an action | owner | `track` |
+| owner | A prompt clears or the run ends | lead | `track` |
+| lead | A background run stops with a question | lead | `track` |
 
 ## Mission Control questions
 
