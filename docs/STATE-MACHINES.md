@@ -355,7 +355,30 @@ An ended attempt keeps its own result even when a retry starts.
 
 ## Shared findings
 
-The lane log keeps each accepted claim. A read computes the view again.
+The plan stores its choice before launch. Each job gets its own binding. A change
+applies to future launches and turning sharing off also stops new posts.
+
+<!-- machine: sharing; files: lib/finding-policy.sh lib/finding-plan.sh factory-tasks.sh; start: auto; final: refused closed; derived: closed -->
+
+| From | Event | To | Code |
+|---|---|---|---|
+| auto | eligible concurrent work or explicit request | on | `_finding_decide` |
+| auto | explicit opt-out, independent work or failed check | off | `_finding_decide` |
+| on | independence overrides a request | refused | `_finding_decide` |
+| on | mailbox missing or unwritable during setup | off | `_finding_prepare` |
+| on | switch off while running, reject new posts | off | `cmd_plan_share` |
+| off | switch on for future jobs | on | `cmd_plan_share` |
+| off | return to automatic selection | auto | `cmd_plan_share` |
+| on | return to automatic selection | auto | `cmd_plan_share` |
+| auto | resume or crash before launch, evaluate again | auto | `_finding_plan_launch` |
+| on | resume or crash before launch, keep choice | on | `_finding_plan_launch` |
+| off | resume or crash before launch, keep choice | off | `_finding_plan_launch` |
+| on | task finished or canceled, keep records | closed | `_finding_authorize` |
+| off | task finished or canceled | closed | `_finding_authorize` |
+
+## Shared finding records
+
+A read computes the view again. Only delivered claims add to the read count.
 
 <!-- machine: finding; files: lib/findings.py lib/findings.sh; start: proposed; final: dropped refused; derived: proposed shown dropped refused -->
 
@@ -363,7 +386,10 @@ The lane log keeps each accepted claim. A read computes the view again.
 |---|---|---|---|
 | proposed | independent work, invalid text, secret or write failure | refused | `_finding_lane` |
 | proposed | append a checked lane message | posted | `_finding_lane` |
-| posted | another worker reads the claim | shown | `view` |
+| posted | another worker selects the claim | shown | `view` |
+| shown | record the delivery count | read | `mailbox` |
+| read | repeated read recomputes the view | shown | `view` |
+| posted | mailbox missing or unwritable | refused | `mailbox` |
 | posted | duplicate or past either view limit | dropped | `view` |
 | shown | newer claims displace this one | dropped | `view` |
 | posted | crash, timeout or cancel, retry reads the saved log | posted | `view` |

@@ -67,6 +67,7 @@ WRITES = {
     "discovery": r'\bresult\["state"\] = "' + WORD + r'"',
     "hub_answer": r'\breturn "' + WORD + r'"',
     "difference": r'coverage\["assignment"\] = "' + WORD + r'"',
+    "sharing": r'\b(?:decision|share)=' + WORD,
     "finding": r'"finding": "' + WORD + '"',
     "bench_sharing": r'run\["state"\] = "' + WORD + '"',
     "room_lifetime": r"\broomState = '" + WORD + "'",

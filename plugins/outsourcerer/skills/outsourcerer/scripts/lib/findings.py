@@ -134,7 +134,9 @@ def log_file(path, write=False):
             raise ValueError("Findings file is unwritable.")
         if info.st_mode & 0o077:
             os.fchmod(fd, 0o600)
-    return os.fdopen(fd, "ab" if write else "rb", buffering=0)
+    if write:
+        return os.fdopen(fd, "ab", buffering=0)
+    return os.fdopen(fd, "rb", buffering=0)
 
 
 def records(path):
@@ -211,9 +213,9 @@ def main(op, *args):
     if op == "post":
         print(json.dumps(post(*args), ensure_ascii=False))
     elif op == "peers":
-        peers(json.load(sys.stdin), args[0])
+        peers(json.load(sys.stdin.buffer), args[0])
     elif op == "eligible":
-        return int(bool(independent(json.load(sys.stdin))))
+        return int(bool(independent(json.load(sys.stdin.buffer))))
     else:
         mailbox(op, *args)
     return 0
