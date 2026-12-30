@@ -39,13 +39,51 @@ _obligation_lock() {
 # while holding the lock, which is what kept the lock busy). Raw lines, so a NUL-padded crash tail or
 # any other unparseable line is skipped instead of hiding every record, and a record in any JSON
 # layout still counts.
-_obligation_latest_state() { # <id>
-  [ -f "$OSRC_OBLIGATIONS" ] && [ ! -L "$OSRC_OBLIGATIONS" ] || return 0
-  jq -Rr --arg id "$1" 'fromjson? | objects | select(.obligation_id==$id) | .state' "$OSRC_OBLIGATIONS" 2>/dev/null | tail -1
+_obligation_latest_record() {
+  [ ! -L "$OSRC_OBLIGATIONS" ] || return 1
+  [ -e "$OSRC_OBLIGATIONS" ] || return 0
+  [ -f "$OSRC_OBLIGATIONS" ] || return 1
+  _osrc_jq_text -Rnc --arg id "$1" 'reduce inputs as $line (null;
+    ($line | try fromjson catch null) as $r |
+    if ($r | type) == "object" and $r.obligation_id == $id then $r else . end)
+    | select(. != null)' "$OSRC_OBLIGATIONS"
+}
+
+_obligation_latest_state() {
+  local record
+  record="$(_obligation_latest_record "$1")" || return 1
+  _osrc_jq_text -r '.state' <<<"$record"
+}
+
+# Resolve the calling shell before forking a lock helper. In Bash 3.2 $$ may be its parent.
+_delivery_identity() {
+  local _OSRC_MUTEX_SELF
+  _osrc_mutex_self_pid "$OSRC_HOME" || return 1
+  delivery_pid="$_OSRC_MUTEX_SELF"
+  delivery_start="$(_osrc_disk_ident "$delivery_pid")" && _pid_start_valid "$delivery_start"
+}
+
+_delivery_owner_dead() {
+  [[ "$1" =~ ^[1-9][0-9]*$ ]] && _pid_start_valid "$2" || return 1
+  TZ=UTC0 _ff_owner_dead "$1" "$2" || return 1
+  # A missing ps row alone can also mean restricted visibility.
+  _devin_pid_gone "$1" && return 0
+  local current
+  current="$(_osrc_disk_ident "$1")" && [ "$current" != "$2" ]
+}
+
+_obligation_write_locked() {
+  local last
+  # A torn tail, even a NUL, must not swallow a reservation or typing intent.
+  if [ -s "$OSRC_OBLIGATIONS" ]; then
+    last="$(set -o pipefail; tail -c 1 "$OSRC_OBLIGATIONS" | wc -l)" || return 1
+    [ "$last" -eq 1 ] || printf '\n' >> "$OSRC_OBLIGATIONS" || return 1
+  fi
+  _state_append_locked "$OSRC_OBLIGATIONS" "$1"
 }
 
 _obligation_append() { # <id> <session-id> <state> <receipt>
-  local id="$1" session_id="$2" state="$3" receipt="$4" now record rc=0
+  local id="$1" session_id="$2" state="$3" receipt="$4" now record
   _external_session_id_valid "$session_id" || return 1
   case "$id" in ''|*[!A-Za-z0-9._-]*) return 1 ;; esac
   now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -53,27 +91,35 @@ _obligation_append() { # <id> <session-id> <state> <receipt>
     '{schema_version:"1",obligation_id:$id,session_id:$session,state:$state,receipt:(if $receipt=="" then null else $receipt end),ts:$ts}')" || return 1
   _mkdir_private "$OSRC_HOME" || return 1
   ( umask 077; : >> "$OSRC_OBLIGATIONS" ) 2>/dev/null || return 1
-  _obligation_lock || return 1
-  _state_append_locked "$OSRC_OBLIGATIONS" "$record" || rc=1
-  _state_lock_release "$OSRC_OBLIGATIONS"
-  return "$rc"
+  ( _obligation_lock || exit 1
+    trap '_state_lock_release "$OSRC_OBLIGATIONS"' EXIT
+    _obligation_write_locked "$record" )
 }
 
 # Creating an obligation is a mutation authority boundary: hold the lock through the read and the
 # pending record, or two reply processes race. rc 2 = this id already has a live or settled state.
 _obligation_admit() { # <id> <session-id>
-  local id="$1" session_id="$2" latest now record rc=0
+  local id="$1" session_id="$2" latest now record owner delivery_pid delivery_start
   _mkdir_private "$OSRC_HOME" || return 1
+  [ ! -L "$OSRC_OBLIGATIONS" ] || return 1
   ( umask 077; : >> "$OSRC_OBLIGATIONS" ) 2>/dev/null || return 1
-  _obligation_lock || return 1
-  latest="$(_obligation_latest_state "$id")"
-  case "$latest" in submitted|delivery_unknown|pending|typing_started) _state_lock_release "$OSRC_OBLIGATIONS"; return 2 ;; esac
-  now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-  record="$(jq -cn --arg id "$id" --arg session "$session_id" --arg ts "$now" '{schema_version:"1",obligation_id:$id,session_id:$session,state:"pending",receipt:null,ts:$ts}')" || rc=1
-  [ "$rc" -ne 0 ] || printf '%s\n' "$record" >> "$OSRC_OBLIGATIONS" 2>/dev/null || rc=1
-  [ "$rc" -ne 0 ] || _state_sync "$OSRC_OBLIGATIONS" || rc=1
-  _state_lock_release "$OSRC_OBLIGATIONS"
-  return "$rc"
+  _delivery_identity || { [ -z "$(_obligation_latest_record "$id")" ] || return 2; return 1; }
+  ( _obligation_lock || exit 1
+    trap '_state_lock_release "$OSRC_OBLIGATIONS"' EXIT
+    latest="$(_obligation_latest_record "$id")" || exit 1
+    if [ -n "$latest" ]; then
+      owner="$(_osrc_jq_text -er --arg sid "$session_id" '
+        select(.state=="pending" and .session_id==$sid and (.pid|type)=="number" and (.pid_start|type)=="string")
+        | "\(.pid) \(.pid_start)"' <<<"$latest")" || exit 2
+      _delivery_owner_dead "${owner%% *}" "${owner#* }" || exit 2
+      [ "$(_obligation_latest_record "$id")" = "$latest" ] || exit 2
+    fi
+    # One replacement record releases and reserves the id without an unlocked gap.
+    now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    record="$(_osrc_jq_text -cn --arg id "$id" --arg session "$session_id" --arg ts "$now" \
+      --argjson pid "$delivery_pid" --arg start "$delivery_start" \
+      '{schema_version:"1",obligation_id:$id,session_id:$session,state:"pending",pid:$pid,pid_start:$start,receipt:null,ts:$ts}')" || exit 1
+    _obligation_write_locked "$record" )
 }
 
 _managed_composer_state() { # <session-id> <pane> -> empty|unknown|unreadable (a prompt is open)
@@ -296,9 +342,9 @@ _managed_session_send() { # <session-id> <message> [pinned fleet pane]
       [ -n "$spillf" ] && rm -f "$spillf"; _endpoint_mutation_unlock "$key"; return 1
     fi
   fi
-  [ "$_fleet_strict" = 1 ] || _tmux_reset_input "$pane"
   _obligation_append "$oid" "$session_id" typing_started "" || { _endpoint_mutation_unlock "$key"; [ -n "$spillf" ] && rm -f "$spillf"; return 1; }
   _obligation_guard_begin "$oid" "$session_id"
+  [ "$_fleet_strict" = 1 ] || _tmux_reset_input "$pane"
   if [ "$_fleet_strict" = 1 ]; then
     composer=unknown
     _main_live && _main_ready && composer=empty

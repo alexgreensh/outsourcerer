@@ -34,7 +34,7 @@ WRITES = {
     "landing": r'_land_json ' + WORD + r'|verdict:"(conflict|landed)"|\.delivered=\\"' + WORD + r'|\.(land_intent)=',
     "done_cache": r'\bstate=' + WORD,
     "registry": r'_session_registry_append (?:start|effort|end) \S+ \S+ \S+ ' + WORD,
-    "obligation": r'state:"(pending)"|_obligation_append "\$\w+" "\$\w+" ' + WORD,
+    "obligation": r'state:"(pending)",pid:\$pid,pid_start:\$start|_obligation_append "\$\w+" "\$\w+" ' + WORD,
     "inbox": r'\$1\.(read)\b',
     "screen": r'(?:_osrc_scr_set |OSRC_SCR_STATE=)' + WORD,
     "allowance": r'\bstate=' + WORD,
