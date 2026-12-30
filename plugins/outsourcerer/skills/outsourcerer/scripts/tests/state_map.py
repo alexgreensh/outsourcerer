@@ -90,7 +90,7 @@ WRITES = {
     "devin_harvest": r'_dv_harvest_warn ' + WORD + r'\b',
     "load_plan": r'\bstate = "' + WORD + r'"|\breturn "' + WORD + r'", \w+, ""',
     "card_life": r'\bstate = "' + WORD + r'"(?: if .* else "' + WORD + '")?',
-    "question_life": r'\breturn "' + WORD + '"',
+    "question_life": r'\breturn "' + WORD + r'"|(?P<current>\breturn "", 0\b)',
     "card": r'\bstatus="' + WORD + r'"',
     "job": r'echo "?' + WORD + r'"? > "\$(?:jd|1)/status"',
     "loop_ladder": r'data\["phase"\] = "' + WORD + r'"',

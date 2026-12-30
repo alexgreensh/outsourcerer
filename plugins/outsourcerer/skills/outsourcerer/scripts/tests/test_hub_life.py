@@ -172,6 +172,12 @@ class Life(unittest.TestCase):
         restored = dict(shown, restoredAt=iso(NOW - 30))
         self.assertEqual(facts({"projects": [restored]}, NOW)["projects"][0]["counts"]["decide"], 3)
 
+    def test_millisecond_prompt_is_kept_and_counted_after_shipment(self):
+        p = card(last=NOW - 10 * DAY, reported={"status": "shipped"}, shippedAt=iso(NOW - 9 * DAY),
+                 jobsWaiting=[dict(attention="approval", ask="owner", activeAt=(NOW - 8 * DAY) * 1000)])
+        shown = facts({"projects": [p]}, NOW)["projects"][0]
+        self.assertEqual((shown["life"], shown["counts"]["decide"]), ("closed", 1))
+
     def test_loose_runs_leave_after_a_day(self):
         run = {"id": "j", "state": "question", "attention": "question", "activeAt": NOW - 2 * DAY}
         self.assertIsNone(life.settle({"id": "unowned", "lanes": [run]}, NOW))

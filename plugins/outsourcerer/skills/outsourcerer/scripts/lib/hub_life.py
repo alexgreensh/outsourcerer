@@ -24,7 +24,7 @@ def seconds(value):
         return int(value / 1000 if value > 1e11 else value) if value > 0 else 0
     try:
         return int(datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp())
-    except (AttributeError, TypeError, ValueError):
+    except (AttributeError, TypeError, ValueError, OSError, OverflowError):
         return 0
 
 
@@ -161,6 +161,13 @@ def shipped_at(project):
     return shipped if shipped > seconds(project.get("restoredAt")) else 0
 
 
+def workers(project):
+    """A board's tracks have no job state. Its workers belong to the reporting session."""
+    return (sum(o.get("boardWorkers", 0) for o in project.get("orchestrators") or [])
+            + sum(r.get("state") == "working" and r.get("attention", "working") == "working" and not r.get("ended")
+                  for r in project.get("lanes") or []))
+
+
 def split(project):
     """A session that began after the project shipped is new work, so it gets its own card."""
     said = project.get("reported") or {}
@@ -174,10 +181,10 @@ def split(project):
     for orch in fresh:
         mine = {key: [r for r in project.get(key) or [] if r.get("owner" if key == "decisions" else "orch") == orch["id"]]
                 for key in ("lanes", "decisions", "jobsWaiting", "alerts")}
-        running = [r for r in mine["lanes"] if r.get("state") == "working" and not r.get("ended")]
+        running = workers(dict(mine, orchestrators=[orch]))
         card = {k: project[k] for k in ("folder", "repo", "order", "exported_at", "cardStaleMin", "decisionStaleH") if k in project}
-        card.update(mine, id=orch["id"], name=orch["name"], status="building" if orch.get("state") == "working" else "idle",
-                    orchestrators=[orch], liveLanes=int(bool(running)), sessionsNow=len(running), quiet=False,
+        card.update(mine, id=orch["id"], name=orch["name"], status="building" if running or orch.get("state") == "working" else "idle",
+                    orchestrators=[orch], liveLanes=int(bool(running)), sessionsNow=running, quiet=False,
                     updatedAt=datetime.fromtimestamp(orch.get("lastAt") or 0).astimezone().isoformat())
         cards.append(card)
     rest = dict(project, orchestrators=[o for o in orchs if o.get("id") not in gone],
@@ -185,8 +192,8 @@ def split(project):
     for key, tag in (("lanes", "orch"), ("decisions", "owner"), ("jobsWaiting", "orch"), ("alerts", "orch")):
         if key in rest:
             rest[key] = [r for r in rest[key] or [] if r.get(tag) not in gone]
-    running = [r for r in rest.get("lanes") or [] if r.get("state") == "working" and not r.get("ended")]
-    rest.update(liveLanes=int(bool(running)), sessionsNow=len(running))
+    running = workers(rest)
+    rest.update(liveLanes=int(bool(running)), sessionsNow=running)
     if not running and rest.get("status") != "shipped":
         rest.update({k: said[k] for k in ("pct", "next", "summary") if said.get(k)}, status="shipped", source="report")
     return cards + [rest]
@@ -244,11 +251,15 @@ def questions(p, now):
     return rows
 
 
+def activity(row):
+    return seconds(row.get("activeAt")) or seconds(row.get("since")) or seconds(row.get("startedAt"))
+
+
 def held(row, shipped=0, reported=0):
     """A permission prompt only a person can clear. Shipping answered the ones that were open then."""
-    since = seconds(row.get("activeAt")) or seconds(row.get("since")) or seconds(row.get("startedAt")) or reported
-    return row.get("attention") == "approval" and (row.get("ask") == "owner" or row.get("heldAtShip")) and not row.get("ended") \
-        and not (shipped and since <= shipped)
+    owner = row.get("ask") == "owner" or row.get("heldAtShip") is True
+    return (row.get("attention") == "approval" and owner and not row.get("ended")
+            and (not shipped or (activity(row) or reported) > shipped))
 
 
 def settle(source, now):
@@ -305,7 +316,7 @@ def parked(row):
 def loose(p, now):
     """Runs without a session: news for a day, whatever way they ended."""
     def current(row):
-        seen = seconds(row.get("activeAt")) or seconds(row.get("since")) or seconds(row.get("startedAt"))
+        seen = activity(row)
         return (row.get("state") in ("working", "queued", "approval") and not row.get("ended")) or not seen or now - seen < DAY
     for key in ("lanes", "jobsWaiting"):
         if key in p:

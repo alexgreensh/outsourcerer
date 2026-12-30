@@ -54,6 +54,80 @@ _osrc_hub_limits_cached() { echo '[{"cap":"weekly<=80","window":"demo7d","used":
 cmd_hub_limits | jq -e '.limits[0] | .usable == 22 and .cap == 80' >/dev/null
 echo 'PASS: the fast plans refresh keeps the cap'
 
+# Exercise visibility, grouping and the final Python pass with no live processes or network.
+(
+  export OSRC_HOME="$TMP/old" OSRC_JOBS="$TMP/old/jobs" OSRC_CLAUDE_SESSIONS_DIR="$TMP/registry"
+  h="$OSRC_HOME/hub"
+  mkdir -p "$h/projects" "$h/history" "$h/status" "$OSRC_JOBS" "$OSRC_CLAUDE_SESSIONS_DIR"
+  _osrc_hub_memo_begin() { _OSRC_HUB_MEMO="$h/memo"; mkdir -p "$_OSRC_HUB_MEMO"; }
+  _osrc_hub_memo_end() { :; }
+  _osrc_hub_cc_rows() { :; }
+  _osrc_hub_unowned_project() { :; }
+  _osrc_hub_name_finish() { command cat; }
+  _osrc_hub_also() { echo '[]'; }
+  _osrc_inventory() { :; }
+  _survival_export() { echo null; }
+  _osrc_hub_build_project() {
+    local raw
+    raw="$(jq -c "$_OSRC_HUB_DERIVE_JQ"' .derived = (.lanes | dcount + {evidenceAt:0})' "$h/projects/$1.json")"
+    _osrc_hub_status_override "$1" "$(_osrc_hub_apply_board "$raw" "$board")"
+  }
+  _osrc_hub_orch_state() {
+    echo "$1" >> "$TMP/checked"
+    jq -cn --arg id "$1" '{id:$id,state:(if $id=="fresh" then "idle" else "gone" end),lastAt:0}'
+  }
+  _osrc_hub_history_cands_fast() { printf '%s\n' 'taken|registry|100|200|done||demo|/fixture' 'free|registry|100|200|done||demo|/fixture'; }
+  _osrc_hub_lane_name() { echo "$1"; }
+  _osrc_hub_dir_repo() { echo demo/repo; }
+  _osrc_hub_history() { _osrc_hub_history_lanes "$1" demo/repo 0 | jq -c '{items:.}'; }
+  cat() {
+    case "${1:-}" in *.lanes) echo "$1" >> "$TMP/reads" ;; esac
+    command cat "$@"
+  }
+  for sid in first second third; do
+    echo "lane-$sid" > "$h/history/$sid.lanes"
+    jq -cn --arg id "$sid" '{id:$id,name:$id,reportedAt:(now-172800|todate),lanes:[]}' > "$h/projects/$sid.json"
+  done
+  echo taken >> "$h/history/first.lanes"
+  jq -cn '{id:"held",name:"Held",reportedAt:(now-864000|todate),lanes:[
+    {id:"a",state:"approval",session:"a",prompt:"Continue?",activeAt:(now-700000)}]}' > "$h/projects/held.json"
+  jq -cn '{id:"back",name:"Back",reportedAt:(now-691200|todate),status:"building",lanes:[]}' > "$h/projects/back.json"
+  jq -cn '{restoredBy:"user",restoredAt:(now-86400|todate),prevStatus:"building",cardStatus:"building"}' > "$h/status/back.json"
+  jq -c '.id="expired" | .name="Expired"' "$h/projects/back.json" > "$h/projects/expired.json"
+  jq -c '.restoredAt=(now-691200|todate)' "$h/status/back.json" > "$h/status/expired.json"
+  jq -c '.id="cleared" | .name="Cleared" | .lanes[0] += {ended:true,proof:{stopped:true}}' "$h/projects/held.json" > "$h/projects/cleared.json"
+  python3 -IB - "$h/projects" <<'PY'
+import os, sys, time
+for name in os.listdir(sys.argv[1]):
+    at = time.time() - (2 if name in ("first.json", "second.json", "third.json") else 8) * 86400
+    os.utime(os.path.join(sys.argv[1], name), (at, at))
+PY
+  jq -cn '{id:"prior",name:"Prior",projectKey:"shared",status:"shipped",reported:{status:"shipped"},
+    reportedAt:(now-172800|todate),shippedAt:(now-172800|todate),liveLanes:1,
+    lanes:[{id:"w",state:"working"},{id:"v",state:"working"},{id:"paused",state:"idle"},
+           {id:"old",state:"approval",session:"old",prompt:"Continue?",activeAt:(now-259200)}]}' > "$h/projects/prior.json"
+  echo '{}' > "$h/status/prior.json"
+  echo '{"id":"fresh","name":"Fresh","projectKey":"shared","liveLanes":1,"lanes":[{"id":"z","state":"working"}]}' > "$h/projects/fresh.json"
+  jq -cn '{sessionId:"fresh",name:"Fresh",startedAt:(now-3600)}' > "$OSRC_CLAUDE_SESSIONS_DIR/fresh.json"
+  _osrc_hub_export_run > "$TMP/cards"
+  failed=0
+  check() {
+    if "$@"; then echo "PASS: $label"; else echo "FAIL: $label"; failed=1; fi
+  }
+  has_card() { jq -e ".projects | any(.[]; $1)" "$TMP/cards" >/dev/null; }
+  label="an old board keeps a hidden approval" check has_card '.id=="held" and .life=="closed" and .counts.decide==1 and .jobsWaiting[0].ask=="owner"'
+  label="a recent restore survives export" check has_card '.id=="back" and .status=="building"'
+  label="an expired restore and a cleared prompt both age out" check jq -e 'all(.projects[]; .id!="expired" and .id!="cleared")' "$TMP/cards"
+  label="the original board keeps both workers" check has_card '.id=="prior" and .sessionsNow==2 and .counts.working==2 and .status=="building" and .liveLanes==1'
+  label="new work leaves an older board approval settled" check has_card '.id=="prior" and .counts.decide==0 and .jobsWaiting[0].ask=="lead"'
+  label="the new card gets only its own worker" check has_card '.id=="fresh" and .sessionsNow==1 and .counts.working==1'
+  label="a claimed lane belongs to its owner" check has_card '.id=="first" and (.history.items|map(.title)|sort)==["free","taken"]'
+  label="only unclaimed lanes can join by repository" check has_card '.id=="second" and (.history.items|map(.title))==["free"]'
+  label="one liveness check per retained session" check test "$(grep -c '^first$' "$TMP/checked")" -eq 1
+  label="ledger read once for ownership and once for its own update" check test "$(grep -c '/first.lanes$' "$TMP/reads")" -eq 2
+  exit "$failed"
+)
+
 python3 -IB - "$S/lib" "$TMP/export" <<'PY'
 import io
 import json

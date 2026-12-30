@@ -8,14 +8,8 @@ from collections import Counter, defaultdict
 
 if __name__ == "__main__":
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from hub_cards import Cards, epoch
-from hub_life import held, last_asked, norm, observe, question, settle, shipped_at, state
-
-
-def seconds(value):
-    if isinstance(value, (float, int)) and 0 < value < 10**11:
-        return int(value)
-    return int(epoch(value)) if isinstance(value, str) else 0
+from hub_cards import Cards
+from hub_life import activity, held, last_asked, norm, observe, question, seconds, settle, shipped_at, state, workers
 
 
 def plain(value):
@@ -190,13 +184,12 @@ def track(source, repo, alert, reported, marked, shipped):
     reason = row.get("attention") or row.get("state") or "waiting"
     stopped = seconds(alert.get("since")) if reason == "stalled" else 0
     # A stopped session can still write a heartbeat, so its stop time wins over its last sign of life.
-    since = (stopped or seconds(row.get("activeAt")) or seconds(alert.get("since"))
-             or seconds(row.get("since")) or seconds(row.get("startedAt")) or reported)
+    since = stopped or activity(row) or reported
     if reason == "stalled" and marked and seconds(alert.get("since") or since) <= marked:
         reason = "waiting"
         row.update(attention=reason, attentionState=reason)
     settled = reason == "approval" and shipped and since <= shipped   # shipping answered what was open then
-    owner = held(dict(row, activeAt=since), shipped)
+    owner = held(row, shipped, reported)
     # A cached export can be restored before the next screen read.
     if settled and held(row):
         row["heldAtShip"] = True
@@ -275,8 +268,7 @@ def project_facts(source, cards, now, extra):
             p[key] = rows
     p["decisions"] = decisions(p, cards)
     working = sum(o.get("state") == "working" for o in p.get("orchestrators") or []) + extra
-    running = sum(r.get("state") == "working" and r.get("attention") == "working" and not r.get("ended")
-                  for r in p.get("lanes", []))
+    running = workers(p)
     if p.get("boardTracks") or not p.get("lanes"):
         running = max(running, p.get("sessionsNow") or 0)
     if p.get("liveLanes") and not running and not any(r.get("state") for r in p.get("lanes", [])):
