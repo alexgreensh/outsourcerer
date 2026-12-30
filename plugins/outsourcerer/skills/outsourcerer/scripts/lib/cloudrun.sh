@@ -255,7 +255,16 @@ _cloudrun_consent() { # <vehicle> <quota-desc>
 #          description must come FIRST after --cloud; session URL prints to stdout.
 # devin  : devin --cloud -p --prompt-file <file> [--model <m>]
 #          session persists after -p exits; repo chosen by /repo or org default.
-# codex  : codex cloud exec --env <ENV_ID> [--branch <br>] "<query>"   (EXPERIMENTAL; --env required)
+# codex  : codex exec --cloud --json [--env <ENV_ID>] [-m <m>] "<prompt>"   (0.175.0 and later)
+#          no branch flag: the pack names the base branch and the pinned commit. The thread id is in
+#          the `thread.started` event. Without --env Codex picks the environment from the repo.
+#          codex cloud exec --env <ENV_ID> [--branch <br>] "<query>"        (before 0.175.0; --env required)
+_cloudrun_codex_form() { # -> exec|legacy, whichever this Codex CLI has; rc1 when it has neither
+  local out
+  out="$(codex exec --help 2>/dev/null)"; grep -qE -- '(^|[[:space:]])--cloud([[:space:]]|$)' <<<"$out" && { printf exec; return 0; }
+  out="$(codex cloud exec --help 2>/dev/null)"; grep -q -- '--env' <<<"$out" && { printf legacy; return 0; }
+  return 1
+}
 _cloudrun_vehicle_quota() { # <vehicle> -> which plan the launch spends
   case "$1" in
     claude) printf 'Claude subscription (plan limits)' ;;
@@ -343,9 +352,9 @@ _cloudrun_vehicle_ok() {
         || { echo "devin not signed in (devin auth login)" >&2; return 1; } ;;
     codex)
       have codex || { echo "codex CLI not on PATH" >&2; return 1; }
-      out="$(codex cloud exec --help 2>/dev/null)"; grep -q -- '--env' <<<"$out" \
-        || { echo "codex cloud exec has no --env (EXPERIMENTAL surface changed)" >&2; return 1; }
-      [ -n "$env" ] || { echo "codex cloud needs an environment id (--env or OSRC_CODEX_CLOUD_ENV; see 'codex cloud')" >&2; return 1; }
+      out="$(_cloudrun_codex_form)" \
+        || { echo "this Codex CLI has neither 'codex exec --cloud' nor 'codex cloud exec' (update Codex)" >&2; return 1; }
+      [ "$out" = exec ] || [ -n "$env" ] || { echo "this older Codex CLI needs an environment id for cloud (--env or OSRC_CODEX_CLOUD_ENV; see 'codex cloud'), or update Codex" >&2; return 1; }
       _osrc_logged_in "${OSRC_BRIEF_TIMEOUT:-5}" codex login status \
         || { echo "codex not signed in (codex login)" >&2; return 1; } ;;
     *) echo "unknown vehicle '$v' (claude|devin|codex)" >&2; return 1 ;;
@@ -445,6 +454,11 @@ _cloudrun_extract_ref() {
   [ "$v" != devin ] || id='devin-[0-9a-f]{16,}'
   u="$(grep -Eo "(^|[[:space:]])${id}([[:space:]]|$)" "$log" 2>/dev/null | head -1 | tr -d '[:space:]')"
   [ -n "$u" ] && { printf 'id:%s' "$u"; return 0; }
+  if [ "$v" = codex ]; then   # `codex exec --cloud --json`: the thread id is in its first event
+    u="$(grep -E '"type"[[:space:]]*:[[:space:]]*"thread\.started"' "$log" 2>/dev/null | head -1 \
+      | sed -n 's/.*"thread_id"[[:space:]]*:[[:space:]]*"\([A-Za-z0-9_-]\{8,\}\)".*/\1/p')"
+    [ -n "$u" ] && { printf 'id:%s' "$u"; return 0; }
+  fi
   return 1
 }
 
@@ -465,7 +479,14 @@ _cloudrun_launch() {
       cmd=(devin --cloud -p --prompt-file "$packfile")
       [ -n "$model" ] && cmd=(devin --cloud --model "$model" -p --prompt-file "$packfile") ;;
     codex)
-      cmd=(codex cloud exec --env "$cxenv" --branch "$base" "$packtext") ;;
+      case "$(_cloudrun_codex_form)" in
+        exec) cmd=(codex exec --cloud --json)
+              [ -z "$cxenv" ] || cmd+=(--env "$cxenv")
+              [ -z "$model" ] || cmd+=(-m "$model")
+              cmd+=("$packtext") ;;
+        legacy) cmd=(codex cloud exec --env "$cxenv" --branch "$base" "$packtext") ;;
+        *) return 1 ;;
+      esac ;;
   esac
   local KEYCARD_CMD=() _KEYCARD=""
   _keycard_vector "$v" "$model" || return 1
@@ -749,7 +770,6 @@ _cloudrun_start() {
   claude_bin="$(_cloudrun_claude_path)" || claude_bin=""
   local veh; veh="$(_cloudrun_pick_vehicle "$vehicle" "$env" "$claude_bin")" \
     || die "cloud: no usable hosted-session vehicle"
-  [ "$veh" = codex ] && [ -z "$env" ] && die "cloud: codex vehicle needs --env <id> or OSRC_CODEX_CLOUD_ENV"
   # Spend gate, FAIL CLOSED + per-launch consent export (L10-r3 verdict finding C):
   # --spend-ok exports OSRC_SPEND_OK=1 for THIS process so L7's gate (which consents on
   # that var) sees this command's approval; OSRC_SPEND_NEXT carries the runnable `cloud
@@ -779,6 +799,7 @@ _cloudrun_start() {
   local log pidfile launch_out pid ref
   log="$(_cloudrun_cdir)/$id.launch.log"; pidfile="$log.pid"
   : > "$log" 2>/dev/null || die "cloud: cannot write $log"
+  _cloudrun_claim_launch "$id" || die "cloud: another start took over lane '$id'; nothing was launched here"
   printf '>>> [cloud] launching %s session %s (spends: %s)\n' "$veh" "$id" "$(_cloudrun_vehicle_quota "$veh")" >&2
   if ! launch_out="$(_cloudrun_launch "$veh" "$pack" "$packtext" "$log" "$pidfile" "$top" "$base" "$env" "$cenv" "$model" "$claude_bin")"; then
     # Failed launch (no session URL/id, or the vehicle exited non-zero): show the vehicle's output,
@@ -814,9 +835,11 @@ _cloudrun_orphan_note() {
   ( umask 077; printf 'when: %s\nvehicle: %s\nwhat: %s\nlog: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$2" "$3" "$4" \
       > "$(_cloudrun_cdir)/$1.orphan" ) 2>/dev/null || true
 }
-# _cloudrun_orphans -> one warning per cloud/<id>.orphan (called by a bare `status`).
+# _cloudrun_orphans -> one warning per cloud/<id>.orphan, and per start that died while launching
+# (called by a bare `status`).
 _cloudrun_orphans() {
   local f
+  _cloudrun_claims_lost
   for f in "$(_cloudrun_cdir)"/*.orphan; do
     [ -f "$f" ] || continue
     printf '!! cloud %s: an untracked %s session may exist (launch failed %s: %s). Check the vehicle dashboard and stop it if it runs; then: rm %s\n' \
@@ -827,7 +850,7 @@ _cloudrun_orphans() {
 
 cmd_cloud() {
   case "${1:-}" in
-    start) shift; _cloudrun_start "$@" ;;
+    start) shift; _cloudrun_start_claimed "$@" ;;
     where) shift; osrc_where "$@" ;;
     ls|list) _cloudrun_ls ;;
     consent)

@@ -86,7 +86,12 @@ case "${1:-}" in
   # Like the real CLI: the status line goes to STDERR, and signed out exits non-zero.
   login)  if [ "${FAKE_CODEX_SIGNED_OUT:-}" = 1 ]; then echo "Not logged in" >&2; exit 1; fi
           echo "Logged in using ChatGPT" >&2; exit 0 ;;
+  exec)   # 0.175.0 and later; the older form is `cloud exec`
+    [ "${FAKE_CODEX_LEGACY:-}" = 1 ] && { [ "${2:-}" = --help ] && echo "  --json"; exit 0; }
+    [ "${2:-}" = --help ] && { printf '      --cloud\n          Open the session on Codex Cloud\n      --env <ENV_ID>\n'; exit 0; }
+    echo '{"type":"thread.started","thread_id":"0199a213-81c0-7800-8aa1-bbab2a035a53"}'; echo '{"type":"turn.started"}'; exit 0 ;;
   cloud)
+    [ "${FAKE_CODEX_LEGACY:-}" = 1 ] || { echo "error: unrecognized subcommand 'cloud'" >&2; exit 2; }
     for a in "$@"; do [ "$a" = "--help" ] && { echo "codex cloud exec [OPTIONS] [QUERY]"; echo "  --env <ENV_ID>"; echo "  --branch <BRANCH>"; exit 0; }; done
     echo "Codex task started: https://chatgpt.com/codex/tasks/task_cloudrun1"; exit 0 ;;
 esac
@@ -538,9 +543,9 @@ out="$( cd "$WORK" && bash -c '
 [ $rc -ne 0 ] && grep -q 'no usable hosted-session vehicle' <<<"$out" \
   && ok "vehicle: all missing -> auto refuses" || bad "vehicle: all-missing not refused (rc=$rc)"
 
-# claude missing -> auto skips to devin
+# claude missing, and an older codex with no environment id -> auto skips to devin
 : > "$OSRC_STUB_LOG"
-out="$( cd "$WORK" && OSRC_CLOUD_ACK=1 OSRC_CLOUD_LAUNCH_WAIT=8 bash -c '
+out="$( cd "$WORK" && FAKE_CODEX_LEGACY=1 OSRC_CLOUD_ACK=1 OSRC_CLOUD_LAUNCH_WAIT=8 bash -c '
   source "'"$SRC"'" >/dev/null 2>&1
   have() { case "$1" in claude) return 1 ;; *) command -v "$1" >/dev/null 2>&1 ;; esac; }
   SCRIPT_PATH="'"$SRC"'"; OSRC_HOME="'"$OSRC_HOME"'"; OSRC_STUB_LOG="'"$OSRC_STUB_LOG"'"
@@ -632,8 +637,18 @@ pf="$(echo "$sec" | grep -A1 -- '--prompt-file' | sed -n '2p' | tr -d '<>')"
   && ok "lane: devin vehicle recorded" || bad "lane: devin vehicle wrong"
 
 : > "$OSRC_STUB_LOG"
+out="$(start_cloud t-codexnew --repo "$WORK" --base main --brief "$BRIEF" --vehicle codex --model sol-test 2>&1)"; rc=$?
+[ $rc -eq 0 ] && ok "launch: current codex starts without an environment id" || { bad "launch: current codex rc=$rc"; echo "$out"; }
+sec="$(awk '/=== codex/{f=1;s="";next}/=== /{f=0}f{s=s $0 "\n"}END{printf "%s", s}' "$OSRC_STUB_LOG")"
+[ "$(head -5 <<<"$sec" | tr -d '\n')" = '<exec><--cloud><--json><-m><sol-test>' ] && grep -q 'cloud/t-codexnew' <<<"$sec" && ! grep -q -- '--branch\|--env' <<<"$sec" \
+  && ok "launch: codex argv = exec --cloud --json, no branch flag" || bad "launch: current codex argv: $(head -8 <<<"$sec")"
+grep -q '0199a213-81c0-7800-8aa1-bbab2a035a53' <<<"$out" && ok "launch: codex thread id is the session" || bad "launch: no codex thread id: $out"
+out="$(start_cloud t-codexenv --repo "$WORK" --base main --brief "$BRIEF" --vehicle codex --env env-test-7 2>&1)"; rc=$?
+[ $rc -eq 0 ] && grep -q 'env-test-7' <<<"$(grep -A1 -- '<--env>' "$OSRC_STUB_LOG")" && ok "launch: codex environment is passed when named" || bad "launch: codex env (rc=$rc)"
+
+: > "$OSRC_STUB_LOG"; export FAKE_CODEX_LEGACY=1
 out="$(start_cloud t-codex --repo "$WORK" --base main --brief "$BRIEF" --vehicle codex --env env-test-9 2>&1)"; rc=$?
-[ $rc -eq 0 ] && ok "launch: codex start rc=0" || { bad "launch: codex rc=$rc"; echo "$out"; }
+[ $rc -eq 0 ] && ok "launch: older codex start rc=0" || { bad "launch: codex rc=$rc"; echo "$out"; }
 sec="$(awk '/=== codex/{f=1;next}/=== /{f=0}f' "$OSRC_STUB_LOG")"
 grep -qx -- '<cloud>' <<<"$sec" && grep -qx -- '<exec>' <<<"$sec" && grep -q -- '<--env>' <<<"$sec" \
   && ok "launch: codex argv = cloud exec --env" || bad "launch: codex argv wrong"
@@ -644,7 +659,8 @@ grep -q 'Codex plan' <<<"$out" && ok "quota: codex plan disclosed" || bad "quota
 # codex without env id -> refused
 out="$(start_cloud t-codexnoenv --repo "$WORK" --base main --brief "$BRIEF" --vehicle codex 2>&1)"; rc=$?
 [ $rc -ne 0 ] && grep -q 'environment id' <<<"$out" \
-  && ok "codex: missing --env refuses with reason" || bad "codex: missing env not refused (rc=$rc)"
+  && ok "older codex: missing --env refuses with reason" || bad "codex: missing env not refused (rc=$rc)"
+unset FAKE_CODEX_LEGACY
 
 # ============================== registration hooks =====================================
 # L2 present: stub cmd_lane -> it is called with the lane-add contract
@@ -672,13 +688,15 @@ out="$(start_cloud t-l2fail --repo "$WORK" --base main --brief "$BRIEF" --vehicl
 # (a) lane-posture down marker on the claude-native lane (key cc)
 mkdir -p "$OSRC_HOME/lane-posture"
 printf '%s\n' "$(( $(date +%s) + 3600 ))" > "$OSRC_HOME/lane-posture/cc.down"
-out="$(start_cloud t-conserve --repo "$WORK" --base main --brief "$BRIEF" --vehicle auto --spend-ok 2>&1)"; rc=$?
+out="$(FAKE_CODEX_LEGACY=1 start_cloud t-conserve --repo "$WORK" --base main --brief "$BRIEF" --vehicle auto --spend-ok 2>&1)"; rc=$?
+veh="$( PATH="$STUB:$PATH" _cloudrun_pick_vehicle auto "" 2>/dev/null )"
 rm -f "$OSRC_HOME/lane-posture/cc.down"
+[ "$veh" = codex ] && ok "conserve: a current codex, on the plan, goes before metered devin" || bad "conserve: picked '$veh'"
 [ $rc -eq 0 ] && grep -q 'devin session started' <<<"$out" \
   && ok "conserve: lane-posture cc.down -> auto picks devin" || bad "conserve: posture marker ignored (rc=$rc): $out"
 
 # (b) session-limit pressure at/over the conserve line
-out="$( cd "$WORK" && OSRC_CLOUD_ACK=1 OSRC_CLOUD_LAUNCH_WAIT=8 OSRC_CC_PRESSURE=80 bash -c '
+out="$( cd "$WORK" && OSRC_CLOUD_ACK=1 OSRC_CLOUD_LAUNCH_WAIT=8 FAKE_CODEX_LEGACY=1 OSRC_CC_PRESSURE=80 bash -c '
   . "'"$SRC"'" >/dev/null 2>&1
   SCRIPT_PATH="'"$SRC"'"
   PATH="'"$STUB"':$PATH" _cloudrun_start t-conserve2 --repo "'"$WORK"'" --base main --brief "'"$BRIEF"'" --vehicle auto --spend-ok

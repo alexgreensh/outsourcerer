@@ -778,13 +778,19 @@ State: `$OSRC_HOME/review/items/<lane>-<sha7>.json`. One in flight, ever.
 The launcher owns the attempt through registration. A log alone cannot prove the provider started
 or stopped. Check the dashboard before clearing a warning from `outsourcerer status`.
 Once registered, resume by polling the remote lane. A provider-side cancel belongs there.
+One start holds an id at a time: `cloud/<id>.starting` names the process that holds it.
 
-<!-- machine: cloud_start; files: lib/cloudrun.sh; start: absent; final: registered orphan; derived: absent launching registered -->
+<!-- machine: cloud_start; files: lib/cloudrun.sh lib/cloud-claim.sh; start: absent; final: registered orphan; derived: absent registered -->
 
 | From | Event | To | Code |
 |---|---|---|---|
-| absent | Missing brief, failed gate or consent canceled before launch | absent | `_cloudrun_start` |
-| absent | Pass gates and open launch log | launching | `_cloudrun_start` |
+| absent | Id is free, or its last starter is proven gone and launched nothing | reserved | `_cloudrun_claim_take` |
+| reserved | A second start of the same id is refused | reserved | `_cloudrun_claim_take` |
+| reserved | Missing brief, failed gate or consent canceled before launch | absent | `_cloudrun_claim_end` |
+| reserved | Starter dies, then a retry takes the id over | reserved | `_cloudrun_claim_take` |
+| reserved | Pass gates and open launch log while the reservation is still ours | launching | `_cloudrun_claim_mark` |
+| launching | Starter dies before recording a result, warn and refuse a retry | launching | `_cloudrun_claims_lost` |
+| launching | Person checks dashboard and clears the reservation | absent | `_cloudrun_claim_say` |
 | launching | Link obtained and lane recorded | registered | `_cloudrun_register` |
 | launching | Timeout, vehicle failure or registration fails after launch | orphan | `_cloudrun_orphan_note` |
 | orphan | Retry refused even if the warning is damaged | orphan | `_cloudrun_start` |
@@ -1814,7 +1820,6 @@ The checker accepts these lines only with a reason. A passing mention of a filen
 | A stopped session loses its handoff owner or the replacement fails to start | A second automatic attempt could edit the checkout twice. The claim therefore stays closed. | Open. Check both sessions before deciding who may resume. |
 | A disk pause record disappears or loses process identities | A stopped process can outlive its receipt. | Open. Require independent process identity before manual recovery. |
 | A queue flusher dies after Enter but before removing its claim | A later flush can send twice. A damaged claim can also be skipped indefinitely. | Open. Tie the claim to a durable receipt before choosing whether to replay. |
-| Two cloud starts pass the id check together, or a launcher dies before recording its result | A session may run without a warning or a lane. Check the provider dashboard before retrying. | Open. Reserve the id before writing the shared pack and reconcile interrupted starts with the provider. |
 | A killed worker guard can leave its group alive | The slot stays occupied and shutdown reports the survivor | Confirm ownership before manual cleanup. A stale record cannot authorize a signal. |
 | On Windows a loop stops everything it started, shared helpers included | Mission Control may need a restart there | open: needs a real Windows check |
 | A background job started by a loop attempt shares its group | it stops with the attempt; workers cannot start jobs today, team leads will | open: fix with team leads |

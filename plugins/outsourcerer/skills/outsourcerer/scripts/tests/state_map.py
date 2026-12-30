@@ -52,7 +52,7 @@ WRITES = {
     "owner_view": r"(?:printf '|_OLS_ST=)" + WORD + r"\b",
     "stop_guard": r'decision:"' + WORD + '"',
     "send_queue": r'\.(msg|sending)\b',
-    "cloud_start": r'\$\d\.(orphan)\b',
+    "cloud_start": r'\$\d\.(orphan)\b|_cloudrun_claim_write "\$\w+" "\$\w+" ' + WORD,
     "proof_round": r'\.(stopped) = \(\.fails >= \$max\)',
     "lease": r'(?P<held>holder:\$h,ttl:\$ttl,until:)',
     "plan_mode": r'\.mode = "' + WORD + r'"|_pa_enroll "\$[^"]+" (on|check)\b',
