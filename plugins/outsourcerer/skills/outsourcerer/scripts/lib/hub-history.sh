@@ -40,16 +40,30 @@ _osrc_hub_orch_transcript() {
   done
 }
 
-# _osrc_hub_lanes_of_others <sid> -> every lane id another orchestrator claims, one per line.
-_osrc_hub_lanes_of_others() {
+# All claims, including sessions whose cards are no longer visible.
+_osrc_hub_history_claims() {
   local f
   for f in "$OSRC_HOME"/owners/*/* "$OSRC_HOME"/hub/seen/*/*; do
-    case "$f" in */"$1"/*) continue ;; esac
     [ ! -e "$f" ] || printf '%s\n' "${f##*/}"
   done
   for f in "$OSRC_HOME"/hub/history/*.lanes; do
-    [ ! -f "$f" ] || [ "${f##*/}" = "$1.lanes" ] || cat "$f" 2>/dev/null
+    [ ! -f "$f" ] || cat "$f" 2>/dev/null
   done
+}
+
+# Join ownership to the export's candidates once. Only unclaimed ids can match by repo.
+_osrc_hub_history_open() {
+  local memo="${_OSRC_HUB_MEMO:-}" ids
+  if [ -n "$memo" ] && [ -f "$memo/history.open" ]; then
+    cat "$memo/history.open"
+    return
+  fi
+  ids="$({ _osrc_hub_history_claims | sed 's/^/L|/'; printf '%s\n' "$1" | sed 's/^/C|/'; } |
+    LC_ALL=C awk -F'|' '$1 == "L" { claimed[$2] } $1 == "C" && !($2 in claimed) { print "O|" $2 }')"
+  if [ -n "$memo" ] && [ -d "$memo" ]; then
+    printf '%s\n' "$ids" > "$memo/history.open.$$" && mv -f "$memo/history.open.$$" "$memo/history.open"
+  fi
+  printf '%s\n' "$ids"
 }
 
 # _osrc_hub_gh_data <owner/name> -> cached {fetchedAt, ok, releases, prs, issues}. Fresh for OSRC_HUB_GH_TTL
@@ -149,15 +163,13 @@ _osrc_hub_history_lanes() {
     cands="$(printf '%s\n' "$reg" "$jobs" | jq -cs 'add | map(select(.id != ""))')"
     cands_tsv="$(jq -r '.[] | [.id, .src, (.start // 0 | tostring), (.end // "" | tostring), (.receipt // ""), (.status // ""), (.model // ""), (.cwd // "")] | map(gsub("[|\t\n]"; " ")) | join("|")' <<<"$cands" 2>/dev/null)"
   fi
-  # A busy machine has thousands of candidates and thousands of claimed ids: one awk marks each candidate
-  # own, other (another orchestrator claims it) or open, instead of a search per candidate.
+  # Direct ownership and the session suffix take precedence over a repository match.
   local nl='
-' us=$'\037' dr="" dirs="" labels="" whose mine nm ml k ds out
+' us=$'\037' dr="" dirs="" labels="" whose nm ml k ds out
   while IFS='|' read -r whose id src start end receipt status model cwd; do   # "|": a tab IFS merges empty fields
     [ -n "$id" ] || continue
-    mine=0
-    [ "$whose" = own ] && mine=1 || case "$id" in *-"$sid8") mine=1 ;; esac
-    if [ "$mine" = 0 ] && [ "$whose" = open ] && [ -n "$repo" ] && [ -n "$cwd" ] && [ "${start:-0}" -ge "${since:-0}" ] 2>/dev/null; then
+    if [ "$whose" = open ]; then
+      [ -n "$cwd" ] && [ "${start:-0}" -ge "${since:-0}" ] 2>/dev/null || continue
       # The name ends in another session's id.
       case "$id" in *--[0-9]*-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]) continue ;; esac
       case "$dirs" in
@@ -165,9 +177,8 @@ _osrc_hub_history_lanes() {
         *) if type _osrc_hub_dir_repo_fast >/dev/null 2>&1; then dr="$(_osrc_hub_dir_repo_fast "$cwd")"; else dr="$(_osrc_hub_dir_repo "$cwd")"; fi
            dirs="$dirs$nl$cwd|$dr$nl" ;;
       esac
-      [ "$dr" != "$repo" ] || mine=1
+      [ "$dr" = "$repo" ] || continue
     fi
-    [ "$mine" = 1 ] || continue
     out=""
     if [ "$src" = job ]; then
       _osrc_job_outcome "$status"
@@ -194,8 +205,10 @@ _osrc_hub_history_lanes() {
     k="$(printf '%s' "$id" | cksum)"
     row_lines="$row_lines${k%% *}$us${nm//$nl/ }$us$ml$us$out$us$start$us$end$nl"
   done <<EOF
-$({ sed 's/^/L|/' "$led" 2>/dev/null; [ -z "$repo" ] || _osrc_hub_lanes_of_others "$sid" | sed 's/^/O|/'; printf '%s\n' "$cands_tsv" | sed 's/^/C|/'; } \
-  | LC_ALL=C awk -F'|' '$1 == "L" { own[$2] } $1 == "O" { other[$2] } $1 == "C" { print (($2 in own) ? "own" : ($2 in other) ? "other" : "open") "|" substr($0, 3) }')
+$({ sed 's/^/L|/' "$led" 2>/dev/null; [ -z "$repo" ] || _osrc_hub_history_open "$cands_tsv"; printf '%s\n' "$cands_tsv" | sed 's/^/C|/'; } \
+  | LC_ALL=C awk -F'|' -v suffix="-$sid8" '$1 == "L" { own[$2] } $1 == "O" { free[$2] }
+    $1 == "C" && (($2 in own) || substr($2, length($2)-length(suffix)+1) == suffix) { print "own|" substr($0, 3); next }
+    $1 == "C" && ($2 in free) { print "open|" substr($0, 3) }')
 EOF
   [ -n "$row_lines" ] || { printf '[]'; return 0; }
   printf '%s' "$row_lines" | jq -Rsc 'def num: if test("^[0-9]+$") then tonumber else null end;
