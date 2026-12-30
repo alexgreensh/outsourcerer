@@ -11,8 +11,9 @@ sys.path.insert(0, sys.argv[1])
 from tool_boundaries import violations
 assert list(violations("lib/x.sh", "awk -F: -v load=1 '{}'"))
 assert not list(violations("lib/x.sh", "awk -v load_max=1 '{}'"))
+assert list(violations("lib/x.mjs", "fetch(u, { signal: AbortSignal.any([a, b]) })"))
 PY
-echo "PASS a variable name GNU awk reserves is reported"
+echo "PASS names GNU awk reserves and combined abort signals are reported"
 
 T="$(mktemp -d "${TMPDIR%/}/.tool-boundaries.XXXXXX")" || exit 1
 trap 'rm -rf "$T"' EXIT

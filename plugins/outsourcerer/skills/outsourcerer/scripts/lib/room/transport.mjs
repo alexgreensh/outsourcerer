@@ -39,11 +39,17 @@ export async function post(service, path, token, value = {}) {
 export async function stream(service, token, offset, signal, consume) {
   const stop = new AbortController()
   const timeout = () => setTimeout(() => stop.abort(), 12000)
+  // Node 22 can lose a combined AbortSignal, leaving the connection open after someone leaves.
+  const leave = () => stop.abort()
   let pending = '', watchdog = timeout()
+  signal.addEventListener('abort', leave, { once: true })
+  if (signal.aborted) leave()
   try {
-    const response = await request(service, '/events?after=' + offset, token, { signal: AbortSignal.any([signal, stop.signal]) })
+    const response = await request(service, '/events?after=' + offset, token, { signal: stop.signal })
     if (!response.ok) throw Object.assign(Error('Connection refused'), { status: response.status })
     const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
+    stop.signal.addEventListener('abort', () => { reader.cancel().catch(() => {}) }, { once: true })
+    stop.signal.throwIfAborted()
     while (true) {
       const { value: chunk, done } = await reader.read()
       if (done) break
@@ -59,6 +65,7 @@ export async function stream(service, token, offset, signal, consume) {
     }
   } finally {
     clearTimeout(watchdog)
+    signal.removeEventListener('abort', leave)
     stop.abort()
   }
 }

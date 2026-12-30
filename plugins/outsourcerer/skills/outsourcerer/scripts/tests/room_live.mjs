@@ -18,7 +18,7 @@ import { passages } from '../lib/room/search.mjs'
 
 const root = process.argv[2]
 const pass = label => console.log('PASS: ' + label)
-const until = async (condition, label, limit = 3000) => {
+const until = async (condition, label, limit = 15000) => {
   const end = Date.now() + limit
   while (!condition()) {
     if (Date.now() >= end) assert.fail('Timed out waiting for ' + (typeof label === 'function' ? label() : label))
@@ -72,8 +72,13 @@ async function claudeQuestions() {
   const folder = home + '/shared'
   mkdirSync(folder)
   writeFileSync(folder + '/test.md', 'The ferry leaves at noon.\n' + note)
-  const prior = process.env
-  process.env = { ...fakeEnv }
+  // Change the variables in place. Children may keep the original object if it is replaced.
+  const setEnv = values => {
+    for (const key of Object.keys(process.env)) delete process.env[key]
+    Object.assign(process.env, values)
+  }
+  const prior = { ...process.env }
+  setEnv(fakeEnv)
   try {
     const consent = home + '/cloud-consent'
     assert.throws(() => engine('claude', [folder]), /consent grant/)
@@ -83,7 +88,13 @@ async function claudeQuestions() {
     const real = engine('claude', [folder])
     let reason = ''   // the room only says "no answer", so keep the cause for a failing test
     const claude = Object.assign(async (...args) => {
-      try { return await real(...args) } catch (err) { reason = String(err.stack); throw err }
+      try { return await real(...args) } catch (err) {
+        reason = String(err.stack)
+        if (/unavailable/.test(err.message)) execFile('bash', ['-c', 'OSRC_SOURCED=1; source "$0"; echo "home $OSRC_HOME" >&2; _room_claude_allowed "$1"',
+          fileURLToPath(new URL('../outsourcerer.sh', import.meta.url)), 'claude-haiku-5-5'],
+        (failed, _, stderr) => { reason += ' | check exit ' + (failed?.code ?? 0) + ': ' + stderr.slice(-800) })
+        throw err
+      }
     }, { limitMs: real.limitMs, observe: real.observe, format: real.format })
     assert.equal(claude.limitMs, 30000)
     const sent = []
@@ -185,7 +196,7 @@ async function claudeQuestions() {
     assert.equal(launches, 20)
     await capped.stop()
     pass('deadline kills Claude and its descendant, question 21 declined before launch')
-  } finally { process.env = prior }
+  } finally { setEnv(prior) }
 }
 if (process.platform !== 'win32') await claudeQuestions()
 

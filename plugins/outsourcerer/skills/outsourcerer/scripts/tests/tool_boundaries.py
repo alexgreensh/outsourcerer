@@ -65,6 +65,8 @@ def violations(path, source):
                 line = line.replace(fixed, "")
             if "%q" in line:
                 yield number, "quote text with _osrc_q"
+        if "AbortSignal.any(" in line:
+            yield number, "Node 22 can lose a combined signal, forward the abort instead"
         if "awk" in line and AWK_WORDS.search(line):
             yield number, "GNU awk reserves this variable name"
         if re.search(r"grep\b.*logged in", line, re.I):
