@@ -90,11 +90,18 @@ def claim_output(home, owner, worktree):
                             adopt_identity=identity, worktree=worktree)
 
 
-def own_reason(home, path, record, found, problems, watched):
-    if any(p in watched for p in (path, *path.parents)):
+def check_watches(path, watched):
+    protected = discovery.Protection()
+    for root in watched:
+        protected.add(root)
+    if protected.overlaps(path):
         raise ValueError("watched output requires typed disk sweep on")
+
+
+def check_scope(home, path, record, found, problems, watched):
+    check_watches(path, watched)
     if record.get("build_dir") is True and path.parent == home / "builds":
-        return "disk build-dir"
+        return
     if record.get("automatic") is not True or not record["until"].startswith("job:"):
         raise ValueError("hand or adopted claim requires typed disk sweep on")
     worktree = discovery.absolute(record["worktree"])
@@ -105,7 +112,6 @@ def own_reason(home, path, record, found, problems, watched):
     owner = record["until"][4:]
     if verified_worktree(home, owner, worktree, found, problems) != record["worktree_identity"]:
         raise ValueError("worktree identity changed")
-    return "automatic job output"
 
 
 if __name__ == "__main__":

@@ -38,7 +38,6 @@ _osrc_created_record() {
 }
 
 # ---- shared helpers -------------------------------------------------------------
-
 _osrc_cl_root() { printf '%s/cleanup' "$OSRC_HOME"; }
 _osrc_cl_state() { printf '%s/cleanup/state.json' "$OSRC_HOME"; }
 _osrc_cl_ack() { printf '%s/cleanup/ask-ack' "$OSRC_HOME"; }
@@ -81,6 +80,7 @@ _osrc_wt_remove() {
     [ -e "$2/$f" ] || [ -L "$2/$f" ] || continue
     [ "$(git -C "$2" hash-object -- "$f" 2>/dev/null)" = "$(git -C "$2" rev-parse -q --verify ":$f" 2>/dev/null)" ] || return 2
   done <<<"$st"
+  [ "$3" != sweep-preview ] || return 0
   printf '%s\tremoving-worktree\t%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$3" "$2" 2>/dev/null >> "$log" || return 1
   if git -C "$1" worktree remove "$2" >/dev/null 2>&1; then
     printf '%s\tremoved-worktree\t%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$3" "$2" 2>/dev/null >> "$log"; return 0

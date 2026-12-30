@@ -7,6 +7,23 @@ _osrc_inventory() {
   python3 -I "$_OSRC_FACTORY_DIR/lib/disk_scan.py" "$OSRC_HOME" "$@"
 }
 
+# The normal pass supplies one manifest worktree and never a branch.
+_osrc_sweep_lane() {
+  local item="$1" mode="$2" _sweep_identity="$3" _sweep_deadline="$4" verdict readings f l p c
+  case "$mode" in sweep|sweep-preview) ;; *) return 1 ;; esac
+  readings="$(_osrc_disk_readings)" || { echo "free space unknown"; return 1; }
+  read -r f l p c <<<"$readings"
+  [ "$f" -ge "$p" ] || { echo "below pause floor, pressure policy applies"; return 1; }
+  verdict="$(_osrc_cleanup_verdict "$item")" || return 1
+  case "$verdict" in SAFE*) ;; *) echo "$verdict"; return 1 ;; esac
+  item="$(jq -ce '. + {verdict:"SAFE"}' <<<"$item")" || return 1
+  [ "$(_osrc_disk_reclaim_lane "$(jq -r .session <<<"$item")" "$item" "$mode")" = 1 ]
+}
+
+_osrc_lane_sweep_guard() {
+  python3 -I "$_OSRC_FACTORY_DIR/lib/disk_lanes.py" "$OSRC_HOME" "$1" "$_sweep_identity" "$_sweep_deadline"
+}
+
 _osrc_claim_job_output() {
   ( set -m; nohup python3 -I "$_OSRC_FACTORY_DIR/lib/disk_own.py" "$OSRC_HOME" "$1" "$2" \
       </dev/null >/dev/null 2>&1 7>&- 8>&- 9>&- & ) 2>/dev/null || true
@@ -14,7 +31,7 @@ _osrc_claim_job_output() {
 
 _osrc_sweep_tick() {
   if declare -F _loop_tick >/dev/null; then _loop_tick; fi
-  [ -f "$OSRC_HOME/disk-claims/sweep.on" ] || return 0
+  [ -f "$OSRC_HOME/disk-claims/sweep.on" ] || [ -s "$OSRC_HOME/created.jsonl" ] || return 0
   ( set -m; nohup python3 -I "$_OSRC_FACTORY_DIR/lib/disk_pass.py" "$OSRC_HOME" _tick \
       </dev/null >/dev/null 2>&1 7>&- 8>&- 9>&- & ) 2>/dev/null || true   # a sandbox may refuse the new group; the shell says so on stderr
 }
@@ -61,7 +78,7 @@ disk watch ROOT     Include this project folder in future scans.
 disk unwatch ROOT   Stop watching this exact path, even if it is gone.
 disk scan           List build output and worktrees. Nothing is removed.
 disk sweep          Preview the next pass, including reasons and known sizes.
-disk sweep on|off   Enable or stop removal of eligible claimed build output. Default off.
+disk sweep on|off   Expand cleanup from own output to all claims, or stop the sweep.
 disk adopt PATH --until COND   Claim a watched folder with an end condition.
 disk status         Show free space, measured gains, decisions and growth.
 disk resume         Resume paused lanes.

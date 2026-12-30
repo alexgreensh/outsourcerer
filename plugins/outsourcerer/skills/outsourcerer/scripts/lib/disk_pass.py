@@ -1,4 +1,4 @@
-"""Opt-in, bounded disk sweep. Only inspect_folder can start a removal."""
+"""Bounded disk sweep. Only inspect_folder can start removal of build output."""
 from contextlib import contextmanager, nullcontext
 import datetime as dt
 import hashlib
@@ -8,12 +8,15 @@ import os
 from pathlib import Path
 import re
 import stat
+import subprocess
 import sys
 import time
 import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import disk_discovery as discovery
+import disk_own as own
+import disk_lanes as lanes
 import disk_remove as tree
 import disk_scan as scan
 import disk_space as space
@@ -25,6 +28,8 @@ INTENT_LIMIT = 256 << 20
 
 
 def sync_dir(root):
+    if os.name == "nt":
+        return
     fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         os.fsync(fd)
@@ -47,12 +52,17 @@ def switch(root):
     if os.name != "posix":
         return state
     try:
+        if discovery.metadata(root) is None:
+            return "own"
         file = root / "sweep.on"
         info = file.lstat()
         if (root.is_symlink() or not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
                 or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o600):
             return state
-        if space.read_bytes(file, 64) == b"disk sweep on\n":
+        raw = space.read_bytes(file, 64)
+        if raw == b"disk sweep own\n":
+            state = "own"
+        elif raw == b"disk sweep on\n":
             state = "on"
     except space.ERRORS:
         pass
@@ -76,40 +86,85 @@ def configure(home, action):
             raise ValueError("cancelled, switch unchanged")
         save(file, b"disk sweep on\n")
     elif action == "off":
-        if discovery.metadata(file):
-            file.unlink()
-            sync_dir(root)
+        save(file, b"disk sweep off\n")
     if switch(root) != action:
         raise ValueError("could not verify switch")
     print("Disk sweep", action, "for", ascii(str(home)))
 
 
-def ready(root, preview):
-    claims.remaining()
+def busy():
     if not hasattr(os, "getloadavg"):
         raise ValueError("load unknown, sweep unavailable")
-    if not preview and switch(root) != "on":
-        raise ValueError("sweep off")
     cores = os.cpu_count()
     limit = float(os.getenv("OSRC_MAC_LOAD_MAX_PC") or "2")
     factory_limit = float(os.getenv("OSRC_FACTORY_LOAD_MAX") or "2")
     if not all(math.isfinite(n) and n >= 0 for n in (limit, factory_limit)) or not cores:
         raise ValueError("unknown launch limit or core count")
     load = os.getloadavg()[0]
-    if not math.isfinite(load) or load < 0 or load / cores > (min(limit, factory_limit) if factory_limit else limit):
-        raise ValueError("machine busy or load unknown")
+    if not math.isfinite(load) or load < 0:
+        raise ValueError("load unknown")
+    return load / cores > (min(limit, factory_limit) if factory_limit else limit)
+
+
+def idle_priority():
+    if os.nice(19) < 19:
+        raise ValueError("cannot lower CPU priority")
+    if sys.platform == "darwin":
+        import ctypes
+        # IOPOL_TYPE_DISK, IOPOL_SCOPE_PROCESS, IOPOL_THROTTLE
+        if ctypes.CDLL(None).setiopolicy_np(0, 0, 3) == 0:
+            return
+    elif sys.platform == "linux":
+        result = subprocess.run(["ionice", "-c", "3", "-p", str(os.getpid())],
+                                timeout=claims.remaining(), stderr=subprocess.DEVNULL)
+        if result.returncode == 0:
+            return
+    raise ValueError("cannot lower disk priority")
+
+
+def admit(root):
+    # Called under sweep.lock. Consume the allowance before touching a folder
+    # so concurrent heartbeats and interrupted passes cannot spend it twice.
+    file = root / "busy.json"
+    if not busy():
+        if discovery.metadata(file):
+            forget(file)
+        return False
+    now = time.time()
+    since = space.load(file).get("since")
+    if type(since) not in (float, int) or not 0 < since <= now:
+        save(file, json.dumps(dict(since=now)).encode())
+        raise ValueError("machine busy")
+    if now - since < 86400:
+        raise ValueError("machine busy")
+    idle_priority()
+    save(file, json.dumps(dict(since=now)).encode())
+    return True
+
+
+def ready(root, scope, slow):
+    claims.remaining()
+    if scope and switch(root) != scope:
+        raise ValueError("sweep off or scope changed")
+    if scope and busy() and not slow:
+        raise ValueError("machine busy")
 
 
 class Observation:
-    def __init__(self, root, path, preview):
+    def __init__(self, root, path, preview, scope, slow):
         self.root = root
         self.preview = preview
+        self.scope = scope
+        self.slow = slow
         self.renew = root / (claims.journal_name(path) + ".renew")
         self.entries = {}
         self.large = False
 
+    def ready(self):
+        ready(self.root, None if self.preview else self.scope, self.slow)
+
     def poll(self):
-        ready(self.root, self.preview)
+        self.ready()
         # A renewal holds this lock while waiting for our journal. Never wait
         # in the opposite direction, or create a lock during preview.
         if self.renew and discovery.metadata(self.renew):
@@ -223,7 +278,7 @@ def finish(parent, file, data, log, observed):
         raise ValueError("contents changed since intent")
     observed.entries = entries
     scan.check_open_files(path, expected, observed)
-    ready(root, preview)
+    observed.ready()
     if data["phase"] == "moving" and tree.lookup(parent, Path(data["path"]).name):
         raise ValueError("original name occupied, keeping both names")
     if preview:
@@ -240,7 +295,7 @@ def finish(parent, file, data, log, observed):
         nonlocal count
         claims.remaining()
         if count % 32 == 0:
-            ready(root, False)
+            observed.ready()
             verify_log(root, log)
             if not tree.match(tree.lookup(parent, path.name), expected):
                 raise ValueError("private directory changed")
@@ -251,7 +306,7 @@ def finish(parent, file, data, log, observed):
     data["phase"] = "empty"
     data["entries"] = {}
     write_intent(file, data)
-    ready(root, False)
+    observed.ready()
     verify_log(root, log)
     if not tree.match(tree.lookup(parent, path.name), expected):
         raise ValueError("private directory changed before rmdir")
@@ -279,7 +334,7 @@ def move(parent, file, data, stream, record, log, observed):
     with claims.locked(observed.renew, wait=0):
         observed.renew = None
         verify_journal(stream, record)
-        ready(root, False)
+        observed.ready()
         if not tree.match(tree.lookup(parent, path.name), data["identity"]):
             raise ValueError("folder replaced before rename")
         tree.rename(parent, path.name, private.name)
@@ -310,7 +365,7 @@ def recover(parent, file, record, observed):
     if tree.match(old, data["identity"]) and moved is None and data["phase"] == "moving":
         if not preview:
             forget(file)
-        return "on", "original intact, retry on a later pass"
+        return observed.scope, "original intact, retry on a later pass"
     if record["claim_id"] != data["claim_id"] or record["identity"] != data["identity"]:
         return "kept", f"changed claim, check both names including {private}"
     if moved is None and data["phase"] in ("empty", "receipt") and not tree.match(old, data["identity"]):
@@ -361,7 +416,7 @@ def inspect_one(home, path, observed):
     file = root / (claims.journal_name(path) + ".intent")
     found, problems = {}, discovery.Problems()
     discovery.recorded(home, found, problems)
-    discovery.watched(home, problems)
+    watched = discovery.watched(home, problems)
     source = found.get(path, {})
     if "claim" not in source:
         raise ValueError("claim unavailable, inspect disk scan warnings")
@@ -370,6 +425,8 @@ def inspect_one(home, path, observed):
     with claims.journal(home, path, False) as stream:
         record = source["claim"]
         verify_journal(stream, record)
+        if observed.scope == "own" or record.get("automatic") is True:
+            own.check_scope(home, path, record, found, problems, watched if observed.scope == "own" else {})
         if discovery.metadata(file):
             problems.check_root(path)
             problems.check_record(path)
@@ -383,16 +440,20 @@ def inspect_one(home, path, observed):
 
 def run_pass(home, preview=False):
     root = home / "disk-claims"
-    state = switch(root)
-    if not preview and state == "off":
+    scope = switch(root)
+    if not preview and scope == "off":
         return []
+    if not preview:
+        claims.private(root)
+    elif scope == "off":
+        scope = "own"
     reports = []
     claims.DEADLINE = time.monotonic() + BUDGET
     try:
-        ready(root, preview)
         lock = root / "sweep.lock"
         with (nullcontext() if preview and not discovery.metadata(lock)
               else claims.locked(lock, create=not preview, wait=0)):
+            slow = False if preview else admit(root)
             cursor = root / "sweep-last.json"
             previous = space.load(cursor)
             last = previous.get("cursor", "")
@@ -413,7 +474,18 @@ def run_pass(home, preview=False):
                     pending.add(paths[intent.stem])
                 else:
                     reports.append(f"interrupted: missing or damaged journal for {intent.name}")
-            ordered = sorted(paths.values(), key=lambda n: (n <= last, n))
+            names = list(paths.values())
+            for path, source in found.items():
+                if source.get("manifest") != "worktree" or "claim" in source or slow:
+                    continue
+                try:
+                    if not lanes.old_enough(home, source["owner"]):
+                        raise ValueError("lane end less than seven days ago or unknown")
+                    names.append(str(path))
+                except space.ERRORS as exc:
+                    if preview:
+                        reports.append(f"kept {ascii(str(path))}: {ascii(str(exc))}")
+            ordered = sorted(names, key=lambda n: (n <= last, n))
             # Prioritize recovery without letting an ambiguous intent starve new claims.
             next_recovery = next((name for name in ordered if name in pending), None)
             if next_recovery and next_recovery != previous.get("defer"):
@@ -421,27 +493,40 @@ def run_pass(home, preview=False):
                 ordered.insert(0, next_recovery)
             slots = 0
             for name in ordered:
-                ready(root, preview)
+                ready(root, None if preview else scope, slow)
                 path = Path(name)
                 last = name
-                record = found[path]["claim"]
-                observed = Observation(root, path, preview)
+                record = found[path].get("claim")
+                observed = Observation(root, path, preview, scope, slow)
                 try:
+                    if record is None:
+                        checkpoint()
+                        state, reason = lanes.reclaim(home, path, found, problems, preview, scope)
+                    elif scope == "own" and not (record.get("automatic") is True or
+                                                 record.get("build_dir") is True):
+                        if preview:
+                            reports.append(f"kept {ascii(name)}: hand or adopted claim requires typed disk sweep on")
+                        continue
                     # A missing original is normal during recovery. Never
                     # short-circuit an intent, even for a now active claim.
-                    if name not in pending:
+                    elif name not in pending:
                         if discovery.metadata(path) is None:
                             if gone.get(name) != record["claim_id"]:
                                 reports.append(f"gone {ascii(name)}: claim journal retained")
                                 gone[name] = record["claim_id"]
                             continue
                         gone.pop(name, None)
-                        if (record["state"] == "claimed"
-                                and record["until"].startswith(("job:", "session:", "date:"))
-                                and claims.check(home, path, record.copy())["state"] == "claimed"):
-                            continue
-                    checkpoint()
-                    state, reason = inspect_one(home, path, observed)
+                        if record["state"] == "claimed" and record["until"].startswith(("job:", "session:", "date:")):
+                            result = claims.check(home, path, record.copy())
+                            if result["state"] == "claimed":
+                                if preview:
+                                    reports.append(f"kept {ascii(name)}: {result['reason']}")
+                                continue
+                    if record is not None:
+                        checkpoint()
+                        state, reason = inspect_one(home, path, observed)
+                        if preview and scope == "on" and not (record.get("automatic") or record.get("build_dir")):
+                            reason += " (all claims only, kept in own)"
                 except space.ERRORS as exc:
                     intent = root / (claims.journal_name(path) + ".intent")
                     state = "interrupted" if discovery.metadata(intent) else "kept"
@@ -449,12 +534,19 @@ def run_pass(home, preview=False):
                 reports.append(f"{state} {ascii(name)}: {ascii(reason)}")
                 slots += 1
                 checkpoint(name if observed.large and state == "interrupted" else None)
-                if observed.large or slots >= LIMIT:
+                if observed.large or (not preview and slots >= (1 if slow else LIMIT)):
+                    if preview:
+                        for deferred in ordered[ordered.index(name) + 1:]:
+                            reports.append(f"kept {ascii(deferred)}: deferred after large folder")
                     break
             else:
                 checkpoint()
-            if problems.warnings:
-                reports.extend(problems.warnings)
+            if preview:
+                for watched in discovery.watched(home, problems):
+                    for path, marker in own.marked(home, watched, watching=True):
+                        if path not in found:
+                            reports.append(f"kept {ascii(str(path))}: watched {marker}, no claim")
+            reports.extend(problems.warnings)
     except space.ERRORS as exc:
         reports.append("pass skipped or stopped: " + str(exc))
     finally:
@@ -467,14 +559,16 @@ def main(home, action):
     if action in ("on", "off"):
         configure(home, action)
     elif action == "_tick":
-        if switch(root) == "on":
-            os.nice(19)
+        if switch(root) != "off":
+            try:
+                os.nice(19)
+            except PermissionError:
+                pass  # Busy admission still requires proven idle priority.
             run_pass(home)
     elif action == "preview":
         print("Dry run. Disk sweep is", switch(root), "for", ascii(str(home)))
-        if not discovery.metadata(root):
-            print("No claims.")
-            return
+        if switch(root) != "on":
+            print("Previewing own output only. Other claims require typed disk sweep on.")
         if root.is_symlink():
             raise ValueError("linked state directory")
         for report in space.load(root / "sweep-last.json").get("reports", []):

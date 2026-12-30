@@ -1166,9 +1166,12 @@ lock covers the conflict check and replacement. A missing or empty file means no
 
 ## Folder claim
 
-Claims and requested build folders start with a pending condition. An already
+Manual claims and requested build folders start with a pending condition. An already
 ended owner, existing tag, elapsed deadline or already idle tree is refused
-without replacing a claim. All transitions leave the folder in place.
+without replacing a claim. After a background or plan job ends, a detached
+worker can record its marked output in a verified manifest worktree. This
+claim starts with a terminal job receipt and cannot replace another claim.
+All transitions leave the folder in place.
 
 A merge requires the branch tip in the base. The claim remembers the latest
 tip seen outside the base, at registration or during a check. Later tips must
@@ -1181,12 +1184,13 @@ an end, it archives the result. A failed archive write stops that removal.
 An unreadable journal skips trimming for the pass. Unknown session ends stay
 in the registry. Only manual release persists across changes to the evidence.
 
-<!-- machine: folder; files: lib/disk_sweep.py; start: claimed; final: ended -->
+<!-- machine: folder; files: lib/disk_sweep.py lib/disk_own.py; start: claimed; final: ended -->
 
 | From | Event | To | Code |
 |---|---|---|---|
 | claimed | Record the first claim or renew it | claimed | `register` |
 | claimed | Allocate a build folder on request | claimed | `build_dir` |
+| claimed | Job-end worker records marked output, first check confirms terminal job | ended | `claim_output` |
 | claimed | Branch still at its already merged starting tip | claimed | `git_end` |
 | claimed | Save a new tip outside the base, including after unrelated base commits | claimed | `current` |
 | claimed | Branch deleted, rewritten or indistinguishable from a base update | kept | `check` |
@@ -1248,18 +1252,35 @@ path. Claims and the keep list remain in force.
 
 ## Disk sweep
 
-The switch belongs to one state home. Only an explicit interactive opt-in
-enables heartbeat passes. Preview never advances the cursor or resumes an intent.
+The switch belongs to one state home. A new claims directory starts in
+`own`. An existing directory without a switch stays off because older versions
+removed the switch to disable cleanup. Only interactive confirmation enables
+all claims. Preview never advances the cursor or resumes an intent.
 Off stops admission immediately. A crash before intent leaves nothing to recover.
 After intent, the next enabled pass checks both names under the claim lock.
 The detached worker budgets 25 seconds and 3 slots. It stops after the
 first large folder. Hard links share data across names. Symlinks are
 checked and unlinked by their own identity. Neither blocks recovery.
 
-<!-- machine: sweep; files: lib/disk_pass.py; start: off; final: off removed kept interrupted -->
+After 24 hours of busy skips, a worker with idle CPU and disk priority may
+check one build folder. Unknown load always stops removal. At normal free
+space a manifest worktree also needs a terminal lane record at least seven
+days old and the pressure policy's merged and clean proof. This path keeps
+the branch and uses Git's existing worktree removal and log.
+
+<!-- machine: sweep; files: lib/disk_pass.py lib/disk_sweep.py lib/disk_lanes.py; start: own; final: off removed kept interrupted -->
 
 | From | Event | To | Code |
 |---|---|---|---|
+| own | Create a new claims directory exclusively | own | `private` |
+| own | Hand claim, adopted or watched output, keep for review | kept | `run_pass` |
+| own | Check automatic job output or allocated build directory | checking | `inspect_one` |
+| own | Resume only an intent inside the current scope | interrupted | `recover` |
+| own | Explicit off, damaged switch or legacy missing switch | off | `switch` |
+| own | Person confirms all claims | on | `configure` |
+| own | Busy or unknown load, wait for a later pass | own | `admit` |
+| own | Seven-day worktree passes the same merged-lane proof | removed | `reclaim` |
+| on | Seven-day worktree passes the same merged-lane proof | removed | `reclaim` |
 | off | Missing or damaged switch, off, renewal, crash or busy machine | off | `switch` |
 | off | Person enables this home | on | `configure` |
 | on | Off or invalid switch | off | `switch` |
@@ -1277,10 +1298,13 @@ checked and unlinked by their own identity. Neither blocks recovery.
 | removing | Directory gone and receipt logged | removed | `receipt` |
 | interrupted | Off, crash, busy or timeout, leave intent alone | interrupted | `recover` |
 | interrupted | Original intact, forget intent and retry later | on | `recover` |
+| interrupted | Original intact in own scope, retry later | own | `recover` |
 | interrupted | Renewal or ambiguous identity, keep and report | kept | `recover` |
 | interrupted | Verified private directory and unchanged claim, resume | removing | `finish` |
 | interrupted | Removal complete, reconcile receipt once | removed | `receipt` |
 | kept | Off or damaged switch | off | `switch` |
+| kept | Next own pass rechecks ownership | own | `switch` |
+| removed | Next own pass starts fresh | own | `switch` |
 | kept | Renewal, crash, busy or next pass, recheck from scratch | on | `run_pass` |
 | removed | Off or damaged switch | off | `switch` |
 | removed | Renewal, crash, busy or next pass, never reuse a verdict | on | `run_pass` |

@@ -639,16 +639,17 @@ _osrc_disk_reclaim_lane() {
   if [ -n "$wt" ]; then
     [ "$(_osrc_cleanup_verdict "$(jq -c 'del(.verdict,.why,.size_kb)' <<<"$wt")" 2>/dev/null | cut -f1)" = SAFE ] || { printf 0; return 0; }
     pp="$(_osrc_realpath "$(jq -r '.path' <<<"$wt")" 2>/dev/null)" || { printf 0; return 0; }
+    if [ "${3:-}" = sweep ]; then _osrc_lane_sweep_guard "$pp" || { printf 0; return 0; }; fi
     if [ "$(git -C "$pp" symbolic-ref -q HEAD 2>/dev/null)" != "refs/heads/$br" ] \
        || [ "$(git -C "$pp" rev-parse -q --verify HEAD 2>/dev/null)" != "$sha" ]; then
       _osrc_disk_log "kept $pp: live HEAD is not the receipt branch at the proven commit"; printf 0; return 0
     fi
-    _osrc_wt_remove "$repo" "$pp" disk-policy; k=$?
+    _osrc_wt_remove "$repo" "$pp" "${3:-disk-policy}"; k=$?
     [ "$k" = 2 ] && _osrc_disk_log "kept $pp: untracked or ignored content (review: $0 cleanup)"
     [ "$k" = 0 ] || { printf 0; return 0; }
     n=$((n+1))
   fi
-  if [ -n "$(printf '%s\n' "$items" | jq -r --arg s "$s" --arg b "$br" 'select(.session==$s and .kind=="branch" and .path==$b) | .path' 2>/dev/null)" ] \
+  if [ -z "${3:-}" ] && [ -n "$(printf '%s\n' "$items" | jq -r --arg s "$s" --arg b "$br" 'select(.session==$s and .kind=="branch" and .path==$b) | .path' 2>/dev/null)" ] \
      && ! _osrc_branch_checked_out "$repo" "$br" \
      && git -C "$repo" update-ref -d "refs/heads/$br" "$sha" >/dev/null 2>&1; then
     _osrc_disk_cl_log removed-branch "$br@$sha ($repo)"; n=$((n+1))

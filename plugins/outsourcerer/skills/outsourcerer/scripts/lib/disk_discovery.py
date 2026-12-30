@@ -266,6 +266,8 @@ def recorded(home, found, problems):
                 problems.warnings.append(reason)
                 problems.manifest[path] = reason
     root = home / "disk-claims"
+    if not metadata(root):
+        return
     for file in root.iterdir():
         claims.remaining()
         if file.suffix != ".jsonl":
