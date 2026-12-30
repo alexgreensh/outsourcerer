@@ -129,4 +129,20 @@ late_child() (
   [ "$(_osrc_disk_resume_all)" = 1 ] && ! at "$lead" && ! at "$kid"
 )
 check 'a child started after the list was read freezes and thaws with its group' late_child
+# Short commands come and go inside a lane. One that ended after the list was read must not cancel the pause.
+ended_child() (
+  sleep 182 & work=$!; sleep 183 & brief=$!
+  trap 'kill -9 "$work" 2>/dev/null' EXIT
+  je="$OSRC_JOBS/ended"; mkdir -p "$je"; rec="$je/disk-paused"
+  list="since|$(date +%s)"$'\n'"proc|d|$work|0|$(_osrc_disk_ident "$work")"$'\n'"proc|d|$brief|0|$(_osrc_disk_ident "$brief")"$'\n'
+  kill -9 "$brief"; wait "$brief" 2>/dev/null
+  _osrc_disk_pair_locked "$rec" _osrc_disk_publish "$list" || return 1
+  case "$(ps -o stat= -p "$work")" in *T*) ;; *) return 1 ;; esac
+  grep -q "|$brief|" "$rec" && return 1
+  [ "$(_osrc_disk_resume_all)" = 1 ] || return 1
+  # Alive but unreadable is no proof that it ended.
+  _osrc_disk_ident() { return 1; }
+  ! _osrc_disk_pair_locked "$rec" _osrc_disk_publish "$list" && [ ! -e "$rec" ]
+)
+check 'a command that ended meanwhile does not cancel the pause' ended_child
 exit "$fail"

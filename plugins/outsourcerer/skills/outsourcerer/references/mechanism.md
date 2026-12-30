@@ -280,6 +280,11 @@ flip while the session is idle, which is when you notice drift anyway; a mid-tur
 cleanly and you retry. The heartbeat only reports cc drift: it wakes you rather than typing into the
 session, so it can never interrupt an in-flight turn.
 
+### When a send or a move is left unfinished
+
+- **A queued message that may already have been sent** is held, never typed twice. The notice prints the ticket: `session queue <session> <ticket> resend` queues it again, `drop` archives it.
+- **A session that hit its plan limit has one owner at a time**: the watcher that continues it, or the move to another lane. If a move was cut off, `session recover <id>` shows both sessions and frees the claim once both are proven gone. If you checked yourself that the replacement is not running, add `--checked`. A running replacement always refuses.
+
 ### External-session claims
 
 `session claim <external-id> <tmux-pane>` prints a secret claim token. For a later, separate CLI invocation, pass it as `OSRC_SESSION_CLAIM_TOKEN` to `session reply` or `session release`. Set `OSRC_CONTROLLER_ID` to a durable controller identity when commands are driven outside tmux; inside tmux, the controlling tmux session is used automatically. The controller ID and token must both match the claim record. Without either durable source, the token is the capability, protected by the 0700 state directory and 0600 claim record boundary. Do not place the token in logs or shared shell history.

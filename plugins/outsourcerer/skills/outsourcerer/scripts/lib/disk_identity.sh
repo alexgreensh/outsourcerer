@@ -61,16 +61,28 @@ _osrc_disk_pair_locked() (
   "$@"
 )
 
+# _osrc_disk_left <pid> <identity> -> 0 when that process has ended, whether or not its number is in use again.
+_osrc_disk_left() {
+  local now
+  _devin_pid_gone "$1" && return 0
+  [ -n "$2" ] || return 1
+  now="$(_osrc_disk_ident "$1")" && [ -n "$now" ] && [ "$now" != "$2" ]
+}
+
 _osrc_disk_publish() {
-  local content="$1" tag role pid flag ident group groups="" check
+  local content="" tag role pid flag ident group groups="" check
   _osrc_disk_rec_taken "$rec" && return 2
   while IFS='|' read -r tag role pid flag ident; do
-    [ "$tag" = proc ] || continue
-    _osrc_disk_same "$pid" "$ident" utc || return 1
-    group="$(ps -o pgid= -p "$pid" 2>/dev/null | tr -d ' ')"
-    case "$group" in ''|0*|*[!0-9]*) return 1 ;; esac
-    groups="${groups}pgid|$pid|$group"$'\n'
-  done <<<"$content"
+    if [ "$tag" = proc ]; then
+      group=""
+      _osrc_disk_same "$pid" "$ident" utc && group="$(ps -o pgid= -p "$pid" 2>/dev/null | tr -d ' ')"
+      # Busy work starts and ends short commands all the time. One that ended since the list was read
+      # leaves the receipt. One that is alive but unreadable stops the pause.
+      case "$group" in ''|0*|*[!0-9]*) _osrc_disk_left "$pid" "$ident" && continue; return 1 ;; esac
+      groups="${groups}pgid|$pid|$group"$'\n'
+      content="$content$tag|$role|$pid|$flag|$ident"$'\n'
+    elif [ -n "$tag" ]; then content="$content$tag|$role${pid:+|$pid}${flag:+|$flag}${ident:+|$ident}"$'\n'; fi
+  done <<<"$1"
   [ -n "$groups" ] || return 1
   content="$content$groups"
   check="$(printf '%s' "$content" | cksum)" || return 1

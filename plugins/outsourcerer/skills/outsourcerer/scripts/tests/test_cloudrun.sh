@@ -81,7 +81,7 @@ exit 0
 EOF
 cat > "$STUB/codex" <<'EOF'
 #!/usr/bin/env bash
-{ echo "=== codex"; printf '<%s>\n' "$@"; } >> "$OSRC_STUB_LOG"
+[ "${2:-}" = --help ] || { echo "=== codex"; printf '<%s>\n' "$@"; } >> "$OSRC_STUB_LOG"
 case "${1:-}" in
   # Like the real CLI: the status line goes to STDERR, and signed out exits non-zero.
   login)  if [ "${FAKE_CODEX_SIGNED_OUT:-}" = 1 ]; then echo "Not logged in" >&2; exit 1; fi
@@ -642,12 +642,14 @@ out="$(start_cloud t-codexnew --repo "$WORK" --base main --brief "$BRIEF" --vehi
 sec="$(awk '/=== codex/{f=1;s="";next}/=== /{f=0}f{s=s $0 "\n"}END{printf "%s", s}' "$OSRC_STUB_LOG")"
 [ "$(head -5 <<<"$sec" | tr -d '\n')" = '<exec><--cloud><--json><-m><sol-test>' ] && grep -q 'cloud/t-codexnew' <<<"$sec" && ! grep -q -- '--branch\|--env' <<<"$sec" \
   && ok "launch: codex argv = exec --cloud --json, no branch flag" || bad "launch: current codex argv: $(head -8 <<<"$sec")"
+[ "$(jq -r '.resolved_model' "$OSRC_HOME/remote/t-codexnew.json")" = sol-test ] && ok "launch: the model current codex took is on record" || bad "launch: codex model not recorded"
 grep -q '0199a213-81c0-7800-8aa1-bbab2a035a53' <<<"$out" && ok "launch: codex thread id is the session" || bad "launch: no codex thread id: $out"
 out="$(start_cloud t-codexenv --repo "$WORK" --base main --brief "$BRIEF" --vehicle codex --env env-test-7 2>&1)"; rc=$?
 [ $rc -eq 0 ] && grep -q 'env-test-7' <<<"$(grep -A1 -- '<--env>' "$OSRC_STUB_LOG")" && ok "launch: codex environment is passed when named" || bad "launch: codex env (rc=$rc)"
 
 : > "$OSRC_STUB_LOG"; export FAKE_CODEX_LEGACY=1
 out="$(start_cloud t-codex --repo "$WORK" --base main --brief "$BRIEF" --vehicle codex --env env-test-9 2>&1)"; rc=$?
+[ "$(jq -r '.resolved_model' "$OSRC_HOME/remote/t-codex.json")" = null ] && ok "launch: older codex claims no model" || bad "launch: older codex claims a model"
 [ $rc -eq 0 ] && ok "launch: older codex start rc=0" || { bad "launch: codex rc=$rc"; echo "$out"; }
 sec="$(awk '/=== codex/{f=1;next}/=== /{f=0}f' "$OSRC_STUB_LOG")"
 grep -qx -- '<cloud>' <<<"$sec" && grep -qx -- '<exec>' <<<"$sec" && grep -q -- '<--env>' <<<"$sec" \

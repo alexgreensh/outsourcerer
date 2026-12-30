@@ -629,9 +629,12 @@ _cloudrun_register_lane() {
 # _cloudrun_json_extras <id> <vehicle> <ref> <pack> <model> -> best-effort extra fields on the L2-written
 # record (jq only; never fails the launch).
 _cloudrun_json_extras() {
-  local f="$(_cloudrun_rdir)/$1.json"
+  local f="$(_cloudrun_rdir)/$1.json" took=""
   [ -f "$f" ] && have jq || return 0
-  jq --arg v "$2" --arg r "$3" --arg p "$4" --arg m "$5" '. + {vehicle:$v, session_ref:$r, pack:$p, model:$m}' "$f" > "$f.tmp.$$" 2>/dev/null \
+  # Only current Codex takes a model. An older one ran its own default, whatever was asked for.
+  [ "$2" = codex ] && [ "$(_cloudrun_codex_form)" = exec ] && took="$5"
+  jq --arg v "$2" --arg r "$3" --arg p "$4" --arg m "$5" --arg took "$took" \
+    '. + {vehicle:$v, session_ref:$r, pack:$p, model:$m} + (if $took=="" then {} else {resolved_model:$took} end)' "$f" > "$f.tmp.$$" 2>/dev/null \
     && mv -f "$f.tmp.$$" "$f" || rm -f "$f.tmp.$$"
   return 0
 }
