@@ -167,13 +167,13 @@ e2e() {   # <provider> -> the worker log once the worker's nested call has retur
 }
 log="$(e2e droid droid-default)"
 case "$log" in *"droid mode= env="*) ok "a droid ship worker does not see the task shape" ;; *) bad "droid worker env: $log" ;; esac
-if grep -q 'recursion guard' "$TMP/e2e.log.nested" && ! grep -q 'devin mode=' "$TMP/e2e.log"; then
+if grep -q 'recursion guard\|a delegate cannot launch another job' "$TMP/e2e.log.nested" && ! grep -q 'devin mode=' "$TMP/e2e.log"; then
   ok "a droid ship worker cannot re-delegate even with MAX_DEPTH=3"
-else bad "nested devin under droid: $log"; fi
+else bad "nested devin under droid: $log; nested: $(tail -c 600 "$TMP/e2e.log.nested")"; fi
 log="$(e2e devin swe)"
-if [ "$log" = "devin mode=smart env=" ] && grep -q 'recursion guard' "$TMP/e2e.log.nested"; then
+if [ "$log" = "devin mode=smart env=" ] && grep -q 'recursion guard\|a delegate cannot launch another job' "$TMP/e2e.log.nested"; then
   ok "a Devin ship job runs on smart through run_job and cannot re-delegate"
-else bad "devin e2e: $log"; fi
+else bad "devin e2e: $log; nested: $(tail -c 600 "$TMP/e2e.log.nested")"; fi
 
 # _task_dispatch hands the task's shape to the launcher (the seam into bg).
 REPO="$TMP/repo"; mkdir -p "$REPO"

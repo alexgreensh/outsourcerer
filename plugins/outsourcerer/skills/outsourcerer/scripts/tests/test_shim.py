@@ -6,6 +6,7 @@ Messages requests, asserting the translation. Run: python3 scripts/tests/test_sh
 """
 import json
 import os
+import socket
 import subprocess
 import sys
 import time
@@ -21,7 +22,6 @@ SHIM = os.path.join(os.path.dirname(HERE), "anthropic-openai-shim.py")
 
 def _free_port():
     # Fixed ports collide with whatever else listens on the machine; let the OS pick one.
-    import socket
     with socket.socket() as sk:
         sk.bind(("127.0.0.1", 0))
         return sk.getsockname()[1]

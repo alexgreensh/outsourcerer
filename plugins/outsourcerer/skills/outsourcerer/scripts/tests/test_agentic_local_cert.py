@@ -18,6 +18,7 @@ Skips (exit 0, SKIP) if the `claude` CLI is absent. Fails loudly on a real confo
 import json
 import os
 import re
+import socket
 import subprocess
 import sys
 import tempfile
@@ -81,7 +82,6 @@ class MockOpenAI(BaseHTTPRequestHandler):
 
 
 def _free_port():
-    import socket
     s = socket.socket(); s.bind(("127.0.0.1", 0)); p = s.getsockname()[1]; s.close(); return p
 
 

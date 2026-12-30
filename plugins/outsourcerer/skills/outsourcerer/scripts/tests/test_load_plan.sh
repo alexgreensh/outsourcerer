@@ -7,6 +7,7 @@ export HOME=/nonexistent
 export SCRIPT_ROOT="$here/.." OSRC_HEAVY_POLL=.06 OSRC_HEAVY_PROJECT=fixture
 unset CARGO_BUILD_JOBS RUST_TEST_THREADS VITEST_MAX_WORKERS PYTEST_ADDOPTS
 unset PYTEST_XDIST_AUTO_NUM_WORKERS OSRC_CONFORMANCE_JOBS
+unset OSRC_MAC_LOAD_MAX_PC   # readings are stubbed here, so the shipped limit applies
 exec python3 -I - <<'PY'
 import contextlib
 import importlib.util
@@ -138,7 +139,7 @@ class Planner(unittest.TestCase):
         hosts.mkdir(parents=True)
         (hosts / "desk").touch()
         fixture = shell.replace('cmd_heavy "$@"', r'''
-        for part in load-places heavy cloudrun where; do . "$SCRIPT_ROOT/lib/$part.sh"; done
+        for part in perm load-places heavy cloudrun where; do . "$SCRIPT_ROOT/lib/$part.sh"; done
         exec 3>&2
         _osrc_checkout_ready() { repo=https://example.invalid/a/b; sha=abc; 
           if [ "$FIX" = slow ]; then command sleep 2; echo checked >&3; fi; [ "$FIX" != dirty ]; }
