@@ -18,6 +18,7 @@ _extra_suites() { # <basename> -> suite names
   case "$1" in
     supervise_watch.sh|remote.sh|done.sh|lane_life.sh|owner_state.sh|supervise_dedupe.sh) echo test_supervise test_supervise_dedupe test_supervise_lock test_stall ;;
     stall.sh|supervise.sh|approver.sh|menu.sh) echo test_stall test_supervise test_supervise_dedupe ;;
+    loop_guard.py|loop_ladder.py|loop_ladder.sh|loop_meta.sh|loop_runtime.sh) echo test_loops test_loop_orphans test_loop_resume test_loop_escalate ;;
     mc_alive.sh|hub-alive.js|hub_alive_dom.js) echo test_mc_alive ;;
   esac
 }
