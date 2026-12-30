@@ -84,6 +84,23 @@ tick() { OSRC_NOW=$(( OSRC_NOW + $1 )); export OSRC_NOW; }
 events() { osrc_remote_events 2>&1; }
 
 # ---- 1. register + registry ---------------------------------------------------------------------
+cmd_lane add a --branch cloud/a --repo "$REMOTE" >/dev/null
+cmd_lane add a-1234567.rc --branch cloud/b --repo "$REMOTE" >/dev/null
+cmd_lane remove a >/dev/null
+check "removal preserves a lane named like a result" test -f "$OSRC_HOME/remote/a-1234567.rc.json"
+[ ! -f "$OSRC_HOME/remote/a-1234567.rc.json" ] || cmd_lane remove a-1234567.rc >/dev/null
+# A collector owns the lane through enqueue. Refuse both mutations during that window.
+cmd_lane add held --branch cloud/held --repo "$REMOTE" >/dev/null
+_osrc_lock "$OSRC_HOME/remote/held.lock" || bad "take collector lock"
+( _osrc_guarded_mutex_acquire() { [ "$1" != "$OSRC_HOME/remote/held.lock" ]; }
+  cmd_lane rm held ) >/dev/null 2>&1 && bad "removal bypassed collector" || ok "removal respects collector lock"
+_osrc_unlock "$OSRC_HOME/remote/held.lock"
+[ ! -f "$OSRC_HOME/remote/held.json" ] || cmd_lane rm held >/dev/null
+_osrc_lock "$OSRC_HOME/remote/held.lock" || bad "take registration lock"
+( _osrc_guarded_mutex_acquire() { [ "$1" != "$OSRC_HOME/remote/held.lock" ]; }
+  cmd_lane add held --branch cloud/held --repo "$REMOTE" ) >/dev/null 2>&1 && bad "registration bypassed collector" || ok "registration respects collector lock"
+_osrc_unlock "$OSRC_HOME/remote/held.lock"
+[ ! -f "$OSRC_HOME/remote/held.json" ] || cmd_lane rm held >/dev/null
 out="$(cmd_lane add cloud1 --branch cloud/v1 --repo "$REMOTE" 2>&1)"
 grep -q 'lane cloud1 registered' <<<"$out" && ok "lane add registers a remote lane" || bad "lane add: $out"
 [ -f "$OSRC_HOME/remote/cloud1.json" ] && ok "metadata written to remote/<id>.json" || bad "no lane json"
@@ -337,11 +354,30 @@ grep -q '^EVENT failed del .*deleted' <<<"$ev" && [ "$(osrc_remote_state del)" =
 dhead="$(jq -r .head "$OSRC_HOME/remote/del.json")"; di="$OSRC_HOME/review/items/del-${dhead:0:7}.json"; cp "$OSRC_HOME/remote/del.json" "$TMP/del.json"
 jq -n --arg h "$dhead" '{id:"del",lane:"del",head:$h,state:"verdict",verdict:"MERGE",stale:false,review_scope:"full",review_scope_head:$h,base:"main"}' > "$di"
 [ "$(osrc_remote_state del)" = failed ] && ok "approved, then deleted without a merge: still failed" || bad "an approval was taken for a merge"
-( _osrc_hub_gh_slug() { echo o/r; }; _osrc_hub_pr_heads() { echo '{"cloud/del":true}'; }; [ "$(osrc_remote_state del)" = done ] ) && ok "approved and its PR merged: done" || bad "a squash merge reads failed"
+pr_state() (
+  _osrc_hub_gh_slug() { echo o/r; }
+  printf 'STATE %s\n' "$(osrc_remote_state del)"
+  _osrc_hub_lanes_prs "[$(_osrc_hub_lane_remote del)]" o/r | jq -r '.[0].status'
+)
+mkdir -p "$OSRC_HOME/hub/cache"; prcache="$OSRC_HOME/hub/cache/gh-o_r.json"
+jq -cn --arg h "$dhead" '{prs:[{number:1,mergedAt:"then",headRefName:"cloud/del"},
+  {number:2,mergedAt:"then",headRefName:"cloud/del",headRefOid:$h,baseRefName:"release"},
+  {number:3,mergedAt:"then",headRefName:"cloud/del",headRefOid:("a"*40),baseRefName:"main"}]}' > "$prcache"
+[ "$(pr_state)" = $'STATE failed\nApproved' ] && ok "old PR, missing SHA and wrong base prove no merge" || bad "unrelated PR: $(pr_state)"
+jq -cn --arg h "$dhead" '[{number:4,mergedAt:"now",headRefName:"cloud/del",headRefOid:$h,baseRefName:"main"}]' > "$GH_OUT"
+rm -f "$GH_ERR"; _osrc_hub_gh_fetch o/r "$prcache"
+grep 'pr list -R o/r' "$GH_LOG" | grep headRefOid | grep -q baseRefName && [ "$(pr_state)" = $'STATE done\nMerged' ] &&
+  ok "cache fetch and lane readers agree on exact merged PR" || bad "squash merge fields missing: $(pr_state)"
 ( _osrc_review_item_merged() { return 0; }; [ "$(osrc_remote_state del)" = done ] ) && ok "deleted after its head reached the base: done" || bad "a merged head reads failed"
 rm -f "$di"; jq '.landed=true' "$TMP/del.json" > "$OSRC_HOME/remote/del.json"
 [ "$(osrc_remote_state del)" = done ] && ok "deleted after its record says landed: done" || bad "a landed lane reads failed"
 cmd_lane rm del >/dev/null && [ ! -f "$OSRC_HOME/remote/del.json" ] && [ ! -f "$OSRC_HOME/owners/sess-test-l2/del" ] && [ "$(osrc_remote_state del)" = gone ] && ok "lane rm removes metadata and the owner record" || bad "lane rm incomplete"
+wh="$(push cloud/wip "wip")"
+cmd_lane add wip --branch cloud/wip --repo "$REMOTE" --base release >/dev/null
+git -C "$REMOTE" branch release "$wh" && git -C "$REMOTE" branch -q -D cloud/wip && cmd_lane poll wip
+[ ! -e "$OSRC_HOME/review/items/wip-${wh:0:7}.json" ] && [ "$(osrc_remote_state wip)" = done ] &&
+  ok "deleted non-READY head in configured base needs no review item" || bad "unreviewed merged head read failed"
+cmd_lane rm wip >/dev/null
 ll="$(cmd_lane ls)"; grep -q 'cloud1' <<<"$ll" && ok "lane ls lists lanes" || bad "lane ls"
 
 
@@ -433,6 +469,30 @@ printf '0 old-1' > "$brc"; _osrc_lane_check_collect busy "$bf" 2
 printf '0 new-1' > "$brc"; _osrc_lane_check_collect busy "$bf" 2
 [ "$(jq -r '"\(.check.state) \(.check.rc)"' "$bf")" = "done 0" ] && ok "its own result is" || bad "own result refused: $(jq -c .check "$bf")"
 rm -f "$bf" "$brc" "$OSRC_HOME/review/items/busy-${bhead:0:7}.json"
+
+# Capture two launches at the same head, then resume the first after replacement.
+capture_launch() (
+  _osrc_lane_cache() { printf '%s' "$bcache"; }
+  _osrc_lane_check_run() { printf '%s\n' "$5" "$6" "$7" > "$TMP/$4"; }
+  _osrc_lane_check_start busy "$bf" "$bhead" 42 "$1"
+  waitrc "$TMP/$1"
+)
+cmd_lane add busy --branch cloud/busy --repo "$REMOTE" >/dev/null
+capture_launch oldrun
+cmd_lane rm busy >/dev/null
+cmd_lane add busy --branch cloud/busy --repo "$REMOTE" >/dev/null
+capture_launch newrun
+oldlog="$(sed -n 1p "$TMP/oldrun")"; oldrc="$(sed -n 2p "$TMP/oldrun")"; oldrun="$(sed -n 3p "$TMP/oldrun")"
+newlog="$(sed -n 1p "$TMP/newrun")"; newrc="$(sed -n 2p "$TMP/newrun")"; newrun="$(sed -n 3p "$TMP/newrun")"
+( osrc_proof_remote_run() { echo "$2" > "$TMP/stale-setup"; }
+  _osrc_lane_check_run busy "$bcache" "$bhead" true "$oldlog" "$oldrc" "$oldrun" )
+[ ! -e "$TMP/stale-setup" ] && [ "$oldlog" != "$newlog" ] && ok "stale runner cannot set up or truncate replacement log" || bad "stale setup or shared log"
+mkdir -p "${newrc%/*}" "${oldrc%/*}"
+printf '0 %s' "$newrun" > "$newrc"; printf '1 %s' "$oldrun" > "$oldrc"
+_osrc_lane_check_collect busy "$bf" 43
+jq -e '.check.state=="done" and .check.rc==0' "$bf" >/dev/null &&
+  ok "a late result cannot overwrite the replacement pass" || bad "late publication lost current result"
+cmd_lane rm busy >/dev/null
 
 # ---- 25. finding 9: prefix mix-ups ------------------------------------------------------------------------------------
 cmd_lane add xx --branch cloud/xx --repo "$REMOTE" >/dev/null; mkdir -p "$OSRC_HOME/remote/wt/xx-yy-abc1234" "$OSRC_HOME/remote/wt/xx-abc1234"
