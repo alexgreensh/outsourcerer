@@ -126,9 +126,13 @@ for via in disk-resume monitor-exit self-exit tick; do
 done
 
 echo "=== a resumer that dies after its bank write banks that pause once ==="
+# Set the age at publication. Editing one sealed receipt would simulate corruption.
+aged_pause() {
+  osrc "$H" 'date() { if [ "$1" = +%s ]; then echo $(( $(command date +%s) - 1000 )); else command date "$@"; fi; }
+    _OSRC_DISK_BUSY=" "; _osrc_disk_pause_job "'"$J2"'"' >/dev/null
+}
 mkjob "$J2" "$P4"; rm -f "$J2/disk-paused-secs"
-osrc "$H" '_OSRC_DISK_BUSY=" "; _osrc_disk_pause_job "'"$J2"'"' >/dev/null
-sed -i.bak "s/^since|.*/since|$(( $(date +%s) - 1000 ))/" "$J2/disk-paused"; rm -f "$J2/disk-paused.bak"
+aged_pause
 osrc "$H" '( _osrc_disk_same() { exit 143; }; _osrc_disk_resume_rec "'"$J2"'/disk-paused" )' >/dev/null
 osrc "$H" '_osrc_disk_cmd resume' >/dev/null
 b1="$(head -1 "$J2/disk-paused-secs" 2>/dev/null)"
@@ -151,8 +155,7 @@ done
 
 echo "=== a pause banked once, then adopted, whose next bank write fails ==="
 mkjob "$J2" "$P4"; rm -rf "$J2/disk-paused-secs"
-osrc "$H" '_OSRC_DISK_BUSY=" "; _osrc_disk_pause_job "'"$J2"'"' >/dev/null
-sed -i.bak "s/^since|.*/since|$(( $(date +%s) - 1000 ))/" "$J2/disk-paused"; rm -f "$J2/disk-paused.bak"
+aged_pause
 osrc "$H" '( _osrc_disk_same() { exit 143; }; _osrc_disk_resume_rec "'"$J2"'/disk-paused" )' >/dev/null
 chmod a-w "$J2/disk-paused-secs"; osrc "$H" '_osrc_disk_cmd resume' >/dev/null 2>&1; chmod u+w "$J2/disk-paused-secs"
 b2="$(osrc "$H" '_osrc_disk_paused_secs "'"$J2"'"')"

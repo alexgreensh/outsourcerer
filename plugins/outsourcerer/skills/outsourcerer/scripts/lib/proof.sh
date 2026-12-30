@@ -58,11 +58,22 @@ _osrc_proof_stop_reason() {
   else printf 'stopped after %s failed proof rounds' "$(_osrc_proof_max)"; fi
 }
 
+# One writer per lane: a count and the record that goes with it are saved together. The subshell keeps the
+# lock's descriptor away from the caller. <function> prints its result.
+_osrc_proof_locked() { # <lane> <function> [args]
+  local lane="$1" f; shift
+  mkdir -p "$(_osrc_proof_dir "$lane")" 2>/dev/null || return 1
+  f="$(_osrc_proof_rounds_file "$lane")"
+  ( _state_lock_acquire "$f" || { echo "proof: another run is saving results for $lane; try again" >&2; exit 1; }
+    rc=0; "$@" || rc=$?
+    _state_lock_release "$f"; exit "$rc" )
+}
+
 # One failed round. <key> dedupes (the same stale hand-in seen twice is one round); empty = always count.
 # Prints the new fail count; sets .stopped when it reaches the cap.
-_osrc_proof_note_fail() { # <lane> <key> <why> [lines-json-array]
+_osrc_proof_note_fail() { _osrc_proof_locked "$1" _osrc_proof_add_fail "$@"; } # <lane> <key> <why> [lines-json-array]
+_osrc_proof_add_fail() {
   local lane="$1" key="$2" why="$3" lines="${4:-[]}" r
-  mkdir -p "$(_osrc_proof_dir "$lane")" 2>/dev/null || return 1
   printf '%s' "$lines" | jq -e 'type=="array"' >/dev/null 2>&1 || lines='[]'
   r="$(_osrc_proof_rounds "$lane" | jq -c --arg k "$key" --arg why "$why" --argjson lines "$lines" --argjson max "$(_osrc_proof_max)" '
     if .damaged then error("unreadable rounds.json")
@@ -73,9 +84,26 @@ _osrc_proof_note_fail() { # <lane> <key> <why> [lines-json-array]
   printf '%s' "$(printf '%s' "$r" | jq -r .fails)"
 }
 
-_osrc_proof_note_pass() { # <lane>
-  mkdir -p "$(_osrc_proof_dir "$1")" 2>/dev/null || return 1
+_osrc_proof_note_pass() { _osrc_proof_locked "$1" _osrc_proof_clear_fails "$1"; } # <lane>
+_osrc_proof_clear_fails() {
   _osrc_proof_put "$(_osrc_proof_rounds_file "$1")" '{"fails":0,"stopped":false,"counted":[],"last":null}'
+}
+
+# Save one run: the round count and proof.json. Prints the saved record.
+# pass clears the count, but never a stop another run reached meanwhile: that is a person's call.
+# fail saves the failed record first, so a crash before the count cannot leave an older pass standing.
+_osrc_proof_settle() { # <lane> <pass|fail|keep> <record>
+  local lane="$1" rec="$3" f n
+  f="$(_osrc_proof_file "$lane")"
+  case "$2" in
+    pass) osrc_proof_stopped "$lane" || _osrc_proof_clear_fails "$lane" || return 1 ;;
+    fail) _osrc_proof_put "$f" "$rec" || return 1
+      _osrc_proof_add_fail "$lane" "" "$(jq -r .stamp <<<"$rec")" \
+        "$(jq -c '[.commands[] | select(.exit != 0) | .tail[]] | .[-30:]' <<<"$rec")" >/dev/null || return 1 ;;
+  esac
+  n="$(_osrc_proof_rounds "$lane" | jq -r .fails)"
+  rec="$(jq -c --argjson n "${n:-0}" '. + {round:$n}' <<<"$rec")"
+  _osrc_proof_put "$f" "$rec" && printf '%s' "$rec"
 }
 
 # Pass/fail counts from a check's output. Prints "<pass> <fail> <src>" ("-" for a count not seen).
@@ -355,7 +383,7 @@ _osrc_proof_stamp_of() { # <proof-json> -> one line for review items and Mission
 # Inputs via _PR_* globals so the remote runner (bash 3.2, no namerefs) can call it too.
 _osrc_proof_exec() { # <lane> <dir> <head> <base> <method> <reason> <source> <cmd>...
   local lane="$1" dir="$2" head="$3" base="$4" method="$5" reason="$6" source="$7" pdir log i=0 c ok=true rc dirty=false
-  local changed=false totals vtmp="" why="" rec stamp n r why_file=""
+  local changed=false totals vtmp="" why="" rec stamp why_file=""
   shift 7
   pdir="$(_osrc_proof_dir "$lane")"; mkdir -p "$pdir" 2>/dev/null || { echo "proof: cannot create $pdir" >&2; return 2; }
   if osrc_proof_stopped "$lane"; then
@@ -400,27 +428,27 @@ _osrc_proof_exec() { # <lane> <dir> <head> <base> <method> <reason> <source> <cm
     + {reviewer_required:((($guards|type) == "object" and $guards.reviewer_required == true) or $changed
                           or $method == "none" or $method == "review")}')"
   stamp="$(_osrc_proof_stamp_of "$rec")"
-  if [ "$ok" = true ]; then
-    # Only a run that proved something resets the count; an unverified hand-in never clears failed rounds.
-    case "$method" in none|review) n="$(_osrc_proof_rounds "$lane" | jq -r .fails)" ;; *) _osrc_proof_note_pass "$lane"; n=0 ;; esac
-  elif [ -n "$nocount" ]; then n="$(_osrc_proof_rounds "$lane" | jq -r .fails)"
-  else
-    n="$(_osrc_proof_note_fail "$lane" "" "$stamp" "$(jq -c '[.commands[] | select(.exit != 0) | .tail[]] | .[-30:]' <<<"$rec")")"
-  fi
-  rec="$(jq -c --arg s "$stamp" --argjson n "${n:-0}" '. + {stamp:$s, round:$n}' <<<"$rec")"
+  rec="$(jq -c --arg s "$stamp" '. + {stamp:$s}' <<<"$rec")"
   local drive_report with_drive
   if declare -F _osrc_drive_proof >/dev/null && drive_report="$(_osrc_drive_proof "$dir" "$base")" \
       && with_drive="$(printf '%s\n%s\n' "$rec" "$drive_report" | jq -ecs '.[0] + {drive:.[1]}')"; then
     rec="$with_drive"
   fi
-  _osrc_proof_put "$(_osrc_proof_file "$lane")" "$rec" || { echo "proof: could not write $(_osrc_proof_file "$lane")" >&2; return 2; }
+  local count=keep
+  if [ "$ok" = true ]; then
+    # Only a run that proved something resets the count; an unverified hand-in never clears failed rounds.
+    case "$method" in none|review) ;; *) count=pass ;; esac
+  elif [ -z "$nocount" ]; then count=fail; fi
+  rec="$(_osrc_proof_locked "$lane" _osrc_proof_settle "$lane" "$count" "$rec")" && [ -n "$rec" ] \
+    || { echo "proof: could not save $(_osrc_proof_file "$lane")" >&2; return 2; }
   rm -f "$pdir"/run.$$.*.log 2>/dev/null
   _PR_RECORD="$rec"
   if declare -F osrc_proof_observe_run >/dev/null; then osrc_proof_observe_run "$lane" "$dir" "$head" "$base" "$rec"; fi
-  [ "$ok" = true ] && return 0
-  r="$(_osrc_proof_rounds "$lane")"
-  [ "$(jq -r .stopped <<<"$r")" = true ] && _osrc_proof_needs_you "$lane"
-  return 1
+  if ! osrc_proof_stopped "$lane"; then [ "$ok" = true ] && return 0; return 1; fi
+  _osrc_proof_needs_you "$lane"
+  [ "$ok" = true ] || return 1
+  echo "proof: this run passed, but another run of $lane finished first and the lane is $(_osrc_proof_stop_reason "$lane"); a person must look" >&2
+  return 4
 }
 
 # Lane stopped: one "needs you" record for Mission Control (hub reads it) with the last failing lines.

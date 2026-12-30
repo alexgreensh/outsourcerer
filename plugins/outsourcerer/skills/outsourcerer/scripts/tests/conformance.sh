@@ -61,7 +61,7 @@ _ALL_SUITES="test_atomic_mkdir_claim test_atomic_lock_paths test_stale_lock_race
          test_marker_forgery test_loop_resume test_lane_liveness \
          test_with_injection test_no_phantom_jobs test_model_drift test_model_pin_enforcement test_perm_denial_precision test_devin_liveness test_windows_portability \
          test_devin_alias_resolution test_build_target test_mutation_state_durability test_wake_queue \
-         test_heartbeat_ownership test_bearings test_external_sessions test_external_send_opt_in test_session_claims test_session_reply_safety test_obligations"
+         test_heartbeat_ownership test_bearings test_external_sessions test_external_send_opt_in test_session_claims test_session_reply_safety test_obligations test_delivery_reservation test_delivery_queue"
 _ALL_SUITES="$_ALL_SUITES test_reverdict_residuals"
 _ALL_SUITES="$_ALL_SUITES test_hub_cards test_hub_answer_wake"
 _ALL_SUITES="$_ALL_SUITES test_session_effort"
@@ -188,7 +188,8 @@ _ALL_SUITES="$_ALL_SUITES test_load_plan"
 _ALL_SUITES="$_ALL_SUITES test_machine"   # a job sent to another computer runs once or not at all (lib/machine.sh, machine-host.sh)
 _ALL_SUITES="$_ALL_SUITES test_lane_plan_limit"
 _ALL_SUITES="$_ALL_SUITES test_limit_park"   # a session at its plan limit parks its lane and moves the work (lib/limit-park.sh)
-_ALL_SUITES="$_ALL_SUITES test_limit_hop_owner"   # one stopped session, one owner: one hop per stop, never hop + watcher continue (torture H4/H5)
+_ALL_SUITES="$_ALL_SUITES test_limit_hop_owner test_stopped_handoff"
+_ALL_SUITES="$_ALL_SUITES test_stopped_disk"
 _ALL_SUITES="$_ALL_SUITES test_failover_pick"
 _ALL_SUITES="$_ALL_SUITES test_job_rc_guard_leak"
 _ALL_SUITES="$_ALL_SUITES test_devin_edit_note"
@@ -202,6 +203,7 @@ _ALL_SUITES="$_ALL_SUITES test_lock_owner_probe"
 _ALL_SUITES="$_ALL_SUITES test_factory_exclude"
 _ALL_SUITES="$_ALL_SUITES test_crew"   # crew transaction: only finished, committed work is integrated; nothing unsaved is deleted or overwritten
 _ALL_SUITES="$_ALL_SUITES test_factory_flow test_factory_flow_l5"   # the plan scheduler and flows; parallel plans, gate, review cap, plan start
+_ALL_SUITES="$_ALL_SUITES test_windows_jq_lines test_cloud_claim"
 _ALL_SUITES="$_ALL_SUITES test_jq_text"   # lib/jq-text.sh: same text as jq through tr, fewer processes; one jq per task list
 _ALL_SUITES="$_ALL_SUITES test_fanout test_underused test_cc_plan_slow"   # wide by default: derived cap, EVENT underused, FAN OUT nudge; D14 slow plan read
 _ALL_SUITES="$_ALL_SUITES test_factory_e2e"
@@ -304,7 +306,7 @@ _run_unit_suite_bounded() {   # <suite.sh>; results in _suite_out, _suite_rc, _s
     *) secs="$OSRC_SUITE_TIMEOUT" ;;
   esac
   _suite_secs="$secs"
-  out_file="$(mktemp "${TMPDIR%/}/osrc-suite-out.XXXXXX")" || { _suite_rc=127; return 127; }
+  out_file="${_suite_out_at:-}"; [ -n "$out_file" ] || out_file="$(mktemp "${TMPDIR%/}/osrc-suite-out.XXXXXX")" || { _suite_rc=127; return 127; }
   pid_file="$out_file.pid"
   expired="$out_file.expired"
   # Never risk an empty OSRC_HOME: the suite would run against the user's real ~/.outsourcerer.
@@ -566,6 +568,7 @@ else
       if [ -f "$_suite_path" ]; then
         mkdir -p "$_conf_tmux_dir/$t"
         ( export TMUX_TMPDIR="$_conf_tmux_dir/$t"
+          _suite_out_at="$_par_dir/$t.live"   # a worker that dies leaves behind what its suite had printed
           _run_unit_suite_bounded "$_suite_path"
           printf '%s' "$_suite_out" > "$_par_dir/$t.out"
           printf '%s %s %s %s\n' "$_suite_rc" "$_suite_timed_out" "$_suite_secs" "$_suite_took" > "$_par_dir/$t.meta.tmp"
@@ -586,7 +589,8 @@ else
       if [ -z "${_par_done[$_k]:-}" ] && [ ! -f "$_par_dir/${_par_order[$_k]}.meta" ] && [ "$_moved" = 0 ] \
          && case "$(ps -o state= -p "${_par_pid[$_k]}" 2>/dev/null | tr -d '[:space:]')" in Z*) true ;; '') ! kill -0 "${_par_pid[$_k]}" 2>/dev/null ;; *) false ;; esac \
          && [ ! -f "$_par_dir/${_par_order[$_k]}.meta" ]; then
-        echo "FAIL: the worker running ${_par_order[$_k]} exited without a result" > "$_par_dir/${_par_order[$_k]}.out"
+        { cat "$_par_dir/${_par_order[$_k]}.live" 2>/dev/null
+          echo "FAIL: the worker running ${_par_order[$_k]} exited without a result"; } > "$_par_dir/${_par_order[$_k]}.out"
         echo "1 0 0 0" > "$_par_dir/${_par_order[$_k]}.meta"
       fi
       if [ -z "${_par_done[$_k]:-}" ] && [ -f "$_par_dir/${_par_order[$_k]}.meta" ]; then

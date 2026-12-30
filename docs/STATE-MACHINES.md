@@ -253,6 +253,23 @@ The viewer override is separate.
 | shipped | Reopen | building | `cmd_hub_report` |
 | building | Invalid update, cancel, failed write or crash before rename | building | `_osrc_hub_write_json` |
 
+## One-use disk code
+
+A launch refused for low disk space offers a code that admits one command. `lib/disk_policy.sh` owns it.
+
+<!-- machine: diskcode; files: lib/disk_policy.sh; start: none; final: used expired; derived: none expired -->
+
+| From | Event | To | Code |
+|---|---|---|---|
+| none | A launch is refused | offered | `_osrc_disk_override_offer` |
+| offered | Another launch is refused, same code shown | offered | `_osrc_disk_code_live` |
+| offered | A command claims it first | used | `_osrc_disk_override_take` |
+| offered | 15 minutes pass | expired | `_osrc_disk_override_take` |
+| used | The same command checks again, admitted | used | `_osrc_disk_override_take` |
+| used | Any other command brings it, even one that read it before it was used, refused | used | `_osrc_disk_override_take` |
+| used | The next refusal, new code; the old claim is kept for 30 minutes | offered | `_osrc_disk_override_offer` |
+| expired | The next refusal, new code | offered | `_osrc_disk_override_offer` |
+
 ## Viewer shipping override
 
 The page shows the click immediately. The server reapplies the saved choice over warm exports.
@@ -503,20 +520,34 @@ does not revoke the claim even after expiry. Canceling the job does not reset pr
 
 ## Resuming a parked session
 
-A directory claim gates both actions. There is no lease timeout or automatic cancellation
-because a replacement may already be editing the same checkout. A new banner clears the old claim.
+One claim gates the watcher, automatic launch and the offered move command. The claim
+holds the deciding process and both session identities independently of registry history.
+No timer or cancellation proves a replacement has left the checkout.
+Run `outsourcerer session recover ID` to see both sessions. It releases the claim
+only after proving both gone. Missing or unreadable identity keeps the claim closed until a
+person has checked the replacement and adds `--checked`, which a running one still refuses.
 
-<!-- machine: limit_claim; files: lib/limit-park.sh; start: free; final: hop watcher; derived: free watcher -->
+<!-- machine: limit_claim; files: lib/limit-park.sh lib/limit-claim.sh lib/watchsvc.sh; start: free; final: watcher; derived: free -->
 
 | From | Event | To | Code |
 |---|---|---|---|
-| free | Automatic move claims the stop | hop | `_osrc_limit_hop` |
-| free | Watcher claims continuation at reset | watcher | `_osrc_limit_claim` |
+| free | Automatic or manual move claims the stop | hop | `_osrc_limit_claim` |
+| free | Watcher reserves continuation at reset | pending | `_osrc_limit_claim` |
 | free | No automatic move or short reset, retry later | free | `_osrc_limit_session` |
-| hop | Competing claim refused, including missing owner after crash | hop | `_osrc_limit_claim` |
+| hop | Before intent, retry after proving owner gone twice, or refuse while live or uncertain | hop | `_osrc_limit_take` |
+| hop | Watcher proves owner gone before intent | pending | `_osrc_limit_take` |
+| pending | Owner dies before send, move wins retry | hop | `_osrc_limit_take` |
+| pending | Retry checks or take over from a dead watcher | pending | `_osrc_limit_take` |
+| pending | Commit to watcher before sending keys | watcher | `_osrc_limit_continue` |
 | watcher | Same watcher may retry, move refused | watcher | `_osrc_limit_claim` |
-| hop | Different banner observed | free | `_osrc_limit_park` |
-| watcher | Different banner observed | free | `_osrc_limit_park` |
+| hop | Save replacement name before launch | starting | `_osrc_limit_intent` |
+| starting | Crash or launch failure without identity, report recovery command once and refuse retry | starting | `_osrc_limit_report` |
+| starting | Record replacement process at session startup | started | `_osrc_limit_record` |
+| started | Retry, cancellation or timeout, keep claim until checked | started | `_osrc_limit_release` |
+| started | Person verifies both sessions gone under lock | free | `_osrc_limit_release` |
+| starting | Person checked that the replacement is not running | free | `_osrc_limit_release` |
+| started | Different banner and the replacement is proven gone | free | `_osrc_limit_renew` |
+| watcher | Different banner on the session it continued | free | `_osrc_limit_renew` |
 
 ## Loop
 
@@ -778,13 +809,19 @@ State: `$OSRC_HOME/review/items/<lane>-<sha7>.json`. One in flight, ever.
 The launcher owns the attempt through registration. A log alone cannot prove the provider started
 or stopped. Check the dashboard before clearing a warning from `outsourcerer status`.
 Once registered, resume by polling the remote lane. A provider-side cancel belongs there.
+One start holds an id at a time: `cloud/<id>.starting` names the process that holds it.
 
-<!-- machine: cloud_start; files: lib/cloudrun.sh; start: absent; final: registered orphan; derived: absent launching registered -->
+<!-- machine: cloud_start; files: lib/cloudrun.sh lib/cloud-claim.sh; start: absent; final: registered orphan; derived: absent registered -->
 
 | From | Event | To | Code |
 |---|---|---|---|
-| absent | Missing brief, failed gate or consent canceled before launch | absent | `_cloudrun_start` |
-| absent | Pass gates and open launch log | launching | `_cloudrun_start` |
+| absent | Id is free, or its last starter is proven gone and launched nothing | reserved | `_cloudrun_claim_take` |
+| reserved | A second start of the same id is refused | reserved | `_cloudrun_claim_take` |
+| reserved | Missing brief, failed gate or consent canceled before launch | absent | `_cloudrun_claim_end` |
+| reserved | Starter dies, then a retry takes the id over | reserved | `_cloudrun_claim_take` |
+| reserved | Pass gates and open launch log while the reservation is still ours | launching | `_cloudrun_claim_mark` |
+| launching | Starter dies before recording a result, warn and refuse a retry | launching | `_cloudrun_claims_lost` |
+| launching | Person checks dashboard and clears the reservation | absent | `_cloudrun_claim_say` |
 | launching | Link obtained and lane recorded | registered | `_cloudrun_register` |
 | launching | Timeout, vehicle failure or registration fails after launch | orphan | `_cloudrun_orphan_note` |
 | orphan | Retry refused even if the warning is damaged | orphan | `_cloudrun_start` |
@@ -1014,26 +1051,49 @@ timeout belong to the command reading it.
 
 ## Session menu queue
 
-Each message in `sendq/<session>` is published by linking a private file. A rename claims it
-for one flusher. There is no per-message cancel or queue deadline. Canceling a send can leave
-a claim for the next flush. Receipt tracking is separate.
+Each file in `sendq/<session>` holds one message. Its claim name records the phase, pid,
+UTC start time and a checksum. A flush checks claims even when no other messages are
+waiting. There is no age timeout or per-message cancel. A stopped flusher is recovered
+on the next flush only when its death or pid reuse is proven.
 
-<!-- machine: send_queue; files: lib/composer_menu.sh; start: absent; final: submitted; derived: absent submitted -->
+An uncertain submission needs a person. Check the saved message and pane history first.
+Use the exact `outsourcerer session queue <session> <ticket> resend` or
+`outsourcerer session queue <session> <ticket> drop` from the wake notice. Resend queues
+one new attempt. Drop archives the bytes. Damaged claims stay available for inspection.
+
+<!-- machine: send_queue; files: lib/composer_menu.sh lib/send_queue.sh lib/send.sh; start: absent; final: submitted dropped damaged; derived: absent submitted -->
 
 | From | Event | To | Code |
 |---|---|---|---|
 | absent | Publish fails or crash before link, no visible message | absent | `osrc_sendq_put` |
 | absent | Open menu, queue or retry | msg | `osrc_sendq_put` |
-| msg | First flusher wins rename | sending | `osrc_sendq_flush` |
-| sending | Send fails, menu persists, or resume after flusher dies | msg | `osrc_sendq_flush` |
-| sending | Damaged owner suffix, leave claim alone | sending | `osrc_sendq_flush` |
-| sending | Verified or text left composer, retire file | submitted | `osrc_sendq_flush` |
+| msg | Lock timeout or busy flusher, wait | msg | `_sendq_locked` |
+| msg | Rename and sync before any key | claimed | `_sendq_take` |
+| claimed | Live or unreadable owner, wait | claimed | `_sendq_recover` |
+| claimed | Answer a menu over the saved draft without queueing a second copy | claimed | `_osrc_composer_unblock_locked` |
+| claimed | Before Enter, failure, menu, or dead owner after crash or cancel | msg | `_sendq_return` |
+| claimed | Retry sees a different draft or cannot read the composer, leave it untouched | msg | `_managed_session_send` |
+| claimed | Type into an empty composer or resume an exact draft, save phase before Enter | submitting | `_sendq_submitting` |
+| submitting | Verified or text left composer, retire intact claim | submitted | `_sendq_finish` |
+| submitting | Live or unreadable owner, wait | submitting | `_sendq_recover` |
+| submitting | Crash, cancel, timeout or failed verification, retain for a decision | uncertain | `_sendq_review` |
+| claimed | Dead legacy owner without an Enter boundary | uncertain | `_sendq_recover` |
+| claimed | Invalid metadata or checksum, set aside | damaged | `_sendq_review` |
+| submitting | Invalid metadata or checksum, set aside | damaged | `_sendq_review` |
+| damaged | Publish one wake, retry failed notification on resume | damaged | `_sendq_notice` |
+| uncertain | Publish one wake, retry failed notification on resume | uncertain | `_sendq_notice` |
+| uncertain | Explicit resend | msg | `_sendq_decide` |
+| uncertain | Explicit drop | dropped | `_sendq_decide` |
 
 ## Delivery obligations
 
 A locked admission reserves one id. An external reply reuses its id for identical text,
 while a managed send gets a fresh id. Missing ledger means no history. The reader skips
 bad lines. A settled id has no automatic replay, even on cancel or retry.
+The sender records its own pid and UTC start time before taking any action in the pane.
+A sender whose start time cannot be read still sends, and its reservation is never taken over.
+There is no expiry. Retry checks the last row under the ledger lock and replaces a dead
+owner in one append. A missing, invalid or unreadable identity never authorizes replay.
 
 <!-- machine: obligation; files: lib/send.sh outsourcerer.sh; start: absent; final: submitted delivery_unknown pending; derived: absent -->
 
@@ -1042,8 +1102,9 @@ bad lines. A settled id has no automatic replay, even on cancel or retry.
 | absent | Lock timeout or write failure before admission | absent | `_obligation_lock` |
 | absent | Reply or model restore cannot lock or confirm endpoint, safe to retry | absent | `_endpoint_mutation_lock` |
 | absent | Admit once after endpoint check for reusable ids | pending | `_obligation_admit` |
-| pending | Duplicate, cancel, crash or managed send refused before typing | pending | `_obligation_admit` |
-| pending | Record attempt under endpoint lock | typing_started | `_obligation_append` |
+| pending | Live or unproven owner, lock timeout or failed intent write, refuse keys | pending | `_obligation_admit` |
+| pending | Retry after crash or cancel, prove death or pid reuse and recheck before replacing owner | pending | `_obligation_admit` |
+| pending | Save intent under endpoint lock before even a reset key | typing_started | `_obligation_append` |
 | typing_started | Receipt or screen confirms submission | submitted | `_managed_session_send` |
 | typing_started | Failed verification, timeout, signal or uncertain submit | delivery_unknown | `_obligation_delivery_unknown` |
 | typing_started | Heartbeat resumes after interrupted typing | delivery_unknown | `_obligation_recover_stranded` |
@@ -1226,17 +1287,31 @@ checked and unlinked by their own identity. Neither blocks recovery.
 
 ## Disk pause records
 
-A job or registered session has a pause receipt before any stop signal. Two monitors compete
-for exclusive creation. Resume renames the receipt before continuing processes and banks paused
-time for job clocks. Missing records cannot identify stopped processes.
+Before STOP, publish and flush two independent receipts with each pid, UTC start time
+and process group. Jobs use `disk-paused` and `disk-paused.identity` in the job folder.
+Registered lanes use `disk-policy/paused/` and `disk-policy/identities/`. A checksum
+covers the entire list so a truncated copy cannot hide a child. A pid gets a signal only while
+its start time matches. A job's own group is signaled with its verified leader, so a child
+started after the list was read is frozen too. A reused leader number never gets a signal.
 
-<!-- machine: disk_pause; files: lib/disk_policy.sh lib/disk_claims.sh lib/disk_bank.sh; start: running; final: running; derived: running -->
+`outsourcerer disk status` lists stopped processes with fewer than two agreeing copies.
+Zero means investigate manually. A job tree helps find stopped work but cannot authorize
+a signal. `outsourcerer disk resume` uses either intact copy and banks the interval once.
+Disk cleanup remains off by default.
+
+<!-- machine: disk_pause; files: lib/disk_policy.sh lib/disk_claims.sh lib/disk_bank.sh lib/disk_identity.sh lib/disk_stopped.py; start: running; final: running; derived: running uncertain -->
 
 | From | Event | To | Code |
 |---|---|---|---|
 | running | Record write or readback fails, retry next tick | running | `_osrc_disk_rec_write` |
-| running | Below floor, save identities and stop job | paused | `_osrc_disk_pause_job` |
-| running | Save registered process list and stop | paused | `_osrc_disk_pause_reg` |
+| running | Below floor, publish both receipts under lock for job or registered lane | recorded | `_osrc_disk_publish` |
+| running | Write, sync or lock fails before STOP | running | `_osrc_disk_publish` |
+| recorded | Check identity again and stop each process | paused | `_osrc_disk_stop_rec` |
+| recorded | Monitor dies before or during STOP, resume verified processes | resuming | `_osrc_disk_resume_rec` |
+| paused | One receipt missing or damaged, list with one matching copy | paused | `_osrc_disk_audit_one` |
+| paused | Neither copy agrees with a stopped process, display only | uncertain | `_osrc_disk_audit` |
+| uncertain | Identity missing or conflicting, refuse signal on retry | uncertain | `_osrc_disk_choose` |
+| uncertain | Intact identity available again | resuming | `_osrc_disk_reserve_resume` |
 | paused | Between floors, hold without a timer | paused | `_osrc_disk_monitor_tick` |
 | paused | Manual resume, recovered space or unreadable disk sample | resuming | `_osrc_disk_resume_rec` |
 | paused | Cancel, terminal job or recorded work gone | resuming | `_osrc_disk_record_sweep` |
@@ -1302,7 +1377,9 @@ A canceled or interrupted run can leave a previous stamp. Concurrent writers rep
 
 `proof/<lane>/rounds.json` counts failures across heads. The default cap is three. Only a
 verified pass clears failures automatically. The gate also requires successful proof for this
-checkout and head. Each file is replaced separately, so concurrent runs can lose a count.
+checkout and head. One run at a time saves its count and proof, under a lock per lane that a dead
+holder gives up. A failed proof is saved before its count, so a crash between them can lose that
+count but cannot leave an older pass standing.
 
 <!-- machine: proof_round; files: lib/proof.sh; start: clear; final: stopped; derived: clear retry -->
 
@@ -1312,6 +1389,7 @@ checkout and head. Each file is replaced separately, so concurrent runs can lose
 | clear | Failed check, timeout counted as failure or stale hand-in | retry | `_osrc_proof_note_fail` |
 | retry | Still under cap, duplicate key or unverified method | retry | `_osrc_proof_exec` |
 | retry | Verified pass | clear | `_osrc_proof_note_pass` |
+| stopped | Another run that was already going passes | stopped | `_osrc_proof_settle` |
 | retry | Failure reaches cap or damaged rounds on resume | stopped | `_osrc_proof_rounds` |
 | clear | Cap of one reached or damaged record after crash | stopped | `_osrc_proof_rounds` |
 | stopped | Retry refused even with an earlier good stamp | stopped | `osrc_proof_gate` |
@@ -1807,13 +1885,8 @@ The checker accepts these lines only with a reason. A passing mention of a filen
 
 | Gap | Effect | Status |
 |---|---|---|
-| A sender dies after admission but before saving typing intent | The reserved id cannot replay. An in-flight sender and an abandoned reservation look alike. | Open. Decide how to prove abandonment before releasing a reservation. |
-| A stopped session loses its handoff owner or the replacement fails to start | A second automatic attempt could edit the checkout twice. The claim therefore stays closed. | Open. Check both sessions before deciding who may resume. |
-| A disk pause record disappears or loses process identities | A stopped process can outlive its receipt. | Open. Require independent process identity before manual recovery. |
-| Two proofs finish together, or a run dies between saving rounds and proof | A count may be lost or disagree with the stamp. | Open. Serialize per lane and reconcile both records together. |
-| A queue flusher dies after Enter but before removing its claim | A later flush can send twice. A damaged claim can also be skipped indefinitely. | Open. Tie the claim to a durable receipt before choosing whether to replay. |
-| Two cloud starts pass the id check together, or a launcher dies before recording its result | A session may run without a warning or a lane. Check the provider dashboard before retrying. | Open. Reserve the id before writing the shared pack and reconcile interrupted starts with the provider. |
+| Both pause receipts and the link to the job or registration are lost | An orphan cannot be attributed to this job. | No automatic signal without matching identity. |
 | A killed worker guard can leave its group alive | The slot stays occupied and shutdown reports the survivor | Confirm ownership before manual cleanup. A stale record cannot authorize a signal. |
 | On Windows a loop stops everything it started, shared helpers included | Mission Control may need a restart there | open: needs a real Windows check |
-| A background job started by a loop attempt shares its group | it stops with the attempt; workers cannot start jobs today, team leads will | open: fix with team leads |
+| A background job started by a loop attempt shares its group | it stops with the attempt, by design; workers cannot start jobs, and a lead's workers run in the broker's own group | accepted limit |
 | Someone deletes the job record on the other computer | stays `unknown`, nothing there deletes it by itself; `cancel` closes it but cannot prove nothing still runs | accepted limit |

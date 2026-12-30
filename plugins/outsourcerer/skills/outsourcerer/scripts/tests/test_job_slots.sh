@@ -18,6 +18,7 @@ command -v jq >/dev/null || { echo "SKIP: jq required"; exit 0; }
 TMP="$(mktemp -d "${TMPDIR%/}/.test-job-slots.XXXXXX")" || { echo "FAIL: no scratch dir" >&2; exit 1; }
 export HOME="$TMP/home"; mkdir -p "$HOME"
 trap 'touch "$TMP/stop"; sleep 1; rm -rf "$TMP"' EXIT
+DEAD="$(osrc_test_dead_pid)"
 pass=0; fail=0
 ok(){ echo "PASS: $1"; pass=$((pass+1)); }
 no(){ echo "FAIL: $1"; fail=$((fail+1)); }
@@ -103,15 +104,15 @@ PATH="$TMP/bin:$PATH" bash -c '. "$0" >/dev/null 2>&1; S="$OSRC_HOME/job-slots"
   cp "$TMP/ps.n" "$TMP/ps.9"; rm -rf "$S/lock"; _osrc_slots_try "$S" "$S/wait.2000.me" me 4' "$SRC"
 n="$(grep -c x "$TMP/ps.n")"; [ ! -s "$TMP/ps.9" ] && ok "nine looks behind eight waiters launch nothing" || no "cost: $(grep -c x "$TMP/ps.9") ps launches at the back of the line"
 [ "$n" -gt 0 ] && [ "$n" -le 2 ] && ok "the tenth checks who is still alive, with ps launched $n time(s)" || no "cost: $n ps launches for one look"
-rm -f "$OSRC_HOME"/job-slots/*; for i in 1 2 3 4 5 6 7 8; do echo 99998 > "$OSRC_HOME/job-slots/wait.10$i.w$i"; done
+rm -f "$OSRC_HOME"/job-slots/*; for i in 1 2 3 4 5 6 7 8; do echo "$DEAD" > "$OSRC_HOME/job-slots/wait.10$i.w$i"; done
 OSRC_JOBS_POLL=0.1 OSRC_JOBS_MAX=1 bash -c '. "$0" >/dev/null 2>&1; mkdir -p "$OSRC_HOME/jobs/last"; _osrc_slots_wait "$OSRC_HOME/jobs/last"' "$SRC" & LP=$!
 await '[ -e "$OSRC_HOME/job-slots/run.last" ]' && ok "behind eight dead waiters it still gets its turn" || { no "stuck behind dead waiters: $(ls "$OSRC_HOME/job-slots" | tr '\n' ' ')"; kill "$LP" 2>/dev/null; }
 wait "$LP" 2>/dev/null
 
-home break; L="$OSRC_HOME/lock"; mkdir -p "$L"; echo 99998 > "$L/pid"; PS=""
-for i in 1 2 3 4 5; do ( lib _osrc_lock_break "$L" 99998 60 && echo x >> "$OSRC_HOME/broke" ) & PS="$PS $!"; done; wait $PS
+home break; L="$OSRC_HOME/lock"; mkdir -p "$L"; echo "$DEAD" > "$L/pid"; PS=""
+for i in 1 2 3 4 5; do ( lib _osrc_lock_break "$L" "$DEAD" 60 && echo x >> "$OSRC_HOME/broke" ) & PS="$PS $!"; done; wait $PS
 [ "$(grep -c x "$OSRC_HOME/broke" 2>/dev/null)" = 1 ] && [ ! -e "$L" ] && [ ! -e "$L.break" ] && ok "five waiters, one dead lock: one of them removes it" || no "break: $(ls "$OSRC_HOME" | tr '\n' ' ')"
-mkdir -p "$L"; echo $$ > "$L/pid"; ! lib _osrc_lock_break "$L" 99998 60 && [ "$(cat "$L/pid" 2>/dev/null)" = $$ ] && ok "the live lock that took its place stays" || no "break: a live lock was removed"
+mkdir -p "$L"; echo $$ > "$L/pid"; ! lib _osrc_lock_break "$L" "$DEAD" 60 && [ "$(cat "$L/pid" 2>/dev/null)" = $$ ] && ok "the live lock that took its place stays" || no "break: a live lock was removed"
 
 home row; export OSRC_JOBS_MAX=2
 OSRC_JOBS="$J" bash -c '. "$0" >/dev/null 2>&1; OSRC_JOBS="$OSRC_HOME/jobs"; for i in 1 2 3 4; do mkdir -p "$OSRC_JOBS/r$i"; _supervise "$OSRC_JOBS/r$i" 60 120 300 -- bash "$TMP/work.sh" "r$i" 0; done' "$SRC" >/dev/null 2>&1 & RP=$!

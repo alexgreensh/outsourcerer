@@ -16,6 +16,7 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 ok() { pass=$((pass+1)); echo "PASS: $1"; }
 have() { command -v "$1" >/dev/null; }
 die() { fail "$@"; }
+_state_lock_acquire() { :; }; _state_lock_release() { :; }   # the engine is not loaded and nothing else writes here
 report() { cmd_proof report --json; }
 expect() {
   local out

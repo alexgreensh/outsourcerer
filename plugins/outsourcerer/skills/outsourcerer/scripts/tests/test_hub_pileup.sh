@@ -104,8 +104,8 @@ still "$H" && no "mute: an orphan runs on when ps gives no answer" || ok "an orp
 
 # Each caller removes the dead lock a little later than the one before: a remover that does not look again
 # deletes the lock an earlier one has just made.
-H="$TMP/herd"; mkdir -p "$H"
-caller "$H" 'd="$(_osrc_hub_flight_dir)"; mkdir -p "$d/all.f00.lock"; echo 99998 > "$d/all.f00.lock/pid"'; kill -0 99998 2>/dev/null && no "herd: pid 99998 is alive here"
+H="$TMP/herd"; mkdir -p "$H"; export DEAD="$(osrc_test_dead_pid)"
+caller "$H" 'd="$(_osrc_hub_flight_dir)"; mkdir -p "$d/all.f00.lock"; echo "$DEAD" > "$d/all.f00.lock/pid"'
 PS=""
 for i in 1 2 3 4; do ( LAG=$i caller "$H" '_osrc_hub_export_run() { : > "$OSRC_HOME/on.$$"; ls "$OSRC_HOME" | grep -c "^on\." >> "$OSRC_HOME/peak"; sleep 4; rm -f "$OSRC_HOME/on.$$"; echo "{}"; }
   rm() { case "$*" in "-rf "*all.f00.lock) [ -e "$OSRC_HOME/slow.$$" ] || { : > "$OSRC_HOME/slow.$$"; sleep "$LAG"; } ;; esac; command rm "$@"; }

@@ -138,7 +138,9 @@ fakejob() { # <id> -> running job whose delegate is a real sleep in its own proc
 J=job-f16; P="$(fakejob "$J")"; JD="$OSRC_JOBS_T/$J"
 osrc "_osrc_disk_pause_job \"$JD\"" >/dev/null
 stopped "$P" && ok "setup: the delegate is SIGSTOPped" || bad "setup: delegate not stopped"
-sed "s/^since|.*/since|$(( $(date +%s) - 100 ))/" "$JD/disk-paused" > "$JD/rec.tmp" && mv "$JD/rec.tmp" "$JD/disk-paused"
+# Both receipts are sealed with a checksum, so an older start time needs a new seal on each.
+sed "s/^since|.*/since|$(( $(date +%s) - 100 ))/;\$d" "$JD/disk-paused" > "$JD/rec.tmp" && printf 'proof|%s\n' "$(cksum < "$JD/rec.tmp")" >> "$JD/rec.tmp" \
+  && cp "$JD/rec.tmp" "$JD/disk-paused.identity" && mv "$JD/rec.tmp" "$JD/disk-paused"
 mkdir "$JD/disk-paused-secs"   # the bank write fails, as on a full disk
 osrc "_osrc_disk_resume_rec \"$JD/disk-paused\"" >/dev/null
 o="$(osrc "_osrc_disk_target_paused $J && echo paused; _osrc_disk_paused_secs \"$JD\"")"

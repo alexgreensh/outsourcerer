@@ -278,6 +278,9 @@ _sv_unknown_persistent() { # <session-id>
 
 _sv_observe() { # <id> <now> [src] [owner]
   local id="$1" now="$2" src="${3:-supervise}" owner="${4:-}" st code h out ev stall cap sig rf
+  if [ "$src" = supervise ] && [ -s "$OSRC_HOME/lanes/state/$id.limithop.d/claim" ]; then
+    _osrc_limit_warn "$id" "" "$owner" || :
+  fi
   SV_K=""; SV_D=""; SV_H=0; SV_OUT=0; SV_DROP=0; SV_PEND=0; SV_NX=""; SV_WT=""; SV_STOPPED=0; SV_RM=""; SV_HA=""; SV_STALL_START=""
   case "$id" in
     watch.waitfor.*) _sv_observe_waitfor "$id" "$src" "$owner"; return ;;
@@ -494,6 +497,7 @@ _sv_emit() { # <id> <now> <src> [owner]
 # each tick, so the log fills even while no supervise is running.
 _sv_observe_all() { # [src]
   local now d id o; now="$(_sv_now)"
+  _osrc_limit_sweep
   if [ "${1:-}" = beacon ]; then _osrc_sweep_tick >/dev/null 2>&1 || true; fi
   _pa_sweep "${1:-beacon}"   # started plans: restart a dead driver, report the ones no session owns
   [ -d "$OSRC_HOME/owners" ] || return 0

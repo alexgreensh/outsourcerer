@@ -39,13 +39,51 @@ _obligation_lock() {
 # while holding the lock, which is what kept the lock busy). Raw lines, so a NUL-padded crash tail or
 # any other unparseable line is skipped instead of hiding every record, and a record in any JSON
 # layout still counts.
-_obligation_latest_state() { # <id>
-  [ -f "$OSRC_OBLIGATIONS" ] && [ ! -L "$OSRC_OBLIGATIONS" ] || return 0
-  jq -Rr --arg id "$1" 'fromjson? | objects | select(.obligation_id==$id) | .state' "$OSRC_OBLIGATIONS" 2>/dev/null | tail -1
+_obligation_latest_record() {
+  [ ! -L "$OSRC_OBLIGATIONS" ] || return 1
+  [ -e "$OSRC_OBLIGATIONS" ] || return 0
+  [ -f "$OSRC_OBLIGATIONS" ] || return 1
+  _osrc_jq_text -Rnc --arg id "$1" 'reduce inputs as $line (null;
+    ($line | try fromjson catch null) as $r |
+    if ($r | type) == "object" and $r.obligation_id == $id then $r else . end)
+    | select(. != null)' "$OSRC_OBLIGATIONS"
+}
+
+_obligation_latest_state() {
+  local record
+  record="$(_obligation_latest_record "$1")" || return 1
+  _osrc_jq_text -r '.state' <<<"$record"
+}
+
+# Resolve the calling shell before forking a lock helper. In Bash 3.2 $$ may be its parent.
+_delivery_identity() {
+  local _OSRC_MUTEX_SELF
+  _osrc_mutex_self_pid "$OSRC_HOME" || return 1
+  delivery_pid="$_OSRC_MUTEX_SELF"
+  delivery_start="$(_osrc_disk_ident "$delivery_pid")" && _pid_start_valid "$delivery_start"
+}
+
+_delivery_owner_dead() {
+  [[ "$1" =~ ^[1-9][0-9]*$ ]] && _pid_start_valid "$2" || return 1
+  TZ=UTC0 _ff_owner_dead "$1" "$2" || return 1
+  # A missing ps row alone can also mean restricted visibility.
+  _devin_pid_gone "$1" && return 0
+  local current
+  current="$(_osrc_disk_ident "$1")" && [ "$current" != "$2" ]
+}
+
+_obligation_write_locked() {
+  local last
+  # A torn tail, even a NUL, must not swallow a reservation or typing intent.
+  if [ -s "$OSRC_OBLIGATIONS" ]; then
+    last="$(set -o pipefail; tail -c 1 "$OSRC_OBLIGATIONS" | wc -l)" || return 1
+    [ "$last" -eq 1 ] || printf '\n' >> "$OSRC_OBLIGATIONS" || return 1
+  fi
+  _state_append_locked "$OSRC_OBLIGATIONS" "$1"
 }
 
 _obligation_append() { # <id> <session-id> <state> <receipt>
-  local id="$1" session_id="$2" state="$3" receipt="$4" now record rc=0
+  local id="$1" session_id="$2" state="$3" receipt="$4" now record
   _external_session_id_valid "$session_id" || return 1
   case "$id" in ''|*[!A-Za-z0-9._-]*) return 1 ;; esac
   now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -53,27 +91,44 @@ _obligation_append() { # <id> <session-id> <state> <receipt>
     '{schema_version:"1",obligation_id:$id,session_id:$session,state:$state,receipt:(if $receipt=="" then null else $receipt end),ts:$ts}')" || return 1
   _mkdir_private "$OSRC_HOME" || return 1
   ( umask 077; : >> "$OSRC_OBLIGATIONS" ) 2>/dev/null || return 1
-  _obligation_lock || return 1
-  _state_append_locked "$OSRC_OBLIGATIONS" "$record" || rc=1
-  _state_lock_release "$OSRC_OBLIGATIONS"
-  return "$rc"
+  ( _obligation_lock || exit 1
+    trap '_state_lock_release "$OSRC_OBLIGATIONS"' EXIT
+    _obligation_write_locked "$record" )
 }
 
 # Creating an obligation is a mutation authority boundary: hold the lock through the read and the
 # pending record, or two reply processes race. rc 2 = this id already has a live or settled state.
 _obligation_admit() { # <id> <session-id>
-  local id="$1" session_id="$2" latest now record rc=0
+  local id="$1" session_id="$2" latest now record owner delivery_pid delivery_start
   _mkdir_private "$OSRC_HOME" || return 1
+  [ ! -L "$OSRC_OBLIGATIONS" ] || return 1
   ( umask 077; : >> "$OSRC_OBLIGATIONS" ) 2>/dev/null || return 1
-  _obligation_lock || return 1
-  latest="$(_obligation_latest_state "$id")"
-  case "$latest" in submitted|delivery_unknown|pending|typing_started) _state_lock_release "$OSRC_OBLIGATIONS"; return 2 ;; esac
-  now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-  record="$(jq -cn --arg id "$id" --arg session "$session_id" --arg ts "$now" '{schema_version:"1",obligation_id:$id,session_id:$session,state:"pending",receipt:null,ts:$ts}')" || rc=1
-  [ "$rc" -ne 0 ] || printf '%s\n' "$record" >> "$OSRC_OBLIGATIONS" 2>/dev/null || rc=1
-  [ "$rc" -ne 0 ] || _state_sync "$OSRC_OBLIGATIONS" || rc=1
-  _state_lock_release "$OSRC_OBLIGATIONS"
-  return "$rc"
+  # Without a readable start time the send still goes out. Its reservation is just never taken over.
+  _delivery_identity || delivery_start=""
+  ( _obligation_lock || exit 1
+    trap '_state_lock_release "$OSRC_OBLIGATIONS"' EXIT
+    latest="$(_obligation_latest_record "$id")" || exit 1
+    if [ -n "$latest" ]; then
+      owner="$(_osrc_jq_text -er --arg sid "$session_id" '
+        select(.state=="pending" and .session_id==$sid and (.pid|type)=="number" and (.pid_start|type)=="string")
+        | "\(.pid) \(.pid_start)"' <<<"$latest")" || exit 2
+      _delivery_owner_dead "${owner%% *}" "${owner#* }" || exit 2
+      [ "$(_obligation_latest_record "$id")" = "$latest" ] || exit 2
+    fi
+    # One replacement record releases and reserves the id without an unlocked gap.
+    now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    record="$(_osrc_jq_text -cn --arg id "$id" --arg session "$session_id" --arg ts "$now" \
+      --argjson pid "${delivery_pid:-null}" --arg start "$delivery_start" \
+      '{schema_version:"1",obligation_id:$id,session_id:$session,state:"pending",pid:$pid,pid_start:$start,receipt:null,ts:$ts}')" || exit 1
+    _obligation_write_locked "$record" )
+}
+
+_obligation_delivery_unknown() { # <id> <session-id>
+  local id="$1" session_id="$2"
+  _obligation_append "$id" "$session_id" delivery_unknown "" >/dev/null 2>&1 || true
+  # The queue publishes one actionable notice for the retained message.
+  case "$id" in queue.*) [ "${3:-}" = unverified ] || return 0 ;; esac
+  _wake_append "$(jq -cn --arg event_id "obligation.$id" --arg id "$id" '{event_id:$event_id,kind:"delivery",state:"unknown",task_summary:("delivery unknown: " + $id)}')" >/dev/null 2>&1 || true
 }
 
 _managed_composer_state() { # <session-id> <pane> -> empty|unknown|unreadable (a prompt is open)
@@ -212,7 +267,7 @@ _osrc_send_verify_screen() { # <pane> <engine> <snippet> [base_state] [base_hist
     elif [ "$OSRC_SCR_COMPOSER_FOUND" = 1 ] && [ -n "$OSRC_SCR_COMPOSER" ]; then
       run=0
       # Text still sitting in the composer (or a "[Pasted text ...]" chip). One more Enter, once.
-      if [ "${_fleet_strict:-0}" != 1 ] && [ "$retried" = 0 ] && [ "$i" -ge 6 ]; then
+      if [ -z "${_sendq_claim:-}" ] && [ "${_fleet_strict:-0}" != 1 ] && [ "$retried" = 0 ] && [ "$i" -ge 6 ]; then
         tmux send-keys -t "$pane" Enter 2>/dev/null; retried=1; seen=1
       elif [ "$retried" = 1 ] && [ "$i" -ge 14 ]; then
         OSRC_SEND_EVIDENCE="text still in the composer after Enter x2: $(printf '%s' "$OSRC_SCR_COMPOSER" | cut -c1-80)"
@@ -258,7 +313,8 @@ _osrc_send_menu_requeue() { # <session-id> <pane> <engine> <message> <when>
 # failure (nothing typed, send failed, or the text never left the composer). OSRC_SEND_EVIDENCE holds
 # the reason for the caller. The obligation log records `submitted` with a "screen:" receipt on rc 0.
 _managed_session_send() { # <session-id> <message> [pinned fleet pane]
-  local _fleet_strict=0 lock_target="$1"
+  local _fleet_strict=0 lock_target="$1" resume_draft=0 retry=0
+  case "${_sendq_claim:-}" in *.retry.msg.sending.*) retry=1 ;; esac
   local session_id="$1" message="$2" pane="$1" oid key composer receipt generation typed_tail sub_rc tail_rc eng snip spilled spillf="" base bhist seen cap
   OSRC_SEND_EVIDENCE=""
   if [ -n "${3:-}" ]; then
@@ -270,6 +326,7 @@ _managed_session_send() { # <session-id> <message> [pinned fleet pane]
   fi
   # E6: one obligation per send. A repeated identical message is a new send, not a replay.
   oid="send.$session_id.$(printf '%s' "$message" | cksum | awk '{print $1}').$(date +%s).$$$RANDOM"
+  [ -z "${_sendq_claim:-}" ] || oid="queue.$oid"
   _obligation_admit "$oid" "$session_id" || { OSRC_SEND_EVIDENCE="obligation ledger refused the send"; return 1; }
   # Long message: spill only once the send is admitted; a refusal before typing removes the file.
   if [ "$_fleet_strict" = 0 ] && [ "${#message}" -gt "${OSRC_SEND_MAX_CHARS:-1500}" ]; then
@@ -296,13 +353,20 @@ _managed_session_send() { # <session-id> <message> [pinned fleet pane]
       [ -n "$spillf" ] && rm -f "$spillf"; _endpoint_mutation_unlock "$key"; return 1
     fi
   fi
-  [ "$_fleet_strict" = 1 ] || _tmux_reset_input "$pane"
   _obligation_append "$oid" "$session_id" typing_started "" || { _endpoint_mutation_unlock "$key"; [ -n "$spillf" ] && rm -f "$spillf"; return 1; }
   _obligation_guard_begin "$oid" "$session_id"
-  if [ "$_fleet_strict" = 1 ]; then
+  if [ "$retry" = 1 ]; then
+    # A killed flusher may have left a draft. Never wipe it or type over it.
+    composer=unknown
+    if [ -n "$cap" ] && [ "${OSRC_SCR_COMPOSER_FOUND:-0}" = 1 ]; then
+      if [ -z "$OSRC_SCR_COMPOSER" ]; then composer="$(_managed_composer_state "$session_id" "$pane")"
+      elif [ "$OSRC_SCR_COMPOSER" = "$message" ]; then resume_draft=1; composer=empty; fi
+    fi
+  elif [ "$_fleet_strict" = 1 ]; then
     composer=unknown
     _main_live && _main_ready && composer=empty
   else
+    _tmux_reset_input "$pane"
     composer="$(_managed_composer_state "$session_id" "$pane" 2>/dev/null)"
   fi
   [ "$composer" = empty ] || { OSRC_SEND_EVIDENCE="composer not empty before typing (unsent text or unreadable)"; [ -n "$spillf" ] && rm -f "$spillf"; _obligation_delivery_unknown "$oid" "$session_id"; _obligation_guard_end; _endpoint_mutation_unlock "$key"; return 1; }
@@ -310,7 +374,7 @@ _managed_session_send() { # <session-id> <message> [pinned fleet pane]
     _main_paste "$message" && _main_composed "$message" || {
       _obligation_delivery_unknown "$oid" "$session_id"; _obligation_guard_end; _endpoint_mutation_unlock "$key"; return 1
     }
-  else
+  elif [ "$resume_draft" = 0 ]; then
     tmux send-keys -t "$pane" -l -- "$message" || { _obligation_delivery_unknown "$oid" "$session_id"; _obligation_guard_end; _endpoint_mutation_unlock "$key"; return 1; }
   fi
   # Before Enter: did the text land in the composer, or did a prompt open and take the keys?
@@ -337,8 +401,14 @@ _managed_session_send() { # <session-id> <message> [pinned fleet pane]
   if [ "$tail_rc" -eq 2 ]; then
     OSRC_SEND_EVIDENCE="pane unreadable before Enter"; _obligation_delivery_unknown "$oid" "$session_id"; _obligation_guard_end; _endpoint_mutation_unlock "$key"; return 1
   fi
+  if [ "$resume_draft" = 1 ] && { [ -z "$cap" ] || [ "${OSRC_SCR_COMPOSER_FOUND:-0}" != 1 ] || [ "$OSRC_SCR_COMPOSER" != "$message" ]; }; then
+    OSRC_SEND_EVIDENCE="draft changed before Enter"; _obligation_delivery_unknown "$oid" "$session_id"; _obligation_guard_end; _endpoint_mutation_unlock "$key"; return 1
+  fi
   if [ "$_fleet_strict" = 1 ] && ! _main_composed "$message"; then
     _obligation_delivery_unknown "$oid" "$session_id"; _obligation_guard_end; _endpoint_mutation_unlock "$key"; return 1
+  fi
+  if [ -n "${_sendq_claim:-}" ] && ! _sendq_submitting; then
+    OSRC_SEND_EVIDENCE="queue could not save submitting phase"; _obligation_delivery_unknown "$oid" "$session_id"; _obligation_guard_end; _endpoint_mutation_unlock "$key"; return 1
   fi
   tmux send-keys -t "$pane" Enter || { _obligation_delivery_unknown "$oid" "$session_id"; _obligation_guard_end; _endpoint_mutation_unlock "$key"; return 1; }
   _osrc_send_verify_screen "$pane" "$eng" "$snip" "$base" "$bhist" "$seen"; sub_rc=$?
@@ -377,7 +447,7 @@ _managed_session_send() { # <session-id> <message> [pinned fleet pane]
     _obligation_append "$oid" "$session_id" submitted "screen:$(printf '%s' "$OSRC_SEND_EVIDENCE" | cut -c1-120)" >/dev/null 2>&1 || true
     _obligation_guard_end; _endpoint_mutation_unlock "$key"; return 0
   fi
-  _obligation_delivery_unknown "$oid" "$session_id"; _obligation_guard_end; _endpoint_mutation_unlock "$key"; return 2
+  _obligation_delivery_unknown "$oid" "$session_id" unverified; _obligation_guard_end; _endpoint_mutation_unlock "$key"; return 2
 }
 
 # Resolve provider/model for a session subcommand from its start record when --provider/-m were not

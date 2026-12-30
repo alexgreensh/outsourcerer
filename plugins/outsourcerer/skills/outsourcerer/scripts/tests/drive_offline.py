@@ -267,6 +267,7 @@ class Drive(unittest.TestCase):
         self.assertEqual(drive_map.read_map(args, base, {})[0], DOC)
         script = """
         set -e
+        _state_lock_acquire() { :; }; _state_lock_release() { :; }   # the engine's lock; one writer here
         source "$1/proof.sh"
         source "$1/drive.sh"
         _osrc_drive_hint

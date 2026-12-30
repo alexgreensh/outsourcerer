@@ -2,6 +2,24 @@
 
 All notable changes to the Outsourcerer plugin are documented here.
 
+## 0.22.1
+
+**Fixes**
+
+- **Codex cloud works with current Codex** (0.175.0 and later). `cloud start --vehicle codex` no longer needs an environment id there and passes the model you chose. When Claude is tight, `--vehicle auto` now picks Codex cloud on your ChatGPT plan before metered Devin. Tested against a stand-in CLI, not yet with a live cloud session. (#106)
+- **Windows: finished cloud lanes no longer show as `failed`.** `jq` ended lines with an extra character there. Every `jq` call now reads the same on all systems. (#105)
+- **Unsent Codex messages of two or three rows are read whole**, so a send no longer mistakes one for an empty box. (#102)
+- **Mission Control reads Claude Code session files that lack a last newline.** (#103)
+- **A one-time low-disk code works once.** A second command could use the same code if another launch was refused at the same moment.
+
+**Interrupted work can be picked up**
+
+- **Messages are not sent twice after a crash.** A sender that died before typing is replaced. If the message may have gone out, it is held for you: `session queue <session> <ticket> resend` or `drop`.
+- **A cloud start that is cut off stays visible** in `status` and blocks a second start under the same name.
+- **A session that hit its limit has one owner**, the watcher or the move to another lane. `session recover <id>` frees a move that was cut off.
+- **Work paused for low disk space** resumes even when one of its two records is damaged. A child process started during the pause is paused and resumed with the rest.
+- **Proof results are saved one at a time**, and a pass never clears a stop.
+
 ## 0.22.0
 
 **Check these when you update**

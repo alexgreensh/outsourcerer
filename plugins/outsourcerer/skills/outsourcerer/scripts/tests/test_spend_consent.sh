@@ -296,7 +296,7 @@ case "$out" in *[0-9a-z][0-9a-z][0-9a-z][0-9a-z][0-9a-z][0-9a-z]*) ;; *) bad "r5
 jid="$(printf '%s' "$out" | awk 'NF==1 && $1 ~ /^[0-9]{8}-[0-9]{6}-/ {print $1}' | tail -1)"
 [ -n "$jid" ] || bad "r5 bg: could not extract job id from: $out"
 # Wait for the detached job's out.log to appear, then give the gate a moment to run.
-for _ in $(seq 1 30); do [ -s "$E2/osrc/jobs/$jid/out.log" ] && break; sleep 1; done
+for _ in $(seq 1 90); do [ -s "$E2/osrc/jobs/$jid/out.log" ] && [ ! -e "$E2/osrc/jobs/$jid/.spend-ok" ] && break; sleep 1; done
 sleep 2
 jlog="$(cat "$E2/osrc/jobs/$jid/out.log" 2>/dev/null)"
 [ -n "$jlog" ] || bad "r5 bg: job produced no out.log (jid=$jid)"

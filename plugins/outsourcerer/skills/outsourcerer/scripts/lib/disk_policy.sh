@@ -181,7 +181,8 @@ _osrc_disk_override_offer() {
     t="$d/override.code.old.$$"
     if mv "$d/override.code" "$t" 2>/dev/null && cur="$(_osrc_disk_code_live "$t")"; then mv -f "$t" "$d/override.code" 2>/dev/null
     else
-      rm -f "$t" "$d"/override.taken.* 2>/dev/null; cur=""
+      # A claim outlives its 15-minute code: a command that read the code before this must still find it taken.
+      rm -f "$t" 2>/dev/null; find "$d" -name 'override.taken.*' -mmin +30 -exec rm -f {} + 2>/dev/null; cur=""
       code="$(od -An -N4 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n')"
       [ "${#code}" = 8 ] && ( set -C; printf '%s %s\n' "$code" "$(( $(date +%s) + 900 ))" > "$d/override.code" ) 2>/dev/null
       cur="$(_osrc_disk_code_live "$d/override.code")" || return 0
@@ -282,11 +283,11 @@ _osrc_disk_tree() {
 # Jobs: $OSRC_JOBS/<id>/disk-paused. Foreground/tmux lanes: disk-policy/paused/<reg>.
 
 _osrc_disk_records() {
-  local f; _osrc_disk_claims_adopt
-  for f in "$OSRC_JOBS"/*/disk-paused "$(_osrc_disk_dir)"/paused/*; do [ -f "$f" ] && printf '%s\n' "$f"; done
+  _osrc_disk_claims_adopt
+  _osrc_disk_index
 }
 _osrc_disk_any_paused() { [ -n "$(_osrc_disk_records)" ]; }
-_osrc_disk_recorded_pids() { _osrc_disk_records | while IFS= read -r f; do awk -F'|' '$1=="proc"{print $3}' "$f" 2>/dev/null; done; }
+_osrc_disk_recorded_pids() { _osrc_disk_records | while IFS= read -r f; do cat "$f" "$(_osrc_disk_copy "$f")" 2>/dev/null | awk -F'|' '$1=="proc"{print $3}'; done; }
 
 # _osrc_disk_rec_write <file> <content> -> 0 only when the record reads back intact; 2 when a
 # record already exists (another sweep paused it first). The record is created exclusively (a hard
@@ -294,7 +295,8 @@ _osrc_disk_recorded_pids() { _osrc_disk_records | while IFS= read -r f; do awk -
 # sweeps never overwrite each other's record: the loser's mv -f used to replace the winner's list
 # with only the pids the winner had not listed, leaving those SIGSTOPped with no record naming them.
 _osrc_disk_rec_write() {
-  local t="$1.${_OSRC_DISK_ME:-$$}"
+  local t="${1%/*}/.write.${1##*/}.$$.$RANDOM"
+  [ ! -d "$1" ] && [ ! -L "$1" ] || return 1
   printf '%s' "$2" > "$t" 2>/dev/null || { rm -f "$t" 2>/dev/null; return 1; }
   if ! ln "$t" "$1" 2>/dev/null; then
     [ -e "$1" ] && { rm -f "$t" 2>/dev/null; return 2; }
@@ -341,16 +343,28 @@ _osrc_disk_held() { [ "${_OSRC_DISK_HONOR_HOLD:-0}" = 1 ] && [ -f "$(_osrc_disk_
 # SIGSTOPped under it. A resume (`disk resume`, cancel, another ticker) claims a record by renaming it
 # BEFORE its first SIGCONT, so a record that changed under this loop means a STOP may have landed after
 # that resume's SIGCONT: every process stopped here is continued again (1), never left stopped unrecorded.
+_osrc_disk_group_cont() { # <pid> <leader flag> <identity> [utc]: never when the number belongs to another process now
+  [ "$2" = 1 ] || return 0
+  case "$1" in ''|0*|*[!0-9]*) return 0 ;; esac
+  if _osrc_disk_same "$1" "$3" "${4:-}" || _devin_pid_gone "$1"; then kill -CONT -- "-$1" 2>/dev/null; fi
+  return 0
+}
 _osrc_disk_stop_rec() {
-  local tag role pid grp id c sent="" s
+  local tag role pid grp id c sent=" " zone=""
   c="$(cat "$1" 2>/dev/null)" || return 1
+  [ "$#" -lt 2 ] || [ "$c"$'\n' = "$2" ] || return 1
+  case "$c" in *$'\nproof|'*) zone=utc ;; esac
   while IFS='|' read -r tag role pid grp id; do
-    [ "$tag" = proc ] && _osrc_disk_same "$pid" "$id" || continue
-    if [ "$grp" = 1 ]; then kill -STOP -- "-$pid" 2>/dev/null; else kill -STOP "$pid" 2>/dev/null; fi
-    sent="$sent $grp:$pid"
+    [ "$tag" = proc ] && _osrc_disk_same "$pid" "$id" "$zone" || continue
+    kill -STOP "$pid" 2>/dev/null && sent="$sent$pid "
+    # A child forked after the list was read is in no receipt, but it is in the verified leader's group.
+    [ "$grp" != 1 ] || kill -STOP -- "-$pid" 2>/dev/null
   done <<<"$c"
   [ "$(cat "$1" 2>/dev/null)" = "$c" ] && return 0
-  for s in $sent; do [ "${s%%:*}" = 1 ] && kill -CONT -- "-${s#*:}" 2>/dev/null; kill -CONT "${s#*:}" 2>/dev/null; done
+  while IFS='|' read -r tag role pid grp id; do
+    [ "$tag" = proc ] || continue
+    case "$sent" in *" $pid "*) _osrc_disk_group_cont "$pid" "$grp" "$id" "$zone"; _osrc_disk_same "$pid" "$id" "$zone" && kill -CONT "$pid" 2>/dev/null ;; esac
+  done <<<"$c"
   _osrc_disk_log "pause of $1 was resumed while it was being applied; its processes were continued"
   return 1
 }
@@ -378,9 +392,8 @@ _osrc_disk_pause_job() {
     c="${c}proc|s|$spid|0|$sid"$'\n'
   fi
   _osrc_disk_rec_busy "$c" && { _osrc_disk_log "deferred pause of $jd: it holds a lock or runs git"; return 4; }
-  _osrc_disk_rec_write "$jd/disk-paused" "$c"; q=$?; [ "$q" = 2 ] && return 1
+  _osrc_disk_pair_locked "$jd/disk-paused" _osrc_disk_publish "$c"; q=$?; [ "$q" = 2 ] && return 1
   [ "$q" = 0 ] || { _osrc_disk_log "cannot record pause of $jd; left running"; return 3; }
-  _osrc_disk_stop_rec "$jd/disk-paused" || return 1
   _osrc_disk_held && { _osrc_disk_resume_rec "$jd/disk-paused"; return 1; }
   _osrc_disk_keepalive "$jd" "paused under the disk pause floor; resumes automatically when space returns, or now: $0 disk resume"
 }
@@ -459,9 +472,8 @@ _osrc_disk_pause_reg() {
   esac
   _osrc_disk_rec_busy "$c" && { _osrc_disk_log "deferred pause of $key: it holds a lock or runs git"; return 4; }
   _mkdir_private "$(_osrc_disk_dir)/paused" >/dev/null 2>&1
-  _osrc_disk_rec_write "$(_osrc_disk_dir)/paused/$key" "$c"; q=$?; [ "$q" = 2 ] && return 1
+  _osrc_disk_pair_locked "$(_osrc_disk_dir)/paused/$key" _osrc_disk_publish "$c"; q=$?; [ "$q" = 2 ] && return 1
   [ "$q" = 0 ] || { _osrc_disk_log "cannot record pause of $key; left running"; return 3; }
-  _osrc_disk_stop_rec "$(_osrc_disk_dir)/paused/$key" || return 1
   _osrc_disk_held && { _osrc_disk_resume_rec "$(_osrc_disk_dir)/paused/$key"; return 1; }
   return 0
 }
@@ -487,7 +499,10 @@ _osrc_disk_pane_restore() {
     return 0
   fi
   [ -n "$st" ] && [ -c "$tty" ] && stty "$st" < "$tty" 2>/dev/null
-  for p in $pids; do kill -WINCH "$p" 2>/dev/null; done
+  for p in $pids; do
+    g="$(awk -F'|' -v p="$p" '$1=="proc" && $3==p {print $5; exit}' "$5" 2>/dev/null)"
+    _osrc_disk_same "$p" "$g" "$6" && kill -WINCH "$p" 2>/dev/null
+  done
   return 0
 }
 
@@ -496,43 +511,55 @@ _osrc_disk_pane_restore() {
 # _osrc_disk_resume_rec <record> -> 0 when retired. The record is first claimed by an atomic rename
 # (to .resuming.<record>.<pid>.<ck>, which no record glob lists and lib/disk_claims.sh restores to the record if this resumer dies before it is done), so a pause sweep still SIGSTOPping it sees the change and
 # undoes its own stops (_osrc_disk_stop_rec), and two resumes never both bank. Then SIGCONTs every
-# recorded process that is still the same process (and the group of a dead group leader). A job's pause
+# recorded process that is still the same process. A job's pause
 # time is banked BEFORE any SIGCONT, so the watchdog never counts it twice or misses it; when the bank
 # cannot be written (full disk) the claim is hard-linked as disk-paused.unbanked.<me>.<epoch> (a link needs no
 # new data blocks), which keeps the span for the job's clocks without reading as paused. A required
-# SIGCONT that fails puts the record back (a job's since restarts at now) and returns 1.
+# SIGCONT that fails restores the original receipt. The bank tracks the covered interval.
 _osrc_disk_resume_rec() {
-  local rec="$1" tag a b c d keep=0 banked=1 live="" panes="" jd="" cl t s now me
-  _osrc_disk_rec_taken "$rec"; [ -f "$rec" ] || return 0   # an abandoned claim on it is the record again
+  local rec="$1" tag a b c d keep=0 live="" panes="" jd="" cl t s now me
+  local copy rc=0 unbanked="" zone=""
+  copy="$(_osrc_disk_copy "$rec")"
+  _osrc_disk_rec_taken "$rec" || return 0
   case "$rec" in */disk-paused) jd="${rec%/disk-paused}" ;; esac
   me="${BASHPID:-$(exec sh -c 'echo "$PPID"')}"; cl="${rec%/*}/.resuming.${rec##*/}.$me.$(_osrc_disk_claim_ck "$me")"
-  if ! mv "$rec" "$cl" 2>/dev/null; then [ -f "$rec" ] && return 1; return 0; fi   # gone: another resume owns it
+  _osrc_disk_pair_locked "$rec" _osrc_disk_reserve_resume "$cl" || rc=$?
+  case "$rc" in 0) ;; 2) return 0 ;; *) return 1 ;; esac
+  grep -q '^proof|' "$cl" && zone=utc
   if [ -n "$jd" ]; then
     # The bank is "total / since of the last banked pause / banked up to": a claim adopted after a
     # resumer died past its bank write adds only the time since that write, never the pause again.
     now="$(date +%s)"; t="$(_osrc_disk_paused_secs "$jd" "$now")"; s="$(sed -n 's/^since|//p' "$cl" 2>/dev/null | head -1)"
     if printf '%s\n%s\n%s\n' "$t" "$s" "$now" 2>/dev/null > "$jd/disk-paused-secs"; then rm -f "$jd"/disk-paused.unbanked.* 2>/dev/null
-    else banked=0; s="$jd/disk-paused.unbanked.${_OSRC_DISK_ME:-$$}.$now"   # a link keeps the claim adoptable
-      ln "$cl" "$s" 2>/dev/null || { mv -f "$cl" "$s" 2>/dev/null && cl="$s"; }; fi
+    else s="$jd/disk-paused.unbanked.${_OSRC_DISK_ME:-$$}.$now"
+      ln "$cl" "$s" 2>/dev/null || unbanked="$s"; fi
   fi
   while IFS='|' read -r tag a b c d; do
     case "$tag" in
       proc)
-        if ! _osrc_disk_same "$b" "$d"; then [ "$c" = 1 ] && kill -CONT -- "-$b" 2>/dev/null; continue; fi
-        [ "$c" = 1 ] && [ "$(ps -o pgid= -p "$b" 2>/dev/null | tr -d ' ')" = "$b" ] && { kill -CONT -- "-$b" 2>/dev/null || keep=1; }
+        _osrc_disk_group_cont "$b" "$c" "$d" "$zone"
+        if ! _osrc_disk_same "$b" "$d" "$zone"; then
+          case "$b" in ''|0*|*[!0-9]*) keep=1 ;; *)
+            if kill -0 "$b" 2>/dev/null; then
+              case "$(ps -o stat= -p "$b" 2>/dev/null)" in ''|*T*) keep=1 ;; esac
+            fi ;;
+          esac
+          continue
+        fi
         kill -CONT "$b" 2>/dev/null || keep=1
         live="$live $b" ;;
       pane) panes="$panes$a|$b|$c"$'\n' ;;
     esac
   done < "$cl"
   if [ "$keep" = 1 ]; then
-    if [ -n "$jd" ]; then t="since|$(date +%s)"$'\n'"$(grep -v '^since|' "$cl" 2>/dev/null)"$'\n'; else t="$(cat "$cl" 2>/dev/null)"$'\n'; fi
-    _osrc_disk_rec_write "$rec" "$t"; case "$cl" in */.resuming.*) rm -f "$cl" 2>/dev/null ;; esac
+    _osrc_disk_claim_adopt "$cl" || mv -n "$cl" "$rec" 2>/dev/null
     _osrc_disk_log "SIGCONT failed for $rec; record kept"; return 1
   fi
-  while IFS='|' read -r a b c; do [ -n "$a" ] && _osrc_disk_pane_restore "$a" "$b" "$c" "$live"; done <<<"$panes"
+  while IFS='|' read -r a b c; do [ -n "$a" ] && [ -n "$live" ] && _osrc_disk_pane_restore "$a" "$b" "$c" "$live" "$cl" "$zone"; done <<<"$panes"
   [ -n "$jd" ] && _osrc_disk_keepalive "$jd" resumed
-  case "$cl" in */.resuming.*) rm -f "$cl" 2>/dev/null ;; esac
+  rm -f "$copy" 2>/dev/null || return 1
+  if [ -n "$unbanked" ]; then mv "$cl" "$unbanked" || return 1
+  else rm -f "$cl" 2>/dev/null || return 1; fi
   return 0
 }
 
@@ -546,16 +573,17 @@ _osrc_disk_resume_all() {
 # canceled while paused) or no recorded work process survives. Survivors (a stopped
 # supervisor) are resumed first, so nothing is left frozen.
 _osrc_disk_record_sweep() {
-  local r tag a b c d alive
+  local r tag a b c d alive source
   while IFS= read -r r; do
     [ -n "$r" ] || continue
     case "$r" in */disk-paused)
       _osrc_job_ended "$(cat "${r%/disk-paused}/status" 2>/dev/null)" && { _osrc_disk_resume_rec "$r"; continue; } ;;
     esac
+    source="$(_osrc_disk_choose "$r")" || continue
     alive=0
     while IFS='|' read -r tag a b c d; do
       [ "$tag$a" = procd ] && _osrc_disk_same "$b" "$d" && { alive=1; break; }
-    done < "$r"
+    done < "$source"
     [ "$alive" = 1 ] || _osrc_disk_resume_rec "$r"
   done <<<"$(_osrc_disk_records)"
 }
@@ -894,8 +922,8 @@ _osrc_disk_heartbeat() {
 # (supervise and the watcher report it as paused, never stalled).
 _osrc_disk_target_paused() {
   case "${1:-}" in ''|*/*) return 1 ;; esac; _osrc_disk_rec_taken "$OSRC_JOBS/$1/disk-paused"; _osrc_disk_rec_taken "$(_osrc_disk_dir)/paused/tmux-$1"
-  [ -f "$OSRC_JOBS/$1/disk-paused" ] && grep -q '^since|' "$OSRC_JOBS/$1/disk-paused" 2>/dev/null && return 0
-  [ -f "$(_osrc_disk_dir)/paused/tmux-$1" ]
+  [ -f "$OSRC_JOBS/$1/disk-paused.identity" ] || { [ -f "$OSRC_JOBS/$1/disk-paused" ] && grep -q '^since|' "$OSRC_JOBS/$1/disk-paused" 2>/dev/null; } && return 0
+  [ -f "$(_osrc_disk_dir)/paused/tmux-$1" ] || [ -f "$(_osrc_disk_dir)/identities/tmux-$1" ]
 }
 
 # _osrc_disk_paused_live <id> -> 0 when <id>'s pause record still names a SIGSTOPped process, is
@@ -904,8 +932,9 @@ _osrc_disk_target_paused() {
 # stale (nothing it names is stopped, e.g. a tmux session killed while paused): retired here.
 _osrc_disk_paused_live() {
   local rec tag role pid grp sid st since
-  _osrc_disk_target_paused "${1:-}"; rec="$OSRC_JOBS/${1:-}/disk-paused"; [ -f "$rec" ] || rec="$(_osrc_disk_dir)/paused/tmux-${1:-}"
-  [ -f "$rec" ] || return 1
+  _osrc_disk_target_paused "${1:-}" || return 1
+  rec="$OSRC_JOBS/${1:-}/disk-paused"; [ -f "$rec" ] || [ -f "$rec.identity" ] || rec="$(_osrc_disk_dir)/paused/tmux-${1:-}"
+  local source; source="$(_osrc_disk_choose "$rec")" || return 0
   since="$(_osrc_disk_pause_since "$1")"; case "$since" in ''|*[!0-9]*) since=0 ;; esac
   [ $(( $(date +%s) - since )) -ge 60 ] && [ -n "$(ps -o stat= -p "$$" 2>/dev/null)" ] \
     || { _osrc_disk_heartbeat >/dev/null 2>&1; return 0; }
@@ -917,13 +946,13 @@ _osrc_disk_paused_live() {
     else _osrc_disk_same "$pid" "$sid" || continue; fi
     st="$(ps -o stat= -p "$pid" 2>/dev/null)"
     case "$st" in *T*) _osrc_disk_heartbeat >/dev/null 2>&1; return 0 ;; esac
-  done < "$rec"
+  done < "$source"
   _osrc_disk_log "stale pause record $rec: nothing it names is stopped; retired"
   _osrc_disk_resume_rec "$rec" >/dev/null 2>&1
   return 1
 }
 
-_osrc_disk_pause_since() { sed -n 's/^since|//p' "$OSRC_JOBS/$1/disk-paused" "$(_osrc_disk_dir)/paused/tmux-$1" 2>/dev/null | head -1; }
+_osrc_disk_pause_since() { sed -n 's/^since|//p' "$OSRC_JOBS/$1/disk-paused" "$OSRC_JOBS/$1/disk-paused.identity" "$(_osrc_disk_dir)/paused/tmux-$1" "$(_osrc_disk_dir)/identities/tmux-$1" 2>/dev/null | head -1; }
 
 # _osrc_disk_paused_note <id> -> the one line status, the hub and supervise show for a disk-paused lane.
 _osrc_disk_paused_note() {
@@ -950,9 +979,10 @@ _osrc_disk_cmd() {
   local d; d="$(_osrc_disk_dir)"
   case "${1:-status}" in
     status)
-      _osrc_disk_heartbeat
       _osrc_disk_report
-      _osrc_disk_records | sed 's/^/paused: /' ;;
+      _osrc_disk_records | sed 's/^/paused: /'
+      _osrc_disk_audit
+      _osrc_disk_heartbeat || : ;;
     resume)
       # The hold goes down BEFORE the resume, so a monitor tick in between pauses nothing new (it
       # re-checks the hold per lane and after each SIGSTOP). Only when something is paused, so no

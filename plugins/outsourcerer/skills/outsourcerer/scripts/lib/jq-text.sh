@@ -18,3 +18,18 @@ _osrc_jq_text() {
   jq "$@" | tr -d '\r'
   return "${PIPESTATUS[0]}"
 }
+
+# _osrc_jq_windows: on Git Bash, make every plain `jq` in this shell write LF line ends. A Windows jq ends lines
+# with CRLF, so the last field of a row kept a carriage return: an empty value read as "set". jq 1.6 and later
+# take -b for this; an older one goes through tr. The answer is exported, so nested commands do not ask again.
+_osrc_jq_windows() {
+  case "${OSTYPE:-}" in msys*|cygwin*|win32*) ;; *) return 0 ;; esac
+  type -P jq >/dev/null 2>&1 || return 0
+  case "${_OSRC_JQ_LF:-}" in
+    flag|filter) ;;
+    *) if [ "$(command jq -bn 1 2>/dev/null)" = 1 ]; then _OSRC_JQ_LF=flag; else _OSRC_JQ_LF=filter; fi; export _OSRC_JQ_LF ;;
+  esac
+  if [ "$_OSRC_JQ_LF" = flag ]; then jq() { command jq -b "$@"; }
+  else jq() { command jq "$@" | tr -d '\r'; return "${PIPESTATUS[0]}"; }; fi
+}
+_osrc_jq_windows
