@@ -1,8 +1,4 @@
-/* Mission Control Home, ported from an approved design mock.
-   Lives outside hub.html so the page stays under the 1,000-line rule; served by `hub serve` from
-   /assets/hub-home.js (script-src 'self'). hub.html calls window.OSRC_HUB_HOME(ctx) with getters for
-   its live state and the helpers it already has, and gets back the Home renderer, the Mark done flow
-   and the stale-stamp Refresh button. If this file fails to load, hub.html falls back to the project view. */
+/* Home and project rendering share the same decision queue and project summaries. */
 (function () {
   // ---- the page never prints an id or a stored renew string ------------------------------------
   // Same id rules as lib/hub-lanename.sh (_OSRC_HUB_IDLIKE_JQ): Outsourcerer session prefixes, "--<digits>"
@@ -54,24 +50,6 @@
     if (min < lim) return null;
     return { min, text: 'Last update from its session: ' + ageSpan(min) + ' ago' };
   }
-  function decStaleInfo(p, d, nowMs) {
-    if (!d || d.status === 'done') return null;
-    const limH = (p && typeof p.decisionStaleH === 'number' && isFinite(p.decisionStaleH)) ? p.decisionStaleH : 2;
-    const now = nowMs || Date.now();
-    const raw = d.snooze && Date.parse(d.snooze.until) <= now ? d.snooze.until : d.confirmedAt || d.askedAt || (p && p.reportedAt) || '';
-    const ts = Date.parse(raw);
-    if (isNaN(ts)) {
-      if (!d.stale) return null;
-      const h0 = Math.max(limH, Math.floor(d.staleHours || limH));
-      const s0 = h0 >= 48 ? Math.floor(h0 / 24) + ' days' : h0 + ' h';
-      return { hours: h0, text: 'Not re-confirmed for ' + s0 + ', may be out of date' };
-    }
-    const ageH = (now - ts) / 3600000;
-    if (!(ageH >= limH)) return null;
-    const h = Math.max(limH, Math.floor(ageH));
-    const s = h >= 48 ? Math.floor(h / 24) + ' days' : h + ' h';
-    return { hours: h, text: 'Not re-confirmed for ' + s + ', may be out of date' };
-  }
   // A project name keeps its human parts ("Widget Core · total-recall-85" -> "Widget Core").
   // Prompt-text titles (starting with '[', over 40 chars, or containing 'READ BEFORE') fall back to the folder name in sentence case.
   function cleanName(s, fallback) {
@@ -81,13 +59,14 @@
   }
   function cleanProject(p, nowMs) {
     const o = Object.assign({}, p);
-    o.name = cleanName(o.name, (o.folder && !idlike(o.folder) && sentenceCase(o.folder)) || 'Orchestrator session');
+    if (o.id === 'unowned') o.name = 'Runs without a project';
+    o.name = cleanName(o.name, (o.folder && !idlike(o.folder) && sentenceCase(o.folder)) || 'Project');
     if (isPromptTitle(o.name)) {
       const firstSeg = String(o.name).split(' · ').find((x) => x && !isPromptTitle(x) && !idlike(x));
-      o.name = (o.folder && sentenceCase(o.folder)) || (firstSeg && sentenceCase(firstSeg)) || 'Orchestrator session';
+      o.name = (o.folder && sentenceCase(o.folder)) || (firstSeg && sentenceCase(firstSeg)) || 'Project';
     }
     // unnamed: several lanes can get this same name, and they are still different work (join in hub-work.js).
-    ['lanes', 'jobsWaiting'].forEach((k) => { if (Array.isArray(o[k])) o[k] = o[k].map((l) => (idlike(l.short) || !l.short ? Object.assign({}, l, { unnamed: true, short: l.model ? 'Lane · ' + l.model : 'Lane' }) : l)); });
+    ['lanes', 'jobsWaiting'].forEach((k) => { if (Array.isArray(o[k])) o[k] = o[k].map((l) => (idlike(l.short) || !l.short ? Object.assign({}, l, { unnamed: true, short: 'Unnamed task' }) : l)); });
     if (cardStaleInfo(o, nowMs)) { o.cardStale = true; delete o.next; }
     return o;
   }
@@ -111,55 +90,10 @@ return TIMELIKE.test(et) ? 'Ships ' + et : '';
     }
     return null;
   }
-  // One rule for "still waiting on you", shared by the headline, the sidebar, the tab title and the queue.
-  // A week without a word folds a question under "older"; two days hid real ones over a weekend.
-  function decOld(p, d) { const x = decStaleInfo(p, d); return !!x && x.hours >= 168; }   // age decides, never the project's status: a shipped project can ask something new
-  // A leading emoji draws wider than the space it is given, so it sits in its own box.
-  function nameInto(n, text, el) {
-    const m = /^(\p{Extended_Pictographic}\S*)\s+(.+)$/u.exec(String(text || ''));
-    if (m) n.append(el('span', 'nemo', m[1]), document.createTextNode(m[2])); else n.textContent = String(text || '');
-    return n;
-  }
-  window.OSRC_HUB_CLEAN = { decOld, nameInto, timelike: (x) => TIMELIKE.test(String(x || '')), idlike, renewText, limit: cleanLimit, project: cleanProject, name: cleanName, sentenceCase, isPromptTitle, cardStale: cardStaleInfo, decStale: decStaleInfo, shipEta, sessionStamp };
+  window.OSRC_HUB_CLEAN = { timelike: (x) => TIMELIKE.test(String(x || '')), idlike, renewText, limit: cleanLimit, project: cleanProject, name: cleanName, sentenceCase, isPromptTitle, cardStale: cardStaleInfo, shipEta, sessionStamp };
 
   window.OSRC_HUB_HOME = function (ctx) {
-    const { $, el, ic, paint, openDecs, byWeight } = ctx;
-    const isTop = (d) => d.weight === 'Critical' || d.weight === 'High';
-    const grown = new Set();   // a tile's bar animates the first time only; re-renders set it directly
-    // Tiles use a short stamp, local time, from the project's real last change
-    // (updatedAt). The full stamp stays on the project page. Long stamps squeezed the bars and wrapped the stale pill.
-    const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-    // Local time, never UTC. "23:00" today, "yesterday 23:00", else "Mon 16 Nov, 09:10".
-    const DAY = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-    function localStamp(ms) {
-      const d = new Date(ms), pad = (n) => String(n).padStart(2, '0'), hm = pad(d.getHours()) + ':' + pad(d.getMinutes());
-      const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
-      const diff = Math.round((day(new Date()) - day(d)) / 86400000);
-      return diff === 0 ? hm : diff === 1 ? 'yesterday ' + hm : DAY[d.getDay()] + ' ' + d.getDate() + ' ' + MON[d.getMonth()] + ', ' + hm;
-    }
-    function shortStamp(iso, fallback) {
-      const t = Date.parse(iso || ''); return isNaN(t) ? fallback : localStamp(t);
-    }
-    // Every 'Updated' on a project is the session's last report, never the export
-    // stamp. projFresh draws the project-page stamp + stale hero line (same cardStale rule as
-    // Home); etaAsOf dates a stale release line 'as of …'; freshText feeds the page footer.
-    const freshText = (p) => { const ep = sessionStamp(p); return ep ? localStamp(ep) : String((p && p.updated) || 'not yet'); };
-    function projFresh(p, host) {
-      const ep = sessionStamp(p);
-      if (p.updated || ep) {
-        const st = el('p', 'stamp-top'); st.dataset.rk = 'project:' + p.id; st.dataset.at = ep ? new Date(ep).toISOString() : (p.updatedAt || '');
-        st.dataset.live = p.status === 'shipped' ? '' : '1';
-        st.append(ic('clock'), el('span', null, 'Updated ' + freshText(p))); host.prepend(st);
-      }
-      const cst = cardStaleInfo(p); if (cst) host.append(el('p', 'pt-stale', cst.text));
-    }
-    function etaAsOf(p) {
-      if (!p || !p.eta || !cardStaleInfo(p)) return '';
-      const bu = Date.parse(p.boardUpdated || ''), rep = Date.parse(p.reportedAt || '');
-      const t = !isNaN(bu) ? localStamp(bu) : (!isNaN(rep) ? localStamp(rep) : String(p.boardUpdated || ''));
-      return t ? 'as of ' + t : '';
-    }
-
+    const { $, el, ic, paint, openDecs } = ctx;
     // ---- Undo toast (6 s) -------------------------------------------------------------------
     let utoastT = null, undoUntil = 0;
     function utoast(msg, undo) {
@@ -172,7 +106,7 @@ return TIMELIKE.test(et) ? 'Ships ' + et : '';
       box.hidden = false; clearTimeout(utoastT); utoastT = setTimeout(() => { box.hidden = true; }, 6000);
     }
 
-    // ---- Mark done from the rail --------------------------------------------------------------
+    // ---- Mark done --------------------------------------------------------------
     // Writes only through the viewer's own click. shippedBy:"user" tells every orchestrator to leave the
     // status alone; Move back clears it so the build can report again. Local mode: the adapter turns
     // db.doc('projects/<id>').update() into POST /api/projects/<id>/status.
@@ -182,10 +116,10 @@ return TIMELIKE.test(et) ? 'Ships ' + et : '';
       undoUntil = 0; if ($('utoast')) $('utoast').hidden = true;
       // A pull since the click (Undo comes 0-6 s later) replaces every project object; act on the live one.
       p = ctx.projects.find((x) => x.id === p.id) || p;
-      const prev = { status: p.status, shippedAt: p.shippedAt, shippedBy: p.shippedBy, prevStatus: p.prevStatus };
+      const prev = { status: p.status, shippedAt: p.shippedAt, shippedBy: p.shippedBy, prevStatus: p.prevStatus, updatedAt: p.updatedAt, reopened: p.reopened };
       const now = new Date().toISOString();
       const patch = on
-        ? { status: 'shipped', shippedAt: now, shippedBy: 'user', prevStatus: p.status || 'building', updatedAt: now }
+        ? { status: 'shipped', reopened: null, shippedAt: now, shippedBy: 'user', prevStatus: p.status || 'building', updatedAt: now }
         : { status: (p.prevStatus && p.prevStatus !== 'shipped') ? p.prevStatus : 'building', shippedBy: null, shippedAt: null, updatedAt: now };
       Object.assign(p, patch); ctx.renderRail(); ctx.renderMain();
       const ref = db.doc('projects/' + p.id);
@@ -193,25 +127,23 @@ return TIMELIKE.test(et) ? 'Ships ' + et : '';
       catch (e) {
         Object.assign(p, prev); ctx.renderRail(); ctx.renderMain();
         const code = (e && (e.code || e.message)) || '';
-        if (/not_granted|not_writer|permission|forbidden|denied|HTTP 403/i.test(code)) { ctx.canWrite = false; ctx.renderRail(); utoast('You can view this board but not change it.'); }
+        if (/not_granted|not_writer|permission|forbidden|denied|HTTP 403/i.test(code)) { ctx.canWrite = false; ctx.renderRail(); utoast('You can view this project but not change it.'); }
         else utoast('Not saved, try again.');
         return;
       }
-      if (on) utoast('Moved ' + p.name + ' to Shipped', () => setShipped(p, false));
-      else utoast(p.name + ' is back in Running now');
+      if (on) utoast('Marked ' + p.name + ' done', () => setShipped(p, false));
+      else utoast(p.name + ' is back in Projects');
     }
 
-    // One Mark done / Move back button, used in the rail card and the project page header (the header
-    // copy is the one a phone or a keyboard can reach). Same click, same Undo, same shippedBy/shippedAt.
     function doneBtn(p, id, after) {
       if (!ctx.db || ctx.canWrite === false) return null;
       const shipped = p.status === 'shipped', k = el('button', 'hcact'); k.type = 'button'; k.id = id || (shipped ? 'back-' : 'chk-') + p.id;
-      k.append(ic(shipped ? 'rotate-ccw' : 'check'), document.createTextNode(shipped ? 'Move back to running' : 'Mark done, move to Shipped'));
+      k.append(ic(shipped ? 'rotate-ccw' : 'check'), document.createTextNode(shipped ? 'Move back to running' : 'Mark done'));
       k.addEventListener('click', (e) => { e.stopPropagation(); if (after) after(); setShipped(p, !shipped); });
       return k;
     }
 
-    // ---- Refresh on stale stamps (>45 min) ----------------------------------------------------
+    // Refresh remains available between reports.
     // Artifact mode asks the orchestrator through doc refresh/<kind--id>; its 5-minute check re-reads that
     // project or the limits. Pending asks are remembered for 10 min so re-renders keep the state.
     // Local mode re-exports right away (POST /api/refresh) and re-pulls, so nothing stays pending.
@@ -222,11 +154,11 @@ return TIMELIKE.test(et) ? 'Ships ' + et : '';
       if (!rb) { rb = el('button', 'rfr'); rb.type = 'button'; rb.id = 'rfr-' + key.replace(/[^A-Za-z0-9_-]/g, '-') + (st.classList.contains('stamp-top') ? '-top' : ''); rb.addEventListener('click', (e) => { e.stopPropagation(); askRefresh(key, rb); }); st.append(rb); }
       const pend = asked[key] && Date.now() - asked[key] < 600000;
       rb.disabled = !!pend; rb.replaceChildren(ic('refresh-cw'), document.createTextNode(pend ? 'Refreshing…' : 'Refresh'));
-      rb.title = pend ? 'Asked. The orchestrator updates this within about 5 minutes.' : (ctx.mode === 'local' ? 'Read this project again now' : 'Ask the orchestrator to read this again now');
+      rb.title = pend ? 'Asked. The session updates this within about 5 minutes.' : (ctx.mode === 'local' ? 'Read this project again now' : 'Ask the session to read this again now');
       paint();
     }
     async function askRefresh(key, rb) {
-      asked[key] = Date.now(); rb.disabled = true; rb.replaceChildren(ic('refresh-cw'), document.createTextNode('Refreshing…')); paint();
+      rb.dataset.at = rb.parentElement.dataset.at; asked[key] = Date.now(); rb.disabled = true; rb.replaceChildren(ic('refresh-cw'), document.createTextNode('Refreshing…')); paint();
       const [kind, id] = key.split(':');
       let got = null;
       try { got = await ctx.db.doc('refresh/' + key.replace(':', '--')).set({ kind, id: id || '', at: new Date().toISOString() }); }
@@ -234,140 +166,138 @@ return TIMELIKE.test(et) ? 'Ships ' + et : '';
       if (ctx.mode === 'local') {
         delete asked[key]; ctx.staleCheck();
         if (got && got.busy) { utoast('Still reading the current state. This page updates when it is done.'); return; }
-        const still = document.querySelector('[data-rk="' + key + '"].stale');
+        const still = document.getElementById(rb.id)?.parentElement?.dataset.at === rb.dataset.at;
         utoast(still ? 'Refreshed just now. No newer build activity.' : 'Refreshed just now.');
       }
     }
 
-    // ---- Live summary line ---------------------------------------------------------------------
-    // The tick rewrites p.summary from real lane state ("5 lanes: 3 building, 1 done") every 10 min. It sits under
-    // the progress bar with the Updated stamp, in the stamp's type; the tagline stays the description. None, no line.
-    function sumLine(p) {
-      const s = typeof p.summary === 'string' ? p.summary.trim() : ''; if (!s) return null;
-      const d = el('span', 'psum', s); d.id = 'psum-' + p.id;
-      const at = shortStamp(p.summaryAt, ''); if (at) d.title = 'Lane summary as of ' + at;
-      return d;
+
+    const V = window.OSRC_HUB_VIEW;
+    const Q = window.OSRC_HUB_QUEUE(ctx);
+    const work = window.OSRC_HUB_WORK({ el, ic, fold: Q.fold });
+    const away = window.OSRC_HUB_AWAY({ el, nameInto: (node, name) => { node.textContent = name; return node; },
+      go: ctx.go, render: () => { if (!ctx.current) ctx.renderMain(); } });
+    function views() {
+      const sessions = ctx.sessions.filter(s => s.state === 'working');
+      const projects = ctx.projects.map(p => V.project(p, openDecs(p), sessions));
+      const other = sessions.filter(s => !projects.some(v => v.p.id === s.projectId));
+      return { projects, other };
     }
-
-    // ---- Progress -----------------------------------------------------------------------------
-    // A project or lane that never reported progress has no pct: it shows no number and no bar. 0 is a real 0.
-    const hasPct = (x) => typeof (x && x.pct) === 'number' && isFinite(x.pct);
-
-    // ---- Live lanes ----------------------------------------------------------------------------
-    const ended = (l) => { const g = window.OSRC_HUB_STAGE ? window.OSRC_HUB_STAGE(l) : ''; return g === 'done' || g === 'failed' || l.state === 'done'; };   // any spelling (hub-work.js)
-    const liveLanes = (p) => (p.lanes || []).filter((l) => !ended(l));
-
-    // ---- Home: the first screen. One glance answers "what needs me". --------------------------
-    const cmpDec = (a, b) => (decStaleInfo(a.p, a.d) ? 1 : 0) - (decStaleInfo(b.p, b.d) ? 1 : 0) || byWeight(a.d, b.d);
-    function isQuiet(p) {
-      if (!p || p.status === 'shipped') return false;
-      if (p.exportError || agents(p) > 0) return false;   // a project that could not be read is not a quiet one
-      const AT = window.OSRC_HUB_ATTN; if (AT && AT.stuck && AT.stuck(p)) return false;
-      if (openDecs(p).some((d) => !decOld(p, d))) return false;
-      const limH = (typeof p.staleHours === 'number' && isFinite(p.staleHours)) ? p.staleHours : 24;
-      const rep = Date.parse(p.reportedAt || '');
-      if (!isNaN(rep) && (Date.now() - rep) < limH * 3600000) return false;
-      return true;
-    }
-    // ---- Truth lines: the loud orchestrator alerts, each session's state, and the report's age ----------
-    // (lib/hub-truth.sh). "lanes running, orchestrator idle N min" and "lane finished N min ago, nobody
-    // picked it up" are the failures that cost the most time, so they sit on the tile itself.
-    const LOUD = ['orch-idle', 'unpicked'];
-    function truthLines(p) {
-      const out = [];
-      (Array.isArray(p.alerts) ? p.alerts : []).filter((a) => LOUD.includes(a.kind)).slice(0, 3)
-        .forEach((a) => { const n = el('p', 'pt-stale'); n.append(ic('triangle-alert'), document.createTextNode(' ' + a.text)); out.push(n); });
-      const os = Array.isArray(p.orchestrators) ? p.orchestrators : [];
-      if (os.filter((o) => o.state !== 'gone').length > 1) out.push(el('p', 'pt-tag', 'Sessions: ' + os.map((o) => (o.state === 'working' ? 'working' : o.state === 'gone' ? 'gone' : 'idle ' + ageSpan(o.idleMin || 0)) + (o.lanes ? ' (' + o.lanes + (o.lanes === 1 ? ' lane)' : ' lanes)') : '')).join(' · ')));
-      const r = p.reported;
-      if (p.source === 'live' && r && typeof r.ageMin === 'number') {
-        const said = r.next && r.next === p.next ? '' : [r.status, typeof r.pct === 'number' ? r.pct + '%' : '', r.next].filter(Boolean).join(', ');
-        if (said) out.push(el('p', 'pt-tag', 'Its session last said ' + ageSpan(Math.max(1, r.ageMin)) + ' ago: ' + said));
+    function projectRows(rows, kind) {
+      const list = el('div', 'projects');
+      for (const v of rows) {
+        const { p } = v;
+        const b = el('button', 'prow');
+        b.addEventListener('click', () => ctx.go(p.id));
+        b.id = kind + '-' + p.id;
+        const name = el('strong', 'pt-name', p.name);
+        if (kind === 'stuck') {
+          const l = v.stuck[0];
+          const since = V.movement(l) || p.reportedAt || p.updatedAt;
+          b.append(name, el('span', '', [v.stuck.length > 1 ? V.number(v.stuck.length, 'task') + ' stopped' : V.reason(l),
+            V.age(since), l.mainWait ? 'Open the original session' : 'Lead session to resume'].filter(Boolean).join(' · ')));
+        } else {
+          b.append(name, el('span', '', v.summary));
+          if (kind === 'working' && v.eta) b.append(el('span', 'meta', 'Estimated finish ' + v.eta));
+          if (kind === 'tile') b.append(el('span', 'meta', [
+            Number.isFinite(p.pct) && (!v.closed || p.pct === 100) ? p.pct + '%' : '', V.stamp(p)].filter(Boolean).join(' · ')));
+        }
+        list.append(b);
       }
-      return out;
+      return list;
     }
-    // What a project row needs from here (hub-queue.js draws it).
-    // sessionsNow is the count; liveLanes only says whether anything runs (0 or 1), so it is never shown as a number.
-    const agents = (p) => (p.status === 'shipped' ? 0 : typeof p.sessionsNow === 'number' ? p.sessionsNow : p.liveLanes == null ? liveLanes(p).length : p.liveLanes);
-    function barOf(p) {
-      const bar = el('div', 'bar'); const fill = el('span'); bar.appendChild(fill);
-      bar.setAttribute('role', 'progressbar'); bar.setAttribute('aria-valuenow', String(p.pct)); bar.setAttribute('aria-valuemin', '0'); bar.setAttribute('aria-valuemax', '100'); bar.setAttribute('aria-label', p.name + ' progress');
-      if (grown.has(p.id)) { fill.style.transition = 'none'; fill.style.width = p.pct + '%'; } else { grown.add(p.id); requestAnimationFrame(() => { fill.style.width = p.pct + '%'; }); }
-      return bar;
-    }
-    function stampOf(p) {
-      const sEp = sessionStamp(p); if (!p.updated && !sEp) return null;
-      const u = el('span', 'lst'); u.dataset.at = sEp ? new Date(sEp).toISOString() : (p.updatedAt || ''); u.dataset.live = (p.status === 'shipped' || p.status === 'paused') ? '' : '1';
-      u.dataset.words = '1'; u.dataset.rk = 'project:' + p.id; u.dataset.base = (p.status === 'paused' ? 'Paused since ' : 'Updated ') + (sEp ? localStamp(sEp) : shortStamp(p.updatedAt, p.updated));
-      u.append(el('span', 'lstx', u.dataset.base)); return u;
-    }
-    function notesOf(p) {
-      const cst = cardStaleInfo(p), out = p.status === 'shipped' ? [] : truthLines(p);
-      if (cst) out.unshift(el('p', 'pt-stale', cst.text));
-      if (p.exportError) { const x = el('p', 'pt-stale'); x.append(ic('triangle-alert'), document.createTextNode(' ' + String(p.exportError))); out.push(x); }   // a project the export could not read
-      const PF = window.OSRC_HUB_PROOF; if (PF) PF.tileLines(p, { el, ic }).filter((n) => n.classList.contains('stop')).forEach((n) => out.push(n));
-      return out;
-    }
-    const Q = typeof window.OSRC_HUB_QUEUE === 'function' ? window.OSRC_HUB_QUEUE(ctx, { decStale: decStaleInfo, decOld, nameInto, cmpDec, ageSpan, hasPct, cardStale: cardStaleInfo, shipEta, agents, bar: barOf, stamp: stampOf, notes: notesOf, render: () => renderHome() }) : null;
-
-    // One quiet line of readings under the headline. No reading, no entry (never a placeholder number).
-    function vitals(running) {
-      const items = [], n = running.reduce((a, p) => a + agents(p), 0);   // plan percents live in the sidebar only
-      if (running.length) items.push({ t: running.length + (running.length === 1 ? ' project working' : ' projects working') }, { t: n + (n === 1 ? ' agent' : ' agents') });
-      const ul = el('ul', 'vitals'); ul.setAttribute('aria-label', 'At a glance');
-      items.forEach((x) => ul.append(el('li', null, x.t)));
-      return ul.children.length ? ul : null;
-    }
-
-    const away = typeof window.OSRC_HUB_AWAY === 'function' ? window.OSRC_HUB_AWAY({ el, nameInto, ageSpan, go: (id) => ctx.go(id), render: () => { if (!ctx.current) renderHome(); } }) : null;
-    function renderHome() {
-      let awaySec = null;
-      const projects = ctx.projects, db = ctx.db, go = ctx.go;
-      const main = $('main'); main.replaceChildren();   // no hide(): an open card re-anchors after the render (keepHover)
-      const live = projects.filter((p) => p.status !== 'shipped');
-      const running = live.filter((p) => agents(p) > 0);
-      const shipped = projects.filter((p) => p.status === 'shipped');
-      const q = Q ? Q.split(projects) : { now: [], older: [] }, all = q.now;
-      const ph = el('header', 'ph home');
-      const AT = window.OSRC_HUB_ATTN, held = projects.filter((p) => AT && AT.stuck && AT.stuck(p) > 0), nHeld = held.reduce((a, p) => a + AT.stuck(p), 0);
-      const waitingOn = new Set(all.map((x) => x.p.id).concat(held.map((p) => p.id))).size, nWait = all.length + nHeld;
-      const parts = [all.length ? all.length + (all.length === 1 ? ' decision' : ' decisions') : '', nHeld ? nHeld + (nHeld === 1 ? ' agent' : ' agents') : ''].filter(Boolean).join(' and ');
-      const err = ctx.pullErr, oldKey = /HTTP 40[13]/.test(err || '');   // a key from an older hub is not "hub down"
-      const head = !projects.length ? (oldKey ? 'This tab is from an older Mission Control' : err ? 'Cannot reach the local hub' : db ? 'Nothing is running right now' : 'Sign in to see your projects')
-        : nHeld ? nWait + (nWait === 1 ? ' thing waits on you' : ' things wait on you') : all.length ? all.length + (all.length === 1 ? ' decision waits on you' : ' decisions wait on you') : running.length ? 'Nothing is waiting on you' : 'Nothing is running right now';
-      const sub = !projects.length ? (oldKey ? 'Its key no longer opens the data. Press Reopen below, or run "outsourcerer mc".' : err ? 'Is hub serve running? (' + err + ')' : db ? 'This page fills in by itself the moment a Claude Code session hands work to Outsourcerer.' : 'Open this board on claude.ai while signed in.')
-        : nHeld ? parts.charAt(0).toUpperCase() + parts.slice(1) + ', across ' + waitingOn + (waitingOn === 1 ? ' project.' : ' projects.') : all.length ? 'Across ' + waitingOn + (waitingOn === 1 ? ' project.' : ' projects.') : running.length ? 'Everything is moving.' : live.length ? 'No agents are working.' : 'Everything you started has shipped.';
-      const nOld = projects.length ? q.older.length : 0, more = nOld ? ' ' + nOld + (nOld === 1 ? ' older question is' : ' older questions are') + ' folded below.' : '';
-      ph.append(el('h1', null, head), el('p', 'lede', sub + more));
-      if (!projects.length && db && !err) {   // an empty page says how to start, never a blank
-        const how = el('div', 'empty-how');
-        const a = el('p', null, 'To start one, ask Claude Code to outsource a task, for example “outsource the test fixes to Codex”.');
-        const b = el('p'); b.append(document.createTextNode('Or run it yourself: '), el('code', null, 'outsourcerer bg edit "fix the failing tests"'));
-        how.append(a, b); ph.append(how);
+    function renderHome({ projects, other }) {
+      const main = $('main'), header = el('header', 'home');
+      main.replaceChildren(header);
+      if (!projects.length && !other.length) {
+        if (ctx.pullErr) {
+          const expired = /HTTP 40[13]/.test(ctx.pullErr);
+          header.append(el('h1', '', expired ? 'This tab is from an older Mission Control' : 'Mission Control is not answering'),
+            el('p', '', expired ? 'Press Reopen to use the current page.' : 'Ask a session to open Mission Control.'));
+          if (!expired) {
+            const retry = el('button', '', 'Try again');
+            retry.addEventListener('click', () => location.reload());
+            header.append(retry);
+          }
+        } else {
+          header.append(el('h1', '', 'Nothing is running right now'),
+            el('p', '', 'To start, ask Claude Code to outsource a task, for example “outsource the test fixes to Codex”.'),
+            el('code', '', 'outsourcerer bg edit "fix the failing tests"'));
+        }
+        return;
       }
-      main.append(ph);
-      if (away && !err) { away.tick(projects); const w = away.view(projects); if (w) awaySec = w; }
-      if (db && !err) { const v = vitals(running); if (v) ph.append(v); }
-      if (Q) {
-        const sec = Q.queue(q, all.some((x) => isTop(x.d)) ? 'These are top-priority decisions for you right now.' : 'Questions waiting for your answer'); if (sec) main.append(sec);
-        const later = ctx.reminders && ctx.reminders(projects); if (later) main.append(later);
-        if (awaySec) main.append(awaySec);
-        const active = live.filter((p) => !isQuiet(p)), quiet = live.filter((p) => isQuiet(p));
-        active.sort((a, b) => (agents(b) > 0) - (agents(a) > 0));   // working first; the export's order inside each group
-        const list = active.length ? active : (!live.length ? shipped : []);
-        if (list.length) { const s2 = el('section'); s2.append(el('h2', null, active.length ? 'Your projects' : 'Shipped'), Q.rows(list)); main.append(s2); }
-        if (quiet.length) main.append(Q.fold('quiet-fold', 'mc-quiet-open', quiet.length + (quiet.length === 1 ? ' quiet project' : ' quiet projects'), Q.rows(quiet), false));
+      const named = projects.filter(v => v.p.id !== 'unowned');
+      const loose = projects.find(v => v.p.id === 'unowned');
+      const live = named.filter(v => v.live), stalled = named.filter(v => v.stuck.length);
+      const stuckCounts = [stalled.length || !loose?.stuck.length ? V.number(stalled.length, 'project') : '',
+        loose?.stuck.length ? V.number(loose.stuck.length, 'other run') : ''].filter(Boolean);
+      const workingCounts = [live.length || !other.length && !loose?.live ? V.number(live.length, 'project') : '',
+        other.length ? V.number(other.length, 'other session') : '', loose?.live ? 'other runs' : ''].filter(Boolean);
+      const questions = projects.flatMap(v => v.open), n = questions.length;
+      const old = questions.every(d => V.ms(d.askedAt) && Date.now() - V.ms(d.askedAt) > 7 * 86400000);
+      const head = !n ? 'Nothing needs you' : V.number(n, 'question') + (n === 1 ? ' is open' : ' are open') +
+        (old ? (n > 1 ? ', all over a week old' : ', over a week old') : '');
+      const counts = el('p', 'lede');
+      counts.append(el('span', stalled.length || loose?.stuck.length ? 'warning' : '', 'Stuck: ' + stuckCounts.join(', ')),
+        el('span', '', 'Working: ' + workingCounts.join(', ')));
+      header.append(el('h1', '', head), counts);
+      Q.decisions(main, projects, true);
+      function section(title, cls, rows) {
+        const sec = el('section', cls);
+        sec.append(el('h2', '', title), projectRows(rows, cls));
+        main.append(sec);
+        return sec;
       }
-      if (ctx.t3Threads && ctx.t3Threads.length) {
-        const list = el('details');
-        list.append(el('summary', null, 'T3 Code threads · read-only (' + ctx.t3Threads.length + ')'));
-        for (const t of ctx.t3Threads) list.append(el('p', null, [t.name, t.model, t.state, t.key].join(' · ')));
-        main.append(list);
+      if (stalled.length) section('Stuck', 'stuck', stalled);
+      away.tick(projects);
+      const changes = away.view(projects);
+      if (changes) main.append(changes);
+      if (live.length || other.length) {
+        const sec = section('Working now', 'working', live);
+        for (const s of other) {
+          const row = el('div', 'prow');
+          const name = s.name || s.model || 'Session';
+          const detail = s.title && s.title !== name ? s.title :
+            V.ms(s.activeAt) ? 'Last active ' + V.age(s.activeAt) + '.' : 'Work is underway.';
+          row.append(el('strong', '', name), el('span', '', detail));
+          sec.append(row);
+        }
       }
-      if (live.length && shipped.length) main.append(el('p', 'foot', shipped.length + ' shipped, listed under Shipped in the sidebar.'));
-      ctx.staleCheck(); paint();
+      if (!projects.length) return;
+      const sec = section('Projects', 'tile', named.filter(v => !v.closed && !v.quiet));
+      for (const [title, rows] of [['Quiet', named.filter(v => v.quiet)], ['Shipped', named.filter(v => v.closed)],
+        ['Runs without a project', loose ? [loose] : []]]) {
+        if (rows.length) sec.append(Q.fold('home-' + title.split(' ')[0], title, projectRows(rows, 'tile')));
+      }
     }
 
-    return { renderHome, refreshBtn, setShipped, utoast, doneBtn, sumLine, hasPct, agents, localStamp, freshText, projFresh, etaAsOf, sessionStamp };
+    function renderProject(v) {
+      const p = v.p, main = $('main'), header = el('header');
+      const stamp = el('div', 'stamp-top meta', V.stamp(p));
+      stamp.dataset.rk = 'project:' + p.id;
+      stamp.dataset.at = p.reportedAt || p.updatedAt || '';
+      refreshBtn(stamp, true);
+      const progress = v.total ? v.done + ' of ' + v.total + ' finished.' : '';
+      header.append(el('h1', '', p.name), stamp, el('p', 'lede', [v.summary, progress, v.finish].filter(Boolean).join(' ')));
+      if (p.exportError) header.append(el('p', 'err', 'Some project data might be missing. ' + p.exportError));
+      for (const x of p.extraLinks || []) {
+        if (!/^https:\/\//i.test(x.url)) continue;
+        const a = el('a', '', x.t || 'Open project');
+        a.href = x.url; a.target = '_blank'; a.rel = 'noopener noreferrer';
+        header.append(a);
+      }
+      main.replaceChildren(header);
+      Q.decisions(main, [v], false);
+      work.append(main, v, 'stuck', 'Stuck');
+      work.append(main, v, 'progress', 'In progress');
+      work.append(main, v, 'waiting', 'Not started');
+      work.append(main, v, 'finished', 'Finished');
+      Q.past(main, p);
+      const records = window.OSRC_HUB_HISTORY.records({ el, ic }, p);
+      if (records) main.append(Q.fold('records-' + p.id, 'Releases, PRs and issues', records));
+      const button = doneBtn(p, 'hdone-' + p.id);
+      if (button) main.append(button);
+    }
+    return { renderHome, renderProject, views, refreshBtn, doneBtn, utoast };
   };
 })();

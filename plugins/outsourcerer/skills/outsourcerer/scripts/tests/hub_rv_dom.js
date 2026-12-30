@@ -24,7 +24,7 @@ class El {
   addEventListener(t, f) { (this.listeners[t] = this.listeners[t] || []).push(f); }
 }
 
-// F32: a lane that turns `approval` while nothing else changes moves to "Waiting on you" on the next export.
+// A held approval without a response form never increases the question count.
 function f32() {
   const page = read('hub.html');
   const slice = page.slice(page.indexOf('  const sig = (snap)'), page.indexOf('  function applyLimits'));
@@ -40,10 +40,9 @@ function f32() {
   api.apply(snap('working', 1)); api.apply(snap('approval', 2));
   const before = api.renders;
   api.apply(snap('approval', 3));   // same data, one more export: only exported_at moved
-  const p = api.projects[0];
-  ok(sb.A.band(p, p.lanes[0]) === 'you', 'F32: the lane moves to "Waiting on you" on the export after it turned approval (band ' + sb.A.band(p, p.lanes[0]) + ')');
-  ok(doc.title === '(1) Mission Control', 'F32: the tab title counts it (title "' + doc.title + '")');
-  ok(api.renders > before, 'F32: the page re-renders so the band shows');
+  ok(doc.title === 'Mission Control', 'no phantom question in the title');
+  ok(api.renders === before, 'a timestamp alone does not replace the page');
+  ok(api.projects[0].lanes[0].attention === 'approval', 'the project retains the held approval');
 }
 
 // The liveness strip (hub-alive.js) on a fake fetch and clock.
@@ -66,7 +65,7 @@ async function f33() {
   const since = 1800000000 - 600;
   const P = alive(() => Promise.resolve(res({ generated_at: since - 60, projects: [], export_error: 'export failed', export_error_since: since })));
   await P.window.fetch('/api/projects'); await tick(); await tick(); P.clock.t += 3000; P.paint();
-  ok(P.text() === 'Not live: export failing since ' + hhmm(since * 1000) + ' (export failed) · lane data from 11 min ago', 'F33: a failing export says since when and why (got: ' + P.text() + ')');
+  ok(P.text() === 'Not live: export failing since ' + hhmm(since * 1000) + ' (export failed) · project data from 11 min ago', 'F33: a failing export says since when and why (got: ' + P.text() + ')');
   ok(P.cls() === 'al-warn', 'F33: the strip is a warning');
   const Q = alive(() => Promise.resolve(res({ generated_at: 1800000000, projects: [] })));
   await Q.window.fetch('/api/projects'); await tick(); await tick(); Q.clock.t += 2000; Q.paint();
@@ -75,11 +74,14 @@ async function f33() {
 
 // F34: a restarted hub serves the previous run's export.json (warming) until its first export lands.
 async function f34() {
-  let warm = true;
-  const P = alive(() => Promise.resolve(res(Object.assign({ generated_at: 1800000000 - 3600, projects: [] }, warm ? { warming: true } : {}))));
+  let warm = true, generated = 1800000000 - 3600;
+  const P = alive(() => Promise.resolve(res({ generated_at: generated, projects: [], warming: warm })));
   await P.window.fetch('/api/projects'); await tick(); await tick(); P.paint();
   ok(P.text() === 'Starting: showing the last saved state from 1 h ago until the first export finishes', 'F34: warming says it shows the last saved state (got: ' + P.text() + ')');
   warm = false; await P.window.fetch('/api/projects'); await tick(); await tick(); P.paint();
+  ok(P.text() === 'Live · data from 1 h ago', 'an old snapshot keeps its real age after restart');
+  generated = 1800000000;
+  await P.window.fetch('/api/projects'); await tick(); P.paint();
   ok(/^Live · updated 0s ago/.test(P.text()), 'F34: the first fresh export returns the strip to Live (got: ' + P.text() + ')');
 }
 

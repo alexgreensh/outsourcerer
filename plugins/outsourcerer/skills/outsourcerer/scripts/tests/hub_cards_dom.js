@@ -26,8 +26,8 @@ const data = [], ctx = { el, ic: el, tags: () => el('tags'), flush() {},
   db: { card: async (body) => data.push(body), doc: () => { throw Error('A reminder or feedback sent an answer'); } } };
 const D = window.OSRC_HUB_DECIDE(ctx);
 const filters = html.slice(html.indexOf('  const same = (a, b)'), html.indexOf('  let wakeTimer'));
-const open = new Function('answers', 'byWeight', filters + 'return openDecs;')(
-  { 'author--D1': { question: 'Ready?', choice: 'Old' } }, () => 0);
+const open = new Function('answers', 'canWrite', filters + 'return openDecs;')(
+  { 'author--D1': { question: 'Ready?', choice: 'Old' } }, true);
 const d = { owner: 'author', id: 'D1', revision: 'new', q: 'Ready?', options: ['Yes', 'No'],
   history: [{ q: 'Earlier wording?', answer: 'Old' }] };
 const p = { id: 'project', decisions: [d] };
@@ -86,9 +86,10 @@ async function run() {
   d.snooze.until = '2001-01-01T00:00:00Z';
   assert.equal(open(p).length, 1);
   assert.equal(D.decCard(p, { ...d, revision: 'later' }).all().find((x) => x.tag === 'textarea').value, '');
-  assert.match(html, /decCard: \(p, d\) => D && D\.decCard\(p, d\)/);
-  assert.match(html, /\.card-tools \.actions .*flex-wrap: wrap/);
-  assert.match(html, /\.card-tools input, .*var\(--ink\).*var\(--card\)/);
+  assert.match(html, /decCard: D\.decCard/);
+  const css = read('hub-assets/hub-mc4.css');
+  assert.match(css, /\.actions,[^{]*\{[^}]*flex-wrap: wrap/);
+  assert.match(css, /button, input, textarea \{[^}]*var\(--card\)/);
   console.log('PASS card DOM: sending an answer, history, drafts, author feedback, reminders, wake, queue counts and theme rules');
 }
 run().catch((e) => { console.error(e); process.exitCode = 1; });

@@ -198,16 +198,18 @@ the default freshness window is 60 seconds. Older samples can serve during refre
 
 ## Mission Control connection
 
-Each page measures pending requests separately. The last responses update the strip.
+The most recent project data request controls the connection strip. A failed save leaves
+the connection alone and keeps the draft. After a failed read, the headline shows the
+time of the last snapshot. A successful retry restores the current headline.
 Reload or reopen after a crash starts fresh. The server can serve a saved snapshot while warming.
 There is no durable browser state to repair.
 
-<!-- machine: connection; files: lib/hub-assets/hub-alive.js lib/hub_server.py; start: loading; final: dead; derived: loading slow live failed warming -->
+<!-- machine: connection; files: lib/hub-assets/hub-alive.js lib/hub_server.py; start: loading; final: dead; derived: loading slow failed warming -->
 
 | From | Event | To | Code |
 |---|---|---|---|
 | loading | Saved export available at restart | warming | `load_saved` |
-| loading | Successful response | live | `paint` |
+| loading | Valid project snapshot | live | `paint` |
 | loading | Pending for at least ten seconds | slow | `paint` |
 | slow | Response arrives | live | `paint` |
 | slow | Request aborted or timed out | failed | `paint` |
@@ -216,7 +218,7 @@ There is no durable browser state to repair.
 | loading | No usable snapshot and request fails | failed | `paint` |
 | live | Network or export failure | failed | `paint` |
 | failed | Retry succeeds | live | `paint` |
-| live | HTTP 401 or 403 | dead | `paint` |
+| live | Project read returns HTTP 401 or 403 | dead | `paint` |
 | dead | Reopen the page | loading | `reopen` |
 
 ## Limit refresh button
