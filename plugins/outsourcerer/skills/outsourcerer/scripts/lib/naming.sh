@@ -77,7 +77,8 @@ _osrc_help_only() {
     case "$a" in
       --) return 1 ;;   # what follows is task text
       -h|--help)
-        printf 'usage: outsourcerer %s [flags] "<task>"   Nothing was started.\n' "${verb/#session/session start}"
+        if [ "$verb" = session ]; then printf 'usage: outsourcerer session start [flags]   then: session send "<task>"   Nothing was started.\n'
+        else printf 'usage: outsourcerer %s [flags] "<task>"   Nothing was started.\n' "$verb"; fi
         awk -v v="$verb" 'NR > 1 && !/^#/ { exit }
           /^#   [a-z]/ { split($2, n, /[|[]/); on = 0; for (i in n) if (n[i] == v) on = 1 }
           !/^#    ? ? ? *[^ ]/ { on = 0 }

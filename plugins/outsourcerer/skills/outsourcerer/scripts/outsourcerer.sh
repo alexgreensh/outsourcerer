@@ -15953,7 +15953,7 @@ _winpty_session() {
       fi
 
       _session_registry_append start "$PROVIDER" "$MODEL" "${EFFORT:-}" started launch || die "cannot record session start"
-      _owner_record "$SESSION_NAME" || { _winpty_session stop; die "cannot register owner for $SESSION_NAME"; }
+      _owner_record "$SESSION_NAME" || { _winpty_session stop; die "cannot register owner for $SESSION_NAME"; }; _session_unsent_text ${REST[@]+"${REST[@]}"}
       # An opted-out heartbeat is distinct from a failed arm on a live Windows session.
       _winpty_arm_rc=0
       _heartbeat_arm_verify || _winpty_arm_rc=$?
@@ -16143,7 +16143,7 @@ session() {
       _owner_record "$SESSION_NAME" || { _session_launch_cleanup "$SESSION_NAME" owner-failed; die "cannot register owner for $SESSION_NAME"; }
       echo "Started tmux session '$SESSION_NAME' running $PROVIDER (model: $MODEL) in $PWD."
       echo "Give it ~8s to boot, then:  $0 session read   |   $0 session send \"…\"   |   $0 session answer [y|n|<i>|<label>]   |   $0 session control <interrupt|exit|relaunch>   |   $0 session clear   |   $0 session model [name]   |   $0 session stop"
-      _osrc_done_start "$SESSION_NAME" "$_done_when" "$PWD"
+      _osrc_done_start "$SESSION_NAME" "$_done_when" "$PWD"; _session_unsent_text ${REST[@]+"${REST[@]}"}
       echo "To be woken when it needs you: after each session send, keep ONE '$0 supervise' running as a background command (it covers every run you own)."
       ;;
     send)

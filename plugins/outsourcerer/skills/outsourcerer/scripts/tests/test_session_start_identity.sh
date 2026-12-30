@@ -68,6 +68,11 @@ SESSION_NAME=idle _session_registry_append start claude claude-opus-5-6 "" start
 _session_endpoint_settle idle claude claude-opus-5-6 "" 1 2>/dev/null \
   && no "a pane with nothing running was called live" || ok "a pane with nothing running is still refused"
 
+out="$(SESSION_NAME=s1; _session_unsent_text "Read the brief" 2>&1)"
+grep -q 'NOT SENT.*Read the brief' <<<"$out" && grep -q 'OUTSOURCERER_TMUX=s1 .*session send' <<<"$out" && [ -z "$(_session_unsent_text 2>&1)" ] \
+  && ok "a task given to session start is reported as not sent" || no "unsent text: [$out]"
+[ "$(grep -c '; _session_unsent_text \${REST' "$SRC")" = 2 ] && ok "both kinds of session start say it" || no "a session start drops text silently"
+
 # The recorded helper ends after the launch was accepted: the next check finds the engine instead of closing the session.
 printf '#!/usr/bin/env bash\nwhile :; do sleep 1; done\n' > "$TMP/bin/claude"; chmod +x "$TMP/bin/claude"
 renew_case() { # <session> <program> -> the session's last event after the check

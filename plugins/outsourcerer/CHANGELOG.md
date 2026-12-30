@@ -14,7 +14,7 @@ All notable changes to the Outsourcerer plugin are documented here.
 - **Finished lanes** can give back clean, merged worktrees after seven days at normal free space. If the job record is gone, `disk sweep` keeps the worktree and points to `cleanup`.
 - **Disk status** runs checks together, prints free space first and names unfinished checks within about 10 seconds. A listing timeout leaves the pressure monitor running.
 - **Sessions start on a slow or busy computer.** A program your shell runs while it reads its startup files is no longer taken for the engine, so a healthy session is not closed at launch or soon after. A slow start gets up to 25 more seconds while something is still running.
-- **A session tmux refuses to create says why** instead of reporting that another start won.
+- **A session tmux refuses to create says why** instead of reporting that another start won. A task typed after `session start` is reported as not sent, with the command that sends it.
 
 ## 0.22.1
 

@@ -90,6 +90,14 @@ _session_create_pane() {
   tmux "${args[@]}"
 }
 
+# `session start` opens the session and sends nothing. Text given to it was never delivered: say so.
+_session_unsent_text() { # <leftover args>
+  local text="$*"
+  [ -n "$text" ] || return 0
+  [ "${#text}" -le 100 ] || text="${text:0:100}..."
+  printf 'NOT SENT: session start does not take a task, so this was not delivered: %s\nSend it with: OUTSOURCERER_TMUX=%s %s session send "<task>"\n' "$text" "$SESSION_NAME" "$0" >&2
+}
+
 # Creates the pane, and on failure says which of the two causes it was: the name is taken, or tmux refused.
 _session_create_pane_or_explain() {
   local err="$OSRC_HOME/sessions/.pane-error.$$" why
