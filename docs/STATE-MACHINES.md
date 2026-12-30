@@ -503,20 +503,34 @@ does not revoke the claim even after expiry. Canceling the job does not reset pr
 
 ## Resuming a parked session
 
-A directory claim gates both actions. There is no lease timeout or automatic cancellation
-because a replacement may already be editing the same checkout. A new banner clears the old claim.
+One claim gates the watcher, automatic launch and the offered move command. The claim
+holds the deciding process and both session identities independently of registry history.
+No timer or cancellation proves a replacement has left the checkout.
+Run `outsourcerer session recover ID` to see both sessions. It releases the claim
+only after proving both gone. Missing or unreadable identity keeps the claim closed until a
+person has checked the replacement and adds `--checked`, which a running one still refuses.
 
-<!-- machine: limit_claim; files: lib/limit-park.sh; start: free; final: hop watcher; derived: free watcher -->
+<!-- machine: limit_claim; files: lib/limit-park.sh lib/limit-claim.sh lib/watchsvc.sh; start: free; final: watcher; derived: free -->
 
 | From | Event | To | Code |
 |---|---|---|---|
-| free | Automatic move claims the stop | hop | `_osrc_limit_hop` |
-| free | Watcher claims continuation at reset | watcher | `_osrc_limit_claim` |
+| free | Automatic or manual move claims the stop | hop | `_osrc_limit_claim` |
+| free | Watcher reserves continuation at reset | pending | `_osrc_limit_claim` |
 | free | No automatic move or short reset, retry later | free | `_osrc_limit_session` |
-| hop | Competing claim refused, including missing owner after crash | hop | `_osrc_limit_claim` |
+| hop | Before intent, retry after proving owner gone twice, or refuse while live or uncertain | hop | `_osrc_limit_take` |
+| hop | Watcher proves owner gone before intent | pending | `_osrc_limit_take` |
+| pending | Owner dies before send, move wins retry | hop | `_osrc_limit_take` |
+| pending | Retry checks or take over from a dead watcher | pending | `_osrc_limit_take` |
+| pending | Commit to watcher before sending keys | watcher | `_osrc_limit_continue` |
 | watcher | Same watcher may retry, move refused | watcher | `_osrc_limit_claim` |
-| hop | Different banner observed | free | `_osrc_limit_park` |
-| watcher | Different banner observed | free | `_osrc_limit_park` |
+| hop | Save replacement name before launch | starting | `_osrc_limit_intent` |
+| starting | Crash or launch failure without identity, report recovery command once and refuse retry | starting | `_osrc_limit_report` |
+| starting | Record replacement process at session startup | started | `_osrc_limit_record` |
+| started | Retry, cancellation or timeout, keep claim until checked | started | `_osrc_limit_release` |
+| started | Person verifies both sessions gone under lock | free | `_osrc_limit_release` |
+| starting | Person checked that the replacement is not running | free | `_osrc_limit_release` |
+| started | Different banner and the replacement is proven gone | free | `_osrc_limit_renew` |
+| watcher | Different banner on the session it continued | free | `_osrc_limit_renew` |
 
 ## Loop
 
@@ -1060,6 +1074,7 @@ A locked admission reserves one id. An external reply reuses its id for identica
 while a managed send gets a fresh id. Missing ledger means no history. The reader skips
 bad lines. A settled id has no automatic replay, even on cancel or retry.
 The sender records its own pid and UTC start time before taking any action in the pane.
+A sender whose start time cannot be read still sends, and its reservation is never taken over.
 There is no expiry. Retry checks the last row under the ledger lock and replaces a dead
 owner in one append. A missing, invalid or unreadable identity never authorizes replay.
 
@@ -1255,17 +1270,31 @@ checked and unlinked by their own identity. Neither blocks recovery.
 
 ## Disk pause records
 
-A job or registered session has a pause receipt before any stop signal. Two monitors compete
-for exclusive creation. Resume renames the receipt before continuing processes and banks paused
-time for job clocks. Missing records cannot identify stopped processes.
+Before STOP, publish and flush two independent receipts with each pid, UTC start time
+and process group. Jobs use `disk-paused` and `disk-paused.identity` in the job folder.
+Registered lanes use `disk-policy/paused/` and `disk-policy/identities/`. A checksum
+covers the entire list so a truncated copy cannot hide a child. A pid gets a signal only while
+its start time matches. A job's own group is signaled with its verified leader, so a child
+started after the list was read is frozen too. A reused leader number never gets a signal.
 
-<!-- machine: disk_pause; files: lib/disk_policy.sh lib/disk_claims.sh lib/disk_bank.sh; start: running; final: running; derived: running -->
+`outsourcerer disk status` lists stopped processes with fewer than two agreeing copies.
+Zero means investigate manually. A job tree helps find stopped work but cannot authorize
+a signal. `outsourcerer disk resume` uses either intact copy and banks the interval once.
+Disk cleanup remains off by default.
+
+<!-- machine: disk_pause; files: lib/disk_policy.sh lib/disk_claims.sh lib/disk_bank.sh lib/disk_identity.sh lib/disk_stopped.py; start: running; final: running; derived: running uncertain -->
 
 | From | Event | To | Code |
 |---|---|---|---|
 | running | Record write or readback fails, retry next tick | running | `_osrc_disk_rec_write` |
-| running | Below floor, save identities and stop job | paused | `_osrc_disk_pause_job` |
-| running | Save registered process list and stop | paused | `_osrc_disk_pause_reg` |
+| running | Below floor, publish both receipts under lock for job or registered lane | recorded | `_osrc_disk_publish` |
+| running | Write, sync or lock fails before STOP | running | `_osrc_disk_publish` |
+| recorded | Check identity again and stop each process | paused | `_osrc_disk_stop_rec` |
+| recorded | Monitor dies before or during STOP, resume verified processes | resuming | `_osrc_disk_resume_rec` |
+| paused | One receipt missing or damaged, list with one matching copy | paused | `_osrc_disk_audit_one` |
+| paused | Neither copy agrees with a stopped process, display only | uncertain | `_osrc_disk_audit` |
+| uncertain | Identity missing or conflicting, refuse signal on retry | uncertain | `_osrc_disk_choose` |
+| uncertain | Intact identity available again | resuming | `_osrc_disk_reserve_resume` |
 | paused | Between floors, hold without a timer | paused | `_osrc_disk_monitor_tick` |
 | paused | Manual resume, recovered space or unreadable disk sample | resuming | `_osrc_disk_resume_rec` |
 | paused | Cancel, terminal job or recorded work gone | resuming | `_osrc_disk_record_sweep` |
@@ -1839,8 +1868,7 @@ The checker accepts these lines only with a reason. A passing mention of a filen
 
 | Gap | Effect | Status |
 |---|---|---|
-| A stopped session loses its handoff owner or the replacement fails to start | A second automatic attempt could edit the checkout twice. The claim therefore stays closed. | Open. Check both sessions before deciding who may resume. |
-| A disk pause record disappears or loses process identities | A stopped process can outlive its receipt. | Open. Require independent process identity before manual recovery. |
+| Both pause receipts and the link to the job or registration are lost | An orphan cannot be attributed to this job. | No automatic signal without matching identity. |
 | A killed worker guard can leave its group alive | The slot stays occupied and shutdown reports the survivor | Confirm ownership before manual cleanup. A stale record cannot authorize a signal. |
 | On Windows a loop stops everything it started, shared helpers included | Mission Control may need a restart there | open: needs a real Windows check |
 | A background job started by a loop attempt shares its group | it stops with the attempt; workers cannot start jobs today, team leads will | open: fix with team leads |

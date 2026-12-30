@@ -50,6 +50,10 @@ _obligation_admit changed lane
   }
   _obligation_admit changed lane )
 check "$?" 2 "new intent under lock prevents reclaim"
+( _pid_start_identity() { return 1; }; _obligation_admit blind lane )
+check "$?" 0 "a machine that hides start times can still send"
+_obligation_admit blind lane
+check "$?" 2 "and that reservation is never taken over"
 _managed_endpoint_live() { return 0; }
 _osrc_screen_engine_of() { echo cc; }
 _osrc_screen_capture() { return 1; }

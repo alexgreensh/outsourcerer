@@ -389,13 +389,16 @@ _ws_limits() {
     [ "$(cat "$f.done" 2>/dev/null)" = "$ep" ] && { rm -f "$f.sending"; continue; }   # another loop sent it meanwhile
     # One owner per stop (torture H5): a stop the limit hop already moved to a fresh agent in the same
     # worktree is never continued too. The claim is taken before the keys go in, so a later hop stands down.
-    if ! why="$(_osrc_limit_claim "$t" watcher 2>/dev/null)"; then
-      printf '%s\n' "$ep" > "$f.done"; rm -f "$f.try" "$f.sending"
-      _ws_log "continue to $t skipped: its work already moved to a fresh session (${why:-hop}); one worktree gets one agent"; continue
+    local claimant="${BASHPID:-$(exec sh -c 'echo "$PPID"')}"
+    if ! why="$(_osrc_limit_claim "$t" watcher "$claimant" 2>/dev/null)"; then
+      rm -f "$f.sending"
+      _ws_log "continue to $t held by the handoff claim (attempt $(_ws_backoff "$f.try"))"; continue
     fi
     # Re-read billing and the screen right before the keys go in: a post-limit overage or
     # pay-as-you-go prompt must never receive them, and a metered lane is the user's call (rv F18).
     why="$(_ws_continue_ok "$t")"; rc=$?
+    # A manual continue offered for approval must exclude a later hop too.
+    case "$rc" in 0|3) _osrc_limit_locked "$t" _osrc_limit_continue "$claimant" || { rm -f "$f.sending"; continue; } ;; esac
     if [ "$rc" = 3 ]; then
       printf '%s\n' "$ep" > "$f.done"; rm -f "$f.try" "$f.sending"
       _sv_append approval "$t" "limit reset, not continued automatically: $why" "OUTSOURCERER_TMUX=$t $SCRIPT_PATH session send continue" watcher \

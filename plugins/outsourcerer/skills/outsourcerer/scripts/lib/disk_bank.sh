@@ -12,9 +12,10 @@ _osrc_disk_ident() { ( TZ=UTC0; export TZ; _pid_start_identity "$1" 2>/dev/null 
 
 # _osrc_disk_same <pid> <identity> -> 0 when pid is alive and still that process.
 _osrc_disk_same() {
-  case "$1" in ''|*[!0-9]*) return 1 ;; esac
+  case "$1" in ''|0*|*[!0-9]*) return 1 ;; esac
   [ -n "$2" ] && kill -0 "$1" 2>/dev/null || return 1
   [ "$(_osrc_disk_ident "$1")" = "$2" ] && return 0
+  [ "${3:-}" != utc ] || return 1
   [ "$(_pid_start_identity "$1" 2>/dev/null)" = "$2" ] && return 0
   [ "$( unset TZ; _pid_start_identity "$1" 2>/dev/null)" = "$2" ]
 }
@@ -34,7 +35,7 @@ _osrc_disk_paused_secs() {
   local t="" bs="" bu="" s f e c now="${2:-$(date +%s)}"
   { read -r t; read -r bs; read -r bu; } 2>/dev/null < "$1/disk-paused-secs"; case "$t" in ''|*[!0-9]*) t=0 ;; esac
   case "$bu" in ''|*[!0-9]*) bu=0 ;; esac
-  s="$(sed -n 's/^since|//p' "$1/disk-paused" "$1"/.resuming.disk-paused.* 2>/dev/null | head -1)"
+  s="$(sed -n 's/^since|//p' "$1/disk-paused" "$1"/.resuming.disk-paused.* "$1/disk-paused.identity" 2>/dev/null | head -1)"
   case "$s" in ''|*[!0-9]*) s="" ;; esac
   if [ -n "$s" ]; then
     [ "$s" = "$bs" ] && [ "$bu" -gt "$s" ] && s="$bu"   # this pause is banked up to bu already

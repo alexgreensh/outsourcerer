@@ -102,8 +102,8 @@ _sendq_recover() {
     pid="${tag#*.}"; pid="${pid%%.*}"
     start="${tag##*.}"; start="${start//_/ }"; start="${start//-/:}"
     if [ ! -L "$c" ] && [[ "$suffix" =~ ^(claimed|submitting)\.[1-9][0-9]*\.[A-Za-z0-9_-]+\.[0-9]+$ ]] &&
-       _pid_start_valid "$start" && _sendq_intact "$c"; then
-      if ! _delivery_owner_dead "$pid" "$start"; then busy=1; continue; fi
+       { [ "$start" = unknown ] || _pid_start_valid "$start"; } && _sendq_intact "$c"; then
+      if [ "$start" = unknown ]; then _devin_pid_gone "$pid"; else _delivery_owner_dead "$pid" "$start"; fi || { busy=1; continue; }
       case "$tag" in
         claimed.*) _sendq_return "$c" || return 1 ;;
         submitting.*) _sendq_review "$c" uncertain || return 1 ;;
@@ -171,7 +171,8 @@ osrc_sendq_flush() {
   local sid="$1" d delivery_pid delivery_start _sendq_claim msg rc
   _ff_name_ok "$sid" || return 1
   d="$(_osrc_sendq_dir "$sid")"; [ -d "$d" ] || return 0
-  _delivery_identity || return 1
+  _delivery_identity || delivery_start=unknown
+  [ -n "$delivery_pid" ] || return 1
   while :; do
     _sendq_claim="$(_sendq_locked _sendq_take)" || return 1
     [ -n "$_sendq_claim" ] || return 0

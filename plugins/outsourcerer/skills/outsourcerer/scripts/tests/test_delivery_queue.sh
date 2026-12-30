@@ -116,6 +116,11 @@ sid=unsynced
 osrc_sendq_put "$sid" wait || exit 1
 ( _state_sync() { case "$1" in *.submitting.*) return 1 ;; esac; return 0; }; osrc_sendq_flush "$sid" ) 2>>"$root/reports"
 check "$(grep -c enter "$root/$sid.keys")" 0 "failed phase sync prevents Enter"
+sid=blind
+: > "$root/$sid.draft"; : > "$root/$sid.keys"
+osrc_sendq_put "$sid" hello || exit 1
+( _pid_start_identity() { return 1; }; osrc_sendq_flush "$sid" ) 2>>"$root/reports"
+check "$(grep -c enter "$root/$sid.keys")" 1 "a machine that hides start times still empties the queue"
 sid=damaged
 : > "$root/$sid.draft"; : > "$root/$sid.keys"
 osrc_sendq_put "$sid" message || exit 1

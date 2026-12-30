@@ -56,7 +56,7 @@ fresh; tick; wait_launch 1
 [ "$(launches)" = 1 ] && ok "first sighting: one fresh session" || no "first sighting launches=$(launches)"
 for _ in 1 2 3 4 5 6 7; do expire; tick; done; sleep 2
 [ "$(launches)" = 1 ] && ok "7 lapsed parks of the same stop: still one fresh session" || no "same stop launched $(launches) sessions"
-case "$SV_D" in *"already moved"*) ok "the re-park says the work already moved" ;; *) no "re-park SV_D: $SV_D" ;; esac
+case "$SV_D" in *"handoff held"*) ok "re-park keeps the handoff" ;; *) no "re-park SV_D: $SV_D" ;; esac
 down_ok() { _lane_down_active "$(_osrc_limit_tok cx)"; }
 down_ok && ok "the lane is still parked after each lapse" || no "lane not re-parked"
 
@@ -77,10 +77,10 @@ case "$SV_D" in *"watcher"*) ok "the detail names the watcher as the owner" ;; *
 watcher
 [ "$(continues)" = 2 ] && ok "the watcher still owns it: a later reset gets its continue" || no "owner watcher locked out of its own stop ($(continues))"
 
-echo "=== a different banner is a new stop: it may hop again ==="
+echo "=== a different banner does not prove the replacement exited ==="
 printf 'auto\n' > "$OSRC_MODE_FILE"; fresh; tick; wait_launch 1
 SV_D=""; _osrc_limit_session s-cx devin "$(cat "$FX/dv-limit-plan.ansi")" owner-1   # another banner, its own key
-wait_launch 2; [ "$(launches)" = 2 ] && ok "a new banner on the session is a new stop: one more move" || no "new stop launches=$(launches) SV_D=$SV_D"
+[ "$(launches)" = 1 ] && [ "$LP_ACT" = none ] && ok "unknown launch stays closed" || no "new stop launches=$(launches) SV_D=$SV_D"
 
 echo "---"; echo "limit-hop-owner: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

@@ -39,8 +39,9 @@ WRITES = {
     "screen": r'(?:_osrc_scr_set |OSRC_SCR_STATE=)' + WORD,
     "allowance": r'\bstate=' + WORD,
     "park": r'_posture_set "\$lane" "(down)"',
-    "limit_claim": r'_osrc_limit_claim "\$id" ' + WORD,
-    "disk_pause": r'\.(resuming)\.|_osrc_disk_keepalive "\$jd" "(paused)\b',
+    "limit_claim": r'_osrc_limit_take ' + WORD + r'|\.step="' + WORD + '"',
+    "disk_pause": (r'\.(resuming)\.|_osrc_disk_keepalive "\$jd" "(paused)\b'
+                   r'|(?P<recorded>_osrc_disk_rec_write "\$copy" "\$content")'),
     "cleanup": r"printf '([A-Z]+)\\t",
     "orch_view": r'\bstate=' + WORD,
     "project_report": r"(?<=\|)" + WORD + r"(?=[|)])",

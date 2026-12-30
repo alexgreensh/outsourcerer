@@ -103,7 +103,8 @@ _obligation_admit() { # <id> <session-id>
   _mkdir_private "$OSRC_HOME" || return 1
   [ ! -L "$OSRC_OBLIGATIONS" ] || return 1
   ( umask 077; : >> "$OSRC_OBLIGATIONS" ) 2>/dev/null || return 1
-  _delivery_identity || { [ -z "$(_obligation_latest_record "$id")" ] || return 2; return 1; }
+  # Without a readable start time the send still goes out. Its reservation is just never taken over.
+  _delivery_identity || delivery_start=""
   ( _obligation_lock || exit 1
     trap '_state_lock_release "$OSRC_OBLIGATIONS"' EXIT
     latest="$(_obligation_latest_record "$id")" || exit 1
@@ -117,7 +118,7 @@ _obligation_admit() { # <id> <session-id>
     # One replacement record releases and reserves the id without an unlocked gap.
     now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     record="$(_osrc_jq_text -cn --arg id "$id" --arg session "$session_id" --arg ts "$now" \
-      --argjson pid "$delivery_pid" --arg start "$delivery_start" \
+      --argjson pid "${delivery_pid:-null}" --arg start "$delivery_start" \
       '{schema_version:"1",obligation_id:$id,session_id:$session,state:"pending",pid:$pid,pid_start:$start,receipt:null,ts:$ts}')" || exit 1
     _obligation_write_locked "$record" )
 }

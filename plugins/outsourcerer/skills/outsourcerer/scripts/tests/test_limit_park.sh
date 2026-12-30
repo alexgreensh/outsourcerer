@@ -103,7 +103,7 @@ case "$SV_NX" in *"session start"*) ok "later tick keeps the move command as NEX
 printf 'auto\n' > "$OSRC_MODE_FILE"; reset_state; SV_D=""
 _osrc_limit_session s-cx codex "$(cat "$CX")" owner-1
 for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do grep -q '^arg=' "$TMP/spy.log" 2>/dev/null && break; sleep 0.5; done
-case "$SV_D" in *"moved to cc"*"auto mode launched"*) ok "auto: detail says it moved" ;; *) no "auto SV_D: $SV_D" ;; esac
+case "$SV_D" in *"auto mode launched a request to move to cc"*"awaiting confirmation"*) ok "auto: launch awaits verification" ;; *) no "auto SV_D: $SV_D" ;; esac
 grep -qx "cwd=$WT" "$TMP/spy.log" 2>/dev/null && ok "auto: launched in the session's cwd" || no "auto cwd: $(cat "$TMP/spy.log" 2>/dev/null)"
 grep -qx "owner=owner-1" "$TMP/spy.log" 2>/dev/null && ok "auto: the new session is owned by the same orchestrator" || no "auto owner"
 grep -q '^arg=session$' "$TMP/spy.log" && grep -q '^arg=start$' "$TMP/spy.log" && grep -q "^arg=\[handoff\].*$hf" "$TMP/spy.log" \
@@ -121,7 +121,8 @@ echo "=== 4. paid-lane consent ==="
 rm -f "$FB/claude"; printf '#!/usr/bin/env bash\necho ok\n' > "$FB/codex"; chmod +x "$FB/codex"; hash -r
 reset_state; : > "$TMP/spy.log"; SV_D=""; SV_NX=""; reg s-cc cc claude-opus-5-5 "$WT"
 unset OSRC_FAILOVER_CASH_OK OSRC_SPEND_OK
-_osrc_limit_session s-cc cc "$(cat "$FX/cc-limit-5hour.ansi")" owner-1; sleep 1
+# Exercise the consent gate even when the fixture's 3pm reset is minutes away.
+OSRC_LIMIT_HOP_MIN=1 _osrc_limit_session s-cc cc "$(cat "$FX/cc-limit-5hour.ansi")" owner-1; sleep 1
 case "$SV_D" in *"no other ready lane has headroom"*"cx would take it but need spend consent"*) ok "only an unproven-billing lane left: nothing picked, consent named" ;; *) no "consent SV_D: $SV_D" ;; esac
 [ -s "$TMP/spy.log" ] && no "launched onto a paid lane without consent" || ok "auto mode launched nothing without consent"
 down cc && ok "the Claude Code lane is parked (key cc)" || no "cc not parked"
