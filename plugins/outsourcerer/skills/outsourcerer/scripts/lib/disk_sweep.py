@@ -36,7 +36,23 @@ def folder(path):
 
 
 def private(root):
-    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    try:
+        root.mkdir(mode=0o700, parents=True)
+    except FileExistsError:
+        pass
+    else:
+        # Old versions implemented off by unlinking sweep.on. Only the
+        # creator of a new directory may initialize it, never overwrite off.
+        if root.name == "disk-claims" and os.name == "posix":
+            try:
+                fd = os.open(root / "sweep.on", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            except FileExistsError:
+                pass
+            else:
+                with os.fdopen(fd, "wb") as stream:
+                    stream.write(b"disk sweep own\n")
+                    stream.flush()
+                    os.fsync(stream.fileno())
     if not stat.S_ISDIR(root.lstat().st_mode):
         raise ValueError("linked state directory")
     return root
@@ -167,7 +183,7 @@ def publish(home, path, why, until, create, adopt_identity):
     return register(home, path, why, until, create, adopt_identity)
 
 
-def register(home, path, why, until, create, adopt_identity=None):
+def register(home, path, why, until, create, adopt_identity=None, *, worktree=None):
     if not why.strip():
         raise ValueError("--for needs a reason")
     for protected in (Path.home().resolve(), home):
@@ -176,6 +192,8 @@ def register(home, path, why, until, create, adopt_identity=None):
     kind, value = condition(until)
     record = dict(path=str(path), why=why, until=until, automatic=False,
                   created=time.time(), claim_id=uuid.uuid4().hex)
+    if create:
+        record["build_dir"] = True
     if not create:
         record["identity"] = folder(path)
     if kind in ("merged", "tag"):
@@ -194,6 +212,13 @@ def register(home, path, why, until, create, adopt_identity=None):
         raise ValueError("tag already exists")
     elif kind == "idle" and not create and idle_end(path, value)[0]:
         raise ValueError("folder already idle for that long")
+    elif worktree is not None:
+        # Only the job-end worker passes a verified worktree. Require a
+        # live terminal receipt, not an archived result for a reused ID.
+        if (kind != "job" or adopt_identity is None or not (home / "jobs" / value).is_dir()
+                or not job_end(home, value)[0]):
+            raise ValueError("job has not ended")
+        record.update(automatic=True, worktree=str(worktree), worktree_identity=folder(worktree))
     elif kind in ("job", "session"):
         try:
             ended, reason = evaluate(home, path, record)

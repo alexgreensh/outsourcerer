@@ -10631,8 +10631,7 @@ run_job() {
     "$SCRIPT_PATH" --osrc-job-child-internal ${_OSRC_PIN_ARGS[@]+"${_OSRC_PIN_ARGS[@]}"} ${_run_provider[@]+"${_run_provider[@]}"} ${_run_spend[@]+"${_run_spend[@]}"} "$verb" "$@"
   local sc=$?
   _job_usage="$(_survival_usage "$lane" "$_weekly_start" "$_started")" || _job_usage=""
-  # The child may have auto-isolated itself (issue #51, _cloud_autoisolate): it left the initial
-  # receipt in the job dir. Adopt it so the job gets the same receipt and cleanup as --worktree.
+  # Adopt the child's auto-isolation receipt for the same cleanup as --worktree.
   if [ "$lane" = t3 ] && _t3_pending "$jd"; then return 2; fi
   if [ -z "$wt" ] && [ -f "$jd/worktree.json" ] && have jq; then
     wt="$(jq -r '.path // ""' "$jd/worktree.json" 2>/dev/null)"
@@ -10640,7 +10639,6 @@ run_job() {
     wbase="$(jq -r '.base_sha // ""' "$jd/worktree.json" 2>/dev/null)"
     [ -d "$wt" ] || wt=""
   fi
-  # Keep the worktree for inspection and explicit cleanup.
   if [ -n "$wt" ]; then
     local hsha dirty=false ahead
     hsha="$(git -C "$wt" rev-parse HEAD 2>/dev/null)"
@@ -10649,6 +10647,7 @@ run_job() {
     have jq && jq -cn --arg p "$wt" --arg b "$wbr" --arg bs "$wbase" --arg hs "$hsha" \
        --argjson d "$dirty" --argjson a "$ahead" \
        '{path:$p,branch:$b,base_sha:$bs,head_sha:$hs,dirty:$d,ahead:$a}' > "$jd/worktree.json" 2>/dev/null || true
+    _osrc_claim_job_output "$id" "$wt" || true
     printf '[worktree] job %s: branch %s at %s (ahead %s, dirty %s) — inspect/merge, then: outsourcerer cleanup %s\n' \
       "$id" "$wbr" "$wt" "$ahead" "$dirty" "$id" >&2
   fi
@@ -17684,7 +17683,7 @@ main() {
   # Surface neglected jobs on EVERY invocation (forgetting to watch is the observed failure), except
   # inside a detached job (it IS the work) and in commands whose whole purpose is already to look.
   case "${1:-}" in
-    __runjob|__heartbeat-beacon|watch|watcher|waitfor|status|result|logs|cancel|gc|rundown|bearings|fleet|stop-guard|supervise|lane|review|team|lease|"") ;;
+    __runjob|__heartbeat-beacon|disk|watch|watcher|waitfor|status|result|logs|cancel|gc|rundown|bearings|fleet|stop-guard|supervise|lane|review|team|lease|"") ;;
     *) [ "${OSRC_STREAM:-0}" = "1" ] || _warn_unwatched || true ;;
   esac
   # GLOBAL flags are accepted in ANY order before the subcommand (and --provider/--cloud-ack are

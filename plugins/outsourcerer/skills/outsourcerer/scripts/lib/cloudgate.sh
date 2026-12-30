@@ -202,6 +202,9 @@ _cloud_autoisolate() {
     echo "[outsourcerer] cloud gate: could not create the isolated worktree $wt; falling back to the normal gate." >&2; return 1
   fi
   cd "$wt/$rel" 2>/dev/null || cd "$wt" 2>/dev/null || return 1
+  if [ -n "${OSRC_JOB_DIR:-}" ]; then
+    _osrc_created_record "$wt" worktree "$id" "$root" || true
+  fi
   # Receipt in the job dir, so `status`/`cleanup <id>` find the worktree like a --worktree job's.
   _mkdir_private "$jd" 2>/dev/null || true
   if have jq; then

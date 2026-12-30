@@ -236,6 +236,40 @@ one="$(cat first.id)"
 [ ! -e "$OSRC_HOME/builds" ] && [ "$(cat "$OSRC_JOBS/$one/seen")" = $'unset\nunset\nunset' ] &&
   ok "launch leaves build folders and settings alone" || bad "automatic build output"
 
+# Run the shared job completion path with a local supervisor and real Git.
+(
+  set +u
+  unset -f nohup _osrc_created_record
+  . "$scripts/lib/cleanup.sh" || exit 1
+  export OSRC_HOME="$scratch/claim worker" OSRC_WORKTREE=1 OSRC_TASK_REF=plan/ship
+  export OSRC_JOBS="$OSRC_HOME/jobs" CARGO_TARGET_DIR=target GOCACHE="$HOME/user-cache"
+  mkdir -p "$OSRC_JOBS" "$scratch/worker" || exit 1
+  cd "$scratch/worker" || exit 1
+  git init -q && git -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm base --allow-empty || exit 1
+  _survival_meter() { :; }
+  _survival_usage() { :; }
+  _resolve_run_cost() { :; }
+  record_ledger() { :; }
+  _record_job_outcome() { :; }
+  _supervise() {
+    [ "$CARGO_TARGET_DIR" = target ] && [ "$GOCACHE" = "$HOME/user-cache" ] || return 13
+    mkdir target || return 14
+    echo 'Signature: 8a477f597d28d172789f06886806bc55' > target/CACHEDIR.TAG
+    echo done > "$1/status"
+    echo answer > "$1/out.log"
+  }
+  ( run_job ship codex run sample ) || exit 1
+  target="$PWD/.outsourcerer/worktrees/ship/target"
+  for attempt in 1 2 3 4 5 6 7 8 9 10; do
+    disk check "$target" 2>/dev/null | jq -e '.automatic and .until=="job:ship" and .state=="ended"' >/dev/null && break
+    sleep 0.2
+  done
+  disk check "$target" | jq -e '.automatic and .until=="job:ship"' >/dev/null || exit 1
+  [ ! -e "$PWD/target" ] || exit 1
+  _osrc_claim_job_output() { return 1; }
+  ( run_job full codex run sample ) && [ "$(cat "$OSRC_JOBS/full/status")" = done ]
+) && ok "plan job claims only isolated output and survives claim failure" || bad "job output handoff"
+
 # Keep the caller lookup deterministic, including when run inside another job.
 _ol_self_from_ancestors() { return 1; }
 reject "no implicit owner outside a lane" build-dir
