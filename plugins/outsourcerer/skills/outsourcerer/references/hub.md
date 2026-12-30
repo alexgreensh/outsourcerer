@@ -499,9 +499,10 @@ and it renders fully with the network off. CJK stays on system fonts.
 For build folder lifetimes, see [Give a folder an end date](jobs-and-safety.md#give-a-folder-an-end-date).
 `disk claim`, `disk check` and `disk release` leave the contents and this manifest alone.
 The separate [disk sweep](jobs-and-safety.md#preview-and-enable-the-disk-sweep)
-starts off. Preview it with `outsourcerer disk sweep`. Once enabled, it can
-remove eligible claimed build output even at normal free space. It leaves
-worktrees to the manifest rules below.
+starts in `own` for new claim directories. Preview it with `outsourcerer disk sweep`.
+It checks automatic job output and allocated build folders. Hand claims
+require typed opt-in. At normal free space a finished worktree needs seven
+days and the same merged-lane proof as pressure reclaim. Its branch stays.
 
 Use [disk scan](jobs-and-safety.md#see-disk-use-without-removing-anything) to
 include watched projects and claims without changing the manifest. Mission

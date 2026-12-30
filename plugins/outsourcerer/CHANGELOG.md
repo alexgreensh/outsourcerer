@@ -2,6 +2,12 @@
 
 All notable changes to the Outsourcerer plugin are documented here.
 
+## 0.23.0
+
+- **Disk cleanup defaults to Outsourcerer's own build output.** Preview decisions with `disk sweep`. An explicit `disk sweep off` stays off. Other claims still require typed confirmation with `disk sweep on`.
+- **Finished lanes** can give back clean, merged worktrees after seven days at normal free space.
+- **Disk status** names any checks that run out of time.
+
 ## 0.22.1
 
 **Fixes**

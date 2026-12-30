@@ -218,8 +218,8 @@ distinct handling:
 
 Claim an existing folder to record why you need it. Check it on demand.
 Release it when you finish early. All three commands leave its contents alone.
-If you enable the [disk sweep](#preview-and-enable-the-disk-sweep), release
-can make marked output eligible for removal on the next heartbeat.
+Release can make marked output eligible for the next [disk sweep](#preview-and-enable-the-disk-sweep).
+Hand claims need interactive opt-in before the sweep can remove them.
 
 ```bash
 outsourcerer disk claim ./build --for "keep until review lands" --until merged:review
@@ -249,7 +249,7 @@ qualify. Deleted or rewritten branches and possible squash merges stay
 `kept`. Renew older merge claims that lack a starting tip. Ancestry says
 nothing about uncommitted work, ignored files or whether a branch was pushed.
 
-Claims reject an ended job or session, an existing tag, a past deadline or
+Manual claims reject an ended job or session, an existing tag, a past deadline or
 a tree already idle for the requested period. A failed renewal preserves the
 previous claim. A missing owner without an archived end, changed folder
 identity, Git failure or timeout gives `kept`. Each Git command and each
@@ -263,7 +263,13 @@ manifest and its rules unchanged.
 
 ### Request a separate build folder
 
-Launches leave Cargo and Go settings alone. `outsourcerer disk build-dir`
+Launches leave Cargo and Go settings alone. At the end of a background job
+or plan task, a detached worker looks for marked output inside the worktree
+Outsourcerer created. It checks the manifest, job receipt, Git branch and
+repository before recording a `job:ID` claim. Existing claims stay intact.
+Failure leaves the job result alone. The worker skips your own checkout.
+
+`outsourcerer disk build-dir`
 prints one new claimed path under `$OSRC_HOME/builds/` for the current job
 or session. Outside a recognized job or session, supply a condition, for
 example `outsourcerer disk build-dir --until idle:2`. If the state home
@@ -334,31 +340,38 @@ and waits 5 minutes between attempts. `size_kb` and `size_age_s` describe the
 last successful measurement of this folder identity. Missing values are null.
 APFS clones, hard links and snapshots can make the gain smaller than the size.
 
-`disk status` keeps the pressure report and adds one line. `disk status --json`
+`disk status` budgets about 10 seconds and names unfinished checks. It
+discards incomplete lists. `disk status --json`
 returns the inventory summary alone. Free space comes from `df -kP` on
 `$OSRC_HOME`. Waiting counts unclaimed and review rows in the last scan.
 Fastest growth compares two measurements of the same folder, normalized per day.
 Weekly gain is the net change in paired free-space readings since Monday
 00:00 UTC on this volume. Other activity can affect that difference.
 Without readings, or with unmeasured removals this week, the result is unknown.
-Legacy cleanup entries record paths alone. The optional sweep logs measurements.
+Legacy cleanup entries record paths alone. The build sweep logs measurements.
 For measured removals the reader accepts JSON lines in `$OSRC_HOME/cleanup.log`
 with `event` set to `removed`, ISO timestamp `ts`, numeric filesystem `device`
 and integer `before_kb` and `after_kb` readings.
 
 ## Preview and enable the disk sweep
 
-**Off by default in every state home.** Review `outsourcerer disk scan` first.
-Run `outsourcerer disk sweep` to preview the next pass even while off. It shows
-the previous pass, reasons and known sizes. It never moves folders, resumes a
-removal or advances the cursor.
+**New claim directories start in `own`.** Only marked output claimed by the
+job-end worker or allocated by `disk build-dir` under `$OSRC_HOME/builds`
+qualifies. Hand claims, adopted output and watched projects need the wider
+scope. Watching alone never authorizes removal. The seven-day worktree rule
+below also applies in `own`.
+
+Run `outsourcerer disk sweep` to preview the current scope, or `own` while
+off. It shows the previous pass, reasons and known sizes. It never moves
+folders, resumes a removal or advances the cursor.
 
 To opt in, run `outsourcerer disk sweep on` in your own foreground terminal
 and type `disk sweep on` at the prompt. This authorizes permanent removal of
 eligible build output across **all claims in this state home**, including
-claims outside watched roots. Watching alone grants no permission. Use
-`outsourcerer disk sweep off` to stop before the next folder. A missing,
-unreadable or damaged switch also stops the sweep.
+claims outside watched roots. Use `outsourcerer disk sweep off` to stop
+before the next folder. Off survives updates. A missing switch in an existing
+claims directory also means off because older releases removed it to stop
+the sweep. An unreadable or damaged switch stops removal.
 
 Supervise and plan heartbeats start a low-priority worker without waiting.
 One pass per state home checks up to **3 folders in 25 seconds**. Missing
@@ -370,12 +383,14 @@ The first folder beyond the scan's 10,000 entries or 0.2 seconds ends the
 pass after its check. The sweep allows **300,000 entries** and still requires
 a fresh `candidate` decision under the claim lock. It yields to waiting
 renewals before moving. It pauses on unknown load or above the launch limit
-(default 2 per core). An in-flight operation may finish later. A large check
+(default 2 per core). After **24 hours** of busy skips, one build folder
+can be checked at the lowest CPU and disk priority. Unknown load or failure
+to set both priorities still skips. An in-flight operation may finish later. A large check
 matches open files by device and inode. An incomplete check keeps the folder.
 
 The sweep unlinks symlinks without following them. Hard links elsewhere
-keep their data and may reduce the gain. Pipes, sockets, devices, worktrees
-and unclaimed output stay in place.
+keep their data and may reduce the gain. Pipes, sockets, devices and unclaimed
+output stay in place. Worktrees have a separate proof below.
 
 Before removal the worker records an intent under `$OSRC_HOME/disk-claims/`,
 renames the folder to a private sibling and checks its identity, contents and
@@ -386,7 +401,7 @@ a verified remainder after interruption. Permission errors leave the remainder
 in place. Run `outsourcerer disk sweep` to see the reason. Only systems with
 safe descriptor operations and exclusive rename support can enable removal.
 
-Each removal adds one JSON line to `$OSRC_HOME/cleanup.log` with the path,
+Each build removal adds one JSON line to `$OSRC_HOME/cleanup.log` with the path,
 rule, claim ID and free space on that volume before and after. Missing readings
 mean unknown gain. The sweep works independently of the disk pressure policy.
 
@@ -461,7 +476,13 @@ immediately and, if anything was paused, first writes a hold (so a monitor tick 
 nothing new) that blocks new pauses until space recovers or falls under the critical floor; `outsourcerer disk status` prints the report. A job's paused time is banked in
 `disk-paused-secs`, and the watchdog shifts its no-init, stall and hard-timeout clocks past it.
 
-**Automatic reclaim** runs only while free space is under the pause floor (once per pressure
+**Normal free space.** The sweep can remove a manifest worktree **7 days**
+after the terminal job status or completed loop state was written. It uses
+the same merged-lane proof and final file checks as pressure reclaim. Dirty,
+untracked or ignored files keep the worktree. The branch stays. Sweep off
+stops this rule. The separate disk pressure policy still applies.
+
+**Pressure reclaim** runs only while free space is under the pause floor (once per pressure
 episode, up to `OSRC_DISK_RECLAIM_MAX` lanes). With normal free space the pressure
 monitor removes nothing. Manual `cleanup --apply` removes SAFE items. Automatic
 reclaim removes only artifacts of a lane proven merged (a remote
