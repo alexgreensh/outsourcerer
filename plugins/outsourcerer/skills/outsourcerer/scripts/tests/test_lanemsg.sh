@@ -50,7 +50,7 @@ unset OL_PSMAP OL_PANES TMUX_STUB_SESSION TMUX_STUB_RC
 # a caller's real CLAUDE_CODE_SESSION_ID/TMUX_PANE must never leak into `from` here. Each case
 # below sets the identity it needs inline.
 for _v in $(env | sed -En 's/^((CLAUDE_|OSRC_|TMUX)[A-Za-z0-9_]*)=.*/\1/p'); do
-  case "$_v" in OSRC_HOME|OSRC_SOURCED) ;; *) unset "$_v" 2>/dev/null || true ;; esac
+  case "$_v" in OSRC_HOME|OSRC_SOURCED|OSRC_MAC_LOAD_MAX_PC|OSRC_FACTORY_LANE_MB) ;; *) unset "$_v" 2>/dev/null || true ;; esac
 done
 unset _v CLAUDE_CODE_SESSION_ID OSRC_LANE_ID OSRC_JOB_DIR TMUX TMUX_PANE
 

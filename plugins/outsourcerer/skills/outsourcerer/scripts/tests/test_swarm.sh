@@ -17,7 +17,7 @@ BIN="$TMP/bin"; mkdir -p "$BIN"
 printf '#!/usr/bin/env bash\nexit 0\n' > "$BIN/tmux"; chmod +x "$BIN/tmux"   # no panes: identity comes from OSRC_JOB_DIR
 export PATH="$BIN:$PATH"
 for _v in $(env | sed -En 's/^((CLAUDE_|OSRC_|TMUX)[A-Za-z0-9_]*)=.*/\1/p'); do
-  case "$_v" in OSRC_HOME) ;; *) unset "$_v" 2>/dev/null || true ;; esac
+  case "$_v" in OSRC_HOME|OSRC_MAC_LOAD_MAX_PC|OSRC_FACTORY_LANE_MB) ;; *) unset "$_v" 2>/dev/null || true ;; esac
 done
 unset _v
 

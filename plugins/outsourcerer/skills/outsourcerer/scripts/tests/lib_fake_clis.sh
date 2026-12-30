@@ -8,8 +8,9 @@ osrc_fake_clis() {
   local v c
   # A gate or a delegated job that runs this suite must not steer the engine under test.
   for v in $(env | sed -n -E 's/^((OSRC|OUTSOURCERER|CLAUDE)[A-Z0-9_]*|[A-Z0-9_]*_API_KEY)=.*/\1/p'); do
-    case "$v" in OSRC_TEST_*|OSRC_MODELS_AUTO_REFRESH|OSRC_NOTIFY|OSRC_FACTORY_LOAD_MAX) ;; *) unset "$v" ;; esac
+    case "$v" in OSRC_TEST_*|OSRC_MODELS_AUTO_REFRESH|OSRC_NOTIFY|OSRC_FACTORY_LOAD_MAX|OSRC_MAC_LOAD_MAX_PC|OSRC_FACTORY_LANE_MB) ;; *) unset "$v" ;; esac
   done
+  export OSRC_MAC_LOAD_MAX_PC=100000 OSRC_FACTORY_LANE_MB=0   # as in clean_env.sh
   unset TMUX TMUX_PANE ANTHROPIC_BASE_URL ANTHROPIC_AUTH_TOKEN OPENAI_BASE_URL CODEX_HOME
   osrc_test_sandbox || return 1
   ENGINE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/outsourcerer.sh"

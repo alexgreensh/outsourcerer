@@ -9,7 +9,7 @@ TMP="$(mktemp -d "${TMPDIR%/}/.test-lane-coord.XXXXXX")" || { echo "FAIL: no scr
 TEST_TMP="$TMP"; trap 'jobs -p | xargs kill 2>/dev/null; rm -rf "$TEST_TMP"' EXIT
 pass=0; fail=0; ok(){ echo "PASS: $1"; pass=$((pass+1)); }; bad(){ echo "FAIL: $1"; fail=$((fail+1)); }
 
-for _v in $(env | sed -En 's/^((CLAUDE_|OSRC_|TMUX)[A-Za-z0-9_]*)=.*/\1/p'); do unset "$_v"; done
+for _v in $(env | sed -En 's/^((CLAUDE_|OSRC_|TMUX)[A-Za-z0-9_]*)=.*/\1/p'); do case "$_v" in OSRC_MAC_LOAD_MAX_PC|OSRC_FACTORY_LANE_MB) ;; *) unset "$_v" ;; esac; done
 export HOME="$TMP/home" OSRC_HOME="$TMP/osrc" OSRC_MC_AUTO_OPEN=0
 mkdir -p "$HOME" "$TMP/bin"
 printf '#!/bin/sh\ncase "$1" in has-session) exit "${TMUX_STUB_RC:-1}" ;; esac\nexit 0\n' > "$TMP/bin/tmux"; chmod +x "$TMP/bin/tmux"
