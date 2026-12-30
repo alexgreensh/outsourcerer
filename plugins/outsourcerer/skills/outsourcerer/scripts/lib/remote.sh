@@ -451,8 +451,8 @@ _osrc_lane_check_collect() { # <id> <json> <now>   (called under the lane lock)
   _osrc_jq_set "$f" --argjson rc "$rc" '.check.state="done" | .check.rc=$rc'
   [ "$rc" -eq 0 ] || ! type osrc_proof_sendback >/dev/null 2>&1 || OSRC_PROOF_NO_SEND=1 osrc_proof_sendback "$id" "proof failed on ${sha7}: $(osrc_proof_stamp "$id")" "remote:$head" counted
   # only a check on the CURRENT head may enqueue; a lane that has pushed since moved on
-  if [ "$rc" -eq 0 ] && [ "$(jq -r '.head' "$f")" = "$head" ] && type _osrc_review_enqueue >/dev/null 2>&1; then
-    _osrc_review_enqueue "$id" "$head" "$(jq -r '.brief // ""' "$f")" auto >/dev/null 2>&1 || true
+  if [ "$rc" -eq 0 ] && [ "$(_osrc_jq_text -r '.head' "$f")" = "$head" ] && type _osrc_review_enqueue >/dev/null 2>&1; then
+    _osrc_review_enqueue "$id" "$head" "$(_osrc_jq_text -r '.brief // ""' "$f")" auto >/dev/null 2>&1 || true
   fi
 }
 
@@ -471,6 +471,7 @@ _OSRC_RR_ROW='[(.head // ""), (.err_count // 0), (.err_kind // ""), (.branch_del
      (.session_ref // ""), (.result_rc // "")] | map(c) | join("\u001f")'
 _osrc_remote_rec() { # <json>
   local l; IFS= read -r l < <(jq -r "$_OSRC_RR_DEF $_OSRC_RR_ROW" "$1" 2>/dev/null) || return 1
+  l="${l%$'\r'}"   # Windows jq ends its line with CRLF: the trailing field would carry the CR
   _osrc_remote_rec_set "$l"
 }
 _osrc_remote_rec_set() { # <one \037-separated record line>
