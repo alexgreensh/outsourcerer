@@ -10820,7 +10820,7 @@ _status_line() {
   prog="$(_job_progress "$jd")"
   acts="$(_job_acts "$jd" 2>/dev/null)"
   verb="$(_job_field "$id" '.verb')"
-  case "$verb" in edit|research|yolo)
+  case "$verb" in edit|yolo)
     _w="${acts#*W}"; _w="${_w%% *}"; case "$_w" in ''|*[!0-9]*) _w=1 ;; esac
     [ "$_w" = "0" ] && [ "$agenum" -gt "${OSRC_NOWRITE_WARN:-180}" ] && [ "$st" = "running" ] && flag=" !exploring(0-writes)" ;;
   esac

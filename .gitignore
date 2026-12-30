@@ -59,5 +59,10 @@ plugins/outsourcerer/skills/outsourcerer/scripts/_*_tmp.sh
 .osrc-sealed.*
 .evidence-*
 
+# Working notes live in a private folder (scripts/check_public_tree.py)
+/research/
+/briefs*/
+/sessions/
+
 # scripts/preflight.sh task notes (LOAD-SENSITIVE.md); PREFLIGHT_OUT moves them
 /out/

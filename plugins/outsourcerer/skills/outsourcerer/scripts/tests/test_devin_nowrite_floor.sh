@@ -41,12 +41,12 @@ run_case() {
   local label="$1" lmeta="$2" lenv="$3" warn="$4" kill="$5" hard="$6"; shift 6
   local jd="$OSRC_JOBS/$label" w="$TMP/w-$label" wit="$TMP/wit-$label"; mkdir -p "$jd" "$w"
   if [ -n "$lmeta" ]; then
-    printf '{"verb":"edit","lane":"%s","cwd":"%s","model":"kimi","started":%s}' "$lmeta" "$w" "$(date +%s)" > "$jd/meta.json"
+    printf '{"verb":"%s","lane":"%s","cwd":"%s","model":"kimi","started":%s}' "${VERB:-edit}" "$lmeta" "$w" "$(date +%s)" > "$jd/meta.json"
   else
-    printf '{"verb":"edit","cwd":"%s","model":"kimi","started":%s}' "$w" "$(date +%s)" > "$jd/meta.json"
+    printf '{"verb":"%s","cwd":"%s","model":"kimi","started":%s}' "${VERB:-edit}" "$w" "$(date +%s)" > "$jd/meta.json"
   fi
   local t0; t0=$(date +%s)
-  env "$@" WITNESS="$wit" OSRC_JOB_VERB=edit ${lenv:+OSRC_JOB_LANE="$lenv"} bash -c '
+  env "$@" WITNESS="$wit" OSRC_JOB_VERB="${VERB:-edit}" ${lenv:+OSRC_JOB_LANE="$lenv"} bash -c '
     set -uo pipefail; export OSRC_SOURCED=1; . "$0" >/dev/null 2>&1
     _supervise "$1" "$2" "$3" "$4" -- sh -c "echo Kicking off the full test suite now; i=0; while [ \$i -lt 120 ]; do i=\$((i+1)); sleep 1; date +%s >> \"\$WITNESS\"; done"' \
     "$SRC" "$jd" "$warn" "$kill" "$hard" >/dev/null 2>"$jd/sup.err"
@@ -131,6 +131,21 @@ el=$(run_case c10 cc dv 300 18 60 OSRC_NOWRITE_WARN=3 OSRC_NOWRITE_KILL=6)
 [ "$(rsn c10)" = "exploring-timeout" ] && [ "$(wit c10)" -le 12 ] \
   && ok "meta.json lane (cc) beats a stray OSRC_JOB_LANE=dv: no Devin floor on a cc job" \
   || bad "stray OSRC_JOB_LANE gave a cc job the dv floor: reason='$(rsn c10)' witnesses=$(wit c10)"
+
+# 11. agy is as quiet as devin during a long step, so its edit jobs get the same floor.
+el=$(run_case c11 gm "" 300 12 60 OSRC_NOWRITE_WARN=2 OSRC_NOWRITE_KILL=4)
+[ "$(rsn c11)" = "stall-kill" ] && [ "$(wit c11)" -ge 7 ] \
+  && ok "a quiet agy edit job lives until the stall window" \
+  || bad "agy edit job: reason='$(rsn c11)' witnesses=$(wit c11)"
+
+# 12. A research job is never judged by the files it did not write, on any lane. It is still bounded.
+for lane in cc gm; do
+  el=$(VERB=research run_case "r$lane" "$lane" "" 300 12 60 OSRC_NOWRITE_WARN=2 OSRC_NOWRITE_KILL=4)
+  [ "$(rsn "r$lane")" = "stall-kill" ] && [ "$(wit "r$lane")" -ge 7 ] \
+    && ! grep -q 'ZERO file writes' "$OSRC_JOBS/r$lane/sup.err" \
+    && ok "a quiet $lane research job is not stopped for writing no file" \
+    || bad "$lane research job: reason='$(rsn "r$lane")' witnesses=$(wit "r$lane")"
+done
 
 echo "== $pass passed, $fail failed =="
 [ "$fail" -eq 0 ]

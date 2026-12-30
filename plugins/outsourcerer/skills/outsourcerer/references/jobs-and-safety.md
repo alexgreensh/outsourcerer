@@ -174,7 +174,7 @@ bounded wait (`OSRC_HEAVY_LOCK_WAIT`, default 120 seconds), so a longer wait can
 
 **Job states** you'll see in `status`/`watch`: `launching` (detached, worker coming up) → `running` →
 a terminal state. Non-terminal flags while alive: `stalled?` (output silence past the stall warn),
-`exploring?` (mutating verb, zero writes past `OSRC_NOWRITE_WARN`, default 180s), and
+`exploring?` (`edit`/`yolo`, zero writes past `OSRC_NOWRITE_WARN`, default 180s), and
 `no-progress-writes` (see the zero-write watchdog below). Terminals: `done` · `done?` · `blocked` ·
 `permission-blocked` · `interrupted` · `timeout` · `wedged` · `failed` · `canceled`. Three need
 distinct handling:

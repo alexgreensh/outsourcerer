@@ -2,15 +2,14 @@
 # lib/swarm.sh — swarm hygiene for parallel lanes. Sourced by outsourcerer.sh through the lib/*.sh
 # loader; defines functions only. Bash 3.2 safe.
 #
-# Three rules, each from measured multi-agent work (Goyal's idea-basins swarm runs, 2026-12; the
-# Agent Management Science post, 2026-12):
+# Three rules, each from measured multi-agent work:
 #   1. Discoveries go to everyone. `lane msg "<text>"` with no recipient broadcasts to `all`;
-#      private DMs drained discoveries out of the shared channel in those runs. A lane can still
+#      private DMs drain discoveries out of the shared channel. A lane can still
 #      name one recipient for an interface handshake.
 #   2. Independent candidates stay independent. A flow stage marked "independent": true
 #      (best-of-n candidates, council advisors) cannot message its sibling copies, and its brief
 #      says not to read their branches or worktrees, until a stage that depends on them starts
-#      (the judge). Peer reading every turn raised same-wrong-answer pairs in the AMS data.
+#      (the judge). Reading peers every turn makes candidates repeat one wrong answer.
 #   3. Judges prefer another family. Respect pins and explicit flow lists.
 #      Otherwise filter the existing advise ranking at dispatch.
 #

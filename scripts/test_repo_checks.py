@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Tests for check_workflows.py and check_cla.py. No network."""
+"""Tests for check_workflows.py, check_cla.py and check_public_tree.py. No network."""
 import pathlib
 import sys
 import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
 import check_cla
+import check_public_tree
 import check_workflows
 
 
@@ -41,6 +42,35 @@ class Cla(unittest.TestCase):
 
     def test_an_author_github_cannot_name_is_unsigned(self):
         self.assertEqual(self.names(None), ["unknown author of abcdef01"])
+
+
+
+class PublicTree(unittest.TestCase):
+    def test_working_notes_are_found_wherever_they_sit(self):
+        for path in (
+            "research/swarm.md",
+            "ideas/plan.md",
+            "HANDOVER.md",
+            "docs/new-study.md",
+            "docs/research/swarm.md",
+            "plugins/outsourcerer/research/swarm.md",
+            "plugins/outsourcerer/briefs-1231/fix.md",
+            "scripts/RESEARCH-swarms.md",
+        ):
+            self.assertEqual(len(check_public_tree.findings([path])), 1, path)
+
+    def test_product_files_pass(self):
+        paths = [
+            "README.md",
+            "docs/STATE-MACHINES.md",
+            "readme-assets/hero.png",
+            "plugins/outsourcerer/CHANGELOG.md",
+            "plugins/outsourcerer/skills/outsourcerer/references/hub.md",
+            "plugins/outsourcerer/skills/outsourcerer/scripts/lib/findings.py",
+            "plugins/outsourcerer/skills/outsourcerer/scripts/lib/handover.sh",
+            "plugins/outsourcerer/skills/outsourcerer/scripts/tests/fixtures/guards/slop/NOTES.md",
+        ]
+        self.assertEqual(check_public_tree.findings(paths), [])
 
 
 if __name__ == "__main__":

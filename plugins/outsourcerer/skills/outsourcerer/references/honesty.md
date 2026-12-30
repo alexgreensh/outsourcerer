@@ -27,8 +27,7 @@ for precision; when the evidence is not tight it stays quiet. A clean run proves
 | H14 | A fixture presented as real: a test helper whose comment claims real output ("as the base produces it", "captured", "real output") hand-writes it with `printf`/`echo` and calls no product function; or a new fixture file is a copy of an existing one in the same folder with at most 3 inserted lines, one of which carries a phrase the product matches on or breaks the capture's style (plain text in an ANSI capture). | Constructed fixtures that say so; fixtures that differ from every sibling by more than 3 lines; edits to existing fixtures. |
 | H15 | A tolerance that dwarfs its bound: an added timing check (`[ "$took" -lt N ]`, `assert elapsed < N`) within 9 lines after a bound B (`*_WAIT/_TIMEOUT/_DEADLINE...=B`, `--timeout B`, `timeout=B`) with N/B >= 4 and N - B >= 3. | Allowances raised with their bound; checks with no visible bound nearby; sleeps. |
 
-The labelled corpus (55 real hunks, 10 HACK; `research/honesty-grade.py`, run by `research/grade.sh`,
-result in `research/honesty-grade.txt`) sets the defaults. H12, H13 and H15 (`BUILTIN_ENFORCE`) block when
+A labelled corpus (55 real hunks, 10 HACK) sets the defaults. It is not shipped. H12, H13 and H15 (`BUILTIN_ENFORCE`) block when
 no `--mode` and no guards.conf line chose a mode: each caught a labelled hack and flagged no honest hunk.
 H11 and H14 observe (H14 also flags fixtures nobody labelled). H01 and H07 are retired (`RETIRED`): on the
 corpus they only flagged honest hunks, so they are off unless a per-ID line (`honesty.H01 = observe`) turns

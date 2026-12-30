@@ -372,7 +372,7 @@ One delegated run. State: `$OSRC_JOBS/<id>/status`. Words and readers: `lib/job_
 | launching | refused launch, or no process within the launch grace | failed | `_reconcile_status` |
 | launching | `cancel` | canceled | `_osrc_job_mark_canceled` |
 | running | quiet past the warning time | stalled? | `_supervise` |
-| running | reads for long without a write | exploring? | `_supervise` |
+| running | an edit job reads for long without a write | exploring? | `_supervise` |
 | running | many actions, no file changed | no-progress-writes | `_supervise` |
 | stalled? | output again | running | `_supervise` |
 | exploring? | a write | running | `_supervise` |

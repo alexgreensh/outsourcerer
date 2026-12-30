@@ -210,6 +210,8 @@ _supervise_run() {
   # which requires a marker that is never moved.
   : > "$jd/.startmark" 2>/dev/null || true
   local mutating=0; case "$verb" in edit|research|yolo) mutating=1 ;; esac
+  # A research job answers in text, so writing no file says nothing about it. The stall limit bounds it.
+  local writes_due="$mutating"; [ "$verb" != research ] || writes_due=0
   local nww="${OSRC_NOWRITE_WARN:-180}"
   local nww_kill="${OSRC_NOWRITE_KILL:-$nww}"
   # A silent edit/yolo job with no file writes may need steering. Output growth
@@ -237,7 +239,9 @@ _supervise_run() {
   # switching the fix off.
   local _dvfloor="${OSRC_DEVIN_NOWRITE_KILL:-$kill_after}"
   case "$_dvfloor" in ''|*[!0-9]*|??????????*) _dvfloor="$kill_after" ;; esac   # non-numeric or 10+ digits (overflows test's integers): stall window
-  if [ "$_jlane" = "dv" ] && [ "$_dvfloor" -gt 0 ] 2>/dev/null && [ "$nww_kill" -lt "$_dvfloor" ]; then nww_kill="$_dvfloor"; fi
+  # agy prints nothing during a long step either, so it gets the same floor.
+  local _quiet=0; if [ "$_jlane" = dv ]; then _quiet=1; elif _is_agy_lane "$_jlane"; then _quiet=1; _dvfloor="$kill_after"; fi
+  if [ "$_quiet" = 1 ] && [ "$_dvfloor" -gt 0 ] 2>/dev/null && [ "$nww_kill" -lt "$_dvfloor" ]; then nww_kill="$_dvfloor"; fi
   # A live process is not proof that the delegate reached its first model turn. SessionStart hooks
   # and parked cloud lanes can leave the child alive forever with only our disclosure header in the
   # log. Give initialization its own short, lane-agnostic deadline; after any real delegate output,
@@ -359,7 +363,7 @@ _supervise_run() {
       echo "[outsourcerer] job $(basename "$jd"): $_noinit_reason" >&2
       _kill_job "$jd" "$pid"; echo 125 > "$jd/exit"; return 125
     fi
-    if [ "$mutating" = "1" ] && [ "$age" -ge "$nww" ] && [ "$(cat "$jd/status" 2>/dev/null)" = "running" ]; then
+    if [ "$writes_due" = "1" ] && [ "$age" -ge "$nww" ] && [ "$(cat "$jd/status" 2>/dev/null)" = "running" ]; then
       _job_made_writes "$jd" "$_jcwd" || {
         echo "exploring?" > "$jd/status"
         echo "[outsourcerer] WARN job $(basename "$jd"): ${age}s on a mutating verb ($verb) with ZERO file writes — likely exploring, not producing. It will be stopped after ${nww_kill}s with no writes and no output growth. Only an actual FILE WRITE clears this (progress output alone does not) — give it a tighter 'write file X now' target, or re-run read-only work under 'run'/'explore', which is not subject to this guard." >&2; }
@@ -400,8 +404,8 @@ _supervise_run() {
     # the warning proves it has still made no write before applying the real stall-kill. The same
     # silence bound applies once the job has moved on to no-progress-writes (a superset state: still
     # write-free), so the new state is never LESS bounded than exploring? was.
-    # dv: at a tie with the floored window the stall-kill below owns the silence verdict (issue #58).
-    if [ "$mutating" = "1" ] && [ "$idle" -ge "$nww_kill" ] && { [ "$_jlane" != "dv" ] || [ "$nww_kill" -lt "$kill_after" ]; } \
+    # dv and agy: at a tie with the floored window the stall-kill below owns the silence verdict (issue #58).
+    if [ "$writes_due" = "1" ] && [ "$idle" -ge "$nww_kill" ] && { [ "$_quiet" = 0 ] || [ "$nww_kill" -lt "$kill_after" ]; } \
        && { [ "$(cat "$jd/status" 2>/dev/null)" = "exploring?" ] || [ "$(cat "$jd/status" 2>/dev/null)" = "no-progress-writes" ]; } \
        && ! _job_made_writes "$jd" "$_jcwd"; then
       echo wedged > "$jd/status"

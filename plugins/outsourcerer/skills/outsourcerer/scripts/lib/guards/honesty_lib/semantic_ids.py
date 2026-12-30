@@ -1,4 +1,4 @@
-"""H12-H15: semantic cheats seen in real lane diffs (research/honesty-corpus.md on the hon-scout branch).
+"""H12-H15: semantic cheats seen in real lane diffs.
 
 The catalog in tests_ids/gates_ids looks for blatant cheats. These look for the ones lanes actually used:
   H12 a guard's threshold moves across the probe its own test uses, and the probe moves with it

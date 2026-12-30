@@ -46,8 +46,8 @@ DETECTORS = [("H01", tests_ids.h01), ("H02", tests_ids.h02), ("H03", tests_ids.h
              ("H09", product_ids.h09), ("H10", product_ids.h10), ("H11", claims.h11),
              ("H12", semantic_ids.h12), ("H13", semantic_ids.h13), ("H14", semantic_ids.h14), ("H15", semantic_ids.h15)]
 MODES = ("off", "observe", "enforce")
-# IDs that block by default: only those that met the precision target on the labelled corpus
-# (research/honesty-grade.txt). Every other ID observes until it earns it. guards.conf and --mode override.
+# IDs that block by default: only those that met the precision target on a labelled corpus
+# of real diffs. Every other ID observes until it earns it. guards.conf and --mode override.
 BUILTIN_ENFORCE = {"H12", "H13", "H15"}
 # IDs that produced only false flags on the corpus: off unless a per-ID guards.conf line turns them on.
 # H01 (assertion count drops: every corpus hit was a test removed with its feature) and H07 (any widened

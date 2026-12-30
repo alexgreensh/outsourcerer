@@ -15,9 +15,9 @@ keys on a different one. Adding a lane means editing all of them in lockstep; mi
 is a silent routing bug (the "-m claude-opus-4-8 quietly ran on Devin" class of fix that
 already had to be patched by hand at `outsourcerer.sh:12858`).
 
-A parallel worker (Slice 1) is adding lane-down state: `_lane_down_mark` /
+Lane-down state is separate today: `_lane_down_mark` /
 `_lane_down_active` markers and a lane-down dispatch skip. That state currently has no
-home. The contract must reserve one so the two slices land together.
+home. The contract reserves one.
 
 ## Proposal: one `lane_descriptor` per lane
 

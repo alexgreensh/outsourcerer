@@ -131,6 +131,8 @@ done
 run "test_shell_scratch" python3 "$T/test_shell_scratch.py"
 run "worker launch sites" python3 -I "$T/keycard_sites.py"
 run "file size" python3 scripts/check_file_size.py
+run "no working notes" python3 -I scripts/check_public_tree.py
+run "repo checks" python3 scripts/test_repo_checks.py
 [ "$fail" = 0 ] || { echo; echo "preflight: FAILED at the static stage ($(( $(date +%s) - t0 ))s). Fix before running suites."; exit 1; }
 [ "$STATIC_ONLY" = 1 ] && { echo; echo "preflight: static stages green ($(( $(date +%s) - t0 ))s)."; exit 0; }
 

@@ -6,7 +6,7 @@
 #    skills, git config, tools all still work) but shadows every file devin reads MCP servers from.
 #    The job gets only the servers it declares (`--with mcp=a,b`), none by default.
 #    `OSRC_SESSION_MCP=full` keeps today's behaviour (no overlay).
-# Not here yet: reaping children a job leaves running (see research/mcp-reap.md).
+# Not here yet: reaping children a job leaves running.
 
 # Files (relative to HOME) the installed devin reads MCP servers from. Checked against devin
 # 3000.17.16 with `HOME=<probe> devin mcp list`: each of these produced a server; .gemini/*,
