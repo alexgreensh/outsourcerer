@@ -557,7 +557,7 @@ _ol_lane_card() {
   elif [ -f "$OSRC_HOME/remote/$id.json" ]; then
     kind=remote
     if type osrc_remote_state >/dev/null 2>&1; then state="$(osrc_remote_state "$id" 2>/dev/null)"
-    else state="$(jq -r 'if .branch_deleted == true then "failed" elif .head_ready == true then "ready" else "live" end' "$OSRC_HOME/remote/$id.json" 2>/dev/null)"; fi
+    else state="$(_osrc_jq_text -r 'if .branch_deleted == true then "failed" elif .head_ready == true then "ready" else "live" end' "$OSRC_HOME/remote/$id.json" 2>/dev/null)"; fi
     sha="$(jq -r '.head // ""' "$OSRC_HOME/remote/$id.json" 2>/dev/null)"
     run_id="$id"
     [ -f "$rec" ] && { passed="$(jq -r '.passed // ""' "$rec" 2>/dev/null)"; total="$(jq -r '.total // ""' "$rec" 2>/dev/null)"; tsrc="record:$(jq -r '.by // "?"' "$rec" 2>/dev/null)"; }
