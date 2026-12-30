@@ -9,12 +9,16 @@ All notable changes to the Outsourcerer plugin are documented here.
 - **A branch with no push or review verdict for a day shows as parked** and no longer counts as working. A branch deleted after its merge is done, not failed. An approval alone does not count as a merge.
 - **Removing a lane stops its running check** and leaves no result behind. Adding the lane again starts a fresh check that an older one cannot answer for.
 - **Windows: ending a loop step no longer stops Mission Control**, and a step never replaces one that is running. Helpers that other work shares are not started inside a step there; the next command outside the loop starts them.
-- **Related workers can share checked facts automatically** in a plan or a fanout task list. Independent opinions and reviews stay separate. Use `--no-share-findings` for unrelated work, or `plan share <plan> off` to stop new posts mid-run. Status shows how many findings were posted and read.
+- **Related workers can share checked facts automatically** in a plan or a fanout task list. Independent opinions and reviews stay separate. Use `--no-share-findings` for unrelated work, or `plan share <plan> off` to stop new posts mid-run. Workers are asked to read once more before they finish and to say what they did not check. Status shows how many findings were posted and read.
 - **New claim directories start in `own`.** Existing homes with a claims directory and no switch stay off. Confirm `disk sweep own` to enable cleanup of Outsourcerer's own output or narrow an earlier opt-in. Expanding to all claims still requires typing `disk sweep on`. Explicit `disk sweep off` survives upgrades.
 - **Finished lanes** can give back clean, merged worktrees after seven days at normal free space. If the job record is gone, `disk sweep` keeps the worktree and points to `cleanup`.
 - **Disk status** runs checks together, prints free space first and names unfinished checks within about 10 seconds. A listing timeout leaves the pressure monitor running.
 - **Sessions start on a slow or busy computer.** A program your shell runs while it reads its startup files is no longer taken for the engine, so a healthy session is not closed at launch or soon after. A slow start gets up to 25 more seconds while something is still running.
-- **A session tmux refuses to create says why** instead of reporting that another start won. A task typed after `session start` is reported as not sent, with the command that sends it.
+- **A session tmux refuses to create says why** instead of reporting that another start won. 
+- **`session start "<task>"` sends the task.** It waits for the prompt box, sends once and confirms. If the session asks something first, the command fails and says the task is not in it. It used to drop the task without a word. On Windows the task is still sent separately, and the command says so.
+- **A stopped session stays stopped**, even when the check that repairs a slow start runs at the same moment.
+- **Long Gemini reviews finish.** A background job gets 30 minutes to answer instead of 5. `OSRC_AGY_PRINT_TIMEOUT` still sets its own limit.
+- **Quieter.** A job that a running `supervise` covers is no longer reported as unwatched, and the suggestion to split one lane is made once, not every half hour.
 
 ## 0.22.1
 

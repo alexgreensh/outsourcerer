@@ -478,6 +478,9 @@ else
   bad "non-agy CPU trickle held off the stall kill (rc=$rc elapsed=$elapsed reason=$rsn)"
 fi
 
+waits="$(unset OSRC_AGY_PRINT_TIMEOUT OSRC_JOB_DIR; _agy_print_wait; OSRC_JOB_DIR=x _agy_print_wait; OSRC_JOB_DIR=x OSRC_AGY_PRINT_TIMEOUT=7m _agy_print_wait)"
+[ "$waits" = $'5m\n30m\n7m' ] && ok "a supervised job gives agy thirty minutes, a terminal five, a setting wins" || bad "agy wait: $waits"
+
 echo
 echo "RESULT: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

@@ -60,6 +60,19 @@ grep -qE '^>>> +fresh +\(unobserved' <<<"$(run doctor 2>&1)" \
   && bad "warned about a job that started seconds ago (cries wolf on every launch)" \
   || ok "a just-launched job is given a grace period before it counts as neglected"
 
+# --- a job its owner's live `supervise` covers is watched; with the waiter gone it is not ---
+mkjob covered running 600; mkdir -p "$TMP/owners/orch1" "$TMP/supervise/orch1"; : > "$TMP/owners/orch1/covered"
+printf '#!/bin/sh\nsleep 60\n' > "$TMP/supervise.sh"; sh "$TMP/supervise.sh" & waiter=$!
+printf '*\n' > "$TMP/supervise/orch1/armed.$waiter"
+grep -qE '^>>> +covered +\(unobserved' <<<"$(run doctor 2>&1)" \
+  && bad "a job under a running supervise was reported as unwatched" || ok "a job under a running supervise is not reported"
+printf 'other\n' > "$TMP/supervise/orch1/armed.$waiter"
+grep -qE '^>>> +covered +\(unobserved' <<<"$(run doctor 2>&1)" \
+  && ok "a waiter for another job does not cover this one" || bad "a waiter for another job hid an unwatched job"
+printf '*\n' > "$TMP/supervise/orch1/armed.$waiter"; kill "$waiter"; wait "$waiter" 2>/dev/null
+grep -qE '^>>> +covered +\(unobserved' <<<"$(run doctor 2>&1)" \
+  && ok "once the waiter is gone the job is reported again" || bad "a dead waiter still hides an unwatched job"
+
 # --- the grace period is tunable rather than a magic number ---
 grep -q 'OSRC_UNWATCHED_AFTER' "$SRC" "$SCRIPT_DIR"/../lib/*.sh \
   && ok "the neglect threshold is configurable" || bad "neglect threshold is hardcoded"

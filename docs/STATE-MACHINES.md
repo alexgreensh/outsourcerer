@@ -1032,7 +1032,7 @@ Advisory effort records do not prove a new engine started.
 | absent | Launch or resume records a start | started | `_session_registry_append` |
 | absent | Registry failure or launch timeout, tear down and retry | absent | `_session_launch_cleanup` |
 | started | Recorded engine has ended while the pane runs a program, record that program | started | `_session_endpoint_settle` |
-| started | Recorded engine has ended within ten minutes and the pane runs the provider's own CLI, record that CLI | started | `_session_engine_renew` |
+| started | Recorded engine has ended within ten minutes of the start and the pane runs the provider's own CLI, record that CLI under the registry lock | started | `_session_engine_renew` |
 | started | Pane runs nothing after the retries, tear down | ended | `_session_launch_cleanup` |
 | started | Effort recorded without relaunch | advisory | `_session_registry_append` |
 | started | Effort relaunch | running | `_session_registry_append` |

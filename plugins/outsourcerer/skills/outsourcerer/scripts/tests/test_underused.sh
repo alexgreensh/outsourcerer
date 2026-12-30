@@ -56,8 +56,8 @@ grep -q 'WAKE   : to be told when it finishes' <<<"$err" && ! grep -q 'FAN OUT' 
 
 # ------------------------------------------------------------------ 6b. plain session start / send (H14)
 # SKILL.md: a brief with several deliverables launched as one `session start` prints FAN OUT. A session
-# gets its brief through `session send` (start takes no task), so the real dispatcher must nudge there,
-# and on a start that was handed the brief as an argument. tmux and the typing path are stubbed: the
+# gets its brief through `session send` or as the argument of `session start`, so the real dispatcher must
+# nudge on both. tmux and the typing path are stubbed: the
 # dispatcher, its arg parsing and the nudge are the real code.
 _h14() { # <session-subcommand args...> -> stderr of the real session() dispatcher
   ( tmux() { return 0; }; have() { return 0; }; _osrc_disk_session_gate() { return 0; }

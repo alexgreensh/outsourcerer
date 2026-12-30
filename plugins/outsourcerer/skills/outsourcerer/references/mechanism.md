@@ -245,7 +245,7 @@ Pick a different model for a single call (flexible, overrides the default):
 
 **Separate tasks get separate sessions.** The tmux session name is derived from the working directory, so a `session start` in one repo can never clobber a concurrent live session in another (each `start` kills only its own name). `read`/`send`/`model`/`stop` run from the same `$PWD` and resolve the same session automatically. To run two isolated sessions in ONE directory, set `OUTSOURCERER_TMUX=<name>` explicitly for each. (`-p` modes were always isolated, each call is its own process.)
 ```
-.../outsourcerer.sh session start [-m MODEL]   # launches the model's native TUI in $PWD (alias picks the lane; devin default; trust gate skipped)
+.../outsourcerer.sh session start [-m MODEL] ["<task>"]   # sends the task once the prompt is ready (rc 1 if it did not land); launches the model's native TUI in $PWD (alias picks the lane; devin default; trust gate skipped)
 .../outsourcerer.sh session read               # capture current pane (wait ~8s after start)
 .../outsourcerer.sh session send "your prompt"
 .../outsourcerer.sh session read               # read the response

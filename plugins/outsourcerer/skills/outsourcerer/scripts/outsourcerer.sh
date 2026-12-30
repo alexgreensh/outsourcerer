@@ -10570,9 +10570,10 @@ run_job() {
   # indistinguishable from a hung one), so the only correct fix is a window wide enough to outlast a
   # legitimate completion; the HARD cap stays the real backstop for a truly wedged run. The floor never
   # LOWERS a window a slower tier already set. Override: OSRC_DEVIN_STALL_KILL (0 disables the floor).
-  if [ "$prov" = "devin" ] || [ "$lane" = "dv" ]; then
-    local _dsk="${OSRC_DEVIN_STALL_KILL:-1800}"
-    case "$_dsk" in ''|*[!0-9]*) _dsk=1800 ;; esac
+  # agy -p prints only at the end too: its window outlasts the wait agy itself is given.
+  if [ "$prov" = "devin" ] || [ "$lane" = "dv" ] || [ "$lane" = gmnative ]; then
+    local _dsk="${OSRC_DEVIN_STALL_KILL:-1800}"; [ "$lane" != gmnative ] || _dsk="${OSRC_AGY_STALL_KILL:-1900}"
+    case "$_dsk" in ''|*[!0-9]*) _dsk=1900 ;; esac
     [ "$_dsk" -gt 0 ] && [ "$kill" -lt "$_dsk" ] 2>/dev/null && kill="$_dsk"
     [ "$hard" -lt "$kill" ] 2>/dev/null && hard="$kill"   # hard cap must never sit below the stall floor
   fi
@@ -12417,7 +12418,7 @@ delegate_gmnative() {
     _tier_banner "antigravity-agy (keyless)" "$atok" "$ttier" "$posture | $(_lane_cost_disclosure gm)"
     # agy has no --output-format json; the supervisor watches plain-stdout byte growth and the bg
     # path derives last.txt from out.log, so no stream flags are needed. --print-timeout caps waits.
-    local aeff aeffflag=(); aeff="$(_agy_effort "$atok" "${EFFORT:-medium}")"
+    local _await aeff aeffflag=(); _await="$(_agy_print_wait)"; aeff="$(_agy_effort "$atok" "${EFFORT:-medium}")"
     if [ -n "$aeff" ]; then
       aeffflag=(--effort "$aeff")
     elif [ -n "${EFFORT:-}" ]; then
@@ -12436,7 +12437,7 @@ delegate_gmnative() {
     local _aerr _tmp_base="${TMPDIR:-/tmp}" _prev_int _prev_term; _aerr="$(mktemp "${_tmp_base%/}/osrc-agy.XXXXXX")"; _AGY_ACTIVE_ERR="$_aerr"
     _prev_int="$(trap -p INT)"; _prev_term="$(trap -p TERM)"; trap '_agy_delegate_abort 130' INT; trap '_agy_delegate_abort 143' TERM
     _keycard_exec agy env "${AGY_ENV_ARGS[@]}" agy -p "$wrapped" ${AGY_TRUST_FLAGS[@]+"${AGY_TRUST_FLAGS[@]}"} ${aflag[@]+"${aflag[@]}"} --model "$atok" ${aeffflag[@]+"${aeffflag[@]}"} \
-        --print-timeout "${OSRC_AGY_PRINT_TIMEOUT:-5m}" 2> "$_aerr" || rc=$?
+        --print-timeout "$_await" 2> "$_aerr" || rc=$?
     [ -s "$_aerr" ] && cat "$_aerr" >&2
     # Self-heal the effort/model mismatch: some agy builds treat a concrete id (e.g. `gemini-3.5-flash`)
     # as effort-less and hard-reject the --effort pair ("--effort is not supported for model ..."). The
@@ -12452,14 +12453,14 @@ delegate_gmnative() {
       printf '>>> [gemini] agy rejected --effort for "%s"; retrying once without it (the model runs at its own default).\n' "$atok" >&2
       aeffflag=(); rc=0; : > "$_aerr"
       _keycard_exec agy env "${AGY_ENV_ARGS[@]}" agy -p "$wrapped" ${AGY_TRUST_FLAGS[@]+"${AGY_TRUST_FLAGS[@]}"} ${aflag[@]+"${aflag[@]}"} --model "$atok" \
-          --print-timeout "${OSRC_AGY_PRINT_TIMEOUT:-5m}" 2> "$_aerr" || rc=$?
+          --print-timeout "$_await" 2> "$_aerr" || rc=$?
       [ -s "$_aerr" ] && cat "$_aerr" >&2
     fi
     if grep -qi 'timeout waiting for response' "$_aerr" 2>/dev/null; then
       printf '>>> [gemini] the keyless Antigravity lane accepted the request and never answered (model and login both resolved, so this is the Antigravity backend, not your prompt).\n' >&2
       printf '>>>   check      : %s doctor  — it probes this lane for real rather than assuming the installed CLI works.\n' "$0" >&2
       printf '>>>   fall back  : use a different lane entirely (-m glm spends Devin plan limits; gemini-cli itself is retired — agy is the only Gemini vehicle).\n' >&2
-      printf '>>>   tune       : OSRC_AGY_PRINT_TIMEOUT=%s was the wait; lower it to fail faster while this lane is unhealthy.\n' "${OSRC_AGY_PRINT_TIMEOUT:-5m}" >&2
+      printf '>>>   tune       : OSRC_AGY_PRINT_TIMEOUT=%s was the wait; lower it to fail faster while this lane is unhealthy.\n' "$_await" >&2
       rc="${rc:-124}"; [ "$rc" = "0" ] && rc=124
     elif [ "${rc:-0}" -ne 0 ] && grep -qiE 'invalid model selection|not recognized as a known model|not supported for model' "$_aerr" 2>/dev/null; then
       # agy refused the id. Its catalog moved under us (or a pin names a retired id): drop the cached
@@ -16143,8 +16144,9 @@ session() {
       _owner_record "$SESSION_NAME" || { _session_launch_cleanup "$SESSION_NAME" owner-failed; die "cannot register owner for $SESSION_NAME"; }
       echo "Started tmux session '$SESSION_NAME' running $PROVIDER (model: $MODEL) in $PWD."
       echo "Give it ~8s to boot, then:  $0 session read   |   $0 session send \"…\"   |   $0 session answer [y|n|<i>|<label>]   |   $0 session control <interrupt|exit|relaunch>   |   $0 session clear   |   $0 session model [name]   |   $0 session stop"
-      _osrc_done_start "$SESSION_NAME" "$_done_when" "$PWD"; _session_unsent_text ${REST[@]+"${REST[@]}"}
+      _osrc_done_start "$SESSION_NAME" "$_done_when" "$PWD"
       echo "To be woken when it needs you: after each session send, keep ONE '$0 supervise' running as a background command (it covers every run you own)."
+      _session_start_task ${REST[@]+"${REST[@]}"} || return 1
       ;;
     send)
       _session_parse_allow_effort "$@"; set -- "${_AE_ARGS[@]+"${_AE_ARGS[@]}"}"; [ -n "${1:-}" ] || die "session send needs text"

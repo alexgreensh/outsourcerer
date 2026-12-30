@@ -68,10 +68,23 @@ SESSION_NAME=idle _session_registry_append start claude claude-opus-5-6 "" start
 _session_endpoint_settle idle claude claude-opus-5-6 "" 1 2>/dev/null \
   && no "a pane with nothing running was called live" || ok "a pane with nothing running is still refused"
 
-out="$(SESSION_NAME=s1; _session_unsent_text "Read the brief" 2>&1)"
-grep -q 'NOT SENT.*Read the brief' <<<"$out" && grep -q 'OUTSOURCERER_TMUX=s1 .*session send' <<<"$out" && [ -z "$(_session_unsent_text 2>&1)" ] \
-  && ok "a task given to session start is reported as not sent" || no "unsent text: [$out]"
-[ "$(grep -c '; _session_unsent_text \${REST' "$SRC")" = 2 ] && ok "both kinds of session start say it" || no "a session start drops text silently"
+# A task given to `session start` goes through `session send` once the prompt box is ready.
+printf '#!/usr/bin/env bash\nprintf "%%s|" "$OUTSOURCERER_TMUX" "$@" > "%s/sent"\n[ ! -e "%s/refuse" ] || { echo "ERROR: menu open"; exit 1; }\necho "sent (verified: test)"\n' "$TMP" "$TMP" > "$TMP/send.sh"
+start_task() ( # <screen states, one per look> <task words>
+  local states="$1"; shift; printf '%s\n' $states > "$TMP/states"; SESSION_NAME=s1; SCRIPT_PATH="$TMP/send.sh"; sleep() { :; }
+  osrc_screen_state() { head -1 "$TMP/states"; [ "$(wc -l < "$TMP/states")" -le 1 ] || { tail -n +2 "$TMP/states" > "$TMP/st2"; mv "$TMP/st2" "$TMP/states"; }; }
+  OSRC_SESSION_READY_TRIES=5; _session_start_task "$@" 2>&1 )
+rm -f "$TMP/sent"; out="$(start_task "unknown working composer" 'Read "the" brief')"; rc=$?
+[ "$rc" = 0 ] && [ "$(cat "$TMP/sent")" = 's1|session|send|Read "the" brief|' ] && grep -q '^Task sent (verified' <<<"$out" \
+  && ok "a task given to session start is sent when the prompt box is ready" || no "start task: rc=$rc [$out] [$(cat "$TMP/sent" 2>/dev/null)]"
+rm -f "$TMP/sent"; out="$(start_task approval 'Read the brief')"; rc=$?
+[ "$rc" = 1 ] && [ ! -e "$TMP/sent" ] && grep -q 'NOT SENT.*Read the brief' <<<"$out" && grep -q 'OUTSOURCERER_TMUX=s1 .*session send' <<<"$out" \
+  && ok "a start-up question keeps the task out, and the command says so" || no "start task at a question: rc=$rc [$out]"
+out="$(start_task unknown 'Read the brief')"; rc=$?; [ "$rc" = 1 ] && [ ! -e "$TMP/sent" ] && ok "a session that never gets ready is reported" || no "never ready: rc=$rc [$out]"
+touch "$TMP/refuse"; out="$(start_task composer 'Read the brief')"; rc=$?
+[ "$rc" = 1 ] && grep -q 'NOT SENT' <<<"$out" && grep -q 'menu open' <<<"$out" && ok "a refused send is reported with its reason" || no "refused send: rc=$rc [$out]"
+rm -f "$TMP/sent"; out="$(start_task composer)"; rc=$?; [ "$rc" = 0 ] && [ -z "$out" ] && [ ! -e "$TMP/sent" ] && ok "a start without a task sends nothing" || no "bare start: rc=$rc [$out]"
+[ "$(grep -c '_session_start_task \${REST\|_session_unsent_text \${REST' "$SRC")" = 2 ] && ok "both kinds of session start handle the task" || no "a session start drops its task silently"
 
 # The recorded helper ends after the launch was accepted: the next check finds the engine instead of closing the session.
 printf '#!/usr/bin/env bash\nwhile :; do sleep 1; done\n' > "$TMP/bin/claude"; chmod +x "$TMP/bin/claude"
@@ -83,6 +96,16 @@ renew_case() { # <session> <program> -> the session's last event after the check
   _session_registry_reap_dead; _session_registry_last_event "$1" | jq -r .event
 }
 [ "$(renew_case late "$TMP/bin/claude")" = start ] && _managed_endpoint_live late late && ok "an engine that started late is put on record" || no "a healthy session was closed after its launch"
+registry_edit() { jq -c --arg s "$1" "if .session_id==\$s then $2 else . end" "$OSRC_SESSION_REGISTRY" > "$TMP/reg" && cat "$TMP/reg" > "$OSRC_SESSION_REGISTRY"; }
+renew() { _session_engine_renew "$1" "tmux:$1" "$(shell_pid "$1")" "$(_pid_start_identity "$(shell_pid "$1")")"; }
+renew late && ok "the running engine can be put on record again" || no "a valid renewal was refused"
+SESSION_NAME=late _session_registry_end stop >/dev/null 2>&1
+! renew late && [ "$(_session_registry_last_event late | jq -r .event)" = end ] && ok "a stopped session is not brought back" || no "a renewal revived a stopped session"
+: > "$TMP/claude.log"; [ "$(renew_case reader "tail -f $TMP/claude.log")" = end ] && ok "a program that only names the CLI in its arguments is not the engine" || no "tail was taken for claude"
+tmux new-session -d -s old "exec bash --norc --noprofile -i"; tmux send-keys -t old "$TMP/bin/claude" Enter; wait_child "$(shell_pid old)" claude >/dev/null
+SESSION_NAME=old _session_registry_append start claude claude-opus-5-6 "" started launch "" 1 >/dev/null 2>&1
+registry_edit old '.ts=(now-660|todateiso8601)'; SESSION_NAME=old _session_registry_append effort claude claude-opus-5-6 high advisory advisory "" 1 >/dev/null 2>&1
+! renew old && ok "later events do not extend the ten minutes" || no "an effort change reopened the window"
 [ "$(renew_case other 'sleep 43')" = end ] && ok "another program in the pane is not the engine" || no "an unrelated program kept the session open"
 
 PROVIDER=claude; PERM_PROFILE=safe; SESSION_NAME=toolong

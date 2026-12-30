@@ -41,11 +41,25 @@ _sg_print_unguarded() {
   return 0
 }
 
+# stdin "<id> <age>" -> the lines whose owner has no live `supervise` or `wait` covering them.
+_unwatched_drop_covered() {
+  local id age f sid cover
+  while read -r id age; do
+    for f in "$OSRC_HOME"/owners/*/"$id"; do
+      [ -e "$f" ] || continue
+      sid="${f%/*}"; sid="${sid##*/}"; cover="$(_sv_armed_cover "$sid" 2>/dev/null)"
+      grep -qxF -e '*' -e "$id" <<<"${cover// /$'\n'}" && continue 2
+    done
+    printf '%s %s\n' "$id" "$age"
+  done
+}
+
 # _warn_unwatched -> loud, actionable notice on stderr when live jobs are going unobserved.
 _warn_unwatched() {
   type _ws_refresh >/dev/null 2>&1 && _ws_refresh   # an installed watcher follows this plugin copy (lib/watchsvc.sh)
   _sg_print_unguarded
   local out n; out="$(_unwatched_jobs)"; [ -n "$out" ] || return 0
+  out="$(_unwatched_drop_covered <<<"$out")"; [ -n "$out" ] || return 0
   n="$(printf '%s\n' "$out" | wc -l | tr -d ' ')"
   printf '>>> [outsourcerer] %s job(s) are RUNNING and nobody has looked at them:\n' "$n" >&2
   printf '%s\n' "$out" | while read -r _i _a; do

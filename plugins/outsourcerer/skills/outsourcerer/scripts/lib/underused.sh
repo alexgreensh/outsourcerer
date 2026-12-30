@@ -61,8 +61,8 @@ _osrc_fo_launch_nudge() {
     "${r%% *}" "${r##* }" "$0" "$(printf '%s' "$id" | cut -c1-58)" "$(_osrc_fo_split_path "$id")" >&2
 }
 
-# _osrc_fo_session_nudge <start|send> [args...]: `session start` takes no task, so the brief usually
-# arrives on `session send`; keyed by session name so supervise's EVENT underused sees the split too.
+# _osrc_fo_session_nudge <start|send> [args...]: the brief arrives with
+# `session start "<task>"` or `session send`; keyed by session name so supervise's EVENT underused sees the split too.
 _osrc_fo_session_nudge() {
   local sub="${1:-}"; shift 2>/dev/null || return 0
   case "$sub" in start|send) [ $# -gt 0 ] && _osrc_fo_launch_nudge "${SESSION_NAME:-}" "$@" ;; esac
@@ -82,10 +82,10 @@ _wake_on_finish_hint() {
 
 # ---------------------------------------------------------------- live: EVENT underused
 
-# _sv_uu_once <state-dir> <key> <now> -> rc0 when <key> was not reported within the remind window.
+# _sv_uu_once <state-dir> <key> <now> [seconds] -> rc0 when <key> was not reported within the remind window.
 _sv_uu_once() {
   local f="$1/underused.seen" rm last
-  rm="${OSRC_SUPERVISE_UNDERUSED_REMIND:-1800}"; case "$rm" in ''|*[!0-9]*) rm=1800 ;; esac
+  rm="${4:-${OSRC_SUPERVISE_UNDERUSED_REMIND:-1800}}"; case "$rm" in ''|*[!0-9]*) rm=1800 ;; esac
   last="$(awk -F '\t' -v k="$2" '$1 == k { v = $2 } END { print v + 0 }' "$f" 2>/dev/null)"
   [ -n "$last" ] && [ "$last" -gt 0 ] && [ $(( $3 - last )) -lt "$rm" ] && return 1
   { awk -F '\t' -v k="$2" -v c="$(( $3 - 86400 ))" '$1 != k && $2 + 0 >= c' "$f" 2>/dev/null; printf '%s\t%s\n' "$2" "$3"; } > "$f.tmp" \
@@ -132,7 +132,7 @@ _sv_underused() {
   cap="$(_osrc_fp_max_parallel "" 2>/dev/null)"
   [ -n "$cap" ] && [ "$live" -lt "$cap" ] || return 0
   key="lane:$split"
-  _sv_uu_once "$dir" "$key" "$now" || return 0
+  _sv_uu_once "$dir" "$key" "$now" 86400 || return 0   # said once: keeping the work in one lane is an answer
   _sv_append underused "$split" "one lane carries $(grep -c '^d[0-9]' "$(_osrc_fo_split_path "$split")") deliverables while $live of $cap lanes run; split them into parallel lanes" \
     "$SCRIPT_PATH plan start split-$(printf '%s' "$split" | cut -c1-58) $(_osrc_fo_split_path "$split")" supervise "$sid"
 }

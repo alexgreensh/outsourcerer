@@ -365,3 +365,11 @@ _session_launch_gm() {
   SESSION_LAUNCH=(env "${AGY_ENV_ARGS[@]}" "$gveh" ${AGY_TRUST_FLAGS[@]+"${AGY_TRUST_FLAGS[@]}"})
   if [ "$MODEL_EXPLICIT" = "1" ]; then SESSION_LAUNCH+=(--model "$MODEL"); fi
 }
+
+# How long `agy -p` waits for its answer. Someone at a terminal gets five minutes; a supervised job has its own
+# watchdog and long reviews need more, so it gets thirty.
+_agy_print_wait() {
+  if [ -n "${OSRC_AGY_PRINT_TIMEOUT:-}" ]; then printf '%s\n' "$OSRC_AGY_PRINT_TIMEOUT"
+  elif [ -n "${OSRC_JOB_DIR:-}" ]; then printf '30m\n'
+  else printf '5m\n'; fi
+}
