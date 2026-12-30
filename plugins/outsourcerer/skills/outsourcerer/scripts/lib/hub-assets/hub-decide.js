@@ -94,45 +94,103 @@
       // Ids carry the owning session: two sessions' D1 on one merged card stay distinct (focus, deep links).
       const o = (d.owner || p.id) + '-' + d.id, c = el('div', 'card dec'); c.id = 'dec-' + o;
       c.dataset.wait = 'd:' + (d.owner || p.id) + '--' + d.id; c.tabIndex = -1;   // n / p / 1-9 / Enter (hub-attn.js)
-      c.append(tags(d), el('span', 'q', d.q));
-      // A card stands on its own: what this is about, the orchestrator's pick, how long it waits.
-      if (d.why) c.append(el('p', 'dwhy', d.why));
-      if (d.rec) { const r = el('p', 'drec'); r.append(el('b', null, 'My pick: '), document.createTextNode(String(d.rec).replace(/^\s*(my|our|the) (pick|recommendation)( is|:)\s*/i, ''))); c.append(r); }
-      if (!d.why && !d.rec && !(d.options || []).length) c.append(el('p', 'dwhy', 'This question came without background. Ask ' + (p.name || 'that session') + ' what it needs, or answer below.'));
-      const asked = Date.parse(d.askedAt || ''), mins = isNaN(asked) ? -1 : Math.round((Date.now() - asked) / 60000);
-      const meta = [d.when ? (/^(before|by|after|now|today|when|once|at|on|until)\b/i.test(d.when) ? 'Needed ' : 'Needed by ') + d.when : '', mins >= 0 ? 'Asked ' + (mins < 60 ? mins + ' min' : mins < 2880 ? Math.floor(mins / 60) + ' h' : Math.floor(mins / 1440) + ' days') + ' ago' : ''].filter(Boolean).join(' · ');
-      if (meta) c.append(el('span', 'mono', meta));
-      if (d.mainWait) return c;
-      const dsi = window.OSRC_HUB_CLEAN && window.OSRC_HUB_CLEAN.decStale ? window.OSRC_HUB_CLEAN.decStale(p, d) : null;
-      if (dsi) { c.classList.add('stale'); c.append(el('p', 'dec-stale', dsi.text)); }
-      const a = el('div', 'ans'); const opts = el('div', 'opts');
-      const version = d.revision || d.q, draft = (d.owner || p.id) + '--' + d.id;
-      if (forms[draft] && forms[draft].version !== version) delete forms[draft];
-      const key = (d.owner || p.id) + '--' + d.id, f = forms[key] || (forms[key] = { version, choice: '', note: '', msg: '', err: false }); f.btns = [];
-      (d.options || []).forEach((opt, i) => {
-        const b = el('button', 'opt', opt); b.type = 'button'; b.id = 'opt-' + o + '-' + i; b.setAttribute('aria-pressed', String(opt === f.choice));
-        b.addEventListener('click', () => { f.choice = f.choice === opt ? '' : opt; f.btns.forEach((x) => x.setAttribute('aria-pressed', String(x.textContent === f.choice))); sync(); });
-        f.btns.push(b); opts.appendChild(b);
+      const V = window.OSRC_HUB_VIEW;
+      const version = JSON.stringify([d.revision, d.q]), key = (d.owner || p.id) + '--' + d.id;
+      if (forms[key] && forms[key].version !== version) delete forms[key];
+      const sent = ctx.answerOf?.(p, d);
+      const f = forms[key] ||= { version, choice: sent?.choice || '', note: sent?.note || '' };
+      if (sent && !f.changing) {
+        delete c.dataset.wait;
+        c.className = 'sent';
+        const change = el('button', '', 'Change');
+        change.addEventListener('click', () => {
+          f.choice = sent.choice || ''; f.note = sent.note || '';
+          f.changing = f.open = true; ctx.flush(true);
+        });
+        c.append(el('span', '', 'Sent: ' + [sent.choice, sent.note].filter(Boolean).join(' · ')), change);
+        return c;
+      }
+      const title = el('button', 'q', d.q);
+      title.id = 'tp-' + o;
+      const risk = V?.irreversible(d) ? 'Cannot be undone' : { paid: 'Costs money', publish: 'Public release' }[d.risk];
+      const meta = el('div', 'meta');
+      if (ctx.home) {
+        const project = el('button', 'text-link', p.name);
+        project.addEventListener('click', () => ctx.go(p.id, o));
+        meta.append(project);
+      }
+      const age = V?.age(d.askedAt);
+      if (age) meta.append(el('span', '', 'Asked ' + age));
+      if (risk) meta.append(el('strong', '', risk));
+      const opts = el('div', 'opts'), body = el('div', 'ans');
+      const reveal = open => {
+        f.open = open;
+        body.hidden = !open;
+        title.setAttribute('aria-expanded', String(open));
+      };
+      title.addEventListener('click', () => reveal(!f.open));
+      reveal(!!f.open);
+      c.append(title, meta, opts, body);
+      const info = [d.weight, ...(Array.isArray(d.affects) ? d.affects : []), d.when && 'Needed ' + d.when].filter(Boolean);
+      if (info.length) body.append(el('p', 'meta', info.join(' · ')));
+      if (d.why) body.append(el('p', 'dwhy', d.why));
+      const pick = String(d.rec || '').replace(/^\s*(my|our|the) (pick|recommendation)( is|:)\s*/i, '').trim();
+      if (pick) body.append(el('p', 'drec', 'My pick: ' + pick));
+      const choices = (Array.isArray(d.options) ? d.options : []).filter(opt => typeof opt === 'string' && opt.trim());
+      if (!choices.length && pick && pick.length <= 80) choices.push(pick);
+      const buttons = choices.map((opt, i) => {
+        const b = el('button', 'opt', opt);
+        b.id = 'opt-' + o + '-' + i;
+        b.addEventListener('click', () => {
+          f.choice = f.choice === opt ? '' : opt;
+          reveal(true);
+          sync();
+        });
+        opts.append(b);
+        return b;
       });
+      const write = el('button', 'write', choices.length ? 'Other answer' : 'Write an answer');
+      write.addEventListener('click', () => { reveal(true); ta.focus(); });
+      const dismiss = el('button', 'dismiss', 'No longer needed');
+      const confirmBox = el('div', 'actions');
+      const yes = el('button', '', 'Confirm'), cancel = el('button', '', 'Cancel');
+      function confirmDismiss(value) { f.confirm = value; confirmBox.hidden = !value; dismiss.hidden = !!value; }
+      dismiss.addEventListener('click', () => confirmDismiss(true));
+      cancel.addEventListener('click', () => confirmDismiss(false));
+      confirmBox.append(el('span', '', 'Send “No longer needed” as your answer?'), yes, cancel);
+      confirmDismiss(!!f.confirm);
+      opts.append(write, dismiss, confirmBox);
       const ta = document.createElement('textarea'); ta.id = 'note-' + o; ta.placeholder = 'Anything to add, or your own answer'; ta.setAttribute('aria-label', 'Note'); ta.setAttribute('dir', 'auto');
       ta.dataset.k = key; ta.value = f.note; if (f.h) ta.style.height = f.h; if (f.top) requestAnimationFrame(() => { ta.scrollTop = f.top; });
-      const go2 = el('button', 'go'); go2.append(ic('send'), document.createTextNode('Send answer')); go2.type = 'button'; go2.id = 'send-' + o;
+      const go2 = el('button', 'go', 'Send answer'); go2.id = 'send-' + o;
       const st = el('span', 'saved'); st.setAttribute('aria-live', 'polite');
-      const sync = () => { go2.disabled = !db || (!f.choice && !ta.value.trim()); };
-      const say = (m, err) => { f.msg = m; f.err = !!err; st.textContent = m; st.classList.toggle('err', !!err); };
-      ta.addEventListener('input', () => { f.note = ta.value; sync(); }); sync(); say(f.msg, f.err);
-      if (!db) st.textContent = 'Answering works when you are signed in on claude.ai.';
-      go2.addEventListener('click', async () => {
-        go2.disabled = true; say('Saving…'); saving++;   // renders hold while a send is in flight
+      function sync() {
+        buttons.forEach((b, i) => b.setAttribute('aria-pressed', String(choices[i] === f.choice)));
+        go2.disabled = !!f.saving || !db || (!f.choice && !ta.value.trim());
+        for (const b of [...buttons, ta, yes, cancel, dismiss]) b.disabled = !!f.saving;
+      }
+      const say = (m, err) => { f.msg = m; f.err = !!err; st.textContent = V ? V.plain(m) : m; st.classList.toggle('err', !!err); };
+      ta.addEventListener('input', () => { f.note = ta.value; sync(); }); sync(); say(f.msg || '', f.err);
+      async function send(close) {
+        if (f.saving) return;
+        f.saving = true; saving++; reveal(true); sync(); say('Saving…');
+        const answer = { project: d.owner || p.id, decision: d.id, question: d.q, revision: d.revision || null,
+          choice: close ? 'No longer needed' : f.choice, note: close ? '' : ta.value.trim(), at: new Date().toISOString() };
         try {
-          await db.doc('answers/' + (d.owner || p.id) + '--' + d.id).set({ project: d.owner || p.id, decision: d.id, question: d.q, revision: d.revision || null, choice: f.choice, note: ta.value.trim(), at: new Date().toISOString() });
-          say('Saved. Your orchestrator reads it when it checks Mission Control.'); delete forms[key];
-        } catch (e) { say(e && e.timeout ? 'Not sent, try again' : 'Not saved: ' + ((e && e.message) || 'try again'), true); sync(); }
-        finally { saving--; ctx.flush(!c.isConnected); }   // navigated away mid-send: re-render so the live card shows the outcome
-      });
-      a.append(opts, ta, go2, st); c.appendChild(a);
-      const previous = past(d); if (previous) c.append(previous);
-      if (db && db.card) c.append(controls(p, d, f));
+          const result = await db.doc('answers/' + key).set(answer);
+          ctx.sent?.(key, result?.answer || answer);
+          say('Saved.'); delete forms[key];
+        } catch (e) {
+          say(e?.timeout ? 'Not sent, try again' : 'Not saved: ' + (e?.message || 'try again'), true);
+        } finally {
+          saving--; f.saving = false; sync(); ctx.flush(!f.err || !c.isConnected);
+        }
+      }
+      go2.addEventListener('click', () => send(false));
+      yes.addEventListener('click', () => send(true));
+      body.append(ta, go2, st);
+      const previous = past(d); if (previous) body.append(previous);
+      if (db && db.card && !sent) body.append(controls(p, d, f));
       return c;
     }
 

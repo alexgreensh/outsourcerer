@@ -25,83 +25,106 @@
   }
   window.OSRC_HUB_STAGE = stage;
 
-  const GROUPS = [['you', 'Waiting on you'], ['failed', 'Failed'], ['work', 'Being built'], ['review', 'In review'], ['wait', 'Not moving yet'], ['done', 'Finished']];
-  const WHY = { approval: 'waiting for your approval', question: 'asked a question', proof: 'proof failed three times', review: 'the review gave no verdict',
-    stalled: 'stalled, and the nudge did not help', limit: 'hit a usage limit' };
-  const CAP = 8;
-  // A chip that only repeats its group's name is noise; "Fixing review" or "Ready to merge" is news.
-  const PLAIN = /^(building|running|working|review|in review|done|merged|failed)$/i;
   // One track run as several pieces (plan, build, speed, review) is one row that names its pieces.
   function join(xs) {
     const seen = new Map();
-    xs.forEach((l) => { const k = [l.orch].concat(l.session || l.unnamed || l.team ? l.id : [l.short, l.status, l.pct]).join('\n'); if (seen.has(k)) seen.get(k).push(l); else seen.set(k, [l]); });
+    xs.forEach((l) => { const k = [l.orch].concat(l.session || l.unnamed || l.team || l.attention === 'question' || l.attention === 'approval' ? l.id : [l.short, l.status, l.pct, l.attention]).join('\n'); if (seen.has(k)) seen.get(k).push(l); else seen.set(k, [l]); });
     return [...seen.values()].map((ls) => (ls.length < 2 ? ls[0] : Object.assign({}, ls[0], { pieces: ls })));
   }
 
-  // How many tracks stand at each step of the board's flow. The step that names the status gets it; a status
-  // no step names goes to the first step holding a word of the same stage, so no track goes missing.
-  function steps(flow, lanes) {
-    const words = flow.map((s) => (s && Array.isArray(s.match) ? s.match : []).map((w) => String(w).toLowerCase())), out = flow.map(() => []);
-    join(lanes).forEach((l) => {
-      const w = String(l.status || 'Building').trim().toLowerCase(), g = stage(l); let i = words.findIndex((m) => m.includes(w));
-      if (i < 0) i = words.findIndex((m) => m.some((x) => stage({ status: x }) === g));
-      if (i >= 0) out[i].push(l);
-    });
-    return out;
-  }
 
-  window.OSRC_HUB_WORK = function (ctx) {
-    const { el, chip, refs, fold, pctOk } = ctx;
-
-    function row(p, l, g) {
-      const li = el('li', 'wrow g-' + g); const key = p.id + '--' + (l.orch && l.orch !== p.id ? l.orch + '--' : '') + l.id; li.id = 'lane-' + key; li.tabIndex = 0;
-      if (g === 'you') { li.dataset.wait = 'l:' + key; li.tabIndex = -1; }
-      const st = String(l.status || (g === 'work' ? 'Building' : '')), long = st.length > 22;   // a sentence is a note, not a label
-      const main = el('div', 'w-main'), nm = el('span', 'w-nm', l.short || l.id); main.append(nm);
-      const rf = refs(l.repo || p.repo, [l.issues, l.prs].filter(Boolean).join(' ')); if (rf) nm.append(rf);
-      const themes = p.themes || [], uniq = (xs) => [...new Set(xs.filter(Boolean))].join(', '), ls = l.pieces || [l];
-      const th = uniq(ls.map((x) => x.theme && ((themes.find((t) => t.k === x.theme) || {}).t || (themes.length ? '' : x.theme))));
-      const sub = [g === 'you' ? WHY[l.attention] : '', long ? st : '', l.pieces ? l.pieces.length + ' pieces' + (th ? ': ' + th : '') : th, uniq(ls.map((x) => x.model))].filter(Boolean).join(' · ');
-      if (sub) main.append(el('span', 'w-sub', sub));
-      if (l.team && Array.isArray(l.team.workers)) {
-        const t = l.team;
-        const cash = Number(t.cap) > 0 ? ' · $' + t.spent + '/$' + t.cap : '';
-        main.append(el('span', 'w-sub', 'Team · ' + t.used + '/' + t.total + ' started · ' + t.limit + ' at once' + cash));
-        t.workers.forEach((w) => main.append(el('span', 'w-sub',
-          '↳ ' + [w.name, w.model, w.state, w.exit == null ? '' : 'exit ' + w.exit].filter(Boolean).join(' · '))));
+  function refs(box, repo, raw, pr, el) {
+    const known = /^[\w.-]+\/[\w.-]+$/.test(repo || '');
+    for (const n of new Set(String(raw || '').match(/\d+/g) || [])) {
+      const a = el(known ? 'a' : 'span', 'ref', (pr ? 'PR #' : 'Issue #') + n);
+      if (known) {
+        a.href = 'https://github.com/' + repo + (pr ? '/pull/' : '/issues/') + n;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
       }
-      const side = el('div', 'w-side');
-      if (g !== 'done' && g !== 'wait' && pctOk(l)) side.append(el('span', 'w-pct', l.pct + '%'));   // "merged, 95%" says two things at once
-      if (st && !long && !PLAIN.test(st)) side.append(chip(st.charAt(0).toUpperCase() + st.slice(1)));
-      if (l.session && g !== 'done') side.append(ctx.openBtn(p, l));
-      li.append(main, side); ctx.detail(li, l);
-      li.setAttribute('aria-label', [l.short || l.id, st, g === 'you' && WHY[l.attention]].filter(Boolean).join(', '));
+      box.append(a);
+    }
+  }
+  function builder(l) {
+    if (l.builder || l.provider) return l.builder || l.provider;
+    const model = String(l.model || '');
+    if (/gpt|codex/i.test(model)) return 'Codex';
+    if (/opus|sonnet|haiku|claude/i.test(model)) return 'Claude';
+    return model.split(/[\s/]/)[0] || 'Builder unknown';
+  }
+  function work({ el, ic, fold }) {
+    const V = window.OSRC_HUB_VIEW;
+    function row(p, l, group) {
+      const key = [p.id, l.orch || '', l.id].join('--');
+      const li = el('li', 'wrow'), bar = el('div', 'task-line');
+      const more = el('div', 'task-detail'), pieces = l.pieces || [l];
+      const raw = l.unnamed ? 'Unnamed task' : l.short || l.title || 'Task';
+      const name = raw.replace(/^to (?:opus|sonnet|gpt|codex)\S*\s+(\w)/i, (_, c) => c.toUpperCase()).replace(/^Orch$/, 'Coordination');
+      const b = el('button', 'task');
+      b.id = 'lane-' + key;
+      more.id = 'detail-' + key;
+      b.setAttribute('aria-controls', more.id);
+      function expand(open) {
+        more.hidden = !open;
+        b.setAttribute('aria-expanded', String(open));
+      }
+      expand(window.OSRC_HUB_FOLD.get(more.id));
+      b.addEventListener('click', () => {
+        window.OSRC_HUB_FOLD.set(more.id, more.hidden);
+        expand(more.hidden);
+      });
+      const status = group === 'stuck' ? [V.reason(l), V.age(V.movement(l))].filter(Boolean).join(' · ') :
+        l.status || (group === 'finished' ? 'Finished' : group === 'waiting' ? 'Not started' : 'In progress');
+      const label = el('span');
+      label.append(el('strong', '', name), el('span', 'meta', [...new Set(pieces.map(builder)), status,
+        group === 'progress' && Number.isFinite(l.pct) ? l.pct + '%' : ''].filter(Boolean).join(' · ')));
+      b.append(ic('chevron-right'), label);
+      bar.append(b);
+      for (const part of pieces) {
+        const repo = part.repo || p.repo || p.history?.repo;
+        refs(bar, repo, part.issues, false, el);
+        refs(bar, repo, part.prs, true, el);
+        const lines = [part.model, part.branch && 'Branch: ' + part.branch, part.reviewer && 'Reviewed by ' + part.reviewer,
+          window.OSRC_HUB_PROOF?.stamp(part), part.proof?.why, ...(part.proof?.lines || []).slice(-4), part.reviewNeedsYou?.why,
+          part.theme && p.themes?.find(t => t.k === part.theme)?.t, part.note];
+        for (const w of part.team?.workers || []) lines.push([w.name, w.model, w.state].filter(Boolean).join(' · '));
+        for (const line of lines.filter(Boolean)) more.append(el('p', '', line));
+        if (part.session && /^[a-zA-Z0-9_.:-]+$/.test(part.session)) {
+          const copy = el('button', '', 'Copy Terminal command');
+          copy.addEventListener('click', async () => {
+            const cmd = 'tmux attach -t ' + part.session;
+            try { await navigator.clipboard.writeText(cmd); copy.textContent = 'Copied'; }
+            catch { copy.textContent = cmd; }
+          });
+          more.append(copy);
+        }
+      }
+      if (!more.childElementCount) more.append(el('p', '', 'No further details yet.'));
+      li.append(bar, more);
       return li;
     }
-
-    function section(p, lanes, band) {
-      const by = {}; GROUPS.forEach(([k]) => { by[k] = []; });
-      // What waits on you comes first whatever its status says: a finished job can still need your verdict.
-      lanes.concat(p.jobsWaiting || []).forEach((l) => by[band(p, l) === 'you' ? 'you' : stage(l)].push(l));
-      GROUPS.forEach(([k]) => { if (k !== 'you') by[k] = join(by[k]); });   // each waiting one keeps its row, so rows and count agree
-      const sec = el('section', 'work'); sec.append(el('h2', null, 'The work'));
-      const n = (k) => by[k].length, line = [n('work') && n('work') + ' being built', n('review') && n('review') + ' in review', n('wait') && n('wait') + ' not moving yet', n('done') && n('done') + ' finished'].filter(Boolean).join(', ');
-      if (line) sec.append(el('p', 'sub', line + '.'));
-      GROUPS.forEach(([k, t]) => {
-        const xs = by[k]; if (!xs.length) return;
-        const list = (ys) => { const ul = el('ul', 'wlist'); ys.forEach((l) => ul.append(row(p, l, k))); return ul; };
-        const label = t + ' (' + xs.length + ')';
-        if (k === 'done' || k === 'wait') { sec.append(fold('mc-w-' + k + '-' + p.id, label, list(xs), k === 'wait' && !n('work') && !n('review'))); return; }
-        const box = el('div', 'wgroup'); box.append(el('h3', null, label), list(xs.slice(0, k === 'you' ? xs.length : CAP)));
-        if (k !== 'you' && xs.length > CAP) box.append(fold('mc-w-' + k + '-' + p.id, (xs.length - CAP) + ' more', list(xs.slice(CAP)), false));
-        sec.append(box);
-      });
-      return sec;
+    function append(main, v, group, title) {
+      const xs = v[group];
+      if (!xs.length) return;
+      const list = rows => {
+        const ul = el('ul', 'wlist');
+        for (const l of rows) ul.append(row(v.p, l, group));
+        return ul;
+      };
+      const key = 'work-' + group + '-' + v.p.id;
+      if (group === 'finished' || group === 'waiting') {
+        main.append(fold(key, title + ' (' + xs.length + ')', list(xs)));
+        return;
+      }
+      const sec = el('section', group);
+      sec.append(el('h2', '', title));
+      if (group === 'stuck') sec.append(el('p', '', 'The lead session handles these tasks.'));
+      const cap = group === 'progress' ? 8 : xs.length;
+      sec.append(list(xs.slice(0, cap)));
+      if (xs.length > cap) sec.append(fold(key, 'Show ' + (xs.length - cap) + ' more', list(xs.slice(cap))));
+      main.append(sec);
     }
-    return { section };
-  };
-  window.OSRC_HUB_WORK.steps = steps;
-  // The percentage is the newest board's. A card merged from several sessions lists more tracks than that board has.
-  window.OSRC_HUB_WORK.avg = (p) => 'Average across ' + ((p.lanes || []).length > p.boardTracks ? 'the ' + p.boardTracks + ' track' + (p.boardTracks === 1 ? '' : 's') + ' of the newest board'
-    : p.boardTracks + ' work track' + (p.boardTracks === 1 ? '' : 's'));
+    return { append };
+  }
+  window.OSRC_HUB_WORK = Object.assign(work, { join });
 })();
