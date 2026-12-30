@@ -1302,7 +1302,9 @@ A canceled or interrupted run can leave a previous stamp. Concurrent writers rep
 
 `proof/<lane>/rounds.json` counts failures across heads. The default cap is three. Only a
 verified pass clears failures automatically. The gate also requires successful proof for this
-checkout and head. Each file is replaced separately, so concurrent runs can lose a count.
+checkout and head. One run at a time saves its count and proof, under a lock per lane that a dead
+holder gives up. A failed proof is saved before its count, so a crash between them can lose that
+count but cannot leave an older pass standing.
 
 <!-- machine: proof_round; files: lib/proof.sh; start: clear; final: stopped; derived: clear retry -->
 
@@ -1312,6 +1314,7 @@ checkout and head. Each file is replaced separately, so concurrent runs can lose
 | clear | Failed check, timeout counted as failure or stale hand-in | retry | `_osrc_proof_note_fail` |
 | retry | Still under cap, duplicate key or unverified method | retry | `_osrc_proof_exec` |
 | retry | Verified pass | clear | `_osrc_proof_note_pass` |
+| stopped | Another run that was already going passes | stopped | `_osrc_proof_settle` |
 | retry | Failure reaches cap or damaged rounds on resume | stopped | `_osrc_proof_rounds` |
 | clear | Cap of one reached or damaged record after crash | stopped | `_osrc_proof_rounds` |
 | stopped | Retry refused even with an earlier good stamp | stopped | `osrc_proof_gate` |
@@ -1810,7 +1813,6 @@ The checker accepts these lines only with a reason. A passing mention of a filen
 | A sender dies after admission but before saving typing intent | The reserved id cannot replay. An in-flight sender and an abandoned reservation look alike. | Open. Decide how to prove abandonment before releasing a reservation. |
 | A stopped session loses its handoff owner or the replacement fails to start | A second automatic attempt could edit the checkout twice. The claim therefore stays closed. | Open. Check both sessions before deciding who may resume. |
 | A disk pause record disappears or loses process identities | A stopped process can outlive its receipt. | Open. Require independent process identity before manual recovery. |
-| Two proofs finish together, or a run dies between saving rounds and proof | A count may be lost or disagree with the stamp. | Open. Serialize per lane and reconcile both records together. |
 | A queue flusher dies after Enter but before removing its claim | A later flush can send twice. A damaged claim can also be skipped indefinitely. | Open. Tie the claim to a durable receipt before choosing whether to replay. |
 | Two cloud starts pass the id check together, or a launcher dies before recording its result | A session may run without a warning or a lane. Check the provider dashboard before retrying. | Open. Reserve the id before writing the shared pack and reconcile interrupted starts with the provider. |
 | A killed worker guard can leave its group alive | The slot stays occupied and shutdown reports the survivor | Confirm ownership before manual cleanup. A stale record cannot authorize a signal. |

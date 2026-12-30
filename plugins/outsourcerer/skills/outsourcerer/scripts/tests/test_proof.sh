@@ -516,6 +516,33 @@ osrc_done_set qg "check:true" "$D"
 [ "$(jq -r '.sha + " " + (.ended // false | tostring)' "$OSRC_HOME/proof/qg/base.json")" = "$keep false" ] && OSRC_LANE=qg P run --lane qg --dir "$D" >/dev/null 2>&1 \
   && ok "e control: the same lane restarted (it committed on its branch) keeps its pin and proves" || bad "e control: $(cat "$OSRC_HOME/proof/qg/base.json")"
 
+echo "=== results saved at the same time ==="
+export OSRC_PROOF_MAX_ROUNDS=20
+for i in 1 2 3 4 5 6; do ( _OSRC_LOCK_WAIT=60 _osrc_proof_note_fail together "k$i" "fail $i" >/dev/null ) & done; wait
+n="$(_osrc_proof_rounds together | jq -r .fails)"
+[ "$n" = 6 ] && ok "six failures at once count as six" || bad "six failures at once counted as $n"
+export OSRC_PROOF_MAX_ROUNDS=1
+D="$TMP/samestop"; mk "$D" 'echo "1 passed, 0 failed"'; work "$D"
+# The other run fails, and stops the lane, while this one is still testing.
+printf '%s\n' '. "$1" >/dev/null 2>&1; _osrc_proof_note_fail samestop "" "the other run failed" >/dev/null' > "$TMP/other.sh"
+out="$(P run --lane samestop --dir "$D" --cmd "OSRC_SOURCED=1 bash $TMP/other.sh $SRC; echo '1 passed, 0 failed'" 2>&1)"; r=$?
+osrc_proof_stopped samestop && [ "$r" = 4 ] && [ -f "$OSRC_HOME/proof/samestop/needs-you.json" ] && grep -q "a person must look" <<<"$out" \
+  && ok "a pass never clears a stop another run reached meanwhile" || bad "stop cleared by a pass: rc=$r $(_osrc_proof_rounds samestop) [$out]"
+unset OSRC_PROOF_MAX_ROUNDS
+D="$TMP/killed"; mk "$D" 'echo "1 passed, 0 failed"'; work "$D"; h="$(git -C "$D" rev-parse HEAD)"
+P run --lane killed --dir "$D" >/dev/null 2>&1; osrc_proof_gate killed "$h" >/dev/null && before=0 || before=1
+cat > "$TMP/dies.sh" <<'SH'
+. "$1" >/dev/null 2>&1
+eval "real_$(declare -f _osrc_proof_put)"
+_osrc_proof_put() { real__osrc_proof_put "$@" || return 1; case "$1" in */rounds.json) kill -9 $$; exit 9 ;; esac; }
+cmd_proof run --lane killed --dir "$2" --cmd false
+SH
+OSRC_SOURCED=1 bash "$TMP/dies.sh" "$SRC" "$D" >/dev/null 2>&1; r=$?
+osrc_proof_gate killed "$h" >/dev/null && after=0 || after=1
+[ "$r $before$after" = "137 01" ] && ok "a failing run killed while saving does not leave an earlier pass standing" || bad "killed run: rc=$r gate before=$before after=$after"
+out="$(P run --lane killed --dir "$D" 2>&1)"; r=$?
+[ "$r" = 0 ] && osrc_proof_gate killed "$h" >/dev/null && ok "the next run after that saves again" || bad "after a killed run: rc=$r [$out] $(ls "$OSRC_HOME/proof/killed")"
+
 echo
 echo "test_proof: $pass passed, $fail failed"
 [ "$fail" = 0 ]
