@@ -31,7 +31,36 @@ const open = new Function('answers', 'byWeight', filters + 'return openDecs;')(
 const d = { owner: 'author', id: 'D1', revision: 'new', q: 'Ready?', options: ['Yes', 'No'],
   history: [{ q: 'Earlier wording?', answer: 'Old' }] };
 const p = { id: 'project', decisions: [d] };
+async function sendAnswer() {
+  const sent = [];
+  let broken = false;
+  const S = window.OSRC_HUB_DECIDE({ el, ic: el, tags: () => el('tags'), flush() {}, db: { doc: (doc) => ({
+    set: async (body) => { if (broken) throw Error('offline'); sent.push({ doc, ...body }); } }) } });
+  const parts = (card) => { const all = card.all(); return { button: all.find((x) => x.id === 'send-author-D2'),
+    note: all.find((x) => x.tag === 'textarea'), status: all.find((x) => x.cls === 'saved') }; };
+  const ask = { owner: 'author', id: 'D2', revision: 'r1', q: 'Which day?', options: ['Friday', 'Monday'] };
+  const c = S.decCard(p, ask), one = parts(c);
+  assert.equal(one.button.disabled, true, 'nothing to send yet');
+  c.find('Friday').events.click();
+  assert.equal(one.button.disabled, false, 'a picked option can be sent');
+  one.note.input('  after lunch ');
+  broken = true;
+  await one.button.events.click();
+  assert.equal(sent.length, 0);
+  assert.equal(one.status.textContent, 'Not saved: offline');
+  assert.equal(one.button.disabled, false, 'a failed send can be tried again');
+  broken = false;
+  await one.button.events.click();
+  assert.equal(sent.length, 1);
+  const { doc, project, decision, choice, note, revision } = sent[0];
+  assert.deepEqual([doc, project, decision, choice, note, revision],
+    ['answers/author--D2', 'author', 'D2', 'Friday', 'after lunch', 'r1']);
+  assert.match(one.status.textContent, /^Saved\./);
+  assert.equal(parts(S.decCard(p, ask)).note.value, '', 'a sent answer leaves no draft');
+  assert.equal(S.busy(), false);
+}
 async function run() {
+  await sendAnswer();
   assert.equal(open(p).length, 1);
   const c = D.decCard(p, d);
   assert.ok(c.find('Earlier wording?'));
@@ -60,6 +89,6 @@ async function run() {
   assert.match(html, /decCard: \(p, d\) => D && D\.decCard\(p, d\)/);
   assert.match(html, /\.card-tools \.actions .*flex-wrap: wrap/);
   assert.match(html, /\.card-tools input, .*var\(--ink\).*var\(--card\)/);
-  console.log('PASS card DOM: history, drafts, author feedback, reminders, wake, queue counts and theme rules');
+  console.log('PASS card DOM: sending an answer, history, drafts, author feedback, reminders, wake, queue counts and theme rules');
 }
 run().catch((e) => { console.error(e); process.exitCode = 1; });
