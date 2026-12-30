@@ -27,7 +27,7 @@ WRITES = {
     "proof_stamp": r'(?P<passed>\bok=true)|(?P<failed>\bok=false)',
     "session_consent": r"printf '(granted):",
     "wake": r'(?P<queued>_state_append "\$OSRC_WAKE_QUEUE")|(?P<acked>_state_append "\$OSRC_WAKE_ACK")',
-    "connection": r'S\.(dead) = true',
+    "connection": r'S\.(dead) = true|(?P<live>S\.lastGood = now\(\))',
     "cleanup_ack": r'cleanup/(ask-ack)',
     "reminder": r'hub/(card-nag)|underused\.(seen)',
     "escalation": r'\bstatus(?::| = )"' + WORD + '"',

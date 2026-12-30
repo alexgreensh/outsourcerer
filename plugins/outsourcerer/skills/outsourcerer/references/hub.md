@@ -102,18 +102,16 @@ then `$HOME/.claude/token-optimizer/rate-limits.json` for the Claude windows
 (`codexage` marks a stale reading — a floor, not a measurement — so the row goes
 to `unknown`).
 
-In the page the panel is "Your plans", at the end of the sidebar, open by default and folded by its whole
-header. Every plan is listed, spent ones included. Each is one bar of what is left (`lib/hub-assets/hub-plans.js`):
-windows over the same models share a bar and the tightest one counts; separate model pools get a bar each.
-The tick marks where steady use would be. A plan heading for empty before its reset says when ("At this pace,
-empty on Thu"). Under 10% reads "Nearly out"; "Out" means 0% left or your own cap stopped it. An `unknown` row
-says how old its reading is and draws no bar. Click a plan for all its windows, models, cap and source. The
-header reads "at HH:MM", and the same 45-minute stale alarm applies. `hub limits` prints only these rows
+**Your plans** names low and exhausted plans first. Open the other plans to see their
+remaining amounts, then open any plan for its windows and reset times. When a cap is set,
+the page shows the percentage points still usable before that cap. On a phone, open
+**Menu** to reach plans, projects and the theme switch.
+
+`hub limits` prints only these rows
 (`{generated_at, limits}`) without building the projects; `hub serve` polls it every `OSRC_HUB_LIMITS_SECS` (15).
 
-Projects with `status: "shipped"` move out of "Running now" into a folded
-"Shipped" section below it (hidden when empty, state remembered in
-`localStorage` `mc-shipped-open`, auto-open while a shipped project is open).
+Shipped projects fold away. Live work or a newer question brings a project back.
+Newer stuck work can also reopen a project unless you marked it done yourself.
 
 When L7's `osrc_limits_summary --json` (lib/spend.sh) is loaded it is the
 preferred feed — recomputed on every export so each poll carries fresh rows.
@@ -122,22 +120,20 @@ display. The built-in builder below is the fallback when spend.sh is absent.
 
 ## Home, Mark done, Refresh
 
-The page opens on **Home** (no hash or `#home`; the logo and the rail's Home entry go
-back to it, a `#<slug>` hash still deep-links a project): how many questions and
-agents wait on you, those questions as a list you answer in place, then one row per running project. Questions
-nobody confirmed for a week fold under "older". The Home code lives in `lib/hub-assets/hub-home.js` (served from
-`/assets/hub-home.js`, `script-src 'self'`) so `hub.html` stays under 1,000 lines; if it
-fails to load the page falls back to the old project-first view. Decision cards and
-their drafts live in `lib/hub-assets/hub-decide.js` the same way. Polls and snapshots
-that bring identical data re-render nothing; a real change re-renders in place: keyboard
-focus, an open hover card (re-anchored with fresh numbers) and the rail-hover tile
-highlight survive, and progress bars animate only the first time. Tiles show a short
-stamp ("Updated 12:57 UTC" today, "Updated 13 Nov" otherwise, from `updatedAt`; a stale
-one reads "No update for 4 h" with the full stamp on hover), so every tile's bar is the
-same length.
+**Home** shows your decisions, stuck work, changes since you left, live sessions and
+projects. The first three questions appear with choices. Irreversible decisions come
+first, then the newest questions. Age never closes a question. Choose an option or
+write an answer, then press **Send answer**. **No longer needed** asks for confirmation
+before sending those words as your answer. **Change** stays available until delivery.
+A refused answer leaves your choice and note in place.
 
-**Mark done** sits in each rail project's hover card ("Mark done, move to Shipped" /
-"Move back to running", with a 6 s Undo). A user mark is
+Open a project to see its last report, progress and current estimate. Expand a task to
+read its model, branch and note or copy its Terminal command. Issues and PRs have
+separate links when a repository is known. Browser Back and Forward restore your
+place. A project can also be opened directly with `#<slug>`.
+
+**Mark done** sits at the end of the project. Undo is available for 6 seconds.
+A user mark is
 `{status:"shipped", shippedAt, shippedBy:"user", prevStatus}`.
 **Rule for every orchestrator and engine write: never change `status`, `shippedAt`,
 `shippedBy` or `prevStatus` on a project whose `shippedBy` is `"user"`.** Read the doc
@@ -163,11 +159,9 @@ first and carry those four fields over; only the user's Move back clears them.
   Ids are matched with `fullmatch` (no trailing newline).
 - Artifact mode: the page updates `projects/<slug>` itself with the fields above.
 
-**Refresh**: a live stamp older than 45 minutes (project header, Home tile, limits
-header) shows a Refresh button. Artifact mode writes `refresh/<kind>--<id>`
-(`{kind:"project"|"limits", id, at}`); the orchestrator's 5-minute check re-reads that
-project (or the limits) and writes it back. Local mode calls `POST /api/refresh` and
-re-pulls; if the build still has nothing newer the page says so.
+**Refresh** sits beside the last report time on the project page. Local mode calls
+`POST /api/refresh` and says when the build has no newer activity. Artifact mode
+writes `refresh/project--<id>` for the session's next five-minute check.
 
 ### On the phone (one artifact per user, `hub link`, `EVENT mc-sync`)
 
@@ -392,12 +386,15 @@ Boards write statuses in their own words. Case never matters, and a word followe
 ("Merged, main green"), so `done`, `Landed` and `Checked and merged` are all finished. `error` and `timed out`
 are failed, `stopped` is finished, "blocked by ..." and "waiting for ..." are `waiting`.
 
-**What counts as waiting on you**, the same on Home, the sidebar, the project page and the tab title: open
-questions asked or confirmed in the last week, plus agents at 1 to 6. A note, an answered question and a rule
-never count. An answer belongs to its question: when a board reuses an id for a new question, the new one is open.
-When a project has a board, the page shows the board's tracks; a job under it that waits on you goes to its
-track, or into the project's `jobsWaiting` list when no track names it, so it is never hidden. A project whose
-record cannot be read carries `exportError` and says so on its card.
+**Decide** counts open questions with a readable prompt and an answer form, including
+an approval when it has such a form. Read-only prompts, snoozed questions, notes and
+answers already sent stay out of the count. Answers match the owner, ID, question
+and revision. A new revision needs a new answer.
+
+**Stuck** includes stalls, usage limits, failed checks, reviews without a verdict
+and questions for the lead session. An unmatched blocked job appears in
+`jobsWaiting`. **Working** requires live activity. A planned task alone cannot
+make a project live.
 
 Each lane also gets `attentionState`, the words `fleet ls` prints plus `waiting` (lib/attention.sh):
 `needs-you` (1, 2, 4, 6), `stuck` (3, 5, 8), `working` (9), `waiting` (10), and for 7 and 11 `done-verified` when a
@@ -418,16 +415,15 @@ Only `working` counts as an agent working now (`dnow`, `sessionsNow`). One track
 fixed after review is `working` in the export and stays with the reviews on the page.
 `tests/test_hub_states.sh` runs every status word through both sides and fails when they disagree.
 
-The project page lists the work as rows, grouped: waiting on you (1-6), failed, being built, in review, not
-moving yet (folded) and finished (folded). One track run as several pieces is one row. Home says what
-changed while you were away: after 30 minutes without you, the projects that moved, until you press Got it
-(kept in this browser only). A lane changes band only after its new state held for one more export. The tab title
-reads `(N) Mission Control` with N things waiting on you (those lanes plus open questions), and the
-favicon gets a dot. A browser notification is off until you turn it on in the keys help (`?`); it fires only
-when something new starts waiting while the tab is in the background, never on first load, as one
-notification with the project names and a fixed headline, never lane output. Keys, ignored in text
-fields: `n` / `p` next or previous waiting item, `1`-`9` pick an option on that question, `Enter` send,
-`?` help. A card takes keys only once it has been on screen and unmoved for about a second.
+**Since you left** shows up to four changes after 30 minutes away. New questions,
+failures and stalls come before completions. The summary stays in this browser
+until you press **Got it**.
+
+The tab counts the same questions as Home. Press `?` for keys and optional background
+notifications, then Escape to close. Notifications contain project names only.
+Outside text fields, `n` and `p` reach the next and previous questions, including
+folded questions. Press `1` through `9` to choose and Enter on the focused card to
+send after it has been steady on screen for a second.
 
 ## Local mode (any browser)
 
@@ -474,9 +470,8 @@ or `Not live: this tab's key is from an older Mission Control`. In that last cas
 POSTs the tab's old key to `/reopen`. The hub keeps salted SHA-256 hashes of the keys it served in
 `hub/keys.json` (0600, newest 5, a retired key is honoured for 12 hours, and only to a same-origin browser request) and answers with the current page
 URL only for a key it retired; no key, an unknown key or the current key gets 403 and the "run outsourcerer
-mc" text. `GET /reopen` is always 403. The strip also lists needs-you rows from the export (`alerts`: a lane
-still stalled after its autonudge, a READY lane queued 15+ min with its age) and `No watcher for N min`
-(export `watcher`). The hub writes `hub/serve.json` (pid, port) and stamps `hub/tab.seen` on every data call
+mc" text. `GET /reopen` is always 403. Only project reads affect the strip. A lost connection replaces the
+headline with the time of the last snapshot and offers a retry. The hub writes `hub/serve.json` (pid, port) and stamps `hub/tab.seen` on every data call
 with the current key. `session start`, a delegation or `fleet` prints the page's link in the terminal once per hub process
 when no tab fetched data in 2 minutes, starting a hub (without a tab) if none runs. `OSRC_MC_AUTO_OPEN=1`
 opens the browser instead, `OSRC_MC_AUTO_OPEN=0` does neither (never in CI or
