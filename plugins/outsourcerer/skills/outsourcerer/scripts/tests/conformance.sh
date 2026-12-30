@@ -63,7 +63,7 @@ _ALL_SUITES="test_atomic_mkdir_claim test_atomic_lock_paths test_stale_lock_race
          test_devin_alias_resolution test_build_target test_mutation_state_durability test_wake_queue \
          test_heartbeat_ownership test_bearings test_external_sessions test_external_send_opt_in test_session_claims test_session_reply_safety test_obligations test_delivery_reservation test_delivery_queue"
 _ALL_SUITES="$_ALL_SUITES test_reverdict_residuals"
-_ALL_SUITES="$_ALL_SUITES test_hub_cards test_hub_answer_wake"
+_ALL_SUITES="$_ALL_SUITES test_hub_cards test_hub_answer_wake test_hub_page"
 _ALL_SUITES="$_ALL_SUITES test_session_effort"
 _ALL_SUITES="$_ALL_SUITES test_model_selection_parity"
 _ALL_SUITES="$_ALL_SUITES test_windows_drive_script_path"

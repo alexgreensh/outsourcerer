@@ -80,7 +80,7 @@ const tick = () => new Promise((r) => setImmediate(r));
     ok(/^Not live: cannot reach Mission Control \(Failed to fetch\) · last good data 4 min ago$/.test(P.text()), 'H: a failed call shows the reason and the age of the last good data (got: ' + P.text() + ')');
     ok(/al-warn/.test(P.bar().className), 'H: the failure is styled as a warning');
     mode = 'ok'; await P.window.fetch('/api/projects'); await tick();
-    mode = 'hang'; P.window.fetch('/api/answers'); P.clock.t += 11000; P.paint();
+    mode = 'hang'; P.window.fetch('/api/projects'); P.clock.t += 11000; P.paint();
     ok(/^Waiting for Mission Control \(11s\) · last good data 11s ago$/.test(P.text()), 'H: a call past 10 s says it is still waiting, with the last good data age (got: ' + P.text() + ')');
   }
   // H: a page that never got a key says so instead of "Connecting" forever.
