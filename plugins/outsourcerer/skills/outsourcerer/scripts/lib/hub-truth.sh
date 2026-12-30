@@ -294,6 +294,7 @@ _osrc_hub_group() {
         + ([$m[] | select((.boardTracks // 0) > 0)] | if length == 0 then {} else max_by(.boardUpdated // "")
             | {boardTracks, flow, themes, freeze, boardUpdated, pctSource} + (if .pctSource == "board" then {pct} else {} end)
             | with_entries(select(.value != null)) end)
+        + ([$m[] | .repo // .history.repo // empty] | unique | if length == 1 then {repo:.[0]} else {} end)
         + {members: [$m[].id],
            lanes: [$m[] | .id as $o | .lanes[]? | . + {orch: $o}],
            decisions: [$m[] | .id as $o | .decisions[]? | . + {owner: $o}],

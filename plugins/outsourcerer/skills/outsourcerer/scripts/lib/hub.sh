@@ -25,23 +25,11 @@ _osrc_hub_note() {
 # _osrc_hub_repo_name <repo> <url> -> owner/name only, or nothing. Never emits a
 # filesystem path or a full URL (the page links github.com/<repo>).
 _osrc_hub_repo_name() {
-  local v="${1:-}" u="${2:-}" x
-  for x in "$v" "$u"; do
-    case "$x" in
-      ''|*/..*) continue ;;
-    esac
-    x="$(printf '%s' "$x" | sed -e 's|^[a-zA-Z][a-zA-Z0-9+.-]*://||' -e 's|^[^@/]*@[^:]*/||' -e 's|\.git$||' -e 's|/$||')"
-    x="${x#github.com/}"; x="${x#www.github.com/}"
-    case "$x" in
-      */*)
-        local owner="${x%%/*}" name="${x#*/}"
-        case "$owner/$name" in
-          *[!A-Za-z0-9_.-]*|*//*) continue ;;
-        esac
-        # A path-like value (more than one slash, or a leading slash) is not owner/name.
-        case "$x" in */*/*|/*|~*) continue ;; esac
-        printf '%s' "$owner/$name"; return 0 ;;
-    esac
+  local x repo
+  type _osrc_hub_gh_slug >/dev/null 2>&1 || . "$(dirname "${BASH_SOURCE[0]}")/hub-history.sh"
+  for x in "$@"; do
+    repo="$(_osrc_hub_gh_slug "$x")"
+    [ -z "$repo" ] || { printf '%s' "$repo"; return 0; }
   done
   return 0
 }
@@ -107,11 +95,11 @@ _osrc_hub_lane_job() { # <id> -> lane json or nothing
   local id="$1" jd="$OSRC_JOBS/$1"
   [ -d "$jd" ] || return 1
   have jq || return 1
-  local st meta verb prov model lane cwd wt br task_ref reason note ds
+  local st meta verb prov model lane cwd wt br task_ref reason note ds task
   st="$(_osrc_hub_job_state "$id")"
   meta="$jd/meta.json"
-  IFS=$'\x1f' read -r prov model lane verb wt br <<EOF
-$(jq -r '[(.provider // ""), (.actual_model // .model // ""), (.lane // .provider // ""), (.verb // ""), (.worktree // ""), (.branch // "")] | map(tostring | gsub("[\n\r\u001f]"; " ")) | join("\u001f")' "$meta" 2>/dev/null)
+  IFS=$'\x1f' read -r prov model lane verb wt br task <<EOF
+$(jq -r '[(.provider // ""), (.actual_model // .model // ""), (.lane // .provider // ""), (.verb // ""), (.worktree // ""), (.branch // ""), ((.task // .brief_title // "") | tostring | .[:320])] | map(tostring | gsub("[\n\r\u001f]"; " ")) | join("\u001f")' "$meta" 2>/dev/null)
 EOF
   _OSRC_LL=""; type _osrc_hub_lane_label >/dev/null 2>&1 && _osrc_hub_lane_label "$lane"
   task_ref=""; [ ! -f "$jd/task_ref" ] || IFS= read -r task_ref < "$jd/task_ref"
@@ -128,9 +116,10 @@ EOF
   note="$note$(_swarm_hub_note "$id" "" "$task_ref" 2>/dev/null)"
   [ ! -f "$jd/team.json" ] || team="$(_team_view "$id" json)"
   [ -n "$short" ] || short="${lane:-$prov} ${verb:-run} ${id##*-}"
-  jq -cn --arg id "$id" --arg short "$short" --arg status "$mstat" --arg pct "$mpct" --argjson team "$team" \
+  jq -cn --arg id "$id" --arg short "$short" --arg status "$mstat" --arg pct "$mpct" --arg task "$task" --argjson team "$team" \
     --arg note "$note" --arg model "$model" --arg br "$br" --arg wt "$wt" --arg ll "${_OSRC_LL:-}" \
     '{id:$id, short:$short, status:$status} + (if $team then {team:$team} else {} end)
+     + (if $task=="" then {} else {_task:$task} end)
      + (if $pct=="" then {} else {pct:($pct|tonumber)} end)
      + (if $note=="" then {} else {note:$note} end)
      + ({model:$model, lane:$ll} | with_entries(select(.value != "")))
@@ -787,7 +776,7 @@ _osrc_hub_need() {
 _osrc_hub_export_run() {
   # Only hub serve defaults to cached reads. OSRC_HUB_REFRESH=1 forces a rebuild.
   : "${OSRC_HUB_FAST:=0}"; export OSRC_HUB_FAST
-  _osrc_hub_need jq date stat sort tr sed cut basename awk grep cat head
+  _osrc_hub_need jq date stat sort tr sed cut basename awk grep cat head python3
   type _osrc_cwd_safe >/dev/null 2>&1 && _osrc_cwd_safe   # git calls below need a cwd that exists
   local proj="" a
   while [ "$#" -gt 0 ]; do case "$1" in --project) proj="${2:-}"; shift 2 ;; *) shift ;; esac; done
@@ -860,7 +849,8 @@ _osrc_hub_export_run() {
   local disk; disk="$(_osrc_inventory status 2>/dev/null)" || disk="Disk status unavailable"
   doc="$(printf '%s\n' "$projects" "$limits" "$also" "$(_survival_export "$proj" || echo null)" | jq -cn --argjson now "$now" --arg disk "$disk" 'input as $ps | input as $ls | input as $also | {generated_at:$now, projects:$ps, limits:$ls, also:$also, disk:$disk, outcomes:input}' | _osrc_hub_name_finish)"
   # An empty answer is a failed export, never "nothing is running": the server then keeps its last good one.
-  case "$doc" in '{'*) printf '%s\n' "$doc" ;; *) echo "hub export: could not assemble the export" >&2; return 1 ;; esac
+  case "$doc" in '{'*) python3 -I -B "$(dirname "${BASH_SOURCE[0]}")/hub_facts.py" "$OSRC_HOME" <<<"$doc" ;;
+    *) echo "hub export: could not assemble the export" >&2; return 1 ;; esac
 }
 
 # _osrc_hub_visible <slug> <project-json>: is this a working orchestrator session? Shown when ANY:

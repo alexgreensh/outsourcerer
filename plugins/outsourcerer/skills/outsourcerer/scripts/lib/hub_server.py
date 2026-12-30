@@ -30,6 +30,7 @@ import socketserver
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # -I omits the script directory
 from hub_cards import ANSWER_ID as ID_RE, Cards
+from hub_facts import facts, refusal
 sys.path.pop(0)
 
 
@@ -515,9 +516,13 @@ class Hub:
             projects.append(project)
         return dict(data, projects=projects)
 
+    def view(self, data):
+        # An answer, reminder, mark or expired estimate can change the counts before the next export.
+        return facts(self.cards.deck(self._with_status(data)), time.time(), self.cards)
+
     def projects_payload(self):
         data, error = self._projects_snapshot()
-        return self.cards.deck(self._with_status(data)), error
+        return self.view(data), error
 
     def _projects_snapshot(self):
         self.first_export.wait(timeout=95)   # the startup export, not a second one racing it
@@ -626,7 +631,7 @@ class Hub:
             self._safe_write("status", slug + ".json", rec)
         except OSError as e:
             return 409, {"error": str(e)[:300]}
-        proj = self._with_status({"projects": [cur]})["projects"][0]
+        proj = next(p for p in self.view(payload)["projects"] if p.get("id") == slug)
         return 200, {"ok": True, "override": rec, "project": proj}
 
     def _read_card(self, slug):
@@ -734,6 +739,8 @@ def make_handler(hub):
                 except OSError: pass
 
         def _send_json(self, obj, code=200):
+            if code >= 400 and self.command == "POST" and urllib.parse.urlparse(self.path).path == "/api/answers":
+                obj = dict(obj, reason=refusal(obj["error"]))
             self._send(json.dumps(obj).encode(), "application/json", code)
 
         def _send_asset(self, path):
@@ -856,10 +863,10 @@ def make_handler(hub):
                 except ExportBusy as e:   # not a failure: the last good copy, marked
                     if hub.cache is None:
                         return self._send_json({"error": str(e)[:300]}, 503)
-                    return self._send_json(dict(hub.cards.deck(hub._with_status(hub.cache)), busy=True))
+                    return self._send_json(dict(hub.view(hub.cache), busy=True))
                 except Exception as e:
                     return self._send_json({"error": str(e)[:300]}, 500)
-                return self._send_json(hub.cards.deck(data))
+                return self._send_json(hub.view(data))
             if n <= 0:
                 return self._send_json({"error": "bad body"}, 400)
             try:
