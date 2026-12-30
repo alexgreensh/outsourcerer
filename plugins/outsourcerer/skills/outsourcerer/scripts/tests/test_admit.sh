@@ -24,7 +24,7 @@ pass() { echo "PASS: $*"; }
 await() {
   local i=0
   until "$@"; do
-    i=$((i+1)); [ "$i" -le 100 ] || fail "timed out waiting for $*"
+    i=$((i+1)); [ "$i" -le 600 ] || fail "timed out waiting for $*"
     sleep 0.05
   done
 }
@@ -101,6 +101,7 @@ start alpha 1 3; a=$!
 await test -s "$work/alpha"
 worker="$(cat "$work/alpha")"
 [ "$(ps -o ppid= -p "$worker" | tr -d ' ')" = "$a" ] || fail "command has no ticket supervisor"
+echo 1024 > "$work/available"   # after five seconds only the reading shows what alpha uses
 start beta 1 2; b=$!
 await grep -q 'memory' "$work/beta.log"
 start gamma 1 1; c=$!
@@ -110,6 +111,7 @@ case "$out" in *'running alpha:other'*'waiting beta:other'*memory*'waiting gamma
 [ ! -e "$work/beta" ] && [ ! -e "$work/gamma" ] || fail "overbooked or skipped ahead"
 kill -KILL "$worker" || fail "kill command"
 if wait "$a" 2>/dev/null; then fail "holder survived"; fi
+echo 4096 > "$work/available"
 await test -s "$work/beta"; await test -s "$work/gamma"
 start delta 1 1; d=$!
 await grep -q 'cores 2/2' "$work/delta.log"

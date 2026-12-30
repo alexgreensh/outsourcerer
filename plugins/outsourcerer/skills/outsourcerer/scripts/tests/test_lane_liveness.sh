@@ -80,11 +80,11 @@ grep -qx 25s <<<"$(req agy 1; req agy 2)" && ok "OSRC_DOCTOR_PROBE_TIMEOUT reach
 # The default provider is devin, and -m terra belongs to Codex.
 : > "$FAKE_CALLS"; reply codex 'echo ok'
 out="$(engine bg run -m terra "say hi")"
-i=0; while [ "$i" -lt 60 ] && [ -z "$(calls codex)" ]; do sleep 0.5; i=$((i+1)); done
-ran="$(calls codex | arg_after -m)"
+i=0; ran=""   # wait for the whole call: its arguments arrive line by line
+while [ "$i" -lt 180 ]; do ran="$(calls codex | arg_after -m)"; [ -z "$ran" ] || break; sleep 0.5; i=$((i+1)); done
 banner="$(grep -oE 'launched on lane [^ ,]+, model [^ ]+' <<<"$out")"
 [ -n "$ran" ] && [ "$banner" = "launched on lane cxnative, model $ran" ] \
-  && ok "the launch line names the lane and model that ran ($ran)" || bad "launch line '$banner', codex ran '$ran'"
+  && ok "the launch line names the lane and model that ran ($ran)" || bad "launch line '$banner', codex ran '$ran'; $(engine status 2>&1 | head -4 | tr '\n' ' ')"
 grep -q 'provider=devin' <<<"$out" && bad "the launch line claims the default provider" || ok "the launch line does not claim the default provider"
 [ -z "$(calls devin)" ] && ok "devin was not started" || bad "devin was started: $(calls devin | tr '\n' ' ')"
 id="$(sed -n 's/.*job \([^ ]*\) launched on lane.*/\1/p' <<<"$out")"

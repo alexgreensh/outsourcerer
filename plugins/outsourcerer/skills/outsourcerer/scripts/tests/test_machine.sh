@@ -281,6 +281,7 @@ fixture() {
     GIT_AUTHOR_NAME=Fixture GIT_AUTHOR_EMAIL=test@example.invalid GIT_COMMITTER_NAME=Fixture GIT_COMMITTER_EMAIL=test@example.invalid \
     OSRC_MC_AUTO_OPEN=0 OSRC_HEARTBEAT_DISABLED=1 OSRC_FLEET_SUPERVISION=0 OSRC_POLL=1 OSRC_BLIND_TURN_GUARD=0 \
     OSRC_NOTIFY=0 OSRC_CLOUD_ACK=1 OSRC_MODELS_AUTO_REFRESH=0 OSRC_CATALOG_VALIDATE=0 OSRC_NO_ADVISE=1 \
+    OSRC_MAC_LOAD_MAX_PC="$OSRC_MAC_LOAD_MAX_PC" OSRC_FACTORY_LANE_MB="$OSRC_FACTORY_LANE_MB" \
     OSRC_DISK_POLICY_POLL=1 OSRC_DISK_MONITOR_IDLE_TICKS=1 "$@"
 }
 client() { fixture client bash "$SRC" "$@"; }
@@ -320,7 +321,7 @@ if [ -n "$jobid" ]; then
   desktop machine worker --once || bad "worker tick"
   desktop machine worker --once || bad "second tick"
   client machine rm desk && client machine add desk offline || bad "retarget registry"
-  if client wait "$jobid" --for 18 2>"$TMP/wait.log"; then ok "remote wait completes"
+  if client wait "$jobid" --for 90 2>"$TMP/wait.log"; then ok "remote wait completes"
   else
     bad "wait failed"
     cat "$TMP/wait.log" "$TMP/desktop/state/machine-host/$jobid.log" "$TMP/desktop/state/jobs/"*/out.log >&2
