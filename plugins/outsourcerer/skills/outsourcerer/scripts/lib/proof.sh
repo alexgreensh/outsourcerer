@@ -792,11 +792,17 @@ _osrc_proof_current() { # <lane> <record>
 }
 
 # The poller already owns the lane for synchronous proofs. Background runners reacquire
-# it only while pinning the base or committing proof, never while running the command.
+# it only while pinning the base or committing proof, never while running the command. A poll can
+# hold the lane through a slow network call, so they keep trying for two minutes.
 _osrc_proof_for_run() {
   local id="$1" lk="$OSRC_HOME/remote/$1.lock" rc=125; shift
   if [ -z "${_PR_RUN:-}" ]; then "$@"; return $?; fi
-  _osrc_lock "$lk" || return 2
+  local end=$(( $(date +%s) + 120 ))
+  until _osrc_lock "$lk"; do
+    _osrc_lane_owns_check "$id" "$_PR_REGISTRATION" "$_PR_RUN" || return 125
+    [ "$(date +%s)" -lt "$end" ] || return 2
+    sleep 1
+  done
   if _osrc_lane_owns_check "$id" "$_PR_REGISTRATION" "$_PR_RUN"; then
     rc=0; "$@" || rc=$?
   fi

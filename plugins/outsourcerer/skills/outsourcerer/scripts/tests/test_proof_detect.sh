@@ -130,12 +130,13 @@ git init -q --bare "$REMOTE"; git clone -q "$REMOTE" "$WORK" 2>/dev/null
 pushr() { ( cd "$WORK" && { git checkout -q "$1" 2>/dev/null || git checkout -q -b "$1" main; } && echo "$RANDOM" > "c.$RANDOM" && git add -A && git commit -q -m "$2" && git push -q origin "$1" 2>/dev/null && git rev-parse HEAD ); }
 cmd_lane add rd1 --branch cloud/rd1 --repo "$REMOTE" >/dev/null
 h="$(pushr cloud/rd1 "feature READY")"; cmd_lane poll rd1 >/dev/null
-for i in $(seq 1 600); do [ -s "$OSRC_HOME/remote/rd1-${h:0:7}.rc" ] && break; sleep 0.5; done
+run="$OSRC_HOME/remote/checks/rd1/$(jq -r .check.run "$OSRC_HOME/remote/rd1.json")"
+for i in $(seq 1 600); do [ -s "$run.rc" ] && break; sleep 0.5; done
 cmd_lane poll rd1 >/dev/null
 [ "$(jq -r '.method + "|" + .source + "|" + .stamp + "|" + .head' "$OSRC_HOME/proof/rd1/proof.json" 2>/dev/null)" = "tests|detected:Makefile|proved: 5 pass, 0 fail|$h" ] \
-  && ok "a cloud lane with no check configured is proved by the base's make test" || bad "rd1: $(cat "$OSRC_HOME/proof/rd1/proof.json" 2>&1) lane: $(jq -c . "$OSRC_HOME/remote/rd1.json" 2>&1) log: $(cat "$OSRC_HOME/remote/rd1-${h:0:7}.check.log" 2>&1)"
-grep -q 'detected `make test` from Makefile test target on base' "$OSRC_HOME/remote/rd1-${h:0:7}.check.log" 2>/dev/null \
-  && ok "the check log shows the detected command before its output" || bad "rd1 log: $(cat "$OSRC_HOME/remote/rd1-${h:0:7}.check.log" 2>&1)"
+  && ok "a cloud lane with no check configured is proved by the base's make test" || bad "rd1: $(cat "$OSRC_HOME/proof/rd1/proof.json" 2>&1) lane: $(jq -c . "$OSRC_HOME/remote/rd1.json" 2>&1) log: $(cat "$run.check.log" 2>&1)"
+grep -q 'detected `make test` from Makefile test target on base' "$run.check.log" 2>/dev/null \
+  && ok "the check log shows the detected command before its output" || bad "rd1 log: $(cat "$run.check.log" 2>&1)"
 [ -f "$OSRC_HOME/review/items/rd1-${h:0:7}.json" ] && ok "the proved READY is queued for review" || bad "rd1 not queued"
 ( cd "$WORK" && git checkout -q main && git rm -q Makefile && git commit -q -m "no checks" && git push -q origin main )
 cmd_lane add rd2 --branch cloud/rd2 --repo "$REMOTE" >/dev/null

@@ -116,12 +116,6 @@ _osrc_net() { # <command> [args...]
   python3 -I - "${OSRC_NET_TIMEOUT:-20}" "$@" <<'PY'
 import os, signal, subprocess, sys
 secs, argv = float(sys.argv[1]), sys.argv[2:]
-# The hub's cached PR list must identify both sides of each merge.
-if argv[:3] == ["gh", "pr", "list"] and "--json" in argv:
-    i = argv.index("--json") + 1
-    fields = argv[i].split(",")
-    if "mergedAt" in fields and "headRefName" in fields:
-        argv[i] = ",".join(fields + [f for f in ("headRefOid", "baseRefName") if f not in fields])
 try:
     p = subprocess.Popen(argv, stdin=subprocess.DEVNULL, start_new_session=True)
 except OSError as e:

@@ -281,6 +281,15 @@ t0=$SECONDS; ev="$(events)"; dt=$(( SECONDS - t0 ))
   && ok "while the check runs: state live, check.state running, nothing enqueued yet" || bad "running-check state wrong: $(osrc_remote_state slowck)"
 waitrc "$(result_file slowck)"; tick 1; events >/dev/null
 [ -f "$OSRC_HOME/review/items/slowck-${hs:0:7}.json" ] && [ "$(osrc_remote_state slowck)" = ready ] && ok "the finished check is collected on the next poll and enqueues" || bad "check result not collected"
+# A poll can hold the lane for longer than one lock attempt. A finished check waits for it, unless its lane ended.
+printf '{"id":"busy","registration":"g1","check":{"run":"r1","state":"running"}}' > "$OSRC_HOME/remote/busy.json"
+busy_save() ( # <what happens on the second attempt>
+  real="$(declare -f _osrc_guarded_mutex_acquire)"; eval "real_acquire${real#_osrc_guarded_mutex_acquire}"
+  : > "$TMP/tries"; rm -f "$TMP/saved"; late="$1"
+  _osrc_guarded_mutex_acquire() { echo x >> "$TMP/tries"; [ "$(wc -l < "$TMP/tries")" -lt 2 ] || $late; [ "$(wc -l < "$TMP/tries")" -gt 2 ] && real_acquire "$@"; }
+  _PR_RUN=r1; _PR_REGISTRATION=g1; _osrc_proof_for_run busy touch "$TMP/saved" )
+busy_save true; [ $? = 0 ] && [ -f "$TMP/saved" ] && ok "a finished check waits for a busy lane and saves its result" || bad "the result of a finished check was lost to a busy lane"
+busy_save "rm -f $OSRC_HOME/remote/busy.json"; [ $? = 125 ] && [ ! -f "$TMP/saved" ] && ok "a check stops waiting when its lane is removed" || bad "a removed lane's check kept waiting or saved"
 # a runner that dies without writing a result is reported, not waited on forever
 cmd_lane add deadrun --branch cloud/deadrun --repo "$REMOTE" --done-when 'check:true' >/dev/null
 hd="$(push cloud/deadrun "wip")"; tick 1; events >/dev/null
