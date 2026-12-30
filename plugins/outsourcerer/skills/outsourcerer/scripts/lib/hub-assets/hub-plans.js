@@ -1,4 +1,7 @@
-/* Plan summaries show usable capacity. Expand a plan to read its windows and reset times. */
+/* Mission Control plans card helpers (0.16.3). Served from /assets/hub-plans.js; hub.html calls
+   window.OSRC_HUB_PLANS.windows(row, el, ic) and falls back to its single "Renews" line when this file
+   is missing. Every metered window (Claude and Codex 5-hour + weekly, Devin today + week,
+   Antigravity's model groups) gets a bar with what is left and its own renew time. */
 (function () {
   const SHORT = { claude5h: '5 hours', claude7d: 'Week', codex5h: '5 hours', codexwk: 'Week' };
   const DAY = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'], MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -46,7 +49,7 @@
   function bar(w, p) {
     const left = Math.max(0, Math.min(100, w.left)), b = document.createElement('span'), f = document.createElement('span');
     b.className = 'lbar ' + p.tone; f.className = 'lbf'; f.style.width = left + '%'; b.append(f);
-
+    if (p.even != null) { const k = document.createElement('span'); k.className = 'lbe'; k.style.insetInlineStart = p.even + '%'; b.append(k); }
     b.setAttribute('role', 'img'); b.setAttribute('aria-label', Math.round(left) + '% left');
     return b;
   }
@@ -62,7 +65,20 @@
     const n = tanks(l).map((w) => w.left).filter((x) => typeof x === 'number');
     return l.state === 'out' && !l.cap && n.length && Math.min(...n) > 0 ? 'Nearly out' : words[l.state || 'ok'] || l.state;
   }
-  // Each window keeps its own bar and reset when the plan is expanded.
+  const left = (w) => { const n = document.createElement('span'), u = document.createElement('span'); n.className = 'lfn'; n.textContent = Math.round(w.left) + '%'; u.className = 'lfu'; u.textContent = ' left'; n.append(u); return n; };
+  // Sidebar: name and percent on one line, the bar and its reset on the next.
+  // A reading too old to trust arrives as "unknown": no bar, because a bar reads as a live number.
+  function rows(l, el, name) {
+    if (l && l.state === 'unknown') return null;
+    const ts = tanks(l).filter((w) => typeof w.left === 'number'); if (!ts.length) return null;
+    return ts.map((w, i) => {
+      const p = pace(w), t = el('span', 'tank'), nm = el('span', 'nm'); nm.append(name(i), el('span', 'nmt', (l.name || l.id) + (w.name ? ' · ' + w.name : '')));
+      const r = when(w); t.append(nm, left(w), bar(w, p), el('span', 'lwr', r ? r.replace(/^(today|tomorrow) · /, (m, d) => (d === 'today' ? '' : 'tomorrow ')) : w.span));
+      const s = says(w, p); if (s) t.append(el('span', 'lsay', s));
+      return t;
+    });
+  }
+  // Hover card: every window of the plan, each with its bar and reset.
   function windows(l, el) {
     const ws = l && l.state === 'unknown' ? [] : list(l);   // too old to trust: its age in words, no bar
     if (!ws.length) return l && l.short ? el('span', 'lwhy', l.short) : null;
@@ -73,7 +89,7 @@
       else { line.append(el('span', 'lwv lwn', /paused/i.test(w.note || '') ? 'Paused' : (w.note || ''))); if (w.note) line.title = w.note; }
       box.append(line);
     });
-
+    if (ws.some((w) => typeof w.left === 'number' && pace(w).even != null)) box.append(el('span', 'lwk', 'The tick is where steady use would be by now. A bar shorter than its tick is being used faster than that.'));
     return box;
   }
   function startChecks(button, refresh) {
@@ -98,36 +114,5 @@
     const timer = setInterval(check, 300000);
     return () => clearInterval(timer);
   }
-  function summary(l) {
-    if (l.state === 'unknown') return { text: l.stale && l.left ? l.left : 'No current reading', low: false };
-    const cap = Number(String(l.cap ?? '').match(/(?:^|<=)\s*(\d+(?:\.\d+)?)%?$/)?.[1]);
-    const used = l.used ?? (100 - parseFloat(l.left));
-    const left = l.usable ?? (Number.isFinite(used) ? Math.max(0, (Number.isFinite(cap) ? cap : 100) - used) : null);
-    const low = !!(l.low || l.cap_tripped || ['out','low'].includes(l.state) || left != null && left <= 25);
-    const amount = Number.isFinite(left) ? Number(left.toFixed(1)) + '% left' : '';
-    const text = Number.isFinite(cap) && amount ? amount + ' before your ' + cap + '% cap' :
-      left === 0 || l.state === 'out' && !amount ? 'Used up' : amount || l.left || (l.paid ? 'Pay per use' : 'No current reading');
-    return { text: left > 0 && left <= 10 && !Number.isFinite(cap) ? text + ' · Nearly out' : text, low };
-  }
-  function plan(l, el) {
-    const row = el('details', 'lrow'), title = el('summary');
-    row.id = 'lim-' + l.id;
-    const { text, low } = summary(l);
-    const label = word(l, { unknown: 'No reading', ok: 'Available', low: 'Running low', out: 'Used up' });
-    row.setAttribute('aria-label', (l.name || l.id) + ': ' + (text.includes('Nearly out') ? 'Nearly out' : label) + ', ' + text);
-    if (low) row.classList.add('low');
-    title.append(el('strong', '', l.name || l.id), el('span', '', text));
-    if (l.renews && l.state !== 'unknown') title.append(el('span', '', 'Resets ' + l.renews.replace(/^in \d+ days · /, '')));
-    row.append(title);
-    const detail = windows(l, el);
-    if (detail) row.append(detail);
-    if (l.source) row.append(el('span', '', 'Source: ' + l.source));
-    const F = window.OSRC_HUB_FOLD;
-    if (F) {
-      row.open = F.get(row.id);
-      row.addEventListener('toggle', () => F.set(row.id, row.open));
-    }
-    return row;
-  }
-  window.OSRC_HUB_PLANS = { summary, plan, windows, word, tanks, pace, says, list, renew, startChecks };
+  window.OSRC_HUB_PLANS = { windows, rows, word, tanks, pace, says, list, renew, startChecks };
 })();

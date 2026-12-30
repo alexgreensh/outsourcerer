@@ -1,4 +1,15 @@
-// Project reads establish liveness. Answer and plan requests have their own feedback.
+// hub-alive.js: whether Mission Control is live, always visible. Loaded before the page script.
+// It watches the page's own /api/ calls (a fetch wrapper; the page code is unchanged) and keeps one
+// strip at the top of the page:
+//   - "Live · updated Ns ago"; a call that fails or runs past 10 s shows the reason and the age of the
+//     last good data; a 401/403 reads "Not live (HTTP 403)"; an export that keeps failing (the hub still
+//     answers, with its last good lanes and export_error) reads "Not live: export failing since HH:MM"; a
+//     restarted hub (warming) says it is showing the last saved state until its first export lands;
+//   Lane alerts (stalls, unreviewed READY lanes, no watcher) are NOT listed here: one row per lane buried
+//   the page (0.17.0). Home's "things need you" tile sums them per project as Claude's to-do (hub-home.js).
+// On a 401/403 the main pane (not the strip) explains it and carries a Reopen button: POST /reopen
+// with this tab's old key; the hub answers with the current page URL only for a key it retired.
+// window.OSRC_HUB_ALIVE_NOW (tests) replaces the clock.
 (function () {
   'use strict';
   if (window.OSRC_HUB_ALIVE) return;
@@ -7,35 +18,25 @@
   const T0 = Date.now();
   const S = { lastGood: 0, err: '', dead: false, pending: new Map(), seq: 0, projects: [], exportedAt: 0 };
   const hhmm = (ms) => { const d = new Date(ms); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
-  const ago = (ms) => { const s = Math.max(0, Math.round(ms / 1000)); if (s < 60) return s + 's'; const m = Math.round(s / 60); return m < 60 ? m + ' min' : m < 1440 ? Math.floor(m / 60) + ' h' : Math.floor(m / 1440) + (m < 2880 ? ' day' : ' days'); };
+  const ago = (ms) => { const s = Math.max(0, Math.round(ms / 1000)); if (s < 60) return s + 's'; const m = Math.round(s / 60); return m < 60 ? m + ' min' : m < 2880 ? Math.round(m / 60) + ' h' : Math.floor(m / 1440) + ' days'; };
   const isApi = (u) => { try { const x = new URL(typeof u === 'string' ? u : (u && u.url) || '', location.href); return x.origin === location.origin && x.pathname === '/api/projects'; } catch (e) { return false; } };
 
   const realFetch = window.fetch ? window.fetch.bind(window) : null;
   if (realFetch) {
     window.fetch = function (input, init) {
-      if (!isApi(input) || (init?.method || input?.method || 'GET') !== 'GET') return realFetch(input, init);
+      if (!isApi(input)) return realFetch(input, init);
       const id = ++S.seq; S.pending.set(id, now());
       const done = () => { S.pending.delete(id); paint(); };
       return realFetch(input, init).then((r) => {
         done();
-        if (id < S.seq) return r;
         if (r.status === 401 || r.status === 403) { S.dead = true; S.err = 'HTTP ' + r.status; paint(); return r; }
         if (!r.ok) { S.err = 'Mission Control answered HTTP ' + r.status; paint(); return r; }
-        r.clone().json().then(j => {
-          if (id !== S.seq || j?.starting) return;
-          if (!Array.isArray(j?.projects)) throw Error('No project data');
-          S.dead = false; S.err = ''; S.lastGood = now();
-          S.projects = j.projects; S.exportedAt = (j.generated_at || j.exported_at || 0) * 1000;
-          S.exportErr = j.export_error ? String(j.export_error) : '';
-          S.errSince = (j.export_error_since || 0) * 1000; S.warming = j.warming === true;
-          paint();
-        }).catch(() => {
-          if (id === S.seq) { S.err = 'Could not read project data'; paint(); }
-        });
+        S.dead = false; S.err = ''; S.lastGood = now(); paint();
+        const path = (() => { try { return new URL(typeof input === 'string' ? input : input.url, location.href).pathname; } catch (e) { return ''; } })();
+        if (path === '/api/projects') r.clone().json().then((j) => { if (j && Array.isArray(j.projects)) { S.projects = j.projects; S.exportedAt = (j.generated_at || 0) * 1000; S.exportErr = j.export_error ? String(j.export_error) : ''; S.errSince = (j.export_error_since || 0) * 1000; S.warming = j.warming === true; paint(); } }).catch(() => {});
         return r;
       }, (e) => {
         done();
-        if (id < S.seq) throw e;
         S.err = (e && e.name === 'AbortError') ? 'no answer within 15 s' : 'cannot reach Mission Control (' + ((e && e.message) || 'network error') + ')';
         paint(); throw e;
       });
@@ -45,7 +46,13 @@
   let bar = null, line = null;
   function build() {
     if (bar || !document.body) return;
-
+    const st = document.createElement('style');
+    st.textContent = '#osrc-alive{position:sticky;top:0;z-index:50;font:13px/1.4 var(--sans,system-ui,sans-serif);color:var(--ink,#1f1f1c);background:var(--paper,#fbfaf7);border-bottom:1px solid var(--line,#8f8a7e);padding:6px 16px}'
+      + '#osrc-alive .al-line{display:flex;gap:8px;align-items:center;flex-wrap:wrap}#osrc-alive .al-dot{width:8px;height:8px;border-radius:50%;background:var(--dot-ok,#2f9e44);flex:none}'
+      + '#osrc-alive.al-warn .al-dot{background:var(--down,#c92a2a)}#osrc-alive.al-slow .al-dot{background:var(--mark,#e8a400)}'
+            + '.al-reopen{margin-top:14px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}.al-reopen button{font:inherit;padding:6px 16px;border-radius:8px;border:1px solid var(--line,#8f8a7e);background:var(--card,#fff);color:var(--ink,#1f1f1c);cursor:pointer}'
+      + '#osrc-alive code{font-family:var(--mono,ui-monospace,monospace)}';
+    document.head.appendChild(st);
     bar = document.createElement('div'); bar.id = 'osrc-alive'; bar.setAttribute('role', 'status'); bar.setAttribute('aria-live', 'polite');
     line = document.createElement('div'); line.className = 'al-line';
     bar.append(line);
@@ -88,36 +95,15 @@
     let text, cls = '';
     if (S.dead) { text = 'Not live (' + S.err + ')'; cls = 'al-warn'; }
     else if (S.err) { text = 'Not live: ' + S.err + ' · ' + good; cls = 'al-warn'; }
-    else if (S.exportErr) { text = 'Not live: export failing since ' + hhmm(S.errSince || t) + ' (' + S.exportErr.split('\n')[0].slice(0, 140) + ')' + (S.exportedAt ? ' · project data from ' + ago(t - S.exportedAt) + ' ago' : ''); cls = 'al-warn'; }
+    else if (S.exportErr) { text = 'Not live: export failing since ' + hhmm(S.errSince || t) + ' (' + S.exportErr.split('\n')[0].slice(0, 140) + ')' + (S.exportedAt ? ' · lane data from ' + ago(t - S.exportedAt) + ' ago' : ''); cls = 'al-warn'; }
     else if (S.warming) { text = 'Starting: showing the last saved state' + (S.exportedAt ? ' from ' + ago(t - S.exportedAt) + ' ago' : '') + ' until the first export finishes'; cls = 'al-slow'; }
     else if (slow >= 10000) { text = 'Waiting for Mission Control (' + ago(slow) + ') · ' + good; cls = 'al-slow'; }
-    else if (S.lastGood) { text = S.exportedAt && t - S.exportedAt > 300000 ? 'Live · data from ' + ago(t - S.exportedAt) + ' ago' : 'Live · updated ' + ago(t - S.lastGood) + ' ago'; }
+    else if (S.lastGood) { text = 'Live · updated ' + ago(t - S.lastGood) + ' ago' + (S.exportedAt && t - S.exportedAt > 300000 ? ' · project data from ' + ago(t - S.exportedAt) + ' ago' : ''); }
     else if (!S.seq && Date.now() - T0 > 3000) { text = 'Not live: this tab has no key. Run "outsourcerer mc" to open the current Mission Control'; cls = 'al-warn'; }
     else text = 'Connecting to Mission Control…';
     bar.className = cls;
-    line.textContent = '';
-    const tx = document.createElement('span'); tx.className = 'al-text';
-    tx.textContent = window.OSRC_HUB_VIEW?.plain(text) || text;
-    line.append(tx);
-    const head = document.getElementById('main')?.querySelector('h1');
-    if (head && head.dataset && S.lastGood) {
-      if (S.err || S.exportErr) {
-        if (!head.dataset.original) head.dataset.original = head.textContent;
-        const message = 'Not connected. Showing ' + hhmm(S.exportedAt || S.lastGood);
-        if (head.textContent !== message) head.textContent = message;
-        if (!S.dead && !document.getElementById('retry-load')) {
-          const retry = document.createElement('button');
-          retry.id = 'retry-load'; retry.textContent = 'Try again';
-          retry.addEventListener('click', () => window.OSRC_HUB_RETRY?.());
-          head.after(retry);
-        }
-      } else if (head.dataset.original) {
-        head.textContent = head.dataset.original;
-        delete head.dataset.original;
-        document.getElementById('retry-load')?.remove();
-      }
-    }
-    if (!S.dead) document.getElementById('main')?.querySelector('.al-reopen')?.remove();
+    line.textContent = ''; const dot = document.createElement('span'); dot.className = 'al-dot'; const tx = document.createElement('span'); tx.className = 'al-text'; tx.textContent = text;
+    line.append(dot, tx);
     if (S.dead) { setLoadingText('This tab is from an older Mission Control', 'Its key no longer opens the data. Press Reopen, or run "outsourcerer mc".'); mainReopen(); }
     else if (S.err && !S.lastGood) setLoadingText('Mission Control is not answering', S.err + '. Run "outsourcerer mc" to start or reopen it.');
   }

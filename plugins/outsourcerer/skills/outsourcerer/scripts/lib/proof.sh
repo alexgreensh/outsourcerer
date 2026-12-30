@@ -398,6 +398,7 @@ _osrc_proof_exec() { # <lane> <dir> <head> <base> <method> <reason> <source> <cm
     if [ -n "$base" ] && [ -n "${_PR_WATCH:-}" ] && [ -n "$(git -C "$dir" diff --name-only "$base...$head" -- "$_PR_WATCH" 2>/dev/null)" ]; then changed=true; why_file="$_PR_WATCH"; fi
   fi
   _PR_CMDS='[]'; _PR_GUARDS='"unavailable"'
+  local own=""; [ -z "$dir" ] || own="$(ls -di "$dir" 2>/dev/null)"
   for c in "$@"; do
     i=$((i + 1)); log="$pdir/run.$$.$i.log"
     case "$c" in
@@ -409,6 +410,10 @@ _osrc_proof_exec() { # <lane> <dir> <head> <base> <method> <reason> <source> <cm
       *) _osrc_proof_one "$dir" "$c" "$log" "$c" || ok=false ;;
     esac
   done
+  # The folder went away under the run (`lane rm`): that says nothing about the work, so no round is counted.
+  if [ -n "$own" ] && [ "$(ls -di "$dir" 2>/dev/null)" != "$own" ]; then
+    rm -f "$pdir"/run.$$.*.log 2>/dev/null; rmdir "$pdir" 2>/dev/null; echo "proof: the checkout was removed during the run; nothing recorded" >&2; return 125
+  fi
   local grc=0 nocount=""
   [ -z "$dir" ] || _osrc_proof_guards "$dir" "$base" "$lane" || grc=$?
   case "$grc" in

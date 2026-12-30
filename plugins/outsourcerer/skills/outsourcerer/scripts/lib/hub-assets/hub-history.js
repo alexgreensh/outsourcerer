@@ -40,7 +40,7 @@
     if (i.kind === 'lane') return laneRow(h, i);
     const li = h.el('li', 'hx-' + i.kind + (i.outcome ? ' hx-' + i.outcome.replace(/\s/g, '-') : ''));
     const label = i.kind === 'release' ? (i.title || i.tag) : (i.kind === 'pr' ? 'PR #' : 'Issue #') + i.number + ' ' + (i.title || '');
-    let t; if (/^https:\/\/github\.com\//i.test(i.url)) { t = h.el('a', 'hx-t', label); t.href = i.url; t.target = '_blank'; t.rel = 'noopener noreferrer'; } else t = h.el('span', 'hx-t', label);
+    let t; if (/^https:\/\/github\.com\//i.test(i.url || '')) { t = h.el('a', 'hx-t', label); t.href = i.url; t.target = '_blank'; t.rel = 'noopener noreferrer'; } else t = h.el('span', 'hx-t', label);
     const what = i.kind === 'release' ? (i.local ? 'Tag' : 'Release') : OUT[i.outcome] || '';
     li.append(h.ic(ICON[i.kind] || 'check'), t, h.el('span', 'hx-m', what), h.el('span', 'hx-d mono', i.at ? when(i.at) : ''));
     return li;
@@ -69,13 +69,11 @@
     return wrap;
   }
 
+  // What reached GitHub, newest first; the work itself is on the board above it.
   function records(h, p) {
-    const items = (p.history?.items || []).filter(i => ['release', 'pr', 'issue'].includes(i.kind));
-    if (!items.length && p.history?.github !== 'unreachable') return null;
-    const list = h.el('ul', 'hx-list');
-    if (p.history.github === 'unreachable') list.append(h.el('li', '', 'GitHub is unavailable. Showing local tags only.'));
-    for (const item of items) list.append(itemRow(h, item));
-    return list;
+    const xs = ((p.history && p.history.items) || []).filter((i) => i.kind !== 'lane'); if (!xs.length) return null;
+    const ul = h.el('ul', 'hx-list'); xs.forEach((i) => ul.append(itemRow(h, i)));
+    return ul;
   }
 
   window.OSRC_HUB_HISTORY = { summary, finishedFold, section, records };

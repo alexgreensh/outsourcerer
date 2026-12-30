@@ -211,6 +211,7 @@ There is no durable browser state to repair.
 | loading | Saved export available at restart | warming | `load_saved` |
 | loading | Valid project snapshot | live | `paint` |
 | loading | Pending for at least ten seconds | slow | `paint` |
+| live | Pending for at least ten seconds | slow | `paint` |
 | slow | Response arrives | live | `paint` |
 | slow | Request aborted or timed out | failed | `paint` |
 | warming | First good export | live | `paint` |
@@ -309,6 +310,37 @@ Answer delivery and the saved shipping override have independent lifecycles.
 | lead | A readable approval is held with an action | owner | `track` |
 | owner | A prompt clears or the run ends | lead | `track` |
 | lead | A background run stops with a question | lead | `track` |
+
+## Card life
+
+A card belongs to a session. Its report never outlives that session.
+
+<!-- machine: card_life; files: lib/hub_life.py; start: live; final: left -->
+
+| From | Event | To | Code |
+|---|---|---|---|
+| live | Session goes on for a day without a new report: old plan hidden, current name used | live | `settle` |
+| live | Every session behind it ended or crashed, and no job runs | closed | `life` |
+| closed | Session resumes or a job starts | live | `life` |
+| closed | A day passes: listed with the shipped ones | left | `life` |
+| left | Session resumes | live | `life` |
+| left | A week passes: off the page, saved card kept | left | `settle` |
+
+A session that starts after its project shipped is new work and gets its own card (`split`).
+
+## Question life
+
+What a saved question still means. Nothing is deleted.
+
+<!-- machine: question_life; files: lib/hub_life.py; start: current; final: ended; derived: current -->
+
+| From | Event | To | Code |
+|---|---|---|---|
+| current | The person wrote in its chat after it was asked, and an hour passed | talked | `question_left` |
+| current | Its session has been gone for a day | ended | `question_left` |
+| talked | The session asks or confirms it again | current | `question_left` |
+| talked | Its session has been gone for a day | ended | `question_left` |
+| ended | The session resumes | current | `question_left` |
 
 ## Mission Control questions
 
@@ -845,6 +877,7 @@ State: `$OSRC_HOME/review/items/<lane>-<sha7>.json`. One in flight, ever.
 | inflight | two unreadable verdicts | needs-you | `_osrc_review_ingest` |
 | inflight | the reviewer is gone: `review rotate`, then `review requeue --force` | queued | `cmd_review` |
 | needs-you | `review requeue` | queued | `cmd_review` |
+| needs-you | the head already merged | closed | `_osrc_review_sweep_merged` |
 | needs-you | the lane pushed a newer head | superseded | `_osrc_review_supersede` |
 | verdict | `review requeue`, or a MERGE that covered only part | queued | `_osrc_review_ingest` |
 
@@ -888,6 +921,11 @@ that record, without the network.
 | ready | a push that is not READY, CHANGES, or sent back for proof | live | `_osrc_remote_state_rec` |
 | ready | MERGE or BLOCK, or the head already landed | done | `_osrc_remote_state_rec` |
 | failed | a new push | live | `_osrc_remote_state_rec` |
+| live | no push for a day: listed as stale, shown as parked, not counted as working | live | `_osrc_lane_moving` |
+| live | branch deleted after its head merged | done | `_osrc_remote_state_rec` |
+| failed | its deleted head proves merged | done | `_osrc_remote_state_rec` |
+| live | `lane rm` | gone | `osrc_remote_state` |
+| failed | `lane rm` | gone | `osrc_remote_state` |
 | ready | `lane rm` | gone | `osrc_remote_state` |
 
 ## Remote check
@@ -905,6 +943,8 @@ without signaling or relaunching an unidentified process. Only a current passing
 | running | Resume polling without result, runner live or within grace | running | `_osrc_lane_check_collect` |
 | running | Pass, failure, timeout, canceled runner or invalid result | done | `_osrc_lane_check_collect` |
 | running | Crash before pid saved, missing result past grace or damaged timestamp without pid | done | `_osrc_lane_check_collect` |
+| running | `lane rm`: the runner sees its folder gone, stops its own group and writes no result | absent | `_osrc_lane_check_run` |
+| done | `lane rm` | absent | `_osrc_lane_rm` |
 | done | Retry on a new READY head | running | `_osrc_lane_check_start` |
 
 ## Sent job
@@ -1885,6 +1925,31 @@ An interrupted read leaves the previous checkpoint intact for the next heartbeat
 | day_fourteen | More than half replaced | mostly_rewritten | `measure` |
 | day_fourteen | Later work in this plan replaced additions | followed_up | `measure` |
 | day_fourteen | Timeout, repo moved, missing or rewritten history, or no measurable lines | unknown | `check` |
+
+## When its session ends
+
+Everything Mission Control or `supervise` shows as waiting or working, and what takes it away when the session
+behind it ends or never comes back. The checker requires a row for each.
+
+| Machine | What takes it away | Code |
+|---|---|---|
+| project_report | The card is closed, then listed as ended, then leaves the page | `life` |
+| card | The question is marked ended and stops counting | `question_left` |
+| hub_audience | Unfinished rows of an ended session are parked; loose runs leave after a day | `parked` |
+| card_life | Ends in `left` | `life` |
+| question_life | Ends in `ended` | `question_left` |
+| orch_view | No process and no sign of life | `_osrc_hub_orch_state` |
+| main_wait | The question is removed | `clear_wait` |
+| fleet_main | The opening is closed | `_main_reconcile` |
+| registry | The row is closed | `_session_registry_append` |
+| job | Processes gone with no ending | `_reconcile_status` |
+| task | A dead checker or launcher is taken over | `_ff_reconcile` |
+| review | A merged or replaced head closes the item | `_osrc_review_sweep_merged` |
+| lane | A deleted branch settles it; after a day without a push it shows as parked and no longer counts as working | `_osrc_remote_state_rec` |
+| remote_check | The runner dies or its lane is removed; a result is recorded or none is left | `_osrc_lane_check_collect` |
+| t3 | It goes to `unknown`, `supervise` says so, and `cancel --let-go` ends it | `monitor` |
+| connection | The page says it is not live and how old its data is | `paint` |
+| hub_answer | Superseded or withdrawn | `answer_state` |
 
 ## Readers and displays
 

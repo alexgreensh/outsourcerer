@@ -187,6 +187,8 @@ _osrc_hub_lane_remote() { # <id> -> lane json or nothing
   mapped="$(_osrc_hub_lane_status "$raw" "$rv" "${msg:+$msg}${head7:+ @${head7}}")"
   # the last poll failed: what the card shows is stale, say so instead of Building
   [ "$st" != live ] || [ -z "$perr" ] || mapped="Can't check||can't check the branch: $perr"
+  # one day without a push: not work in progress (the same rule as _osrc_lane_moving)
+  [ "$st" != live ] || [ -n "$perr" ] || ! type _osrc_lane_moving >/dev/null 2>&1 || _osrc_lane_moving "$id" || mapped="Parked||no push for over a day${msg:+: $msg}"
   mstat="${mapped%%|*}"; mapped="${mapped#*|}"; mpct="${mapped%%|*}"; note="${mapped#*|}"
   note="$(_osrc_hub_note "$note")$(_swarm_hub_note "$id" "$head" 2>/dev/null)"
   jq -cn --arg id "$id" --arg short "$id" --arg status "$mstat" --arg pct "$mpct" \
@@ -509,7 +511,7 @@ _osrc_hub_lane_activity() {
     st="$(_osrc_hub_job_state "$id")"
     case "$st" in running|live|working|launching|queued|exploring\?) live=1 ;; esac   # stalled?, no-progress-writes: not activity
   elif [ -f "$OSRC_HOME/remote/$id.json" ]; then
-    type osrc_remote_state >/dev/null 2>&1 && [ "$(osrc_remote_state "$id" 2>/dev/null)" = live ] && live=1
+    type _osrc_lane_moving >/dev/null 2>&1 && _osrc_lane_moving "$id" && live=1
   elif have tmux 2>/dev/null && ta="$(_osrc_hub_tmux_row "$id")" && [ -n "$ta" ]; then
     ta="${ta##* }"
     case "$ta" in ''|*[!0-9]*) ;; *) [ "$ta" -gt "$b" ] && b="$ta" ;; esac

@@ -51,8 +51,8 @@ def dcount: (. // []) | map(. + {_c: dcat}) as $l
   | . + {pick: (reduce ("blocked","ready","done","failed") as $k ({};
            .[$k] = ([$l[] | select(._c == $k) | (.short // .id)] | .[0:3]))),
          why: (reduce ($l[] | select(._c == "blocked") | dwhy) as $w ({}; .[$w] += 1)),
-         finished: [$l[] | select((._c | IN("ready","done")) and ((.ended // false) | not) and (.activeAt // 0) > 0)
-                   | {id, short: (.short // .id), at: .activeAt}]};
+         finished: [$l[] | select((._c | IN("ready","done","failed")) and ((.ended // false) | not) and (.activeAt // 0) > 0)
+                   | {id, short: (.short // .id), at: .activeAt, c: ._c}]};
 # dnow: a session doing its job right now, the one meaning of "working" on every page. Held, paused, handed-in
 # and finished-but-unchecked jobs are not; the ones that need a person are counted as stuck or as questions.
 def dnow: dcat as $c | ((.ended // false) | not) and ((.state // "") | IN("idle", "done", "failed") | not) and $c == "working";
@@ -72,8 +72,8 @@ def dtext: . as $c
         | map(select($c[.[0]] > 0) | if .[0] == "blocked" then $why[] else "\($c[.[0]]) \(.[1])" end) | join(", ")) end) as $sum
   | (if .blocked > 0 then "Unblock " + dnames(.pick.blocked; .blocked) + ": " + ($whys | join(", "))
      elif .ready > 0 then "Review " + dnames(.pick.ready; .ready)
-     elif .done > 0 then "Pick up the result of " + dnames(.pick.done; .done)
-     elif .failed > 0 and .working == 0 then "Look at the failed " + dnames(.pick.failed; .failed)
+     elif (.unseen.done // []) != [] then "Pick up the result of " + dnames(.unseen.done[0:3]; .unseen.done | length)
+     elif (.unseen.failed // []) != [] and .working == 0 then "Look at the failed " + dnames(.unseen.failed[0:3]; .unseen.failed | length)
      elif .working > 0 then "Wait for " + dplural(.working; "working lane")
      else null end) as $next
   | {status: $st, summary: $sum, next: $next};
@@ -195,8 +195,12 @@ _osrc_hub_truth() {
   case "$im" in ''|*[!0-9]*) im=15 ;; esac; case "$pm" in ''|*[!0-9]*) pm=10 ;; esac
   jq -c --argjson now "$2" --argjson im "$im" --argjson pm "$pm" "$_OSRC_HUB_DERIVE_JQ${_OSRC_ATTN_JQ:-}"'
     def mins($t): (($now - $t) / 60 | floor);
+    # A result is unseen until its session shows life after it ended: the one rule for "Next" and for the alert.
+    (.orchestrators // []) as $os | .id as $pid
+    | def unseen: . as $f | ($os | map(select(.id == ($f.orch // $pid))) | .[0].lastAt // 0) < $f.at;
     (.derived // null) as $d
-    | (if $d == null then null else $d + ($d | dtext) end) as $d
+    | (if $d == null then null else ($d + {unseen: ([$d.finished[]? | select(unseen)]
+        | {done: map(select(.c == "done") | .short), failed: map(select(.c == "failed") | .short)})}) | . + dtext end) as $d
     | (.reportedAt | iso_ep) as $rep
     | (if (.liveLanes // 0) > 0 then $now else ($d.evidenceAt // 0) end) as $ev
     | (if .reported then .reported + {ageMin: (if $rep then mins($rep) else null end)} else null end) as $r
@@ -226,8 +230,7 @@ _osrc_hub_truth() {
     | ([$o[] | select((.running // 0) > 0 and .state != "working" and (.state == "gone" or (.idleMin // 0) >= $im))
         | {kind:"orch-idle", orch:.id, since:(if (.lastAt // 0) > 0 then .lastAt else null end),
            text:("lanes running, orchestrator " + (if .state == "gone" then "gone" else "idle \(.idleMin) min" end))}]
-       + [($d.finished // [])[] | . as $f | ($o | map(select(.id == ($f.orch // .id))) | .[0] // {lastAt:0}) as $or
-          | select(mins($f.at) >= $pm and ($or.lastAt // 0) < $f.at)
+       + [($d.finished // [])[] | . as $f | select(.c != "failed" and mins(.at) >= $pm and unseen)
           | {kind:"unpicked", lane:$f.id, since:$f.at, text:("lane \($f.short) finished \(mins($f.at)) min ago, nobody picked it up")}]) as $al
     | (if ($al | length) > 0 then .alerts = ((.alerts // []) + $al) else . end)
     # One attention per lane.

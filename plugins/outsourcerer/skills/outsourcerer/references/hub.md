@@ -367,6 +367,12 @@ connection to this local endpoint.
 
 ## Reading a Mission Control export
 
+The session decides, never the last report. `life` is `live` (a session or a running job is behind the card), `closed`
+(its session ended less than a day ago), `left` (longer ago: listed under Shipped and ended, dropped after a week)
+or empty when nothing is known about its session.
+A decision with `left` (`ended` or `talked`) no longer waits. A finished job counts as news only until its session
+was active after the job ended. The rules live in `lib/hub_life.py`; `docs/STATE-MACHINES.md` maps them.
+
 Use project `counts` for both the list and the totals. `decide`, `stuck` and `working`
 describe decisions, stopped work and live sessions. Board progress uses a separate
 count of displayed tracks. `total` sums `inProgress` (including review), `notStarted`

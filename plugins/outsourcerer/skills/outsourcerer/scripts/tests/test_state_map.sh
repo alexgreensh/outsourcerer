@@ -25,6 +25,8 @@ fresh; printf 'x() { echo paused > "$jd/status"; }\n' >> "$TMP/s/lib/watchdog.sh
 breaks "a new job state in the code is noticed" "job: the code writes 'paused'"
 fresh; grep -v '^| interrupted |' "$MAP" > "$TMP/map.md"
 breaks "a state with no way out is noticed" "loop: 'interrupted' has no way out"
+fresh; grep -v '^| review | A merged' "$MAP" > "$TMP/map.md"
+breaks "a shown state that can outlive its session is noticed" "review: nothing says what happens when its session ends"
 fresh; sed 's/`_loop_claim`/`_loop_grab`/' "$MAP" > "$TMP/map.md"
 breaks "a renamed function is noticed" "names '_loop_grab'"
 fresh; sed 's/^| todo | claimed for launch | running .*/&\

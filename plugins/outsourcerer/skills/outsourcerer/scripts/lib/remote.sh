@@ -88,13 +88,24 @@ _osrc_emit() {
 
 _osrc_run_timeout() { # <secs> <dir> <shell-command>  -> rc (124 on timeout), runs in its own process group
   python3 -I - "$1" "$2" "$3" <<'PY'
-import os, signal, subprocess, sys
+import os, signal, subprocess, sys, time
 secs, cwd, cmd = float(sys.argv[1]), sys.argv[2], sys.argv[3]
+def folder():
+    try:
+        s = os.stat(cwd); return s.st_dev, s.st_ino
+    except OSError:
+        return None
+began, end = folder(), time.monotonic() + secs
 p = subprocess.Popen(["/bin/bash", "-c", cmd], cwd=cwd, start_new_session=True)
-try:
-    sys.exit(p.wait(timeout=secs))
-except subprocess.TimeoutExpired:
-    os.killpg(p.pid, signal.SIGKILL); p.wait(); sys.exit(124)
+rc = 124
+while True:
+    left = end - time.monotonic()
+    try:
+        sys.exit(p.wait(timeout=max(0, min(2, left))))
+    except subprocess.TimeoutExpired:
+        if left > 0 and folder() == began: continue
+        if left > 0: rc = 125   # its folder was removed (lane rm): nobody waits for this result
+    os.killpg(p.pid, signal.SIGKILL); p.wait(); sys.exit(rc)
 PY
 }
 
@@ -409,12 +420,15 @@ _osrc_lane_check_start() { # <id> <json> <head> <now> <command>
 }
 
 _osrc_lane_check_run() { # <id> <cache> <head> <command> <log> <rcfile>   (background)
-  local id="$1" cache="$2" head="$3" check="$4" log="$5" rcfile="$6" wt rc=0
+  local id="$1" cache="$2" head="$3" check="$4" log="$5" rcfile="$6" wt rc=0 own=""
   wt="$OSRC_HOME/remote/wt/$id-${head:0:7}"
   mkdir -p "$OSRC_HOME/remote/wt"; rm -rf "$wt"
   if git --git-dir="$cache" worktree add -q --detach "$wt" "$head" >"$log" 2>&1; then
+    own="$(ls -di "$wt" 2>/dev/null)"
     if type osrc_proof_remote_run >/dev/null 2>&1; then osrc_proof_remote_run "$id" "$wt" "$head" "$check" "$log" "$cache" || rc=$?
     else _osrc_run_timeout "${OSRC_CHECK_TIMEOUT:-900}" "$wt" "$check" >>"$log" 2>&1 || rc=$?; fi
+    # `lane rm` took the folder: no result to leave, and one there now belongs to a newer check of the same lane
+    [ -n "$own" ] && [ "$(ls -di "$wt" 2>/dev/null)" = "$own" ] || { [ -e "$wt" ] || rm -f "$log"; return 0; }
     git --git-dir="$cache" worktree remove --force "$wt" >/dev/null 2>&1 || rm -rf "$wt"
     git --git-dir="$cache" worktree prune >/dev/null 2>&1
   else
@@ -486,7 +500,11 @@ _osrc_remote_rec_or_say() { # <id> <json> <renotify>: _osrc_remote_rec, else one
 }
 _osrc_remote_state_rec() { # <id>: osrc_remote_state from the _RR_* record
   local id="$1" v ch_state=""
-  [ "$_RR_del" = true ] && { printf failed; return 0; }
+  if [ "$_RR_del" = true ]; then   # deleting a branch after its merge is tidy, not a failure
+    type _osrc_review_verdict_for >/dev/null 2>&1 && [ "$(_osrc_review_verdict_for "$id" "$_RR_head")" = MERGE ] && { printf done; return 0; }
+    type _osrc_review_item_closed_merged >/dev/null 2>&1 && _osrc_review_item_closed_merged "$id" "$_RR_head" && { printf done; return 0; }
+    printf failed; return 0
+  fi
   [ "$_RR_chead" = "$_RR_head" ] && ch_state="$_RR_cstate"
   if [ "$ch_state" = done ] && [ "$_RR_crc" != 0 ]; then printf failed; return 0; fi
   [ -z "$_RR_rrc" ] || { printf failed; return 0; }   # the head's RESULT reports a failing rc
@@ -527,7 +545,7 @@ osrc_remote_events() {
     if [ "$errn" -gt 0 ] 2>/dev/null && { [ "$errk" = auth ] || [ "$errk" = rate ] || [ "$errk" = cwd ] || [ "$errn" -ge "${OSRC_REMOTE_ERR_MAX:-5}" ]; }; then
       _osrc_lane_poll_failed "$id" "$f" "$errn" "$errk"
     fi
-    if [ "$_RR_del" = true ] && _osrc_ev_due "$id" deleted "$renotify"; then
+    if [ "$_RR_del" = true ] && [ "$(_osrc_remote_state_rec "$id")" = failed ] && _osrc_ev_due "$id" deleted "$renotify"; then
       _osrc_emit failed "$id" "branch $_RR_pbranch was deleted from the remote" "$(_osrc_self) lane show $id"
     fi
     if [ -n "$head" ] && [ "$_RR_chead" = "$head" ] && [ "$_RR_cstate" = done ] \
@@ -602,6 +620,13 @@ _osrc_lane_last_move() { # <id> <json>
   vts="$(type _osrc_review_last_verdict_ts >/dev/null 2>&1 && _osrc_review_last_verdict_ts "$1" || echo 0)"
   [ "$vts" -gt "$lm" ] 2>/dev/null && lm="$vts"
   printf '%s' "$lm"
+}
+
+# Counts as working: live, and it pushed or got a verdict within a day. A branch nobody touches stays on
+# `lane ls` as stale until `lane rm`, but it must not keep a finished project looking busy.
+_osrc_lane_moving() { # <id>
+  [ "$(osrc_remote_state "$1" 2>/dev/null)" = live ] || return 1
+  [ $(( $(_osrc_now) - $(_osrc_lane_last_move "$1" "$(_osrc_lane_json "$1")") )) -lt 86400 ]
 }
 
 # A lane that has not pushed within OSRC_REMOTE_NEVER_START minutes (default 45) never started.

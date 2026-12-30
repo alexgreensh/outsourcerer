@@ -1,20 +1,49 @@
-/* Count only answerable questions. Keep opt-in notifications and keyboard navigation in sync. */
+/* hub-attn.js: what waits on you. The export gives every lane an `attention` (references/hub.md,
+   "Attention"); this file puts lanes in bands, counts what waits on you in the tab title and on the
+   favicon, sends an opt-in browser notification and handles the keys (n p 1-9 Enter ?). Served from
+   /assets/hub-attn.js (script-src 'self'); hub.html calls window.OSRC_HUB_ATTN(ctx). No network. */
 (function () {
   'use strict';
-  const HEADLINE = 'a question is open', STEADY_MS = 1000, NOTE_KEY = 'osrc-hub-notify';
+  const STUCK = ['approval', 'question', 'proof', 'review', 'stalled', 'limit'], BACK = ['ready', 'failed', 'finished'];
+  const LABEL = { approval: 'approval held', question: 'question open', proof: 'proof stopped', review: 'review has no verdict',
+    stalled: 'stalled after a nudge', limit: 'limit hit', ready: 'ready for review', failed: 'failed', finished: 'finished', working: 'working', waiting: 'not moving yet' };
+  // Only what a person can answer waits on you (the export marks it ask: 'owner'). An agent that stopped, or that
+  // asked its own lead session, is stuck: worth seeing, nothing to answer.
+  const bandOf = (l) => (l.ask === 'owner' || (l.ask == null && l.attention === 'approval') ? 'you' : STUCK.includes(l.attention) ? 'stuck' : BACK.includes(l.attention) ? 'back' : 'work');
+  // Everything that can wait: a board's tracks, plus the jobs under it that no track names (jobsWaiting).
+  const all = (p) => (p.lanes || []).concat(p.jobsWaiting || []);
+  // Two sessions on one card can both have a T1, so a lane's key names its session (same key as in hub-work.js).
+  const keyOf = (p, l) => p.id + '--' + (l.orch && l.orch !== p.id ? l.orch + '--' : '') + l.id;
+  const HEADLINE = 'something is waiting on you', STEADY_MS = 1000, NOTE_KEY = 'osrc-hub-notify';
+
+  // Lanes move band only once their new band held for one more export (a flicker never reshuffles the page).
+  // update() -> {count, fresh, moved}: waiting-on-you items now, the projects with an item that was not
+  // waiting at the last export (empty on the first call: nothing is "new" on first load), and whether a lane changed band.
   function Tracker() {
-    let prev;
+    const st = {}; let gen = null, prev = null;
     function update(projects, openDecs) {
-      const items = new Map(), fresh = new Set();
-      for (const p of projects) for (const d of openDecs(p)) {
-        const key = [d.owner || p.id, d.id, d.revision || d.q].join('/');
-        items.set(key, p);
-        if (prev && !prev.has(key)) fresh.add(p);
+      const g = projects.map((p) => p.exported_at || 0).join(','); let moved = false;
+      if (g !== gen) {
+        gen = g; const live = {};
+        projects.forEach((p) => all(p).forEach((l) => {
+          const k = keyOf(p, l), b = bandOf(l), s = st[k]; live[k] = 1;
+          if (!s) st[k] = { band: b, cand: null };
+          else if (b === s.band) s.cand = null;
+          else if (s.cand === b) { s.band = b; s.cand = null; moved = true; } else s.cand = b;
+        }));
+        Object.keys(st).forEach((k) => { if (!live[k]) delete st[k]; });
       }
+      const items = {}, fresh = [];
+      projects.forEach((p) => {
+        all(p).forEach((l) => { if (band(p, l) === 'you') items['l:' + keyOf(p, l)] = p; });
+        openDecs(p).forEach((d) => { items['d:' + (d.owner || p.id) + '--' + d.id] = p; });
+      });
+      if (prev) Object.keys(items).forEach((k) => { if (!prev[k] && !fresh.includes(items[k])) fresh.push(items[k]); });
       prev = items;
-      return { count: items.size, fresh: [...fresh] };
+      return { count: Object.keys(items).length, fresh, moved };
     }
-    return { update };
+    const band = (p, l) => { const s = st[keyOf(p, l)]; return s ? s.band : bandOf(l); };
+    return { update, band };
   }
 
   // Grouped, opt-in, only while the tab is hidden; project names and a fixed headline, never lane output.
@@ -50,13 +79,33 @@
       g.beginPath(); g.arc(50, 14, 12, 0, 2 * Math.PI); g.fillStyle = '#e5484d'; g.fill(); g.lineWidth = 3; g.strokeStyle = '#ffffff'; g.stroke();
       icon.href = c.toDataURL('image/png');
     }
+    const inBand = (b) => (p) => all(p).filter((l) => tr.band(p, l) === b).length;
+    window.OSRC_HUB_ATTN.needs = inBand('you');      // counted with the questions, everywhere
+    window.OSRC_HUB_ATTN.stuck = inBand('stuck');    // said on its own, never added to what waits on you
     function refresh(projects) {
-      const r = tr.update(projects, openDecs), n = r.count;
+      // The number Home says: what a person can answer right now.
+      const C = window.OSRC_HUB_CLEAN, fresh = (p) => openDecs(p).filter((d) => !(C && C.decOld && C.decOld(p, d)));
+      const r = tr.update(projects, fresh), n = r.count;
       doc.title = n ? '(' + n + ') Mission Control' : title0; favicon(n);
       if (r.fresh.length && doc.hidden && store.get() && window.Notification && Notification.permission === 'granted') {
         try { new Notification('Mission Control', { body: noteText(r.fresh), tag: 'osrc-mc-waiting' }); } catch (e) {}
       }
       return r;
+    }
+
+    // A project with no board: plain counts of what waits and what came back, never a lane name.
+    // Named tracks are drawn by hub-work.js.
+    function bands(p, lanes) {
+      const by = { you: [], stuck: [], back: [], work: [] }; lanes.forEach((l) => by[tr.band(p, l)].push(l));
+      const sec = el('section', 'bands'); sec.append(el('h2', null, 'Agents')); const wrap = el('div', 'themes');
+      const kinds = (list) => Object.entries(list.reduce((a, l) => { const k = LABEL[l.attention] || 'working'; a[k] = (a[k] || 0) + 1; return a; }, {})).map(([k, n]) => n + ' ' + (n === 1 ? k : k.replace(/^(approval|question|proof|limit)\b/, '$1s').replace(/^review has/, 'reviews have'))).join(', ');
+      [['you', 'Waiting on you'], ['stuck', 'Stuck'], ['back', 'Back from work']].forEach(([k, t]) => {
+        if (!by[k].length) return;
+        const box = el('div', 'card theme band-' + k), h = el('h3'); h.append(el('span', null, t + ' (' + by[k].length + ')')); box.append(h, el('p', 'sub', kinds(by[k]))); wrap.appendChild(box);
+      });
+      sec.appendChild(wrap);
+      if (by.work.length) sec.append(el('p', 'sub band-work', kinds(by.work).replace(/^(\d+) working/, (m, n) => n + (n === '1' ? ' agent working' : ' agents working'))));
+      return sec;
     }
 
     // ---- keys ----
@@ -65,7 +114,7 @@
     function move(d) {
       const all = waits(); if (!all.length) return;
       const i = all.findIndex((c) => c.dataset.wait === target), c = all[i < 0 ? (d > 0 ? 0 : all.length - 1) : (i + d + all.length) % all.length];
-      const fold = c.closest('details'); if (fold) fold.open = true;
+      const f = c.closest('details'); if (f) f.open = true;
       target = c.dataset.wait; c.focus({ preventScroll: true }); c.scrollIntoView({ block: 'center' });
     }
     const ready = (c) => !!c && steady(c.dataset.wait, c.getBoundingClientRect(), window.innerHeight);
@@ -94,10 +143,10 @@
       if (k === 'n' || k === 'p') { move(k === 'n' ? 1 : -1); e.preventDefault(); return; }
       const c = cardOf(); if (!c) return;
       if (/^[1-9]$/.test(k)) { if (!ready(c)) return; const b = c.querySelectorAll('.opt')[Number(k) - 1]; if (b) { b.click(); e.preventDefault(); } return; }
-      if (k === 'Enter' && e.target === c) { if (!ready(c)) return; const g = c.querySelector('.go'); if (g && !g.disabled && !c.querySelector('.ans')?.hidden) { g.click(); e.preventDefault(); } }
+      if (k === 'Enter' && e.target === c) { if (!ready(c)) return; const g = c.querySelector('.go'); if (g && !g.disabled) { g.click(); e.preventDefault(); } }
     }
     doc.addEventListener('keydown', onKey);
-    return { refresh, onKey };
+    return { refresh, bands, onKey, band: tr.band };
   };
-  window.OSRC_HUB_ATTN.internals = { Tracker, Steady, noteText, typing };
+  window.OSRC_HUB_ATTN.internals = { Tracker, Steady, noteText, bandOf, typing };
 })();

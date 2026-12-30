@@ -5,7 +5,8 @@
 #   * POST /api/projects/<id>/status (Mark done / Move back): token, origin, strict id, known project only
 #   * hub export merges the user's override LAST (shippedBy "user" survives any card write)
 #   * Move back clears only a card "shipped" older than the click
-#   * Home navigation, drafts, polling and project controls run in Node.
+#   * page contract: Home is the default view, top bar text, Home entry, logo -> Home, icons, CSP/asset
+#   * Refresh button appears only on a stale stamp (hub-home.js refreshBtn run in node, no browser)
 set -uo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -35,9 +36,26 @@ st_of() { run hub export 2>/dev/null | jq -c --arg id "$1" '.projects[] | select
 
 echo "=== page contract (Home port) ==="
 grep -q '<script src="assets/hub-home.js"></script>' "$PAGE" && grep -q '<script src="assets/hub-decide.js"></script>' "$PAGE" && ok "page loads assets/hub-home.js + hub-decide.js" || bad "an asset script is not loaded by the page"
+grep -q "say(nAsk, 'question', 'questions')" "$JS" && grep -q "' needs you' : ' need you'" "$JS" && grep -q "'Nothing is waiting on you'" "$JS" && ok "the headline says how many questions need you, or that none do" || bad "Home headline missing"
+grep -q 'id="homebtn"' "$PAGE" && grep -q 'id="hcount"' "$PAGE" && ok "Home entry + count badge in the rail" || bad "Home entry missing"
 grep -q '<a class="brand" href="#home" id="brand"' "$PAGE" && ok "logo goes Home" || bad "logo still leaves the page"
 grep -q 'class="star" href="https://github.com/alexgreensh/outsourcerer"' "$PAGE" && ok "GitHub stays on the Star button" || bad "Star button lost GitHub"
+grep -q "if (H) return null;" "$PAGE" && ok "pickStart: no hash -> Home (null)" || bad "Home is not the default view"
+grep -q "(!h || h === 'home') && current) goHome()" "$PAGE" && ok "#home / empty hash routes to Home" || bad "hash routing to Home missing"
 grep -q '\[hidden\] { display: none !important; }' "$PAGE" && ok "[hidden] beats display rules" || bad "[hidden] rule missing"
+grep -q "closeT = setTimeout(() => { if (!pinned) hide(); }, 250)" "$PAGE" && ok "hover card 250 ms close delay" || bad "hover close delay missing"
+grep -q "pointer-events: none" "$PAGE" && bad "hover card still ignores the pointer" || ok "hover card accepts the pointer"
+grep -q "if (pinned && owner && owner.isConnected) place(owner)" "$PAGE" && ok "pinned card survives scroll" || bad "pinned card closes on scroll"
+grep -q "max-height: calc(100vh - 32px); overflow-y: auto" "$PAGE" && ok "hover card max-height scroll" || bad "hover card max-height missing"
+grep -q "target.closest('.prline')" "$PAGE" && ok "rail cards anchor past the row" || bad "rail card anchor missing"
+grep -q "const rf = refs(l.repo || p.repo, iz); if (rf) h.append(rf)" "$PAGE" && ok "lane hover: every issue its own link" || bad "lane hover refs missing"
+grep -q "Mark done, move to Shipped" "$JS" && grep -q "Move back to running" "$JS" && grep -q "H.doneBtn(p, null, hide)" "$PAGE" && ok "Mark done / Move back in the rail card" || bad "Mark done missing"
+# project header, Home ordering, fixed pill column, one shared status pill
+grep -q "H.doneBtn(p, 'hdone-' + p.id)" "$PAGE" && grep -q "meta.append(k)" "$PAGE" && ok "Mark done also in the project page header (a button, in the tab order)" || bad "header Mark done missing"
+grep -q "@media (hover: none) { .ph .hcact { min-height: 44px; } }" "$PAGE" && ok "header button is a 44px touch target" || bad "header button touch size missing"
+grep -q ".app:has(.ph.home) .main > .ph.home { order: 1;" "$PAGE" && grep -q ".app:has(.ph.home) .main > .toppri { order: 1;" "$PAGE" && ok "phone Home puts the headline and top-priority bar above the rail list" || bad "phone Home order missing"
+grep -q "row.append(stPill(p)" "$PAGE" && grep -q "'pill st-wait'" "$PAGE" && grep -qF 'const w = asksOf(p), s = ' "$PAGE" && grep -q "'pill st-stuck', 'Stuck'" "$PAGE" && ok "the status pill counts the same questions as Home, and says stuck apart from them" || bad "hover pill differs from the tile"
+grep -q "}, 6000);" "$JS" && grep -q "'Undo'" "$JS" && ok "Undo toast, 6 s" || bad "Undo toast missing"
 miss=""; for i in layout-grid hand arrow-right circle-check chevron-right rotate-ccw refresh-cw clock pause rocket check; do
   grep -q "^    '$i': '<" "$PAGE" || miss="$miss $i"
 done; [ -z "$miss" ] && ok "every icon Home uses is in the inline ICONS map" || bad "icons missing from ICONS:$miss"
@@ -47,11 +65,89 @@ grep -q 'border-left: *[0-9.]*px solid var(--hi)' "$PAGE" && bad "border-left ac
 [ "$(wc -l < "$PAGE")" -le 1000 ] && [ "$(wc -l < "$JS")" -le 1000 ] && [ "$(wc -l < "$DEC")" -le 1000 ] && [ "$(wc -l < "$LIB/hub_server.py")" -le 1000 ] && [ "$(wc -l < "$LIB/hub.sh")" -le 1000 ] \
   && ok "hub.html/hub-home.js/hub_server.py/hub.sh each <= 1000 lines" || bad "a hub file passed 1000 lines"
 
-for check in home drafts empty; do
-  node "$HERE/hub_rv_dom.js" "$LIB" "$check" && ok "page $check" || bad "page $check"
-done
-grep -Fq "path.startsWith('/api/refresh') ? 645000 : 15000" "$PAGE" \
-  && ok "manual refresh has time to finish while ordinary requests abort after 15 seconds" || bad "request deadlines"
+echo "=== drafts survive re-renders (page contract) ==="
+grep -q "const key = (d.owner || p.id) + '--' + d.id, f = forms\[key\] || (forms\[key\] =" "$DEC" && ok "decision draft keyed <owning session>--<decision> in forms" || bad "draft store missing"
+grep -q "forms = {}" "$PAGE" "$JS" && bad "renderMain still wipes the drafts" || ok "renderMain no longer wipes the drafts"
+grep -q "ta.value = f.note" "$DEC" && grep -q "String(opt === f.choice)" "$DEC" && ok "text + chosen option restored on render" || bad "draft not restored"
+grep -q "n.focus({ preventScroll: true })" "$PAGE" && grep -q "setSelectionRange(keep.s, keep.e" "$PAGE" && ok "focus + caret restored after render" || bad "focus/caret restore missing"
+grep -q "if (composing || (D && D.busy())) { pending = true; return; }" "$PAGE" && grep -q "compositionend" "$PAGE" && ok "render held during IME composition and in-flight send" || bad "composition/send hold missing"
+grep -qF "if (s === sigP && !firstPull && !pullErr) {" "$PAGE" && grep -qF "if (A && A.refresh(projects).moved) { renderRail(); pollRender(); } return; }" "$PAGE" && grep -q "if (s === sigL) return" "$PAGE" && grep -q "k === 'exported_at'" "$PAGE" && grep -q "k === 'summaryAt'" "$PAGE" && ok "identical polls re-render nothing unless a lane changed band (F32; projects, answers, limits)" || bad "identical-poll skip missing"
+grep -q "if (A && !firstPull) A.refresh(projects)" "$PAGE" && ok "attention tracker starts at the first real pull" || bad "attention tracker armed by an empty first render"
+grep -q "function keepHover" "$PAGE" && grep -q "target._hb = build" "$PAGE" && ok "an open hover card re-anchors across re-renders" || bad "hover re-anchor missing"
+grep -q "grown.has(p.id)" "$JS" && grep -q "grown.has(p.id)" "$PAGE" && ok "bars animate once, not on every re-render" || bad "bars re-grow on every render"
+grep -Fq "path.startsWith('/api/refresh') ? 645000 : 15000" "$PAGE" && grep -q "'Not sent, try again'" "$DEC" \
+  && ok "api() aborts after 15 s and the card says Not sent, try again" || bad "api timeout missing"
+grep -q "renderRail(); pollRender();" "$PAGE" && ! grep -q "^    if (composing || (D && D.busy())) { pending = true; return; }" "$PAGE" \
+  && ok "only poll-driven renders wait for a send; navigation never does" || bad "renderMain still holds navigation"
+grep -q "document.addEventListener('focusout', (e) => { if (composing && e.target === compEl) { composing = false; flush(); } })" "$PAGE" \
+  && grep -q "if (composing && compEl !== document.activeElement) composing = false;" "$PAGE" \
+  && ok "losing the composing field clears the hold" || bad "composition flag can stick"
+grep -q "resetForms" "$PAGE" "$JS" "$DEC" && bad "Home still resets drafts" || ok "going Home keeps drafts"
+
+echo "=== refreshBtn: only on a stale stamp (node, no browser) ==="
+if command -v node >/dev/null 2>&1; then
+  rb="$(node - "$JS" <<'EOF' 2>&1
+const fs = require('fs'), vm = require('vm');
+function mk(tag) { const e = { tag, children: [], dataset: {}, className: '', disabled: false, isConnected: true,
+  append(...k) { this.children.push(...k); }, appendChild(k) { this.children.push(k); return k; }, setAttribute() {}, classList: { contains: () => false }, replaceChildren(...k) { this.children = k; },
+  addEventListener() {}, remove() { this.parent && (this.parent.children = this.parent.children.filter((x) => x !== this)); },
+  querySelector(sel) { return this.children.find((c) => sel === '.' + c.className) || null; } };
+  const ap = e.append.bind(e); e.append = (...k) => { k.forEach((x) => { if (x && typeof x === 'object') x.parent = e; }); ap(...k); }; return e; }
+let box = null;
+const win = {}; vm.runInNewContext(fs.readFileSync(process.argv[2], 'utf8'), { window: win, document: { createTextNode: (t) => ({ t }), body: { appendChild: (b) => { box = b; } } }, setTimeout, clearTimeout, requestAnimationFrame: () => {} });
+const el = (tag, cls) => { const e = mk(tag); if (cls) e.className = cls; return e; };
+const ctx = { $: (id) => (id === 'utoast' ? box : null), el, ic: () => mk('i'), pri: () => mk('span'), paint() {}, openDecs: () => [], byWeight: () => 0, STATUS_TXT: {},
+  db: {}, canWrite: null, mode: 'local' };
+const H = win.OSRC_HUB_HOME(ctx);
+const st = el('span', 'lst'); st.dataset.rk = 'project:x';
+H.refreshBtn(st, false); console.log('fresh=' + (st.querySelector('.rfr') ? 1 : 0));
+H.refreshBtn(st, true);  console.log('stale=' + (st.querySelector('.rfr') ? 1 : 0));
+H.refreshBtn(st, false); console.log('fresh-again=' + (st.querySelector('.rfr') ? 1 : 0));
+ctx.canWrite = false; H.refreshBtn(st, true); console.log('viewer=' + (st.querySelector('.rfr') ? 1 : 0));
+H.utoast('Moved X to Shipped', () => {}); H.utoast('Read again just now.');
+console.log('undo-kept=' + (box.children.some((c) => c.children && c.children.length === 0 && c.tag === 'button') ? 1 : 0));
+setTimeout(() => process.exit(0), 0);
+EOF
+)"
+  grep -q 'fresh=0' <<<"$rb" && grep -q 'stale=1' <<<"$rb" && grep -q 'fresh-again=0' <<<"$rb" && grep -q 'viewer=0' <<<"$rb" \
+    && ok "Refresh only on stale stamps, removed when fresh, hidden from viewers" || bad "refreshBtn wrong: $rb"
+  grep -q 'undo-kept=1' <<<"$rb" && ok "a late info toast never replaces a live Undo" || bad "Undo toast replaced: $rb"
+else echo "SKIP: node not installed (refreshBtn unit)"; fi
+
+echo "=== live lane summary under the bar (node, no browser) ==="
+if command -v node >/dev/null 2>&1; then
+  sm="$(node - "$JS" "$(dirname "$JS")/hub-queue.js" <<'EOF' 2>&1
+const fs = require('fs'), vm = require('vm');
+function mk(tag, cls, txt) { return { tag, className: cls || '', text: txt, children: [], dataset: {}, style: {}, id: '', title: '',
+  append(...k) { this.children.push(...k); }, appendChild(k) { this.children.push(k); return k; }, replaceChildren(...k) { this.children = k; },
+  setAttribute() {}, addEventListener() {}, classList: { contains: () => false, add() {} } }; }
+const win = {}; vm.runInNewContext(fs.readFileSync(process.argv[2], 'utf8'), { window: win, document: { createTextNode: (t) => ({ t }), body: { appendChild() {} } }, setTimeout, clearTimeout, requestAnimationFrame: () => {} });
+vm.runInNewContext(fs.readFileSync(process.argv[3], 'utf8'), { window: win, document: { createTextNode: (t) => ({ t }), getElementById: () => null } });
+const main = mk('main');
+const now = new Date().toISOString();
+const ctx = { $: (id) => (id === 'main' ? main : null), el: (t, c, x) => mk(t, c, x), ic: () => mk('i'), pri: () => mk('span'), paint() {}, openDecs: () => [], byWeight: () => 0,
+  stPill: () => mk('span', 'pill'), go() {}, staleCheck() {}, db: {}, canWrite: null, mode: 'local',
+  projects: [{ id: 'a', name: 'A', status: 'building', pct: 40, tagline: 'The tagline', updated: 'x', updatedAt: now, reportedAt: now, summary: '5 lanes: 3 building, 1 done', summaryAt: now },
+             { id: 'b', name: 'B', status: 'building', pct: 10, tagline: 'Other', updated: 'x', updatedAt: now, reportedAt: now },
+             { id: 'c', name: 'C', status: 'building', pct: 10, updated: 'x', updatedAt: now, reportedAt: now, summary: '   ' }] };
+const H = win.OSRC_HUB_HOME(ctx); H.renderHome();
+const all = []; (function walk(n) { if (!n || typeof n !== 'object') return; all.push(n); (n.children || []).forEach(walk); })(main);
+const tile = (id) => all.find((n) => n.id === 'tile-' + id);
+const find = (root, cls) => { const r = []; (function w(n) { if (!n || typeof n !== 'object') return; if ((n.className || '').split(' ').includes(cls)) r.push(n); (n.children || []).forEach(w); })(root); return r; };
+const sa = find(tile('a'), 'psum');
+console.log('a-no-lane-count=' + (sa.length === 0 ? 1 : 0));
+console.log('a-tagline-kept=' + (find(tile('a'), 'pt-tag')[0] || {}).text);
+console.log('b-none=' + find(tile('b'), 'psum').length + ' c-blank=' + find(tile('c'), 'psum').length);
+console.log('hover-helper=' + (typeof H.sumLine === 'function' && H.sumLine({ id: 'z', summary: 's' }).className === 'psum' && H.sumLine({ id: 'z' }) === null ? 1 : 0));
+EOF
+)"
+  grep -q 'a-no-lane-count=1' <<<"$sm" && grep -q 'a-tagline-kept=The tagline' <<<"$sm" \
+    && ok "N3: Home tiles omit 'N lanes: ...' summary line while keeping tagline" || bad "Home tile summary check wrong: $sm"
+  grep -q 'b-none=0 c-blank=0' <<<"$sm" && ok "no summary line when the summary is absent or blank" || bad "summary line shown when absent: $sm"
+  grep -q 'hover-helper=1' <<<"$sm" && grep -q "H.sumLine(p)" "$PAGE" \
+    && ok "the rail hover card uses the same summary line" || bad "hover card has no summary line: $sm"
+  grep -qE '^\.lst, \.psum \{' "$PAGE" && ok "summary line wears the stamp's type (shared rule)" || bad ".psum not styled with .lst"
+else echo "SKIP: node not installed"; fi
 
 echo "=== export merges the Mark done override ==="
 echo '{"name":"Alpha","status":"review","pct":80,"order":1}' > "$OSRC_HOME/hub/projects/alpha.json"
@@ -145,6 +241,11 @@ wait "$RFP"; rc="$(cat "$TMP/slow-refresh.rc" 2>/dev/null)"
 sp="$(curl -s --max-time 20 -H "X-Hub-Token: $STK" "${SURL}api/projects")"
 grep -q '"slowp"' <<<"$sp" && ! grep -q '"starting"' <<<"$sp" && ok "after the startup export, /api/projects carries its projects" || bad "projects after startup: $sp"
 kill "$SSRV" 2>/dev/null; wait "$SSRV" 2>/dev/null
+# The page: no blind "nothing came" timer, and no empty-board text before the first projects answer.
+grep -q "setTimeout(() => { if (!projects.length) { renderRail(); renderMain(); } }, 3000)" "$PAGE" && bad "page still has the blind 3 s empty-board timer" || ok "page has no blind 3 s empty-board timer"
+grep -q "const loading = () => firstPull && !pullErr && mode === 'local';" "$PAGE" && grep -q "if (loading()) return;" "$PAGE" && grep -q "if (!p && loading()) return;" "$PAGE" \
+  && ok "rail and Home stay on Loading until the first projects answer or a failure" || bad "page can claim an empty board before the first projects answer"
+grep -q "if (data && data.starting) { await new Promise((r) => setTimeout(r, 1000)); return pull(name); }" "$PAGE" && ok "page treats starting:true as still loading and asks again" || bad "page ignores starting:true"
 
 # On a macOS runner: the stock HTTPServer bind calls socket.getfqdn(), a reverse-DNS lookup that hung
 # past 24 s before the URL printed. The hub's server must bind without it.

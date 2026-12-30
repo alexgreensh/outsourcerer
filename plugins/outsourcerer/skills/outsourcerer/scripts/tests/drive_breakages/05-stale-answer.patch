@@ -1,7 +1,7 @@
 --- a/lib/hub.html
 +++ b/lib/hub.html
-@@ -651,3 +651,3 @@
+@@ -655,3 +655,3 @@
    const same = (a, b) => { const n = (s) => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim(); return n(a) === n(b); };
 -  const answerOf = (p, d) => { const a = answers[(d.owner || p.id) + '--' + d.id]; return a && (a.revision || '') === (d.revision || '') && (!a.question || same(a.question, d.q)) ? a : null; };
 +  const answerOf = (p, d) => { const a = answers[(d.owner || p.id) + '-' + d.id]; return a && (a.revision || '') === (d.revision || '') && (!a.question || same(a.question, d.q)) ? a : null; };
-   const unanswered = (p) => (p.decisions || []).filter((d) => d.status !== 'done' && d.status !== 'note' && (d.q || d.short) && !answerOf(p, d));
+   const forPerson = (d) => !d.mainWait && d.ask !== 'lead' && !!String(d.q || d.short || '').trim();   // the engine's rule too (hub_facts.py): only what a person can answer is a question

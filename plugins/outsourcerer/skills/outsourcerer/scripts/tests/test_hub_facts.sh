@@ -97,6 +97,9 @@ one = facts(dict(projects=[marked], also=[other]), 99)
 assert one["also"][0]["projectId"] == "p" and one["projects"][0]["counts"]["working"] == 1
 assert "projectId" not in facts(dict(projects=[p, dict(p, id="b")], also=[other]), 99)["also"][0]
 assert "projectId" not in other and p["alerts"]
+gone = dict(p, orchestrators=[{"id": "p", "state": "gone", "lastAt": 99}])
+later = facts(dict(projects=[gone], also=[other]), 99 + 2 * 86400)
+assert later["projects"][0]["life"] == "left" and not later["projects"][0]["active"] and "projectId" not in later["also"][0]
 print("PASS: ship time, owner override, unique matches and unchanged source snapshot")
 
 home = Path(os.environ["OSRC_HOME"])

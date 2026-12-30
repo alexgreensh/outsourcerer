@@ -523,7 +523,7 @@ _osrc_hub_unowned_has_live() {
       [ -n "$id" ] || continue
       case "$_nl$claimed" in *"$_nl$id$_nl"*) continue ;; esac
       if [ "$bucket" = L ]; then return 0; fi
-      [ "$(osrc_remote_state "$id" 2>/dev/null)" = live ] && return 0
+      _osrc_lane_moving "$id" && return 0
     done <<EOF
 $rtsv
 EOF

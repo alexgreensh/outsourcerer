@@ -165,10 +165,27 @@ touch "$T/gh-offline"; git -C "$WF" commit -q --allow-empty -m x >/dev/null 2>&1
 HO="$(OSRC_HUB_GH_TTL=0 bash "$ENG" hub export 2>/dev/null | jq -c --arg s "$SC" '.projects[] | select(.id == $s) | .history')"
 jq -e '.github == "unreachable" and ([.items[] | select(.kind == "release" and .local == true and .tag == "v1.9.84")] | length == 1)' >/dev/null <<<"$HO" && ok "offline: GitHub not reachable flag + local git tags" || bad "offline: $(jq -c '{github, r:[.items[]|select(.kind=="release")]}' <<<"$HO")"
 rm -f "$T/gh-offline"
-echo "=== project history, plan list and display text ==="
-PG="$S/lib/hub.html"
-"$NODE" "$HERE/hub_rv_dom.js" "$S/lib" intake && ok "project history and display fields" || bad "project display"
-"$NODE" "$HERE/hub_rv_dom.js" "$S/lib" resets && ok "every checked plan is reachable" || bad "missing plan"
+HJS="$S/lib/hub-assets/hub-history.js"
+grep -q "Finished (' + done.length" "$HJS" && ! grep -q 'finishedFold({ el, ic }, p, false)' "$S/lib/hub-assets/hub-home.js" && ! grep -q 'OSRC_HUB_HISTORY.section({ el, ic }, p)' "$S/lib/hub.html" \
+  && ok "page: Home tiles and project page stay board-only (no lane folds or History section)" || bad "history/lane fold still wired on page"
+grep -q 'GitHub not reachable' "$HJS" && ok "page says 'GitHub not reachable' in one neutral line" || bad "offline line missing"
+grep -q "limits.forEach((l) =>" "$S/lib/hub.html" && grep -q "PW.rows(l, el" "$S/lib/hub.html" && ok "sidebar lists every checked plan (#5; bars render in test_hub_tanks)" || bad "sidebar no longer lists every plan"
+
+echo "=== 3. page: header on one line, neutral stale pill, page-side guards ==="
+CSS="$S/lib/hub-assets/hub-mc3.css"; HJ="$S/lib/hub-assets/hub-home.js"; PG="$S/lib/hub.html"
+grep -q '\.lst\.stale, \.stamp-top\.stale { color: var(--ink); background: transparent' "$CSS" && ok "stale stamp is a neutral outline pill" || bad "stale stamp still red"
+grep -q '\.rail h2:has(#lstamp) { flex-wrap: nowrap' "$CSS" && grep -q '#lstamp \.rfr { flex: none' "$CSS" && grep -q '#lstamp \.lstt {.*text-overflow: ellipsis' "$CSS" \
+  && ok "plans header: no wrap, stamp ellipsizes, refresh never shrinks" || bad "plans header CSS missing"
+grep -q "OSRC_HUB_CLEAN.limit(l)" "$PG" && grep -q "OSRC_HUB_CLEAN.project(p)" "$PG" && ok "page passes limits and projects through the hub cleaners" || bad "page does not clean intake"
+grep -q "'Session: ' + l.session" "$PG" && bad "lane hover still prints the session id" || ok "lane hover no longer prints the session id"
+if [ -n "$NODE" ]; then
+  NJ="$("$NODE" -e '
+    global.window = {}; require(process.argv[1]); const C = window.OSRC_HUB_CLEAN, now = Date.UTC(2026, 10, 16, 10, 0) ;
+    const a = C.limit({ renews: "in 92h 32m" }, now), b = C.limit({ renews: "x", renews_at: now / 1000 + 4 * 86400 }, now);
+    const p = C.project({ name: "Widget Core · total-recall-85", lanes: [{ short: "outsourcerer-video--1285105…", model: "glm-5.2" }, { short: "Video" }] });
+    console.log(JSON.stringify({ a: a.renews === undefined, b: /^in 4 days · [A-Z][a-z]{2} \d{1,2} [A-Z][a-z]{2}$/.test(b.renews), n: p.name, l0: p.lanes[0].short, l1: p.lanes[1].short }));' "$HJ" 2>&1)"
+  [ "$NJ" = '{"a":true,"b":true,"n":"Widget Core","l0":"Unnamed task","l1":"Video"}' ] && ok "page cleaners: drop 'Nh Nm', rebuild from renews_at, strip slug/id names" || bad "page cleaners: $NJ"
+else echo "SKIP: node not installed (page cleaner unit)"; fi
 [ "$(wc -l < "$PG" | tr -d ' ')" -le 1000 ] && ok "hub.html stays within 1,000 lines" || bad "hub.html over 1,000 lines"
 
 echo "=== symlinked engine still loads lib/hub-lanename.sh ==="

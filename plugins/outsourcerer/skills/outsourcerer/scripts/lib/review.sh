@@ -191,14 +191,14 @@ _osrc_review_item_merged() { # <item-json> <head> -> 0 when the destination base
   git -C "$repo" merge-base --is-ancestor "$head" "$ref" 2>/dev/null
 }
 
-_osrc_review_sweep_merged() { # [owner-slug]: close queued items whose head already landed in base
+_osrc_review_sweep_merged() { # [owner-slug]: close waiting items whose head already landed in base
   # Events and hub exports call this often; an unmerged item is re-proved at most every
   # OSRC_REVIEW_MERGED_SECS (5 min, far under the 15 min alert threshold) via .merged_checked_ts.
   local p slug="${1:-}" lane now last gap head update lk="$OSRC_HOME/review/.next.lock"
   now="$(_osrc_now)"; gap="${OSRC_REVIEW_MERGED_SECS:-300}"
   for p in "$OSRC_HOME"/review/items/*.json; do
     [ -f "$p" ] || continue
-    [ "$(jq -r '.state // ""' "$p" 2>/dev/null)" = queued ] || continue
+    case "$(jq -r '.state // ""' "$p" 2>/dev/null)" in queued|needs-you) ;; *) continue ;; esac
     if [ -n "$slug" ]; then
       lane="$(jq -r '.lane // ""' "$p" 2>/dev/null)"
       [ -e "$OSRC_HOME/owners/$slug/$lane" ] || continue
@@ -212,7 +212,7 @@ _osrc_review_sweep_merged() { # [owner-slug]: close queued items whose head alre
       update='.merged_checked_ts=$now'
     fi
     _osrc_lock "$lk" || continue
-    if jq -e --arg head "$head" '.state=="queued" and .head==$head' "$p" >/dev/null; then
+    if jq -e --arg head "$head" '(.state=="queued" or .state=="needs-you") and .head==$head' "$p" >/dev/null; then
       _osrc_jq_set "$p" --argjson now "$now" "$update"
     fi
     _osrc_unlock "$lk"

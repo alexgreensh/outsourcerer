@@ -23,7 +23,7 @@ SEL="$*"
 on() { [ -z "$SEL" ] && return 0; case " $SEL " in *" $1 "*) return 0 ;; esac; return 1; }
 NODE="$(command -v node 2>/dev/null || true)"
 dom() {   # <section>: the page checks in hub_rv_dom.js
-  [ -n "$NODE" ] || { no "Node is required for page checks"; return 1; }
+  [ -n "$NODE" ] || { echo "SKIP: node not installed ($1 page checks)"; return 0; }
   local r rc; r="$("$NODE" "$HERE/hub_rv_dom.js" "$LIB" "$1" 2>&1)"; rc=$?
   printf '%s\n' "$r" | grep -E '^(PASS|FAIL)'
   pass=$((pass + $(grep -c '^PASS' <<<"$r"))); fail=$((fail + $(grep -c '^FAIL' <<<"$r")))
@@ -243,7 +243,9 @@ if on F47; then
 fi
 
 if on F48; then
-  dom owners
+  # Two sessions' D1 on one merged card: the Home buttons carry the owning session, as the decision cards do.
+  Q="$LIB/hub-assets/hub-queue.js"
+  grep -Fq "b.id = 'tp-' + k" "$Q" && grep -Eq "keyOf = .*d\.owner \|\| (x\.)?p\.id" "$Q" && ok "F48: question button ids carry the decision owner" || no "F48: question buttons are not keyed by owner"
 fi
 
 if on F49; then

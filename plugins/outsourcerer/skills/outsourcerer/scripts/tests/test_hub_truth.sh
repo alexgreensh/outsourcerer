@@ -88,6 +88,7 @@ jq -e 'any(.alerts[]?; .kind == "orch-idle" and (.text | test("^lanes running, o
   && ok "flag: lanes running, orchestrator idle N min" || no "orch-idle alert: $(jq -c .alerts <<<"$c")"
 jq -e 'any(.alerts[]?; .kind == "unpicked" and .lane == "d1" and (.text | test("^lane Fix the login form finished (19|20|21) min ago, nobody picked it up$")))' >/dev/null <<<"$c" \
   && ok "flag: lane finished N min ago, nobody picked it up" || no "unpicked alert: $(jq -c .alerts <<<"$c")"
+jq -e '.next == "Pick up the result of Fix the login form"' >/dev/null <<<"$c" && ok "next says to pick up a result nobody has seen" || no "unseen next: $(jq -c .next <<<"$c")"
 # The orchestrator reported once (so its supervisor ticks its card); a tick is not the orchestrator's life.
 printf '{"name":"Scheduler port","reportedAt":"%s"}\n' "$(iso $((NOW - 7200)))" > "$OSRC_HOME/hub/projects/s-idle.json"; ago 120 "$OSRC_HOME/hub/projects/s-idle.json"
 mkdir -p "$TMP/alerts/sv"; b0="$(_mt "$OSRC_HOME/hub/seen/s-idle/.beat")"
@@ -101,7 +102,7 @@ beat s-idle; touch "$OSRC_CLAUDE_SESSIONS_DIR/1.json"
 printf '{"pid":%s,"sessionId":"s-idle","cwd":"/nowhere","status":"busy","statusUpdatedAt":%s}\n' "$SLEEPER" "${NOW}000" > "$OSRC_CLAUDE_SESSIONS_DIR/1.json"
 c="$(lib cmd_hub_export 2>/dev/null | jq -c '.projects[] | select(.id == "s-idle")')"
 jq -e '.orchestrators[0].state == "working" and ([.alerts[]? | select(.kind == "orch-idle" or .kind == "unpicked")] | length) == 0' >/dev/null <<<"$c" \
-  && ok "once the orchestrator works again (after the lane finished) both flags clear" || no "after beat: $(jq -c '{o:.orchestrators, a:.alerts}' <<<"$c")"
+  && jq -e '(.next // "") | test("Pick up") | not' >/dev/null <<<"$c" && ok "once the orchestrator works again (after the lane finished) both flags and the pick-up line clear" || no "after beat: $(jq -c '{o:.orchestrators, a:.alerts}' <<<"$c")"
 kill "$SLEEPER" 2>/dev/null; wait "$SLEEPER" 2>/dev/null; SLEEPER=""
 c="$(lib cmd_hub_export 2>/dev/null | jq -c '.projects[] | select(.id == "s-idle")')"
 jq -e '.orchestrators[0].state == "gone" and any(.alerts[]?; .text == "lanes running, orchestrator gone")' >/dev/null <<<"$c" \

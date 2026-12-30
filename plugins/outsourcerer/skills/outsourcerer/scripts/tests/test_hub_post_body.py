@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """test_hub_post_body.py -- a POST the hub turns away before reading its body ends the connection, so the
 body is never taken for the next request. A POST it did read keeps the connection open."""
+import json
 import http.client
 import importlib.util
 import os
@@ -85,7 +86,8 @@ class PostBody(unittest.TestCase):
             for _ in range(2):
                 c.request("POST", "/api/answers", b'{"a":1}', {"X-Hub-Token": TOKEN})
                 r = c.getresponse()
-                self.assertEqual((r.status, r.read()), (400, b'{"error": "refused"}'))
+                self.assertEqual((r.status, json.loads(r.read())),
+                         (400, {"error": "refused", "reason": "Your answer could not be saved. Nothing was sent."}))
                 self.assertIsNone(r.getheader("Connection"))
                 socks.append(c.sock)
             self.assertIsNotNone(socks[0])

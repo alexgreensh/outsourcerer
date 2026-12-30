@@ -2,6 +2,6 @@
 +++ b/lib/hub-assets/hub-work.js
 @@ -92,3 +92,3 @@
          const list = (ys) => { const ul = el('ul', 'wlist'); ys.forEach((l) => ul.append(row(p, l, k))); return ul; };
--        const label = t + ' (' + xs.length + ')';
-+        const label = t + ' (' + lanes.length + ')';
+-        const label = (gone && k === 'wait' ? 'Left unfinished' : t) + ' (' + xs.length + ')';
++        const label = (gone && k === 'wait' ? 'Left unfinished' : t) + ' (' + lanes.length + ')';
          if (k === 'done' || k === 'wait') { sec.append(fold('mc-w-' + k + '-' + p.id, label, list(xs), k === 'wait' && !n('work') && !n('review'))); return; }

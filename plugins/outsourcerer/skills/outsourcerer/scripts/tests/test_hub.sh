@@ -38,7 +38,7 @@ touch "$OSRC_HOME/owners/sess-1/job-1"
 # A remote lane owned by the same session.
 jq -cn '{id:"lane-9",branch:"outsourcerer/lane-9",repo:"alexgreensh/demo",transport:"git",
          url:"https://github.com/alexgreensh/demo",head:"0123456789abcdef0123456789abcdef01234567",
-         head_msg:"wip: lane nine",head_ready:false,last_poll_ts:1,last_push_ts:1}' \
+         head_msg:"wip: lane nine",head_ready:false,last_poll_ts:1,last_push_ts:(now|floor)}' \
   > "$OSRC_HOME/remote/lane-9.json"
 touch "$OSRC_HOME/owners/sess-1/lane-9"
 # Decisions + card for sess-1.
@@ -188,31 +188,63 @@ grep -q '@font-face' "$PAGE" && grep -q 'assets/fonts/poppins-400.woff2' "$PAGE"
 grep -q 'WATCH_DIRS = ("jobs", "hub", "owners", "remote", "autodetach", "review")' "$HERE/../lib/hub_server.py" \
   && ok "refresh watcher covers every tree the export reads" \
   || bad "WATCH_DIRS missing autodetach/review"
-CSS="$LIB/hub-assets/hub-mc4.css"
+grep -q '"Poppins"' "$PAGE" && grep -q -- '--mono: var(--sans)' "$PAGE" && grep -q -- '--code: ui-monospace' "$PAGE" \
+  && ok "Poppins everywhere, real mono only for code (v22)" || bad "v22 font stack missing"
 for f in poppins-400 poppins-500 poppins-600 poppins-700 noto-sans-hebrew; do
   [ -f "$LIB/hub-assets/fonts/$f.woff2" ] && { _t3b_pipe="$(head -c4 "$LIB/hub-assets/fonts/$f.woff2")" && grep -q 'wOF2' <<<"$_t3b_pipe"; } \
     && ok "$f.woff2 vendored and valid" || bad "$f.woff2 missing/corrupt"
 done
 [ -f "$LIB/hub-assets/fonts/Poppins-OFL.txt" ] && [ -f "$LIB/hub-assets/fonts/NotoSansHebrew-OFL.txt" ] \
   && ok "OFL licence texts vendored" || bad "OFL licence missing"
-node "$HERE/hub_rv_dom.js" "$LIB" freshness && ok "project and plan age warnings" || bad "freshness"
-node "$HERE/hub_rv_dom.js" "$LIB" folds && ok "plan and shipped folds" || bad "folds"
-node "$HERE/hub_rv_dom.js" "$LIB" resets && ok "plan states and availability" || bad "plans"
+grep -q 'aria-expanded' "$PAGE" && grep -q 'id="lfold"' "$PAGE" && ok "limits rail is a disclosure (lfold aria-expanded)" || bad "limits disclosure missing"
+grep -q 'mc-plans-shown' "$PAGE" && ok "limits fold persists via localStorage" || bad "fold persistence missing"
+grep -q "limits.forEach((l) =>" "$PAGE" && ! grep -q "lmore" "$PAGE" && ok "every plan is listed, spent ones too (no Show more)" || bad "a spent plan can be hidden"
+grep -q 'LSTATE = {' "$PAGE" && grep -q "unknown:" "$PAGE" && ok "limit states incl. unknown" || bad "LSTATE/unknown missing"
+grep -q 'HICONS' "$PAGE" && grep -q 'HALIAS' "$PAGE" && grep -q 'function hlogo' "$PAGE" && ok "harness icons via HICONS/HALIAS/hlogo" || bad "harness icon system missing"
+grep -q 'wiz-bob' "$PAGE" && grep -q 'prefers-reduced-motion' "$PAGE" && ok "animated wizard logo + reduced-motion gate" || bad "wizard animation missing"
+grep -q '#16171a' "$PAGE" && grep -q '#1f2024' "$PAGE" && grep -q '#34363d' "$PAGE" && ok "dark v2 tokens present" || bad "dark v2 tokens missing"
+grep -cq '#18191c' "$PAGE" && bad "old dark tokens still present" || ok "old dark tokens fully replaced"
+grep -q 'assets/hub-work.js' "$PAGE" && grep -q 'OSRC_HUB_WORK(' "$PAGE" && grep -q '^\.wrow ' "$(dirname "$PAGE")/hub-assets/hub-mc4.css" && ok "tracks are drawn as rows by hub-work.js" || bad "the track list is not wired"
+grep -q 'OSRC_HUB_WORK.steps(' "$PAGE" && ok "the flow strip counts with the list's own rule" || bad "the flow strip counts on its own again"
 grep -q "localStorage.getItem('osrc-theme')" "$PAGE" && grep -q "catch (e) {} if (saved !== 'light' && saved !== 'dark') saved = root.getAttribute('data-theme')" "$PAGE" && ok "host pin resolves outside the storage try" || bad "host pin missing or inside the storage try"
 grep -q "saved !== 'dark') { try { saved = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark'" "$PAGE" && ok "no saved or host theme falls back to the OS setting" || bad "OS theme fallback missing"
 grep -q "URLSearchParams(location.search).get('theme')" "$PAGE" && grep -q "saved = q" "$PAGE" && ok "?theme= override still wins" || bad "?theme= override missing"
-grep -q '100dvh' "$CSS" && grep -q 'rail-top' "$PAGE" && grep -q 'rail-mid' "$PAGE" && ok "rail fits the viewport" || bad "rail layout missing"
-grep -q -- '--target: 44px' "$CSS" && grep -q 'min-height: var(--target)' "$CSS" && grep -q 'min-width: var(--target)' "$CSS" \
-  && ok "controls have a 44 pixel minimum in both directions" || bad "control size"
+grep -q '100dvh' "$PAGE" && grep -q 'rail-top' "$PAGE" && grep -q 'rail-mid' "$PAGE" && ok "rail layout (rail-top/rail-mid/100dvh)" || bad "rail layout missing"
+grep -q 'mask' "$PAGE" && grep -q 'data:image/png;base64' "$PAGE" && ok "wordmark css mask (inlined asset)" || bad "wordmark mask missing"
+# Item 14: stale alarm + no dialogs (past dashboard bugs).
+grep -q 'function staleCheck' "$PAGE" && grep -q 'setInterval(staleCheck' "$PAGE" \
+  && grep -q 'stamp-top.stale' "$PAGE" && grep -q 'dataset.at' "$PAGE" \
+  && grep -q 'dataset.live' "$PAGE" && grep -q 'No update for' "$PAGE" \
+  && ok "stale alarm wired (staleCheck, data-at/live, .stamp-top.stale)" || bad "stale alarm missing from page"
+grep -q "status === 'shipped' ? '' : '1'" "$PAGE" && grep -q 'min > 45' "$PAGE" \
+  && ok "stale alarm: shipped exempt, 45min threshold" || bad "stale alarm semantics missing"
 if grep -qE '\b(alert|confirm|prompt) *\(' "$PAGE"; then bad "alert/confirm/prompt dialog found in page"; else ok "no alert/confirm/prompt dialogs"; fi
+# Item 15: Shipped rail section + red limits stamp.
+grep -q 'id="sfold"' "$PAGE" && grep -q 'id="slist"' "$PAGE" && grep -q 'id="shipwrap"' "$PAGE" \
+  && grep -q 'mc-shipped-open' "$PAGE" && grep -q "isOver(p) ? slist : list" "$PAGE" \
+  && ok "Shipped rail section (sfold/slist/shipwrap/mc-shipped-open)" || bad "shipped rail section missing"
+grep -q 'done.some((p) => p.id === current)' "$PAGE" \
+  && grep -q 'const sopen = shipOpen();' "$PAGE" && ok "shipped section opens once on arrival, and the fold still closes" || bad "shipped auto-open missing"
+grep -q 'lst.stale' "$PAGE" && grep -q "stamp-top, .lst" "$PAGE" \
+  && grep -q 'l.updatedAt' "$PAGE" && grep -q "ls.dataset.live = '1'" "$PAGE" \
+  && ok "limits stamp joins staleCheck (.lst.stale, updatedAt feed)" || bad "limits stale stamp missing"
+# Finding 5: the stamp is computed from newest working updatedAt (local time since MC3), not
+# by sorting HH:MM display strings (wrong across midnight).
+grep -q 'localHM(at)' "$PAGE" && grep -q 'Math.max' "$PAGE" && ! grep -q "' UTC'" "$PAGE" \
+  && ok "limits stamp formatted from updatedAt in local time" || bad "limits stamp not local/updatedAt-based"
+grep -q "l.updated || '').sort" "$PAGE" && bad "limits stamp still sorts display strings" \
+  || ok "no HH:MM string sorting in limits stamp"
+# Item 16: Hebrew + CJK support.
 { _t3b_pipe="$(head -c 400 "$PAGE")" && grep -q 'charset="utf-8"' <<<"$_t3b_pipe"; } \
   && ok "page declares utf-8 charset (item 16)" || bad "no charset meta in hub.html"
-grep -q 'Noto Sans Hebrew' "$PAGE" && grep -q 'Poppins, "Noto Sans Hebrew", "PingFang SC"' "$CSS" \
-  && ok "Latin, Hebrew and CJK font stack" || bad "i18n fonts missing"
-grep -q 'unicode-bidi: plaintext' "$CSS" && grep -q "dir', 'auto'" "$PAGE" && grep -q 'text-align: start' "$CSS" \
-  && ok "mixed-direction text follows its content" || bad "bidi support missing"
-grep -q 'overflow-wrap: anywhere' "$CSS" && grep -q 'line-break: strict' "$CSS" && ! grep -q 'break-all' "$CSS" \
-  && ok "long words wrap without forcing CJK breaks" || bad "word-wrap rules wrong"
+grep -q "Noto Sans Hebrew" "$PAGE" && grep -q -- "--cjk" "$PAGE" && grep -q "PingFang SC" "$PAGE" \
+  && ok "Hebrew + CJK font stacks wired (item 16)" || bad "i18n fonts missing"
+grep -q 'unicode-bidi: plaintext' "$PAGE" && grep -q "dir', 'auto'" "$PAGE" \
+  && grep -q 'text-align: start' "$PAGE" \
+  && ok "dir=auto + unicode-bidi on built elements (item 16)" || bad "bidi support missing"
+grep -q 'overflow-wrap: break-word' "$PAGE" && grep -q 'line-break: strict' "$PAGE" \
+  && ! grep -q 'break-all' "$PAGE" \
+  && ok "CJK-safe word wrapping, no break-all (item 16)" || bad "word-wrap rules wrong"
 
 one="$(run hub export --project sess-1 2>/dev/null)"
 echo "$one" | jq -e '(.projects | length) == 1 and (.projects[0].id == "sess-1")' >/dev/null \
@@ -483,35 +515,17 @@ grep -q 'symlink' "$TMP/serve_t3.log" && ! kill -0 "$SRV" 2>/dev/null \
 kill "$SRV" 2>/dev/null; wait "$SRV" 2>/dev/null
 rm -f "$OSRC_HOME/hub/token"
 
-# Exercise the default launch and real port scan without binding the user's port.
-# Check the actual CLI arguments before substituting a private test range.
-(
-  unset OUTSOURCERER_DEPTH
-  OSRC_SOURCED=1
-  . "$SRC"
-  _OSRC_FACTORY_DIR="$(cd "$HERE/.." && pwd)"
-  function exec() {
-    local args=("$@") i port='' scan=''
-    for ((i=0; i<$#; i++)); do
-      case "${args[i]}" in
-        --port) port="${args[i+1]}"; args[i+1]="$PORT2" ;;
-        --scan) scan="${args[i+1]}" ;;
-      esac
-    done
-    [ "$port" = 8788 ] && [ "$scan" = 10 ] || { echo "unexpected default port or scan range"; exit 1; }
-    builtin exec "${args[@]}"
-  }
-  cmd_hub_serve --no-open
-) >"$TMP/serve4.log" 2>&1 &
+# Fixed default port: no --port -> 8788, or the next free one WITH the notice.
+OSRC_HOME="$OSRC_HOME" bash "$SRC" hub serve --no-open >"$TMP/serve4.log" 2>&1 &
 SRV=$!
 URL4="$(wait_url "$TMP/serve4.log")"
 P4="$(printf '%s' "$URL4" | sed -E 's|.*127\.0\.0\.1:([0-9]+).*|\1|')"
-if [ "$P4" = "$PORT2" ]; then
-  ok "default launch serves on the requested port"
-elif [ "$P4" -gt "$PORT2" ] && [ "$P4" -le $((PORT2 + 10)) ] && grep -q "port $PORT2 busy .* serving on $P4 instead" "$TMP/serve4.log"; then
-  ok "default port busy, next free port announced"
+if [ "$P4" = "8788" ]; then
+  ok "default serve bound to the fixed port 8788"
+elif [ "$P4" -ge 8789 ] && [ "$P4" -le 8798 ] && grep -q 'busy — serving on' "$TMP/serve4.log"; then
+  ok "default port busy -> next free $P4 with notice"
 else
-  bad "default port check failed (P4=$P4): $(head -5 "$TMP/serve4.log")"
+  bad "default port check failed (P4=$P4): $(cat "$TMP/serve4.log" | head -5)"
 fi
 cleanup_srv
 

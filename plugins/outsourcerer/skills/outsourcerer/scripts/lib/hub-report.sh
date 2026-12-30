@@ -129,7 +129,9 @@ _osrc_hub_active() {
   for f in "$(_osrc_hub_seen "$s")/.beat" "$OSRC_HOME/hub/projects/$s.json" "$HOME"/.claude/projects/*/"$s".jsonl; do
     [ -f "$f" ] && [ -n "$(find "$f" -mmin "-$m" 2>/dev/null)" ] && return 0
   done
-  return 1
+  # Still open and used within a day: quiet, not gone.
+  type _osrc_hub_cc_rows >/dev/null 2>&1 || return 1
+  _osrc_hub_cc_rows | awk -F'|' -v s="$s" -v t="$(( $(date +%s) - 86400 ))" '$1 == s && $8 == 1 && $9 >= t { f = 1 } END { exit !f }'
 }
 
 # ---- 2. hub report ------------------------------------------------------------------------------

@@ -406,6 +406,16 @@ mv "$TMP/x.json" "$OSRC_HOME/review/items/$inf.json"
 [ "$rc" -ne 0 ] && [ "$(jq -r .state "$OSRC_HOME/review/items/$inf.json")" = inflight ] && ok "requeue of an in-flight item with a working reviewer is refused" || bad "requeue allowed while working rc=$rc"
 cmd_review requeue "$inf" --force >/dev/null 2>&1 && [ "$(jq -r .state "$OSRC_HOME/review/items/$inf.json")" = queued ] && ok "requeue --force overrides" || bad "--force requeue failed"
 
+# ---- 24b. a lane removed while its check runs ---------------------------------------------------------------------------
+cmd_lane add busy --branch cloud/busy --repo "$REMOTE" >/dev/null
+bcache="$TMP/busy.git"; git clone -q --bare "$REMOTE" "$bcache" 2>/dev/null; bhead="$(git --git-dir="$bcache" rev-parse HEAD)"
+blog="$OSRC_HOME/remote/busy-${bhead:0:7}.check.log" brc="$OSRC_HOME/remote/busy-${bhead:0:7}.rc"
+_osrc_lane_check_run busy "$bcache" "$bhead" "echo \$\$ > '$TMP/busy.pid'; exec sleep 60" "$blog" "$brc" & brun=$!
+for _ in $(seq 100); do [ -s "$TMP/busy.pid" ] && break; sleep 0.1; done
+cmd_lane rm busy >/dev/null; bt=$SECONDS; wait "$brun"
+[ -s "$TMP/busy.pid" ] && [ $((SECONDS - bt)) -lt 30 ] && ! kill -0 "$(cat "$TMP/busy.pid")" 2>/dev/null && [ ! -e "$brc" ] && [ ! -e "$blog" ] && [ ! -e "$(_osrc_proof_file busy)" ] && [ ! -e "$(_osrc_proof_rounds_file busy)" ] \
+  && ok "removing a lane stops its running check and leaves no result behind" || bad "check outlived its lane: $((SECONDS - bt))s, pid $(cat "$TMP/busy.pid" 2>&1), $(ls -d "$OSRC_HOME"/remote/busy* "$OSRC_HOME"/proof/busy/* 2>&1 | tr "\n" " ")"
+
 # ---- 25. finding 9: prefix mix-ups ------------------------------------------------------------------------------------
 cmd_lane add xx --branch cloud/xx --repo "$REMOTE" >/dev/null; mkdir -p "$OSRC_HOME/remote/wt/xx-yy-abc1234" "$OSRC_HOME/remote/wt/xx-abc1234"
 cmd_lane rm xx >/dev/null

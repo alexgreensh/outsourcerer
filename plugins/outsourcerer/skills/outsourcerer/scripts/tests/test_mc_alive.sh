@@ -210,6 +210,12 @@ for result in 0 1; do
     jq -e '.state=="inflight" and .merged_checked_ts==null' "$OSRC_HOME"/review/items/racing-*.json >/dev/null
   ) && ok "dispatch during ancestry check survives result $result" || no "sweep raced dispatch ($result)"
 done
+mk_item asked "$H_MERGED" "$RMR"; mk_item asking "$H_OPEN" "$RMR"
+for f in "$OSRC_HOME"/review/items/ask*.json; do jq '.state="needs-you"' "$f" > "$TMP/ask" && mv "$TMP/ask" "$f"; done
+lib _osrc_review_sweep_merged
+[ "$(jq -r .state "$OSRC_HOME"/review/items/asked-*.json)" = closed ] && [ "$(jq -r .state "$OSRC_HOME"/review/items/asking-*.json)" = needs-you ] \
+  && ok "a review waiting on a person closes once its head merged, and only then" || no "needs-you items: $(cat "$OSRC_HOME"/review/items/ask*.json)"
+rm -f "$OSRC_HOME"/review/items/ask*.json
 p="$(lib osrc_mc_alerts S '{"id":"S"}')"
 jq -e '.state == "closed" and .closed_reason == "merged" and (.closed_ts | type) == "number"' \
   "$OSRC_HOME/review/items/mg-${H_MERGED:0:7}.json" >/dev/null \
@@ -226,6 +232,19 @@ grep -q "^EVENT unreviewed unm " <<<"$ev" && ! grep -q "^EVENT unreviewed mg " <
 ev2="$(lib osrc_remote_events 2>/dev/null)"
 ! grep -q "^EVENT unreviewed" <<<"$ev2" \
   && ok "remote events: no READY-no-review backstop once merged items close" || no "remote events: $ev2"
+for l in mg unm; do jq '.branch_deleted=true' "$OSRC_HOME/remote/$l.json" > "$TMP/del" && cp "$OSRC_HOME/remote/$l.json" "$TMP/$l.keep" && mv "$TMP/del" "$OSRC_HOME/remote/$l.json"; done
+[ "$(lib osrc_remote_state mg)" = done ] && [ "$(lib osrc_remote_state unm)" = failed ] \
+  && ok "a branch deleted after its merge is done; one deleted before it failed" || no "deleted: mg=$(lib osrc_remote_state mg) unm=$(lib osrc_remote_state unm)"
+lib osrc_remote_events 2>/dev/null > "$TMP/del.ev"
+grep -q '^EVENT failed unm .*deleted' "$TMP/del.ev" && ! grep -q '^EVENT failed mg ' "$TMP/del.ev" \
+  && ok "only the branch deleted before its merge raises a failure" || no "deleted events: $(cat "$TMP/del.ev")"
+for l in fresh old; do jq --arg id "$l" --argjson t "$([ $l = old ] && echo $((NOW - 90000)) || echo "$NOW")" '.id=$id | .head_ready=false | .branch_deleted=false | .created_ts=$t | .last_push_ts=$t' "$TMP/unm.keep" > "$OSRC_HOME/remote/$l.json"; done
+[ "$(lib _osrc_hub_lane_activity fresh | sed 's/.* //')" = 1 ] && [ "$(lib _osrc_hub_lane_activity old | sed 's/.* //')" = 0 ] \
+  && ok "a branch nobody pushed to for a day no longer keeps its project busy" || no "activity: $(lib _osrc_hub_lane_activity fresh) / $(lib _osrc_hub_lane_activity old)"
+[ "$(lib _osrc_hub_lane_remote fresh | jq -r .status)" = Building ] && [ "$(lib _osrc_hub_lane_remote old | jq -r .status)" = Parked ] \
+  && ok "and its own row says parked, not building" || no "row: $(lib _osrc_hub_lane_remote old)"
+rm -f "$OSRC_HOME"/remote/{fresh,old}.json
+for l in mg unm; do mv "$TMP/$l.keep" "$OSRC_HOME/remote/$l.json"; done
 # review ack on the still-queued item: Mission Control drops its unreviewed alert too.
 jq '.acked=true' "$OSRC_HOME/review/items/unm-${H_OPEN:0:7}.json" > "$TMP/unm.ack" && mv "$TMP/unm.ack" "$OSRC_HOME/review/items/unm-${H_OPEN:0:7}.json"
 p="$(lib osrc_mc_alerts S '{"id":"S"}')"

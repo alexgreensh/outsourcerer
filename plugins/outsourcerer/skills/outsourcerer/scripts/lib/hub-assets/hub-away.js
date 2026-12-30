@@ -6,28 +6,21 @@
   const KEY = 'mc-seen', AWAY = 30 * 60000, HERE = 5 * 60000, MAX = 4;
   const stage = (l) => (window.OSRC_HUB_STAGE ? window.OSRC_HUB_STAGE(l) : '');
 
-  // Store identities only. Notes and question text stay out of browser storage.
-  function snap(views) {
-    const out = {};
-    for (const { p, open, stuck, done, closed } of views) {
-      const ids = xs => xs.map(x => [x.owner || x.orch || '', x.id, x.revision || ''].join('/'));
-      out[p.id] = { s: closed ? 'shipped' : 'open', d: done, q: ids(open),
-        failed: ids(stuck.filter(l => stage(l) === 'failed')), stuck: ids(stuck.filter(l => stage(l) !== 'failed')) };
-    }
-    return out;
+  function snap(projects) {
+    const o = {}; projects.forEach((p) => { o[p.id] = { s: p.status || '', p: typeof p.pct === 'number' && isFinite(p.pct) ? p.pct : null, d: (p.lanes || []).filter((l) => stage(l) === 'done').length }; });
+    return o;
   }
-  function diff(was, views) {
-    const now = snap(views), out = [];
-    for (const { p } of views) {
-      const a = was[p.id] || {}, b = now[p.id];
-      const added = k => b[k].filter(id => !(a[k] || []).includes(id)).length;
-      const line = (rank, n, one, many) => { if (n > 0) out.push({ p, rank, text: n + ' ' + (n === 1 ? one : many) }); };
-      line(4, added('q'), 'new question', 'new questions');
-      line(3, added('failed'), 'task failed', 'tasks failed');
-      line(2, added('stuck'), 'task stuck', 'tasks stuck');
-      if (b.s === 'shipped' && a.s !== 'shipped') out.push({ p, rank: 1, text: 'shipped' });
-      else line(1, b.d - (a.d || 0), 'task finished', 'tasks finished');
-    }
+  // diff(before, projects) -> [{p, text}], biggest news first. Only what moved forward, in words a person would use.
+  function diff(was, projects) {
+    const now = snap(projects), out = [];
+    projects.forEach((p) => {
+      const a = was[p.id], b = now[p.id], bits = []; let rank = 0;
+      if (!a) { if (p.status !== 'shipped') out.push({ p, rank: 1, text: 'started' }); return; }
+      if (b.s === 'shipped' && a.s !== 'shipped') { bits.push('shipped'); rank = 3; }
+      else if (a.p != null && b.p != null && b.p > a.p) { bits.push(a.p + '% to ' + b.p + '%'); rank = 1; }
+      if (b.d > a.d) { bits.push((b.d - a.d) + (b.d - a.d === 1 ? ' track finished' : ' tracks finished')); rank = Math.max(rank, 2); }
+      if (bits.length) out.push({ p, rank, text: bits.join(', ') });
+    });
     return out.sort((x, y) => y.rank - x.rank);
   }
 
@@ -51,15 +44,15 @@
     function view(projects) {
       if (!load().base) return null;
       const xs = diff(st.base, projects); if (!xs.length) return null;
-      const sec = el('section', 'away'), h = el('div', 'away-h'); sec.setAttribute('aria-label', 'Since you left');
+      const sec = el('section', 'away'), h = el('div', 'away-h'); sec.setAttribute('aria-label', 'While you were away');
       const b = el('button', 'hcact', 'Got it'); b.type = 'button'; b.id = 'away-ok';
       b.addEventListener('click', () => { st.base = null; st.baseAt = 0; save(); ctx.render(); });
-      h.append(el('h2', null, 'Since you left'), b);
+      h.append(el('h2', null, 'While you were away'), el('span', 'away-t', 'Last ' + ctx.ageSpan((now() - st.baseAt) / 60000)), b);
       const ul = el('ul'); xs.slice(0, MAX).forEach((x) => {
-        const li = el('li'), k = nameInto(el('button', 'pt-name'), window.OSRC_HUB_VIEW.plain(x.p.name), el); k.type = 'button'; k.id = 'away-' + x.rank + '-' + x.p.id; k.addEventListener('click', () => ctx.go(x.p.id));
+        const li = el('li'), k = nameInto(el('button', 'pt-name'), x.p.name, el); k.type = 'button'; k.id = 'away-' + x.p.id; k.addEventListener('click', () => ctx.go(x.p.id));
         li.append(k, el('span', null, x.text)); ul.append(li);
       });
-      sec.append(h, ul);
+      sec.append(h, ul); if (xs.length > MAX) sec.append(el('p', 'sub', 'and ' + (xs.length - MAX) + ' more projects moved'));
       return sec;
     }
     return { tick, view };

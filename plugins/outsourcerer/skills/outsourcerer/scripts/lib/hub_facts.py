@@ -9,6 +9,7 @@ from collections import Counter, defaultdict
 if __name__ == "__main__":
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from hub_cards import Cards, epoch, norm, question, state
+from hub_life import observe, settle
 
 
 def seconds(value):
@@ -111,7 +112,8 @@ def decisions(project, cards):
                        answeredAt=saved.get("at"))
             row.setdefault("doneAt", saved.get("at"))
         elif kind == "wait":
-            row["ask"] = "owner"
+            if not row.get("left"):
+                row["ask"] = "owner"
             result.append(row)
             continue
         answer = row.get("answer") or row.get("a")
@@ -198,11 +200,15 @@ def track(source, repo, alert, reported, marked):
         row["attentionState"] = "needs-you"
     elif reason in STUCK or reason == "approval":
         row["attentionState"] = "stuck"
+    if row.get("left"):
+        row.pop("attentionState", None)
     note = sentence(row.get("prompt") or row.get("note"))
     if re.fullmatch(r"(?:interactive session|auto-detached run|[\w-]+)(?:;.*)?", note, re.I):
         note = ""
     # The alert's own text is written for the watching session, so the page gets the plain reason.
     why = REASONS[reason] if reason in ("limit", "proof", "review", "stalled") else ""
+    if row.get("left"):
+        why = "Not finished when its session moved on."
     row.update(ask="owner" if owner else "lead", since=since,
                why=why or note or REASONS.get(reason, "No reason was reported."))
     return row
@@ -292,11 +298,12 @@ def facts(doc, now, cards=None):
     if "projects" not in doc:
         return out
     labels, extra = defaultdict(set), Counter()
-    for p in doc["projects"]:
+    projects = [p for p in (settle(p, now) for p in doc["projects"]) if p]
+    for p in projects:
         repo = github(p.get("repo")) or github((p.get("history") or {}).get("repo"))
         short = re.sub("[-_]+", " ", repo.split("/")[-1])
         for label in (p.get("name"), p.get("folder"), p.get("projectKey"), repo, short):
-            if label and p.get("id") and p["id"] != "unowned":
+            if label and p.get("id") and p["id"] != "unowned" and p.get("life") != "left":   # work elsewhere does not revive it
                 labels[norm(label)].add(p.get("id"))
     if "also" in doc:
         out["also"] = []
@@ -309,7 +316,7 @@ def facts(doc, now, cards=None):
                 if item.get("state") == "working":
                     extra[item["projectId"]] += 1
             out["also"].append(item)
-    out["projects"] = [project_facts(p, cards, now, extra[p.get("id")]) for p in doc["projects"]]
+    out["projects"] = [project_facts(p, cards, now, extra[p.get("id")]) for p in projects]
     return out
 
 
@@ -332,4 +339,8 @@ def refusal(error):
 
 if __name__ == "__main__":
     data = json.load(sys.stdin.buffer)
+    if "projects" in data:
+        home = os.path.expanduser("~/.claude/")
+        observe(data, os.environ.get("OSRC_CLAUDE_SESSIONS_DIR") or home + "sessions",
+                os.environ.get("OSRC_CLAUDE_PROJECTS_DIR") or home + "projects")
     print(json.dumps(facts(data, data["generated_at"], Cards(sys.argv[1])), separators=(",", ":")))

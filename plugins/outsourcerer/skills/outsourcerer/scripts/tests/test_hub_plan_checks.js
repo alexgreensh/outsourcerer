@@ -37,7 +37,7 @@ test('a pending poll cannot replace the limits from a completed plans check', as
   const adapter = page.slice(page.indexOf('  function makeLocalDb()'), page.indexOf('  function subscribe(d)'));
   let check, release;
   const ctx = { window: { OSRC_HUB_PLANS: { startChecks(_, fn) { check = fn; } } },
-    $() {}, setInterval() {}, renderLimits() {},
+    $() {}, setInterval() {}, renderLimits() {}, plansChecked: 0,
     api(url) { return url === '/api/projects' ? new Promise(r => { release = r; }) :
       Promise.resolve({ exported_at: 20, limits: [{ id: 'new' }] }); } };
   const db = vm.runInNewContext(adapter + '\nmakeLocalDb()', ctx);
@@ -47,4 +47,5 @@ test('a pending poll cannot replace the limits from a completed plans check', as
   release({ limits: [{ id: 'old' }] });
   await new Promise(setImmediate);
   assert.deepEqual(seen, ['new']);
+  assert.equal(ctx.plansChecked, 20000);
 });

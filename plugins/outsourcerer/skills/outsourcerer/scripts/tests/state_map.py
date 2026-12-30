@@ -89,6 +89,8 @@ WRITES = {
     "admission": r'_osrc_admit_record ' + WORD + r'\b',
     "devin_harvest": r'_dv_harvest_warn ' + WORD + r'\b',
     "load_plan": r'\bstate = "' + WORD + r'"|\breturn "' + WORD + r'", \w+, ""',
+    "card_life": r'\bstate = "' + WORD + r'"(?: if .* else "' + WORD + '")?',
+    "question_life": r'\breturn "' + WORD + '"',
     "card": r'\bstatus="' + WORD + r'"',
     "job": r'echo "?' + WORD + r'"? > "\$(?:jd|1)/status"',
     "loop_ladder": r'data\["phase"\] = "' + WORD + r'"',
@@ -103,8 +105,13 @@ WRITES = {
     "lane": r"printf (live|ready|done|failed|gone)\b",
 }
 # Only these functions count, where the same words mean something else in the rest of the file.
-INSIDE = {"loop": {"cmd_loop", "cmd_loop_escalate", "_loop_claim", "_loop_ladder_launch", "_loop_ladder_open"},
+INSIDE = {"card_life": {"life"}, "question_life": {"question_left"},
+          "loop": {"cmd_loop", "cmd_loop_escalate", "_loop_claim", "_loop_ladder_launch", "_loop_ladder_open"},
           "hub_answer": {"answer_state"}, "project_report": {"cmd_hub_report"}}
+# What a person sees as waiting or working. Each needs an answer to "and when its session ends?".
+SHOWN = {"project_report", "card", "hub_audience", "card_life", "question_life", "orch_view", "main_wait",
+         "fleet_main", "registry", "job", "task", "review", "lane", "hub_answer",
+         "remote_check", "t3", "connection"}
 # Lines that write some machine's state; a file with one must be on the map.
 ANY_WRITE = re.compile(
     r'\.(?:state|status|phase)\s*=(?!=)|[{,]\s*["\x27]?(?:state|status|phase)["\x27]?\s*:\s*["$]'
@@ -242,6 +249,15 @@ def check(doc, scripts):
             owner = row[3].strip("`")
             if owner not in owners:
                 problems.append(f"{name}: {row[0]} -> {row[2]} names '{owner}', which is not a function")
+    code_names = {name for p in sources if p.suffix == ".py"
+              for name in re.findall(r"^\s*(?:async )?def (\w+)\(", p.read_text(encoding="utf-8"), re.M)}
+    code_names |= {name for p in sources if p.suffix in JS_EXT
+               for name in re.findall(r"^\s*(?:export )?(?:async )?function (\w+)\(", p.read_text(encoding="utf-8"), re.M)}
+    ends = text.partition("\n## When its session ends\n")[2].partition("\n## ")[0]
+    answers = dict(re.findall(r"^\| (\w+) \| [^|]+ \| `(\w+)` \|$", ends, re.M))
+    problems += [f"{name}: nothing says what happens when its session ends" for name in sorted(SHOWN - set(answers))]
+    problems += [f"{name}: its ending names '{owner}', which is not a function"
+                 for name, owner in answers.items() if owner not in functions | code_names]
     mapped = {file for head in heads for file in head[2].split()}
     notes = text.partition("\n## Readers and displays\n")[2].partition("\n## ")[0]
     readers = set(re.findall(r"^- `([^`]+)` (?:reads|displays|copies|reports) \S.+$", notes, re.M))
