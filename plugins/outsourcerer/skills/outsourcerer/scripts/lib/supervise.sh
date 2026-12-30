@@ -494,6 +494,7 @@ _sv_emit() { # <id> <now> <src> [owner]
 # each tick, so the log fills even while no supervise is running.
 _sv_observe_all() { # [src]
   local now d id o; now="$(_sv_now)"
+  _osrc_limit_sweep
   if [ "${1:-}" = beacon ]; then _osrc_sweep_tick >/dev/null 2>&1 || true; fi
   _pa_sweep "${1:-beacon}"   # started plans: restart a dead driver, report the ones no session owns
   [ -d "$OSRC_HOME/owners" ] || return 0

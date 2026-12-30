@@ -79,27 +79,10 @@ _osrc_limit_park() {
   else ttl=""; reason=""; fi   # no stated reset: the short self-healing window, never a confirmed-length park
   _lane_down_mark "$(_osrc_limit_tok "$LP_LANE")" "$ttl" "$reason" "$d" || return 1
   mkdir -p "$(_sv_lanes)/state" 2>/dev/null && printf '%s %s\n' "$key" "$LP_LANE" > "$f"
-  # Only a NEW banner is a new stop that may be moved again. The same banner re-parked after its window
-  # lapsed is the same stop: its owner (a launched hop, or the watcher's continue) keeps it (torture H4).
-  [ "$same" = 1 ] || _osrc_limit_unclaim "$id"
+  # A changed banner cannot prove a replacement left the checkout.
   LP_NEW=1
   return 0
 }
-
-# One owner per stop (torture H5). Two things can act on a stopped session: the hop launches a FRESH agent
-# in its cwd, and the installed watcher types `continue` into the stopped agent after the reset. Both in one
-# worktree means two agents editing the same files. state/<id>.limithop.d is the claim (mkdir is atomic);
-# its `owner` file says who took it (hop | watcher). Checked at both entry points, before anything is sent.
-# _osrc_limit_claim <session-id> <who> -> rc0 claimed now (or already held by <who> when <who> may act again:
-# the watcher, once per reset); rc1 held by someone else (printed), or a fresh claim whose owner is unwritten.
-_osrc_limit_claim() {
-  local c o; c="$(_sv_lanes)/state/$1.limithop.d"
-  mkdir -p "$(_sv_lanes)/state" 2>/dev/null
-  if _osrc_atomic_mkdir "$c"; then printf '%s\n' "$2" > "$c/owner"; return 0; fi
-  o="$(cat "$c/owner" 2>/dev/null)"; printf '%s' "${o:-hop}"
-  [ "$2" = watcher ] && [ "$o" = watcher ]
-}
-_osrc_limit_unclaim() { local c; c="$(_sv_lanes)/state/$1.limithop.d"; rm -f "$c/owner" 2>/dev/null; rmdir "$c" 2>/dev/null; return 0; }
 
 # _osrc_limit_handoff <session-id> <capture> -> path of a private file holding the stopped pane's history.
 _osrc_limit_handoff() {
@@ -134,23 +117,30 @@ _osrc_limit_hop() {
   cmd="$(_session_shell_command "$SCRIPT_PATH" --provider "$prov" session start) "
   [ -n "$tm" ] && cmd="$cmd-m $(_osrc_q "$tm") "
   cmd="$cmd$(_osrc_q "$note")"
-  [ -n "$cwd" ] && cmd="cd $(_osrc_q "$cwd") && $cmd"
-  LP_NEXT="$cmd"
+  local me="${BASHPID:-$(exec sh -c 'echo "$PPID"')}" replacement="handoff-$$-$RANDOM-$RANDOM"
+  LP_NEXT="OSRC_MOVE_FROM=$(_osrc_q "$id") OUTSOURCERER_TMUX=$replacement $cmd"
+  if [ -n "$cwd" ]; then
+    LP_NEXT="cd $(_osrc_q "$cwd") && $LP_NEXT"
+    cmd="cd $(_osrc_q "$cwd") && $cmd"
+  fi
   mode="$(_mode_read 2>/dev/null)"
   if [ "$mode" = auto ] && [ "${OSRC_LIMIT_HOP_AUTO:-1}" != 0 ] && [ -n "$cwd" ] && [ -d "$cwd" ]; then
     # once per stopped session: the atomic claim means two supervise ticks never launch twice, and a stop
     # the watcher already continued is never given a second agent in the same worktree
-    if owner_of="$(_osrc_limit_claim "$id" hop)"; then
+    if owner_of="$(_osrc_limit_claim "$id" hop "$me")" && _osrc_limit_starting "$id" "$replacement"; then
       lg="$(_sv_lanes)/handoff/$id.hop.log"
-      ( set -m; cd "$cwd" && CLAUDE_CODE_SESSION_ID="${owner:-${CLAUDE_CODE_SESSION_ID:-}}" nohup bash -c "$cmd" > "$lg" 2>&1 < /dev/null & ) 2>/dev/null
+      ( set -m; (
+          OSRC_HOP_FROM="$id" OUTSOURCERER_TMUX="$replacement" CLAUDE_CODE_SESSION_ID="${owner:-${CLAUDE_CODE_SESSION_ID:-}}" nohup bash -c "$cmd"
+          _osrc_limit_warn "$id" finished "$owner" || :
+        ) > "$lg" 2>&1 < /dev/null & ) 2>/dev/null
       LP_ACT=launched
-      LP_DETAIL="moved to $to (${tm:-its default model}, ${why}): auto mode launched a fresh session that resumes from the repo state and the saved screen (log: $lg)"
+      LP_DETAIL="auto mode launched a request to move to $to (${tm:-its default model}, ${why}), awaiting confirmation from $replacement (log: $lg)"
       LP_NEXT="$SCRIPT_PATH fleet ls"
       return 0
     fi
     LP_ACT=none; LP_NEXT="$SCRIPT_PATH fleet ls"
     if [ "$owner_of" = watcher ]; then LP_DETAIL="not moved: the watcher already continued this session after its reset, and one worktree gets one agent"
-    else LP_DETAIL="already moved to $to once for this stop"; fi
+    else LP_DETAIL="handoff held, no second launch"; fi
     return 0
   fi
   LP_ACT=offered
@@ -175,7 +165,7 @@ _osrc_limit_session() {
   [ -n "$eng" ] || eng="${OSRC_SCR_ENGINE:-}"
   _osrc_limit_park "$id" "$eng" "$d" || return 0
   f="$(_sv_lanes)/state/$id.limitpark"
-  if [ "$LP_NEW" != 1 ]; then
+  if [ "$LP_NEW" != 1 ] && ! _osrc_limit_abandoned "$(cat "${f%.limitpark}.limithop.d/claim" 2>/dev/null)"; then
     d="$(sed -n 2p "$f" 2>/dev/null)"; [ -n "$d" ] && SV_NX="$d"
     return 0
   fi

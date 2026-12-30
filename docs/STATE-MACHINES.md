@@ -503,20 +503,30 @@ does not revoke the claim even after expiry. Canceling the job does not reset pr
 
 ## Resuming a parked session
 
-A directory claim gates both actions. There is no lease timeout or automatic cancellation
-because a replacement may already be editing the same checkout. A new banner clears the old claim.
+One claim gates the watcher, automatic launch and the offered move command. The claim
+holds the deciding process and both session identities independently of registry history.
+No timer, cancellation or changed banner proves a replacement has left the checkout.
+Run `outsourcerer session recover ID` to see both sessions. It releases the claim
+only after proving both gone. Missing or unreadable identity keeps the claim closed.
 
-<!-- machine: limit_claim; files: lib/limit-park.sh; start: free; final: hop watcher; derived: free watcher -->
+<!-- machine: limit_claim; files: lib/limit-park.sh lib/limit-claim.sh lib/watchsvc.sh; start: free; final: watcher; derived: free -->
 
 | From | Event | To | Code |
 |---|---|---|---|
-| free | Automatic move claims the stop | hop | `_osrc_limit_hop` |
-| free | Watcher claims continuation at reset | watcher | `_osrc_limit_claim` |
+| free | Automatic or manual move claims the stop | hop | `_osrc_limit_claim` |
+| free | Watcher reserves continuation at reset | pending | `_osrc_limit_claim` |
 | free | No automatic move or short reset, retry later | free | `_osrc_limit_session` |
-| hop | Competing claim refused, including missing owner after crash | hop | `_osrc_limit_claim` |
+| hop | Before intent, retry after proving owner gone twice, or refuse while live or uncertain | hop | `_osrc_limit_take` |
+| hop | Watcher proves owner gone before intent | pending | `_osrc_limit_take` |
+| pending | Owner dies before send, move wins retry | hop | `_osrc_limit_take` |
+| pending | Retry checks or take over from a dead watcher | pending | `_osrc_limit_take` |
+| pending | Commit to watcher before sending keys | watcher | `_osrc_limit_continue` |
 | watcher | Same watcher may retry, move refused | watcher | `_osrc_limit_claim` |
-| hop | Different banner observed | free | `_osrc_limit_park` |
-| watcher | Different banner observed | free | `_osrc_limit_park` |
+| hop | Save replacement name before launch | starting | `_osrc_limit_intent` |
+| starting | Crash or launch failure without identity, report recovery command once and refuse retry | starting | `_osrc_limit_report` |
+| starting | Record replacement process at session startup | started | `_osrc_limit_record` |
+| started | Retry, cancellation or timeout, keep claim until checked | started | `_osrc_limit_release` |
+| started | Person verifies both sessions gone under lock | free | `_osrc_limit_release` |
 
 ## Loop
 
@@ -1811,7 +1821,7 @@ The checker accepts these lines only with a reason. A passing mention of a filen
 | Gap | Effect | Status |
 |---|---|---|
 | A sender dies after admission but before saving typing intent | The reserved id cannot replay. An in-flight sender and an abandoned reservation look alike. | Open. Decide how to prove abandonment before releasing a reservation. |
-| A stopped session loses its handoff owner or the replacement fails to start | A second automatic attempt could edit the checkout twice. The claim therefore stays closed. | Open. Check both sessions before deciding who may resume. |
+| A launch has no recorded replacement identity | Recovery shows both names but cannot prove the replacement gone. | Held for manual investigation. Never infer death from time or a missing record. |
 | A disk pause record disappears or loses process identities | A stopped process can outlive its receipt. | Open. Require independent process identity before manual recovery. |
 | A queue flusher dies after Enter but before removing its claim | A later flush can send twice. A damaged claim can also be skipped indefinitely. | Open. Tie the claim to a durable receipt before choosing whether to replay. |
 | Two cloud starts pass the id check together, or a launcher dies before recording its result | A session may run without a warning or a lane. Check the provider dashboard before retrying. | Open. Reserve the id before writing the shared pack and reconcile interrupted starts with the provider. |

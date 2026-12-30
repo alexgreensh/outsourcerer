@@ -15519,11 +15519,9 @@ _session_registry_append() { # <event> <provider> <model> <effort> <state> <rece
     --arg model "$model" --arg resolved_model "$resolved" --arg effort "$effort" --arg state "$state" --arg receipt "$receipt" --arg pid "$pid" --arg pid_start "$pid_start" --arg engine_pid "$engine_pid" --arg engine_pid_start "$engine_pid_start" --arg cc_session_id "$cc_session_id" --arg cc_pid "$cc_pid" --arg cwd "$physical_cwd" --arg ts "$now" --arg perm_profile "$perm_profile" --arg mcp_mode "$mcp_mode" --argjson generation "$generation" \
     '{schema_version:"1",event:$event,env_grant:$grant,session_id:$session_id,provider:$provider,model:$model,requested_model:$model,resolved_model:$resolved_model,model_generation:$generation,effort:$effort,state:$state,receipt:$receipt,perm_profile:(if $perm_profile=="" then null else $perm_profile end),mcp_mode:(if $mcp_mode=="" then null else $mcp_mode end),endpoint:("tmux:" + $session_id),harness_pid:(if $pid=="" then null else $pid end),pid_start:(if $pid_start=="" then null else $pid_start end),engine_pid:(if $engine_pid=="" then null else $engine_pid end),engine_pid_start:(if $engine_pid_start=="" then null else $engine_pid_start end),cc_session_id:(if $cc_session_id=="" then null else $cc_session_id end),cc_pid:(if $cc_pid=="" then null else ($cc_pid|tonumber) end),cwd:(if $cwd=="" then null else $cwd end),owner:"managed",ts:$ts}')" || return 1
   if [ -n "${_main_launch_name:-}" ] || [ "$event" != start ]; then _main_registry_fields || return 1; fi
-  if [ "$lock_held" = 1 ]; then
-    _state_append_locked "$OSRC_SESSION_REGISTRY" "$record"
-  else
-    _state_append "$OSRC_SESSION_REGISTRY" "$record"
-  fi
+  if [ "$event" = start ] && [ -n "${_hop_from:-}" ]; then _osrc_limit_started "$_hop_from" "$SESSION_NAME" "$record" || :; fi
+  if [ "$lock_held" = 1 ]; then _state_append_locked "$OSRC_SESSION_REGISTRY" "$record"
+  else _state_append "$OSRC_SESSION_REGISTRY" "$record"; fi
 }
 
 # ---- session registry lifecycle: end events, dead-engine reap, crash-safe compaction -----------
@@ -16069,11 +16067,10 @@ _winpty_session() {
 # ---- interactive tmux session (opt-in) ----
 session() {
   _validate_session_name
+  if [ "${1:-}" = recover ]; then _osrc_limit_recover "${2:-}"; return; fi
+  local _hop_from="${OSRC_HOP_FROM:-}"; _osrc_limit_manual "${1:-}" || return 1
   _osrc_disk_session_gate "$@" || die "disk gate not loaded; refusing launch"; _osrc_fo_session_nudge "$@"   # every platform; FAN OUT: lib/underused.sh
-  if [ "$OSRC_PLATFORM" = "windows" ]; then
-    _winpty_session "$@"
-    return
-  fi
+  if [ "$OSRC_PLATFORM" = "windows" ]; then _winpty_session "$@"; return; fi
   if ! have tmux; then
     die "tmux not installed ($( [ "$OSRC_PLATFORM" = "mac" ] && echo 'brew install tmux' || echo 'apt/dnf install tmux')). Only 'session' needs it — bg/fanout cover the same ground supervised."
   fi
