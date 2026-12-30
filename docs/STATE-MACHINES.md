@@ -935,7 +935,8 @@ that record, without the network.
 ## Remote check
 
 Registration, removal and polling through review enqueue all hold the lane lock.
-Each check has its own checkout, log and result under `remote/checks/<id>/`.
+A new lane has `check: null` until its first check. Each check has its own checkout,
+log and result under `remote/checks/<id>/`.
 The run name includes the registration. Only pre-existing lanes without a registration
 read the old head-based result, until their next check starts. A lost pid leaves room for a late
 result for the check timeout (default 900 seconds) plus 60 seconds. Expiry records a failure

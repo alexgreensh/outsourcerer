@@ -50,7 +50,7 @@ WRITES = {
     "shipping": r'''(?:\["status"\] = |["']?status["']?:\s*)["']''' + WORD,
     "refresh": r"dataset\.state = '" + WORD,
     "advice": r'(?:\\nstatus=|meta\.update\(status=")' + WORD,
-    "remote_check": r'\.check(?:\.state\s*=\s*|\s*=\s*\{[^}]*?state:\s*)"' + WORD + '"|(?P<absent>\bcheck:null)',
+    "remote_check": r'\.check(?:\.state\s*=\s*|\s*=\s*\{[^}]*?state:\s*)"' + WORD + r'"|(?P<absent>\bcheck:\s*null\b)',
     "owner": r'(?P<owned>: > "\$OSRC_HOME/owners/\$s/\$1")',
     "owner_view": r"(?:printf '|_OLS_ST=)" + WORD + r"\b",
     "stop_guard": r'decision:"' + WORD + '"',
