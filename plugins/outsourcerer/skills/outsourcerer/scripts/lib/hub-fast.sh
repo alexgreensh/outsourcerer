@@ -13,8 +13,8 @@ _osrc_hub_fast_memo_init() {
     local rf
     for rf in "$rv_dir"/*.json; do [ -f "$rf" ] && rfiles+=("$rf"); done
     if [ "${#rfiles[@]}" -gt 0 ]; then
-      # Sweep merged queued items at most once per export (throttled to 5 min under FAST).
-      if type _osrc_review_sweep_merged >/dev/null 2>&1 && grep -ql '"queued"' "${rfiles[@]}" 2>/dev/null; then
+      # Sweep merged waiting items at most once per export (throttled to 5 min under FAST).
+      if type _osrc_review_sweep_merged >/dev/null 2>&1 && grep -qE '"(queued|needs-you)"' "${rfiles[@]}" 2>/dev/null; then
         local do_sweep=1 sw_f="$OSRC_HOME/hub/.review-sweep.ts" gap="${OSRC_REVIEW_MERGED_SECS:-300}"
         if [ "${OSRC_HUB_FAST:-0}" = 1 ] && [ -f "$sw_f" ]; then
           local sw_age=$(( $(date +%s) - $(_osrc_hub_mt "$sw_f") ))

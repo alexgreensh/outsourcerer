@@ -15,6 +15,10 @@ import time
 import unicodedata
 import uuid
 
+if __name__ == "__main__":
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from hub_life import questions
+
 RECENT = 300
 FILLER = set("a an the this that these those is are be do does did can could should shall would will may i we you me us "
              "my our your it to of for in on at now please just still again instead ok okay and so then here".split())
@@ -534,15 +538,16 @@ class Cards:
                     if answer:
                         row.update(status="done", doneAt=answer.get("at"), answer=answer.get("choice") or answer.get("note"))
                 cards.append(row)
-            projects.append(dict(project, decisions=fold(cards)))
+            projects.append(dict(project, decisions=fold(questions(dict(project, decisions=cards), now))))
         return dict(doc, projects=projects)
 
 
 def fold(cards):
     # A repost from another session must not wake a sleeping question. Keep its
     # original owner for cancellation, then return to the newest open copy.
+    # A copy somebody still waits on wins over one its session has let go.
     active = sorted((r for r in cards if state(r) == "wait"),
-                    key=lambda r: (bool(r.get("snooze")), epoch(r.get("askedAt"))), reverse=True)
+                    key=lambda r: (bool(r.get("snooze")), not r.get("left"), epoch(r.get("askedAt"))), reverse=True)
     visible, folded = [], set()
     for row in active + [r for r in cards if state(r) == "done"]:
         if row.get("mainWait"):

@@ -227,6 +227,21 @@ _osrc_review_item_closed_merged() { # <lane> <head> -> rc0 when that head's item
     && [ "$(jq -r '.closed_reason // ""' "$p" 2>/dev/null)" = merged ]
 }
 
+# Did this exact head land? An approval alone is not a merge: the branch may have been deleted without one.
+# Local evidence only: the lane's own record, its review item, the base branch, or a merged PR of an approved head
+# (a squash merge leaves no other trace).
+_osrc_review_head_landed() { # <lane> <head>
+  local p f slug; p="$(_osrc_rv_item "$1-${2:0:7}")"; f="$(_osrc_lane_json "$1")"
+  [ -n "$2" ] || return 1
+  [ "$(jq -r '.landed // false' "$f" 2>/dev/null)" = true ] && return 0
+  [ -f "$p" ] && [ "$(jq -r .head "$p" 2>/dev/null)" = "$2" ] || return 1
+  _osrc_review_item_closed_merged "$1" "$2" && return 0
+  _osrc_review_item_merged "$p" "$2" && return 0
+  [ "$(_osrc_review_verdict_for "$1" "$2")" = MERGE ] && type _osrc_hub_pr_heads >/dev/null 2>&1 || return 1
+  slug="$(_osrc_hub_gh_slug "$(_osrc_lane_fetch_url "$f")" remote)"; [ -n "$slug" ] || return 1
+  _osrc_hub_pr_heads "$slug" merged | jq -e --arg b "$(jq -r '.poll_branch // .branch // ""' "$f")" '.[$b] == true' >/dev/null 2>&1
+}
+
 _osrc_review_verdict_for() { # <lane> <head> -> verdict of a VALID (non-stale) review of exactly this head
   local p="$(_osrc_rv_item "$1-${2:0:7}")"
   [ -f "$p" ] || return 0

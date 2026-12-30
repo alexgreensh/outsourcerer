@@ -68,6 +68,18 @@ SESSION_NAME=idle _session_registry_append start claude claude-opus-5-6 "" start
 _session_endpoint_settle idle claude claude-opus-5-6 "" 1 2>/dev/null \
   && no "a pane with nothing running was called live" || ok "a pane with nothing running is still refused"
 
+# The recorded helper ends after the launch was accepted: the next check finds the engine instead of closing the session.
+printf '#!/usr/bin/env bash\nwhile :; do sleep 1; done\n' > "$TMP/bin/claude"; chmod +x "$TMP/bin/claude"
+renew_case() { # <session> <program> -> the session's last event after the check
+  local p; tmux new-session -d -s "$1" "exec bash --norc --noprofile -i"; tmux send-keys -t "$1" "$2" Enter
+  p="$(shell_pid "$1")"; wait_child "$p" "${2##*/}" >/dev/null; sleep 0 & gone=$!; wait "$gone"
+  SESSION_NAME="$1" _session_registry_append start claude claude-opus-5-6 "" started launch "" 1 >/dev/null 2>&1
+  jq -c --arg s "$1" --arg g "$gone" 'if .session_id==$s then .engine_pid=$g|.engine_pid_start=null else . end' "$OSRC_SESSION_REGISTRY" > "$TMP/reg" && cat "$TMP/reg" > "$OSRC_SESSION_REGISTRY"
+  _session_registry_reap_dead; _session_registry_last_event "$1" | jq -r .event
+}
+[ "$(renew_case late "$TMP/bin/claude")" = start ] && _managed_endpoint_live late late && ok "an engine that started late is put on record" || no "a healthy session was closed after its launch"
+[ "$(renew_case other 'sleep 43')" = end ] && ok "another program in the pane is not the engine" || no "an unrelated program kept the session open"
+
 PROVIDER=claude; PERM_PROFILE=safe; SESSION_NAME=toolong
 launch="$(head -c 40000 /dev/zero | tr '\0' x)"; pane_command="$launch"
 _session_create_pane() { tmux new-session -d -s "$SESSION_NAME" -e "X=$launch" 'sleep 5'; }

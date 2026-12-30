@@ -70,5 +70,10 @@ if try 1 cmd_hub_mc; then bad "\`mc\` started a server inside a step"
 elif ! grep -q "outside the loop" "$T/out"; then bad "\`mc\` inside a step: $(tail -3 "$T/out")"
 else ok "\`mc\` inside a step starts nothing"; fi
 
+setup() { _osrc_mc_stale_pid() { echo 1; }; _osrc_mc_hub_live() { echo "1 1"; }; _osrc_mc_stop_hub() { echo stopped >> "$T/started"; }; }
+if try 1 _osrc_mc_hub_reuse 1; then bad "a step stopped a hub that runs older code"; else ok "a step leaves a hub that runs older code"; fi
+if try 1 _osrc_mc_hub_reuse; then bad "a step stopped a hub that does not answer"; else ok "a step leaves a hub that does not answer"; fi
+if try "" _osrc_mc_hub_reuse; then ok "outside a step that hub is replaced"; else bad "a hub that does not answer was kept"; fi
+
 echo "RESULT: $pass passed, $fail failed"
 [ "$fail" = 0 ]

@@ -47,8 +47,9 @@ def typed(line):
     return seconds(row.get("timestamp"))
 
 
-def said_at(path):
-    """The person's last typed message, read from the end. 0 when it is not in the last few megabytes."""
+def said_since(path, since):
+    """When the person typed after `since`, newest first, as far back as the last few megabytes go."""
+    found = []
     try:
         with open(path, "rb") as handle:
             at, tail, read = handle.seek(0, os.SEEK_END), b"", 0
@@ -60,11 +61,13 @@ def said_at(path):
                 tail = lines.pop(0) if at else b""
                 for line in reversed(lines):
                     when = typed(line)
+                    if when and when <= since:
+                        return found
                     if when:
-                        return when
+                        found.append(when)
     except OSError:
         pass
-    return 0
+    return found
 
 
 def records(folder):
@@ -82,6 +85,21 @@ def records(folder):
     return found
 
 
+def waits(row):
+    return isinstance(row, dict) and (row.get("status") or "wait") not in ("done", "note")
+
+
+def last_asked(row):
+    return max(seconds(row.get("askedAt")), seconds(row.get("confirmedAt")))
+
+
+def asker(project, row):
+    """The session a question belongs to."""
+    orchs = project.get("orchestrators") or []
+    by_id = {o.get("id"): o for o in orchs}
+    return by_id.get(row.get("owner")) or by_id.get(project.get("id")) or (orchs[0] if orchs else None)
+
+
 def observe(doc, sessions, transcripts):
     """Add to every orchestrator what only its own files know."""
     known = records(sessions)
@@ -94,16 +112,24 @@ def observe(doc, sessions, transcripts):
                 orch.update(startedAt=seconds(row.get("startedAt")), nameSince=seconds(row.get("nameSince")))
                 if name:
                     orch["name"] = name
-            if any((d.get("status") or "wait") not in ("done", "note") for d in project.get("decisions") or []):
+            asked = [d for d in project.get("decisions") or [] if waits(d) and asker(project, d) is orch]
+            if asked:
                 paths = glob.glob(os.path.join(glob.escape(transcripts), "*", glob.escape(sid) + ".jsonl"))
-                orch["saidAt"] = max(map(said_at, paths), default=0)
+                said = [t for path in paths for t in said_since(path, min(map(last_asked, asked)))]
+                orch["saidAt"] = max(said, default=0)
+                for row in asked:    # the first words after it was asked: later talk must not reopen it
+                    row["saidAt"] = min((t for t in said if t > last_asked(row)), default=0)
     doc["projects"] = [card for p in doc.get("projects") or [] for card in split(p)]
     return doc
 
 
 def split(project):
     """A session that began after the project shipped is new work, so it gets its own card."""
-    shipped = seconds(project.get("shippedAt")) if project.get("status") == "shipped" else 0
+    # A running job already turned the shared status into "building", so what was reported counts too.
+    said = project.get("reported") or {}
+    shipped = seconds(project.get("shippedAt")) if "shipped" in (project.get("status"), said.get("status")) else 0
+    if shipped <= seconds(project.get("restoredAt")):
+        shipped = 0
     orchs = project.get("orchestrators") or []
     fresh = [o for o in orchs if o.get("state") != "gone" and o.get("name") and o.get("id") != project.get("id")
              and shipped and seconds(o.get("startedAt")) > shipped]
@@ -126,6 +152,8 @@ def split(project):
             rest[key] = [r for r in rest[key] or [] if r.get(tag) not in gone]
     running = [r for r in rest.get("lanes") or [] if r.get("state") == "working" and not r.get("ended")]
     rest.update(liveLanes=int(bool(running)), sessionsNow=len(running))
+    if not running and rest.get("status") != "shipped":
+        rest.update({k: said[k] for k in ("pct", "next", "summary") if said.get(k)}, status="shipped", source="report")
     return cards + [rest]
 
 
@@ -156,15 +184,36 @@ def life(project, now):
 
 
 def question_left(row, orch, now, last):
-    """Why an open question no longer needs an answer: ended, talked, or "" while it does."""
-    if not orch:
-        return ""
-    asked = max(seconds(row.get("askedAt")), seconds(row.get("confirmedAt")))
-    said, gone = seconds(orch.get("saidAt")), orch.get("state") == "gone"
-    if gone and now - last >= DAY:
-        return "ended"
+    """Why and since when an open question no longer needs an answer: ended, talked, or "" while it does."""
+    if orch.get("state") == "gone" and now - last >= DAY:
+        return "ended", last
+    asked, first = last_asked(row), seconds(row.get("saidAt"))
+    said = first if first > asked else seconds(orch.get("saidAt"))
     # The hour is the session's time to ask again if the talk was about something else.
-    return "talked" if asked and said > asked and (gone or now - said >= HOUR) else ""
+    if asked and said > asked and now - said >= HOUR:
+        return "talked", said
+    return "", 0
+
+
+def questions(p, now):
+    """The card's questions, each open one marked when nobody waits for its answer any more."""
+    rows, last = [], last_sign(p)
+    for row in p.get("decisions") or []:
+        orch = asker(p, row) if waits(row) else None
+        if orch:
+            row = {k: v for k, v in row.items() if k not in ("left", "leftAt")}
+            why, at = question_left(row, orch, now, heard(p, orch) or last)
+            if why:
+                row.update(left=why, leftAt=at)
+        rows.append(row)
+    return rows
+
+
+def held(row, shipped=0):
+    """A permission prompt only a person can clear. Shipping answered the ones that were open then."""
+    since = seconds(row.get("activeAt")) or seconds(row.get("since")) or seconds(row.get("startedAt"))
+    return row.get("attention") == "approval" and row.get("ask") == "owner" and not row.get("ended") \
+        and not (shipped and since <= shipped)
 
 
 def settle(source, now):
@@ -174,23 +223,18 @@ def settle(source, now):
     state, orchs = life(p, now), p.get("orchestrators") or []
     if not state:
         return p
-    p["life"] = state
     last = last_sign(p)
+    shipped = seconds(p.get("shippedAt")) if p.get("status") == "shipped" else 0
+    left = state == "left"
+    if left and any(held(r, shipped) for key in ("lanes", "jobsWaiting") for r in p.get(key) or [] if isinstance(r, dict)):
+        state = "closed"    # its session is gone, but a prompt still waits for a person
+    p["life"] = state
     if state != "live":
         p["endedAt"] = last
         if state == "left" and not p.get("exportError") and now - max(last, *(seconds(p.get(k)) for k in ("shippedAt", "restoredAt"))) >= KEEP:
             return None    # its saved card stays on disk and comes back when the session does
     by_id = {o.get("id"): o for o in orchs}
-    rows = []
-    for row in p.get("decisions") or []:
-        if isinstance(row, dict) and (row.get("status") or "wait") not in ("done", "note"):
-            orch = by_id.get(row.get("owner")) or by_id.get(p.get("id")) or orchs[0]
-            row = {k: v for k, v in row.items() if k not in ("left", "leftAt")}
-            why = question_left(row, orch, now, heard(p, orch) or last)
-            if why:
-                row.update(left=why, leftAt=(heard(p, orch) or last) if why == "ended" else seconds(orch.get("saidAt")))
-        rows.append(row)
-    p["decisions"] = rows
+    p["decisions"] = questions(p, now)
     lead = by_id.get(p.get("id")) or max(orchs, key=lambda o: o.get("lastAt") or 0)
     reported = seconds(p.get("reportedAt"))
     moved = state == "live" and lead.get("state") != "gone" and reported and (lead.get("lastAt") or 0) - reported >= DAY
@@ -205,12 +249,12 @@ def settle(source, now):
     if lead.get("name") and lead.get("state") != "gone" and p.get("status") != "shipped" \
             and (moved or not reported or seconds(lead.get("nameSince")) > reported):
         p["name"] = lead["name"]
-    if state == "left" or moved:
+    if left or moved:
         for key in ("lanes", "jobsWaiting"):
             if key in p:
-                p[key] = [parked(r) if isinstance(r, dict) and (state == "left" or not r.get("state")) else r
+                p[key] = [parked(r) if isinstance(r, dict) and (left or not r.get("state")) else r
                           for r in p[key] or []]
-    if state == "left":
+    if left:
         p["alerts"] = []
     return p
 

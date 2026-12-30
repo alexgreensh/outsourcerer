@@ -543,6 +543,12 @@ osrc_proof_gate killed "$h" >/dev/null && after=0 || after=1
 out="$(P run --lane killed --dir "$D" 2>&1)"; r=$?
 [ "$r" = 0 ] && osrc_proof_gate killed "$h" >/dev/null && ok "the next run after that saves again" || bad "after a killed run: rc=$r [$out] $(ls "$OSRC_HOME/proof/killed")"
 
+echo "=== a checkout removed while the guards run proves nothing ==="
+git clone -q "$R" "$TMP/going"
+( cmd_guards() { rm -rf "$TMP/going"; echo '{"passed":true,"failed":[]}'; }
+  _osrc_proof_exec going "$TMP/going" "$(git -C "$TMP/going" rev-parse HEAD)" "$(git -C "$TMP/going" rev-parse HEAD~1)" checks "" cmd true ) >/dev/null 2>&1; rc=$?
+[ "$rc" = 125 ] && [ ! -e "$OSRC_HOME/proof/going/proof.json" ] && ok "no proof is saved for it" || bad "rc=$rc $(cat "$OSRC_HOME/proof/going/proof.json" 2>&1)"
+
 echo
 echo "test_proof: $pass passed, $fail failed"
 [ "$fail" = 0 ]

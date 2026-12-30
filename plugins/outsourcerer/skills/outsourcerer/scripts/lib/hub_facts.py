@@ -9,7 +9,7 @@ from collections import Counter, defaultdict
 if __name__ == "__main__":
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from hub_cards import Cards, epoch, norm, question, state
-from hub_life import observe, settle
+from hub_life import held, observe, settle
 
 
 def seconds(value):
@@ -196,7 +196,7 @@ def track(source, repo, alert, reported, marked, shipped):
         reason = "waiting"
         row.update(attention=reason, attentionState=reason)
     settled = reason == "approval" and shipped and since <= shipped   # shipping answered what was open then
-    owner = reason == "approval" and row.get("ask") == "owner" and not row.get("ended") and not settled
+    owner = held(dict(row, activeAt=since), shipped)
     if owner:
         row["attentionState"] = "needs-you"
     elif reason in STUCK or reason == "approval":

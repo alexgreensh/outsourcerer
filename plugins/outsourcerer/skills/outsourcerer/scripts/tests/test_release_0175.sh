@@ -180,6 +180,9 @@ ex="$(bash "$SRC" hub export 2>/dev/null)"
 vp="$(jq -c '.projects[] | select(.id == "sess-vis")' <<<"$ex")"
 jq -e '.boardTracks == 1 and .liveLanes == 1 and (.proofStops | length == 1 and .[0].proof.stopped == true)' >/dev/null 2>&1 <<<"$vp" \
   && ok "live board project (>24h card, no beat) stays visible and preserves proofStops" || bad "board visibility/proofStops: $vp"
+printf '{"name":"Over","status":"building","reportedAt":"%s"}' "$(date -u -v-48H '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || date -u -d '48 hours ago' '+%Y-%m-%dT%H:%M:%SZ')" > "$OSRC_HOME/hub/projects/sess-over.json"
+touch -r "$OSRC_HOME/hub/projects/sess-vis.json" "$OSRC_HOME/hub/projects/sess-over.json"
+[ "$(bash "$SRC" hub export 2>/dev/null | jq -r '.projects[] | select(.id == "sess-over") | .life')" = left ] && ok "a card whose session ended two days ago is still listed as ended" || bad "an ended card is missing before its week is over"
 if command -v node >/dev/null 2>&1; then
   pf="$(node -e '
     const fs = require("fs"), vm = require("vm");

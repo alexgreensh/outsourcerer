@@ -46,6 +46,26 @@ class Life(unittest.TestCase):
         again["decisions"][0]["confirmedAt"] = iso(NOW - HOUR)
         self.assertIsNone(self.left(again))
 
+    def test_more_talk_does_not_reopen_a_settled_question(self):
+        live = dict(state="idle", last=NOW, asked=NOW - 5 * HOUR)
+        p = card(said=NOW - 10, **live)
+        p["decisions"][0]["saidAt"] = NOW - 2 * HOUR
+        self.assertEqual(self.left(p), "talked")
+        self.assertEqual(life.settle(p, NOW)["decisions"][0]["leftAt"], NOW - 2 * HOUR)
+
+    def test_a_crash_right_after_talking_keeps_the_hour(self):
+        self.assertIsNone(self.left(card(last=NOW - 10, asked=NOW - HOUR, said=NOW - 10)))
+        self.assertEqual(self.left(card(last=NOW - 2 * HOUR, asked=NOW - 3 * HOUR, said=NOW - 2 * HOUR)), "talked")
+
+    def test_a_waiting_prompt_outlives_its_session(self):
+        prompt = {"id": "w", "attention": "approval", "ask": "owner", "activeAt": NOW - 7 * DAY, "session": "w"}
+        p = life.settle(card(last=NOW - 8 * DAY, lanes=[prompt, {"id": "a", "status": "Building"}]), NOW)
+        self.assertEqual((p["life"], p["lanes"][0], p["lanes"][1]["attention"]), ("closed", prompt, "waiting"))
+        for over in (dict(prompt, ended=True), dict(prompt, ask="lead")):
+            self.assertIsNone(life.settle(card(last=NOW - 8 * DAY, lanes=[over]), NOW))
+        self.assertIsNone(life.settle(card(last=NOW - 20 * DAY, lanes=[dict(prompt, activeAt=NOW - 19 * DAY)],
+                                           status="shipped", shippedAt=iso(NOW - 18 * DAY)), NOW))
+
     def test_a_resumed_session_brings_its_question_back(self):
         old = life.settle(card(), NOW)
         old["orchestrators"][0].update(state="idle", lastAt=NOW)
@@ -100,6 +120,11 @@ class Life(unittest.TestCase):
         self.assertEqual((new["id"], new["name"], new["sessionsNow"], old["sessionsNow"]), ("s2", "Next", 1, 0))
         self.assertEqual([[r["id"] for r in c["lanes"]] for c in (new, old)], [["b"], ["a"]])
         self.assertEqual([c["decisions"][0]["owner"] for c in (new, old)], ["s2", "s1"])
+        # A running job turns the shared status into "building" before the cards are split.
+        busy = dict(p, status="building", source="live", summary="1 running", reported={"status": "shipped", "summary": "Out"})
+        new, old = life.split(busy)
+        self.assertEqual((new["id"], old["status"], old["summary"]), ("s2", "shipped", "Out"))
+        self.assertEqual(len(life.split(dict(busy, restoredAt=iso(NOW - DAY)))), 1)
         p["orchestrators"][1]["startedAt"] = NOW - 20 * DAY
         self.assertEqual(len(life.split(p)), 1)
 
@@ -109,11 +134,18 @@ class Life(unittest.TestCase):
         with tempfile.TemporaryDirectory() as home:
             path = os.path.join(home, "s.jsonl")
             with open(path, "w", encoding="utf-8") as f:
-                f.write(line(NOW - 50, "yes, go") + json.dumps({"type": "assistant", "x": "y" * life.CHUNK}) + "\n")
+                f.write(line(NOW - 90, "first") + line(NOW - 50, "yes, go") + json.dumps({"type": "assistant", "x": "y" * life.CHUNK}) + "\n")
                 f.write(line(NOW - 9, "<task-notification>") + line(NOW - 8, "wake", promptSource="system") + line(NOW - 7, "x", isMeta=True))
                 f.write(line(NOW - 6, [{"type": "tool_result", "content": "ok"}]) + '{"type":"user","mess')
-            self.assertEqual(life.said_at(path), NOW - 50)
-            self.assertEqual(life.said_at(path + ".missing"), 0)
+            self.assertEqual(life.said_since(path, 0), [NOW - 50, NOW - 90])
+            self.assertEqual(life.said_since(path, NOW - 90), [NOW - 50])
+            self.assertEqual(life.said_since(path + ".missing", 0), [])
+            os.makedirs(os.path.join(home, "t", "x"))
+            os.rename(path, os.path.join(home, "t", "x", "s1.jsonl"))
+            doc = {"projects": [card("idle", NOW, asked=NOW - 100)]}
+            life.observe(doc, os.path.join(home, "none"), os.path.join(home, "t"))
+            p = doc["projects"][0]
+            self.assertEqual((p["decisions"][0]["saidAt"], p["orchestrators"][0]["saidAt"]), (NOW - 90, NOW - 50))
 
 
 if __name__ == "__main__":

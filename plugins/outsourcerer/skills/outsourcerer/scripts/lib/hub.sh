@@ -877,6 +877,9 @@ _osrc_hub_visible() {
   # "no update for X h" alarm to flag a quiet project instead of it vanishing.
   local sh="${OSRC_HUB_STALE_HOURS:-24}"; case "$sh" in ''|*[!0-9]*) sh=24 ;; esac
   [ -f "$OSRC_HOME/hub/projects/$slug.json" ] && [ -n "$(find "$OSRC_HOME/hub/projects/$slug.json" -mmin "-$((sh * 60))" 2>/dev/null)" ] && return 0
+  # An ended session's card stays under Shipped and ended for the same week as a shipped one.
+  [ -f "$OSRC_HOME/hub/projects/$slug.json" ] && [ -n "$(find "$OSRC_HOME/hub/projects/$slug.json" -mmin "-$((days * 1440))" 2>/dev/null)" ] \
+    && type _osrc_hub_orch_state >/dev/null 2>&1 && [ "$(_osrc_hub_orch_state "$slug" "$(date +%s)" | jq -r .state)" = gone ] && return 0
   if type _osrc_hub_active >/dev/null 2>&1; then _osrc_hub_active "$slug" && return 0; return 1; fi
   for t in "$OSRC_HOME/owners/$slug"/*; do
     [ -f "$t" ] || continue

@@ -15569,7 +15569,7 @@ _session_registry_reap_dead() {
   local id endpoint pid pid_start engine_pid engine_pid_start provider model effort resolved generation
   while IFS=$'\x1f' read -r id endpoint pid pid_start engine_pid engine_pid_start provider model effort resolved generation; do
     [ -n "$id" ] || continue
-    _session_engine_alive "$endpoint" "$pid" "$pid_start" "$engine_pid" "$engine_pid_start" && continue
+    { _session_engine_alive "$endpoint" "$pid" "$pid_start" "$engine_pid" "$engine_pid_start" || _session_engine_renew "$id" "$endpoint" "$pid" "$pid_start"; } && continue
     _session_registry_reap_one_if_current "$id" "$pid" "$pid_start" "$generation" >/dev/null 2>&1 || true
   done < <(_state_jsonl_read "$OSRC_SESSION_REGISTRY" 2>/dev/null | jq -rs '
     sort_by(.session_id, (.ts // "")) | group_by(.session_id)

@@ -92,8 +92,9 @@ _osrc_proof_clear_fails() {
 # Save one run: the round count and proof.json. Prints the saved record.
 # pass clears the count, but never a stop another run reached meanwhile: that is a person's call.
 # fail saves the failed record first, so a crash before the count cannot leave an older pass standing.
-_osrc_proof_settle() { # <lane> <pass|fail|keep> <record>
+_osrc_proof_settle() { # <lane> <pass|fail|keep> <record> [<dir> <its inode>]: rc 125 when that folder is gone
   local lane="$1" rec="$3" f n
+  [ -z "${5:-}" ] || [ "$(ls -di "$4" 2>/dev/null)" = "$5" ] || return 125
   f="$(_osrc_proof_file "$lane")"
   case "$2" in
     pass) osrc_proof_stopped "$lane" || _osrc_proof_clear_fails "$lane" || return 1 ;;
@@ -378,6 +379,10 @@ _osrc_proof_stamp_of() { # <proof-json> -> one line for review items and Mission
            else "guards changed" end) + ")" else "" end)' <<<"$1"
 }
 
+_osrc_proof_gone() { # <proof-dir>: drop what the run left there
+  rm -f "$1"/run.$$.*.log 2>/dev/null; rmdir "$1" 2>/dev/null; echo "proof: the checkout was removed during the run; nothing recorded" >&2
+}
+
 # The engine behind `proof run` and the remote READY runner. Writes proof.json, counts the round.
 # rc 0 proved | 1 failed | 2 usage | 4 stopped after the round cap.
 # Inputs via _PR_* globals so the remote runner (bash 3.2, no namerefs) can call it too.
@@ -411,9 +416,8 @@ _osrc_proof_exec() { # <lane> <dir> <head> <base> <method> <reason> <source> <cm
     esac
   done
   # The folder went away under the run (`lane rm`): that says nothing about the work, so no round is counted.
-  if [ -n "$own" ] && [ "$(ls -di "$dir" 2>/dev/null)" != "$own" ]; then
-    rm -f "$pdir"/run.$$.*.log 2>/dev/null; rmdir "$pdir" 2>/dev/null; echo "proof: the checkout was removed during the run; nothing recorded" >&2; return 125
-  fi
+  # Looked at again when the result is saved: the guards take a while too.
+  if [ -n "$own" ] && [ "$(ls -di "$dir" 2>/dev/null)" != "$own" ]; then _osrc_proof_gone "$pdir"; return 125; fi
   local grc=0 nocount=""
   [ -z "$dir" ] || _osrc_proof_guards "$dir" "$base" "$lane" || grc=$?
   case "$grc" in
@@ -444,7 +448,9 @@ _osrc_proof_exec() { # <lane> <dir> <head> <base> <method> <reason> <source> <cm
     # Only a run that proved something resets the count; an unverified hand-in never clears failed rounds.
     case "$method" in none|review) ;; *) count=pass ;; esac
   elif [ -z "$nocount" ]; then count=fail; fi
-  rec="$(_osrc_proof_locked "$lane" _osrc_proof_settle "$lane" "$count" "$rec")" && [ -n "$rec" ] \
+  rc=0; rec="$(_osrc_proof_locked "$lane" _osrc_proof_settle "$lane" "$count" "$rec" "$dir" "$own")" || rc=$?
+  [ "$rc" != 125 ] || { _osrc_proof_gone "$pdir"; return 125; }
+  [ "$rc" = 0 ] && [ -n "$rec" ] \
     || { echo "proof: could not save $(_osrc_proof_file "$lane")" >&2; return 2; }
   rm -f "$pdir"/run.$$.*.log 2>/dev/null
   _PR_RECORD="$rec"

@@ -334,6 +334,13 @@ cmd_lane add rl --branch cloud/rl --repo "$REMOTE" >/dev/null; : > "$TMP/lsremot
 cmd_lane add del --branch cloud/del --repo "$REMOTE" >/dev/null; push cloud/del "wip" >/dev/null; tick 1; events >/dev/null
 git -C "$REMOTE" branch -q -D cloud/del; tick 1; ev="$(events)"
 grep -q '^EVENT failed del .*deleted' <<<"$ev" && [ "$(osrc_remote_state del)" = failed ] && ok "branch deleted after being seen: EVENT failed, state failed" || bad "deleted branch: $ev"
+dhead="$(jq -r .head "$OSRC_HOME/remote/del.json")"; di="$OSRC_HOME/review/items/del-${dhead:0:7}.json"; cp "$OSRC_HOME/remote/del.json" "$TMP/del.json"
+jq -n --arg h "$dhead" '{id:"del",lane:"del",head:$h,state:"verdict",verdict:"MERGE",stale:false,review_scope:"full",review_scope_head:$h,base:"main"}' > "$di"
+[ "$(osrc_remote_state del)" = failed ] && ok "approved, then deleted without a merge: still failed" || bad "an approval was taken for a merge"
+( _osrc_hub_gh_slug() { echo o/r; }; _osrc_hub_pr_heads() { echo '{"cloud/del":true}'; }; [ "$(osrc_remote_state del)" = done ] ) && ok "approved and its PR merged: done" || bad "a squash merge reads failed"
+( _osrc_review_item_merged() { return 0; }; [ "$(osrc_remote_state del)" = done ] ) && ok "deleted after its head reached the base: done" || bad "a merged head reads failed"
+rm -f "$di"; jq '.landed=true' "$TMP/del.json" > "$OSRC_HOME/remote/del.json"
+[ "$(osrc_remote_state del)" = done ] && ok "deleted after its record says landed: done" || bad "a landed lane reads failed"
 cmd_lane rm del >/dev/null && [ ! -f "$OSRC_HOME/remote/del.json" ] && [ ! -f "$OSRC_HOME/owners/sess-test-l2/del" ] && [ "$(osrc_remote_state del)" = gone ] && ok "lane rm removes metadata and the owner record" || bad "lane rm incomplete"
 ll="$(cmd_lane ls)"; grep -q 'cloud1' <<<"$ll" && ok "lane ls lists lanes" || bad "lane ls"
 
@@ -415,6 +422,17 @@ for _ in $(seq 100); do [ -s "$TMP/busy.pid" ] && break; sleep 0.1; done
 cmd_lane rm busy >/dev/null; bt=$SECONDS; wait "$brun"
 [ -s "$TMP/busy.pid" ] && [ $((SECONDS - bt)) -lt 30 ] && ! kill -0 "$(cat "$TMP/busy.pid")" 2>/dev/null && [ ! -e "$brc" ] && [ ! -e "$blog" ] && [ ! -e "$(_osrc_proof_file busy)" ] && [ ! -e "$(_osrc_proof_rounds_file busy)" ] \
   && ok "removing a lane stops its running check and leaves no result behind" || bad "check outlived its lane: $((SECONDS - bt))s, pid $(cat "$TMP/busy.pid" 2>&1), $(ls -d "$OSRC_HOME"/remote/busy* "$OSRC_HOME"/proof/busy/* 2>&1 | tr "\n" " ")"
+
+# ---- 24c. an old check never answers for the lane that replaced it --------------------------------------------------
+bf="$OSRC_HOME/remote/busy.json"; swap() { jq -n --arg h "$bhead" '{head:$h,check:{head:$h,state:"running",rc:null,ts:1,log:"",pid:'"$$"',run:"new-1"}}' > "$bf"; }
+jq -n --arg h "$bhead" '{head:$h,check:{head:$h,state:"running",run:"old-1"}}' > "$bf"
+( _osrc_run_timeout() { swap; }; osrc_proof_remote_run() { swap; }; _osrc_lane_check_run busy "$bcache" "$bhead" true "$blog" "$brc" old-1 )
+[ ! -e "$brc" ] && ok "a check whose lane was replaced leaves no result" || bad "stale result published: $(cat "$brc")"
+printf '0 old-1' > "$brc"; _osrc_lane_check_collect busy "$bf" 2
+[ "$(jq -r .check.state "$bf")" = running ] && [ ! -e "$OSRC_HOME/review/items/busy-${bhead:0:7}.json" ] && ok "a result from another run is not taken" || bad "stale result collected: $(jq -c .check "$bf")"
+printf '0 new-1' > "$brc"; _osrc_lane_check_collect busy "$bf" 2
+[ "$(jq -r '"\(.check.state) \(.check.rc)"' "$bf")" = "done 0" ] && ok "its own result is" || bad "own result refused: $(jq -c .check "$bf")"
+rm -f "$bf" "$brc" "$OSRC_HOME/review/items/busy-${bhead:0:7}.json"
 
 # ---- 25. finding 9: prefix mix-ups ------------------------------------------------------------------------------------
 cmd_lane add xx --branch cloud/xx --repo "$REMOTE" >/dev/null; mkdir -p "$OSRC_HOME/remote/wt/xx-yy-abc1234" "$OSRC_HOME/remote/wt/xx-abc1234"

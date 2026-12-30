@@ -405,7 +405,7 @@ _osrc_lane_check_and_enqueue() { # <id> <json> <head> <now>
 }
 
 _osrc_lane_check_start() { # <id> <json> <head> <now> <command>
-  local id="$1" f="$2" head="$3" now="$4" check="$5" sha7 cache log rcfile pid
+  local id="$1" f="$2" head="$3" now="$4" check="$5" sha7 cache log rcfile pid run="$4-$RANDOM$RANDOM"
   sha7="${head:0:7}"; log="$OSRC_HOME/remote/$id-$sha7.check.log"; rcfile="$OSRC_HOME/remote/$id-$sha7.rc"
   if ! cache="$(_osrc_lane_cache "$id" "$f")"; then
     ! declare -F osrc_proof_observe >/dev/null || osrc_proof_observe ready "$id" "" "$head" "" 125
@@ -413,16 +413,17 @@ _osrc_lane_check_start() { # <id> <json> <head> <now> <command>
     return 0
   fi
   rm -f "$rcfile"
-  _osrc_jq_set "$f" --arg h "$head" --argjson now "$now" --arg log "$log" '.check={head:$h,state:"running",rc:null,ts:$now,log:$log,pid:0,why:""}'
-  ( trap '' HUP; _osrc_lane_check_run "$id" "$cache" "$head" "$check" "$log" "$rcfile" ) </dev/null >/dev/null 2>&1 &
+  _osrc_jq_set "$f" --arg h "$head" --argjson now "$now" --arg log "$log" --arg run "$run" '.check={head:$h,state:"running",rc:null,ts:$now,log:$log,pid:0,why:"",run:$run}'
+  ( trap '' HUP; _osrc_lane_check_run "$id" "$cache" "$head" "$check" "$log" "$rcfile" "$run" ) </dev/null >/dev/null 2>&1 &
   pid=$!; disown 2>/dev/null || true
   _osrc_jq_set "$f" --argjson pid "$pid" '.check.pid=$pid'
 }
 
-_osrc_lane_check_run() { # <id> <cache> <head> <command> <log> <rcfile>   (background)
-  local id="$1" cache="$2" head="$3" check="$4" log="$5" rcfile="$6" wt rc=0 own=""
+_osrc_lane_check_run() { # <id> <cache> <head> <command> <log> <rcfile> <run>   (background)
+  local id="$1" cache="$2" head="$3" check="$4" log="$5" rcfile="$6" run="${7:-}" wt rc=0 own=""
   wt="$OSRC_HOME/remote/wt/$id-${head:0:7}"
   mkdir -p "$OSRC_HOME/remote/wt"; rm -rf "$wt"
+  git --git-dir="$cache" worktree prune >/dev/null 2>&1   # a checkout `lane rm` deleted is still registered and would refuse this one
   if git --git-dir="$cache" worktree add -q --detach "$wt" "$head" >"$log" 2>&1; then
     own="$(ls -di "$wt" 2>/dev/null)"
     if type osrc_proof_remote_run >/dev/null 2>&1; then osrc_proof_remote_run "$id" "$wt" "$head" "$check" "$log" "$cache" || rc=$?
@@ -435,14 +436,22 @@ _osrc_lane_check_run() { # <id> <cache> <head> <command> <log> <rcfile>   (backg
     rc=125
     ! declare -F osrc_proof_observe >/dev/null || osrc_proof_observe ready "$id" "$cache" "$head" "" 125
   fi
-  printf '%s' "$rc" > "$rcfile.tmp" && mv -f "$rcfile.tmp" "$rcfile"
+  # The lane may have been removed, or added again with another check, since this one ended. The result
+  # names its run, so even one written in that instant is never taken for the newer check's.
+  [ "$(jq -r '.check.run // ""' "$(_osrc_lane_json "$id")" 2>/dev/null)" = "$run" ] || return 0
+  printf '%s %s' "$rc" "$run" > "$rcfile.$run" && mv -f "$rcfile.$run" "$rcfile"
+}
+
+_osrc_lane_check_result() { # <rcfile> <run> -> sets the caller's rc; rc 1 when this run has left no result yet
+  rc=""; by=""; read -r rc by 2>/dev/null < "$1"
+  [ -n "$rc" ] && [ "$by" = "$2" ]
 }
 
 _osrc_lane_check_collect() { # <id> <json> <now>   (called under the lane lock)
-  local id="$1" f="$2" head sha7 rcfile rc pid
+  local id="$1" f="$2" head sha7 rcfile rc="" pid run by=""
   [ "$(jq -r '.check.state // ""' "$f")" = running ] || return 0
-  head="$(jq -r '.check.head' "$f")"; sha7="${head:0:7}"; rcfile="$OSRC_HOME/remote/$id-$sha7.rc"; pid="$(jq -r '.check.pid // 0' "$f")"
-  if [ ! -s "$rcfile" ]; then
+  head="$(jq -r '.check.head' "$f")"; sha7="${head:0:7}"; rcfile="$OSRC_HOME/remote/$id-$sha7.rc"; pid="$(jq -r '.check.pid // 0' "$f")"; run="$(jq -r '.check.run // ""' "$f")"
+  _osrc_lane_check_result "$rcfile" "$run" || {
     # runner gone without a result (killed, reaped by a sandbox)? say so instead of waiting forever
     local why="check runner died before writing a result" limit="${OSRC_CHECK_TIMEOUT:-900}"
     if [ "$pid" -gt 0 ] 2>/dev/null; then
@@ -455,13 +464,13 @@ _osrc_lane_check_collect() { # <id> <json> <now>   (called under the lane lock)
         | . + ($limit|tonumber) + 60 > ($now|tonumber)' "$f" >/dev/null; then return 0; fi
       why="check runner pid missing and no result recorded"
     fi
-    if [ ! -s "$rcfile" ]; then
+    if ! _osrc_lane_check_result "$rcfile" "$run"; then
       _osrc_jq_set "$f" --arg why "$why" '.check.state="done" | .check.rc=125 | .check.why=$why'
       ! declare -F osrc_proof_observe >/dev/null || osrc_proof_observe ready "$id" "" "$head" "" cancelled
     fi
     return 0
-  fi
-  rc="$(cat "$rcfile")"; case "$rc" in ''|*[!0-9]*) rc=125 ;; esac
+  }
+  case "$rc" in ''|*[!0-9]*) rc=125 ;; esac
   _osrc_jq_set "$f" --argjson rc "$rc" '.check.state="done" | .check.rc=$rc'
   [ "$rc" -eq 0 ] || ! type osrc_proof_sendback >/dev/null 2>&1 || OSRC_PROOF_NO_SEND=1 osrc_proof_sendback "$id" "proof failed on ${sha7}: $(osrc_proof_stamp "$id")" "remote:$head" counted
   # only a check on the CURRENT head may enqueue; a lane that has pushed since moved on
@@ -501,9 +510,8 @@ _osrc_remote_rec_or_say() { # <id> <json> <renotify>: _osrc_remote_rec, else one
 _osrc_remote_state_rec() { # <id>: osrc_remote_state from the _RR_* record
   local id="$1" v ch_state=""
   if [ "$_RR_del" = true ]; then   # deleting a branch after its merge is tidy, not a failure
-    type _osrc_review_verdict_for >/dev/null 2>&1 && [ "$(_osrc_review_verdict_for "$id" "$_RR_head")" = MERGE ] && { printf done; return 0; }
-    type _osrc_review_item_closed_merged >/dev/null 2>&1 && _osrc_review_item_closed_merged "$id" "$_RR_head" && { printf done; return 0; }
-    printf failed; return 0
+    if type _osrc_review_head_landed >/dev/null 2>&1 && _osrc_review_head_landed "$id" "$_RR_head"; then printf done; else printf failed; fi
+    return 0
   fi
   [ "$_RR_chead" = "$_RR_head" ] && ch_state="$_RR_cstate"
   if [ "$ch_state" = done ] && [ "$_RR_crc" != 0 ]; then printf failed; return 0; fi
@@ -546,7 +554,7 @@ osrc_remote_events() {
       _osrc_lane_poll_failed "$id" "$f" "$errn" "$errk"
     fi
     if [ "$_RR_del" = true ] && [ "$(_osrc_remote_state_rec "$id")" = failed ] && _osrc_ev_due "$id" deleted "$renotify"; then
-      _osrc_emit failed "$id" "branch $_RR_pbranch was deleted from the remote" "$(_osrc_self) lane show $id"
+      _osrc_emit failed "$id" "branch $_RR_pbranch was deleted from the remote, and no merge of ${sha7:-it} was found" "$(_osrc_self) lane show $id"
     fi
     if [ -n "$head" ] && [ "$_RR_chead" = "$head" ] && [ "$_RR_cstate" = done ] \
        && [ "$_RR_crc" != 0 ] && _osrc_ev_due "$id" "checkfail:$head" "$renotify"; then
@@ -772,7 +780,7 @@ _osrc_lane_rm() {
   rm -f "$OSRC_HOME/cloud/$id.done.sh"; ! type osrc_done_clear >/dev/null 2>&1 || { osrc_done_clear "$id" || echo "lane $id: done contract not cleared" >&2; }   # else a later done read re-clones it
   # exactly <id>-<sha7>: a bare "$id-*" glob would also hit lane "$id-other"
   for w in "$OSRC_HOME/remote/wt/$id"-$h7; do [ -e "$w" ] && rm -rf "$w"; done
-  for w in "$OSRC_HOME/remote/$id"-$h7.check.log "$OSRC_HOME/remote/$id"-$h7.rc; do [ -e "$w" ] && rm -f "$w"; done
+  for w in "$OSRC_HOME/remote/$id"-$h7.check.log "$OSRC_HOME/remote/$id"-$h7.rc "$OSRC_HOME/remote/$id"-$h7.rc.*; do [ -e "$w" ] && rm -f "$w"; done
   for d in "$OSRC_HOME"/owners/*/"$id"; do [ -f "$d" ] && rm -f "$d" && { type osrc_hub_seen_lane >/dev/null 2>&1 && osrc_hub_seen_lane "$(basename "$(dirname "$d")")" "$id"; }; done
   type _osrc_review_lane_removed >/dev/null 2>&1 && _osrc_review_lane_removed "$id"
   echo "lane $id removed"

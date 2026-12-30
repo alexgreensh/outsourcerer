@@ -33,7 +33,8 @@ lane ls | show <id> | poll [id] | rm <id> | events
 - **Failure is loud**: a poll that fails emits `EVENT poll-failed <id> <reason>` with a NEXT naming the
   fix, once per reason per failure episode: `gh` auth failure, rate limit or a lost working directory
   on the first poll, other errors after `OSRC_REMOTE_ERR_MAX` (5) in a row. `lane ls` and Mission
-  Control show the lane as "can't check" with the reason. A deleted branch the lane once had is `EVENT failed`.
+  Control show the lane as "can't check" with the reason. A deleted branch the lane once had is `EVENT failed`,
+  unless its head is known to have merged.
 - Pollers never run git from the inherited folder: `supervise` moves to `$OSRC_HOME` at start, and the
   poll, events, review and hub entry points move there when the current folder was deleted.
 - `stalled`: no push for `OSRC_REMOTE_STALL` minutes (90) while the lane is live and its last poll

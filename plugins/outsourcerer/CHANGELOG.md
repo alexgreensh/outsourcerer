@@ -4,16 +4,16 @@ All notable changes to the Outsourcerer plugin are documented here.
 
 ## 0.23.0
 
-- **Mission Control follows the session, not the last report.** Unfinished work stops showing as running once its session ended. A day later its questions stop counting and the card moves to Shipped and ended, and after a week it leaves. The day gives you time to reopen a session that crashed. A question also folds once you wrote in that session's chat and it did not ask again. A session that starts new work after shipping gets its own card.
+- **Mission Control follows the session, not the last report.** Unfinished work stops showing as running once its session ended. A day later its questions stop counting and the card moves to Shipped and ended, and after a week it leaves. The day gives you time to reopen a session that crashed. A permission prompt only you can clear keeps its card until it is cleared. A question also folds an hour after you wrote in that session's chat, unless it asked again. A session that starts new work after shipping gets its own card.
 - **One count of what needs you.** The headline, the sidebar, the tab and the cards show the same number, and only questions a person can answer are in it. Work that asked its own lead session shows as stuck.
-- **A branch nobody pushed to for a day shows as parked** and no longer counts as working. A branch deleted after its merge is done, not failed.
-- **Removing a lane stops its running check** and leaves no result behind.
-- **Windows: ending a loop step no longer stops Mission Control.** Helpers that other work shares are not started inside a step there; the next command outside the loop starts them.
+- **A branch with no push or review verdict for a day shows as parked** and no longer counts as working. A branch deleted after its merge is done, not failed. An approval alone does not count as a merge.
+- **Removing a lane stops its running check** and leaves no result behind. Adding the lane again starts a fresh check that an older one cannot answer for.
+- **Windows: ending a loop step no longer stops Mission Control**, and a step never replaces one that is running. Helpers that other work shares are not started inside a step there; the next command outside the loop starts them.
 - **Related workers can share checked facts automatically** in a plan or a fanout task list. Independent opinions and reviews stay separate. Use `--no-share-findings` for unrelated work, or `plan share <plan> off` to stop new posts mid-run. Status shows how many findings were posted and read.
 - **New claim directories start in `own`.** Existing homes with a claims directory and no switch stay off. Confirm `disk sweep own` to enable cleanup of Outsourcerer's own output or narrow an earlier opt-in. Expanding to all claims still requires typing `disk sweep on`. Explicit `disk sweep off` survives upgrades.
 - **Finished lanes** can give back clean, merged worktrees after seven days at normal free space. If the job record is gone, `disk sweep` keeps the worktree and points to `cleanup`.
 - **Disk status** runs checks together, prints free space first and names unfinished checks within about 10 seconds. A listing timeout leaves the pressure monitor running.
-- **Sessions start on a slow or busy computer.** A program your shell runs while it reads its startup files is no longer taken for the engine, so a healthy session is not closed at launch. A slow start gets up to 25 more seconds while something is still running.
+- **Sessions start on a slow or busy computer.** A program your shell runs while it reads its startup files is no longer taken for the engine, so a healthy session is not closed at launch or soon after. A slow start gets up to 25 more seconds while something is still running.
 - **A session tmux refuses to create says why** instead of reporting that another start won.
 
 ## 0.22.1

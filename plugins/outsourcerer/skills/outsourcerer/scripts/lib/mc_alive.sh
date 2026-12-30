@@ -115,14 +115,16 @@ _osrc_mc_stop_hub() {
 # would only hit "address in use"); rc 1.
 _osrc_mc_hub_reuse() {
   local live tok
-  if [ -n "${1:-}" ]; then _osrc_mc_stale_hub "$1" && return 1; return 0; fi
+  # Inside a loop step nothing may replace the running hub: the new one would end with the step.
+  if [ -n "${1:-}" ]; then [ -z "${OSRC_STEP_GROUP:-}" ] && _osrc_mc_stale_hub "$1" && return 1; return 0; fi
   live="$(_osrc_mc_hub_live)" || return 1
   tok="$(tr -d ' \n' < "$OSRC_HOME/hub/token" 2>/dev/null)"
   if [ "${#tok}" -eq 32 ] && command -v curl >/dev/null 2>&1 \
      && [ "$(curl -s -m "${OSRC_MC_PROBE_RETRY_SECS:-10}" -o /dev/null -w '%{http_code}' -H "X-Hub-Token: $tok" "http://127.0.0.1:${live##* }/api/answers" 2>/dev/null)" = 200 ]; then
-    _osrc_mc_stale_hub "${live##* }" && return 1
+    [ -z "${OSRC_STEP_GROUP:-}" ] && _osrc_mc_stale_hub "${live##* }" && return 1
     printf 'http://127.0.0.1:%s/?t=%s\n' "${live##* }" "$tok"; return 0
   fi
+  [ -z "${OSRC_STEP_GROUP:-}" ] || return 1
   printf '[outsourcerer] Mission Control (pid %s) did not answer; restarting it\n' "${live%% *}" >&2
   _osrc_mc_stop_hub "${live%% *}"; return 1
 }

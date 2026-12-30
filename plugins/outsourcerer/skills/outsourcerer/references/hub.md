@@ -369,8 +369,8 @@ connection to this local endpoint.
 
 The session decides, never the last report. `life` is `live` (a session or a running job is behind the card), `closed`
 (its session ended less than a day ago), `left` (longer ago: listed under Shipped and ended, dropped after a week)
-or empty when nothing is known about its session.
-A decision with `left` (`ended` or `talked`) no longer waits. A finished job counts as news only until its session
+or empty when nothing is known about its session. A card with a permission prompt that waits for a person stays `closed`.
+A decision with `left` (`ended` or `talked`) no longer waits; `talked` needs an hour since the first words after it was asked. A finished job counts as news only until its session
 was active after the job ended. The rules live in `lib/hub_life.py`; `docs/STATE-MACHINES.md` maps them.
 
 Use project `counts` for both the list and the totals. `decide`, `stuck` and `working`

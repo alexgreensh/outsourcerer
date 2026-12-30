@@ -211,6 +211,9 @@ for result in 0 1; do
   ) && ok "dispatch during ancestry check survives result $result" || no "sweep raced dispatch ($result)"
 done
 mk_item asked "$H_MERGED" "$RMR"; mk_item asking "$H_OPEN" "$RMR"
+( export OSRC_HOME="$TMP/memo"; mkdir -p "$OSRC_HOME/review/items"; echo '{"id":"a","lane":"a","state":"needs-you"}' > "$OSRC_HOME/review/items/a.json"
+  lib eval '_osrc_review_sweep_merged() { : > "$OSRC_HOME/swept"; }; _osrc_hub_fast_memo_init "$OSRC_HOME/m"'; [ -e "$OSRC_HOME/swept" ] ) \
+  && ok "an export checks reviews that wait on a person for a merge too" || no "needs-you items never swept"
 for f in "$OSRC_HOME"/review/items/ask*.json; do jq '.state="needs-you"' "$f" > "$TMP/ask" && mv "$TMP/ask" "$f"; done
 lib _osrc_review_sweep_merged
 [ "$(jq -r .state "$OSRC_HOME"/review/items/asked-*.json)" = closed ] && [ "$(jq -r .state "$OSRC_HOME"/review/items/asking-*.json)" = needs-you ] \

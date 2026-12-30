@@ -323,20 +323,24 @@ A card belongs to a session. Its report never outlives that session.
 | live | Every session behind it ended or crashed, and no job runs | closed | `life` |
 | closed | Session resumes or a job starts | live | `life` |
 | closed | A day passes: listed with the shipped ones | left | `life` |
+| left | A permission prompt still waits for a person: the card stays until it is cleared | closed | `settle` |
 | left | Session resumes | live | `life` |
 | left | A week passes: off the page, saved card kept | left | `settle` |
 
-A session that starts after its project shipped is new work and gets its own card (`split`).
+A session that starts after its project shipped is new work and gets its own card (`split`), also while a job of
+either one runs. Shipping settles the prompts that were open then (`held`).
 
 ## Question life
 
-What a saved question still means. Nothing is deleted.
+What a saved question still means. Nothing is deleted. When two sessions ask the same question, a copy that
+still waits is the one shown (`fold` in `lib/hub_cards.py`).
 
 <!-- machine: question_life; files: lib/hub_life.py; start: current; final: ended; derived: current -->
 
 | From | Event | To | Code |
 |---|---|---|---|
-| current | The person wrote in its chat after it was asked, and an hour passed | talked | `question_left` |
+| current | The person wrote in its chat after it was asked, and an hour passed, also when its session has ended | talked | `question_left` |
+| talked | The person writes again: the first words after the question decide | talked | `question_left` |
 | current | Its session has been gone for a day | ended | `question_left` |
 | talked | The session asks or confirms it again | current | `question_left` |
 | talked | Its session has been gone for a day | ended | `question_left` |
@@ -917,13 +921,13 @@ that record, without the network.
 | From | Event | To | Code |
 |---|---|---|---|
 | live | the tip is READY and its check passed | ready | `_osrc_remote_state_rec` |
-| live | branch deleted, failing check, or a failing result | failed | `_osrc_remote_state_rec` |
+| live | branch deleted without a merge (an approval alone is not one), failing check, or a failing result | failed | `_osrc_remote_state_rec` |
 | ready | a push that is not READY, CHANGES, or sent back for proof | live | `_osrc_remote_state_rec` |
 | ready | MERGE or BLOCK, or the head already landed | done | `_osrc_remote_state_rec` |
 | failed | a new push | live | `_osrc_remote_state_rec` |
-| live | no push for a day: listed as stale, shown as parked, not counted as working | live | `_osrc_lane_moving` |
+| live | no push and no review verdict for a day: listed as stale, shown as parked, not counted as working | live | `_osrc_lane_moving` |
 | live | branch deleted after its head merged | done | `_osrc_remote_state_rec` |
-| failed | its deleted head proves merged | done | `_osrc_remote_state_rec` |
+| failed | its deleted head proves merged: landed record, base branch, or the merged PR of an approved head | done | `_osrc_remote_state_rec` |
 | live | `lane rm` | gone | `osrc_remote_state` |
 | failed | `lane rm` | gone | `osrc_remote_state` |
 | ready | `lane rm` | gone | `osrc_remote_state` |
@@ -941,6 +945,7 @@ without signaling or relaunching an unidentified process. Only a current passing
 | absent | READY needs a check | running | `_osrc_lane_check_start` |
 | absent | Cannot fetch branch, record 125 | done | `_osrc_lane_check_start` |
 | running | Resume polling without result, runner live or within grace | running | `_osrc_lane_check_collect` |
+| running | A result left by another run of the same lane and head is ignored | running | `_osrc_lane_check_result` |
 | running | Pass, failure, timeout, canceled runner or invalid result | done | `_osrc_lane_check_collect` |
 | running | Crash before pid saved, missing result past grace or damaged timestamp without pid | done | `_osrc_lane_check_collect` |
 | running | `lane rm`: the runner sees its folder gone, stops its own group and writes no result | absent | `_osrc_lane_check_run` |
@@ -1027,6 +1032,7 @@ Advisory effort records do not prove a new engine started.
 | absent | Launch or resume records a start | started | `_session_registry_append` |
 | absent | Registry failure or launch timeout, tear down and retry | absent | `_session_launch_cleanup` |
 | started | Recorded engine has ended while the pane runs a program, record that program | started | `_session_endpoint_settle` |
+| started | Recorded engine has ended within ten minutes and the pane runs the provider's own CLI, record that CLI | started | `_session_engine_renew` |
 | started | Pane runs nothing after the retries, tear down | ended | `_session_launch_cleanup` |
 | started | Effort recorded without relaunch | advisory | `_session_registry_append` |
 | started | Effort relaunch | running | `_session_registry_append` |

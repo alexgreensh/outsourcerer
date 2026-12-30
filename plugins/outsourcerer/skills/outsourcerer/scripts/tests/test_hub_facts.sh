@@ -99,6 +99,8 @@ assert "projectId" not in facts(dict(projects=[p, dict(p, id="b")], also=[other]
 assert "projectId" not in other and p["alerts"]
 gone = dict(p, orchestrators=[{"id": "p", "state": "gone", "lastAt": 99}])
 later = facts(dict(projects=[gone], also=[other]), 99 + 2 * 86400)
+assert later["projects"][0]["life"] == "closed" and later["projects"][0]["counts"]["decide"] == 1, "a prompt nobody answered went away"
+later = facts(dict(projects=[dict(gone, lanes=[], jobsWaiting=[])], also=[other]), 99 + 2 * 86400)
 assert later["projects"][0]["life"] == "left" and not later["projects"][0]["active"] and "projectId" not in later["also"][0]
 held = lambda at: view(dict(marked, decisions=[], jobsWaiting=[dict(id="h", attention="approval", ask="owner", activeAt=at)]))
 assert [(held(at)["counts"]["decide"], held(at)["jobsWaiting"][0]["ask"]) for at in (79, 81)] == [(0, "lead"), (1, "owner")]
@@ -141,6 +143,15 @@ assert hub.write_status("aged", {"status": "restore"}) [0] == 200, "a saved clic
 del hub.view
 hub._projects_snapshot = lambda: (snapshot, "")
 print("PASS: save, reload, deduplicate, reject stale replies, mark done and undo")
+
+twice = dict(p, members=["p", "s"], orchestrators=[
+    dict(id="p", state="idle", lastAt=now), dict(id="s", state="idle", lastAt=now, saidAt=now - 7200)],
+    decisions=[dict(id="A", q="Pick a color?", owner="p", askedAt="1970-01-02T00:00:00Z"),
+               dict(id="B", q="Pick a color?", owner="s", askedAt="1970-01-03T00:00:00Z")])
+for rows in (twice["decisions"], twice["decisions"][::-1]):
+    seen = hub.view(dict(projects=[dict(twice, decisions=rows)]))["projects"][0]
+    assert [(d["id"], d.get("ask")) for d in seen["decisions"]] == [("A", "owner")], seen["decisions"]
+print("PASS: a copy its session let go never hides the one still waiting")
 
 path.write_text("[]", encoding="utf-8")
 handler = make_handler(hub)

@@ -121,6 +121,24 @@ _session_engine_pid() { # <pane> <harness-pid>
   return 1
 }
 
+# A startup command can also hold the terminal longer than the launch waits, and is then on record as the engine.
+# Within ten minutes of the start, when that program has ended and the pane now runs the provider's own CLI, that
+# CLI is the engine: put it on record, so a healthy session is not closed. Any other program is not it.
+_session_engine_renew() { # <session> <endpoint> <harness-pid> <harness-start>
+  local rec pid start provider name
+  case "$2" in tmux:*) ;; *) return 1 ;; esac
+  _session_harness_alive "$3" "$4" || return 1
+  rec="$(_state_jsonl_read "$OSRC_SESSION_REGISTRY" 2>/dev/null | jq -cs --arg id "$1" --arg pid "$3" '
+    [.[] | select(.session_id == $id)] | sort_by(.ts // "") | last
+    | select(.event != "end" and .harness_pid == $pid and (now - (.ts | fromdateiso8601)) < 600)' 2>/dev/null)"
+  [ -n "$rec" ] && pid="$(_session_engine_pid "${2#tmux:}" "$3")" || return 1
+  provider="$(jq -r '.provider // ""' <<<"$rec")"
+  case "$provider" in cc|claude|claudex) name=claude ;; codex|cx) name=codex ;; devin|dv) name=devin ;; gemini|agy) name=agy ;; cursor) name=cursor ;; '') return 1 ;; *) name="$provider" ;; esac
+  case "$(ps -o command= -p "$pid" 2>/dev/null)" in *"$name"*) ;; *) return 1 ;; esac
+  start="$(_pid_start_identity "$pid" 2>/dev/null)" && [ -n "$start" ] || return 1
+  _state_append "$OSRC_SESSION_REGISTRY" "$(jq -c --arg p "$pid" --arg s "$start" --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '.engine_pid=$p | .engine_pid_start=$s | .ts=$ts' <<<"$rec")"
+}
+
 # zsh gives its startup commands the foreground too, so the recorded engine can be one that has just ended. While the
 # pane still runs something, record what runs there now and look again, before a healthy session is torn down.
 _session_endpoint_settle() { # <session> <provider> <model> <effort> <generation>
