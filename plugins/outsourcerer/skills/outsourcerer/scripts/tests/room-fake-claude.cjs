@@ -2,6 +2,10 @@
 // Copied to a private PATH by room_live.mjs. Only the test chooses the event sequence.
 const { appendFileSync, readFileSync, readdirSync, statSync } = require('node:fs')
 const { spawn } = require('node:child_process')
+process.on('uncaughtException', err => {
+  appendFileSync(__dirname + '/errors', err.stack + '\n')
+  process.exit(1)
+})
 const mode = readFileSync(__dirname + '/mode', 'utf8')
 const input = readFileSync(0, 'utf8')
 const cwd = process.cwd()

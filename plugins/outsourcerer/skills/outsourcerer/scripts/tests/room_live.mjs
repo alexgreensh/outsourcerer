@@ -21,7 +21,7 @@ const pass = label => console.log('PASS: ' + label)
 const until = async (condition, label, limit = 3000) => {
   const end = Date.now() + limit
   while (!condition()) {
-    if (Date.now() >= end) assert.fail('Timed out waiting for ' + label)
+    if (Date.now() >= end) assert.fail('Timed out waiting for ' + (typeof label === 'function' ? label() : label))
     await sleep(10)
   }
 }
@@ -80,7 +80,11 @@ async function claudeQuestions() {
     writeFileSync(consent, 'granted')
     assert.throws(() => engine('claude', [folder], '--unsafe'), /model ID/)
     assert.throws(() => engine('notes', [folder], 'haiku'), /requires/)
-    const claude = engine('claude', [folder])
+    const real = engine('claude', [folder])
+    let reason = ''   // the room only says "no answer", so keep the cause for a failing test
+    const claude = Object.assign(async (...args) => {
+      try { return await real(...args) } catch (err) { reason = String(err.stack); throw err }
+    }, { limitMs: real.limitMs, observe: real.observe, format: real.format })
     assert.equal(claude.limitMs, 30000)
     const sent = []
     const sink = { send: async (_, value) => sent.push(value), close() {} }
@@ -94,7 +98,9 @@ async function claudeQuestions() {
       const item = chat(text)
       target.receive(item)
       const events = () => sent.filter(v => v.question === 'ash:' + item.id)
-      await until(() => events().some(v => v.questionState === state), which + ' ' + state, 25000)
+      const detail = () => [which, state, JSON.stringify(events().map(v => [v.questionState, v.text])), reason,
+        existsSync(bin + '/errors') ? readFileSync(bin + '/errors', 'utf8') : ''].join(' ')
+      await until(() => events().some(v => v.questionState === state), detail, 25000)
       if (state !== 'answered') assert.ok(events().every(v => !['answering','answered'].includes(v.questionState)))
       return events().at(-1).text
     }

@@ -33,7 +33,7 @@ _team_boundary() {
 }
 
 _team_enter() {
-  have python3 || return 0
+  command -v python3 >/dev/null 2>&1 || return 0
   # exec makes the actual dispatch shell the Python process's parent, even on bash 3.2.
   _team_registered="$(exec python3 -I "$_OSRC_FACTORY_DIR/lib/team.py" boundary "$OSRC_JOBS" enter)" || exit 1
 }
