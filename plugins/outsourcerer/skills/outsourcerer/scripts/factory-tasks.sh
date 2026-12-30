@@ -28,6 +28,11 @@
 # ---------------------------------------------------------------- basics
 
 # Native Windows jq emits CRLF. Preserve jq's exit status as well as normalized text.
+# Plan sharing lives in lib/; load it here when this file is used without outsourcerer.sh.
+if ! declare -F _finding_plan_status >/dev/null 2>&1; then
+  _ft_lib="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib"
+  . "$_ft_lib/findings.sh"; . "$_ft_lib/finding-policy.sh"; . "$_ft_lib/finding-plan.sh"; unset _ft_lib
+fi
 _ft_jq() { _osrc_jq_text "$@"; }   # lib/jq-text.sh
 
 _factory_now() { date -u +%Y-%m-%dT%H:%M:%SZ; }

@@ -26,7 +26,8 @@ outsourcerer.sh|_autodetach_run|tmux-new-session|_osrc_spend_gate@route_delegate
 outsourcerer.sh|_session_control_relaunch|tmux-respawn-pane|_osrc_spend_gate@_osrc_session_relaunch_gated
 outsourcerer.sh|_winpty_session|_session_launch_adapter|_osrc_session_spend_gate@_winpty_session
 outsourcerer.sh|_winpty_session|winpty-broker|_osrc_session_spend_gate@_winpty_session
-outsourcerer.sh|session|_session_create_pane|_osrc_session_spend_gate@session
+lib/leanlaunch.sh|_session_create_pane_or_explain|_session_create_pane|_osrc_session_spend_gate@session
+outsourcerer.sh|session|_session_create_pane_or_explain|_osrc_session_spend_gate@session
 outsourcerer.sh|session|_session_launch_adapter|_osrc_session_spend_gate@session
 outsourcerer.sh|delegate_cc|delegate|_osrc_dv_launch_id@delegate
 outsourcerer.sh|delegate_codex|delegate_cc|_osrc_or_member_gate@delegate_cc
@@ -46,7 +47,7 @@ scan() {
       print f "|" fn "|" ((l ~ /respawn-pane/) ? "tmux-respawn-pane" : "tmux-new-session")
     if (l ~ /nohup "\$broker"/) print f "|" fn "|winpty-broker"
     s = l
-    while (match(s, /(^|[;&|({!]|then |else |do |\$\()[ \t]*([A-Za-z_]+=[^ "'"'"']* )*(delegate_[a-z]+|delegate|"\$_df"|_cloudrun_launch|_session_create_pane|_session_launch_adapter|_session_control_relaunch)([ ;)]|$)/)) {
+    while (match(s, /(^|[;&|({!]|then |else |do |\$\()[ \t]*([A-Za-z_]+=[^ "'"'"']* )*(delegate_[a-z]+|delegate|"\$_df"|_cloudrun_launch|_session_create_pane|_session_create_pane_or_explain|_session_launch_adapter|_session_control_relaunch)([ ;)]|$)/)) {
       m = substr(s, RSTART, RLENGTH); s = substr(s, RSTART + RLENGTH)
       sub(/[ ;)]$/, "", m); sub(/^.*[ \t(;&|!]/, "", m); sub(/^.*=/, "", m)
       print f "|" fn "|" m

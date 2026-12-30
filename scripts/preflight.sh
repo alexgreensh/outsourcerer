@@ -123,7 +123,7 @@ if [ -z "$gone" ]; then echo "ok   every registered suite has a file"; else echo
 
 stage "2. static lints"
 for l in test_no_pipe_grep_q test_sandbox_guard test_no_real_browser test_python_utf8 test_no_dead_pid_scan test_tests_set_home \
-         test_safe_claims test_state_map test_tool_boundaries; do
+         test_safe_claims test_state_map test_tool_boundaries test_launch_sites test_tmux_kill_safety; do
   run "$l" bash "$T/$l.sh"
 done
 # Whole-repo lints scan every file, so no changed-file mapping can pick them: always run them here.
