@@ -140,7 +140,8 @@ else
   export TMUX_TMPDIR="$TX"
   export OSRC_PROBE_TMUX_PREFIX="$TMUX_PREFIX"
   . "$S/lib/atomic-claim.sh"; . "$S/lib/plan-probe.sh"
-  . "$S/lib/plan-probe-tui.sh"
+  die() { echo "$*" >&2; exit 1; }
+  . "$S/lib/keycard.sh"; . "$S/lib/plan-probe-tui.sh"
 
   TUI_BIN_OK="$T/tui-ok"
   TUI_BIN_TO="$T/tui-to"

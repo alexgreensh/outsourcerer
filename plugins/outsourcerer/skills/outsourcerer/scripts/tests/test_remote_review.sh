@@ -105,8 +105,15 @@ h1b="$(push cloud/v1 "this is not READY yet")"; tick 1
 [ -z "$(events)" ] && [ "$(osrc_remote_state cloud1)" = live ] && ok '"not READY" in a message does not count as READY' || bad "'not READY' misread"
 
 # ---- 3. READY push: event + auto-enqueue + dedupe ----------------------------------------------
+# Previously enqueue discarded both identities and neither the brief nor
+# review next carried a family comparison. Never probe a real engine here.
+_osrc_jq_set "$OSRC_HOME/remote/cloud1.json" '.model="sol" | .actual_model="opus"'
+_swarm_outside() { printf 'sol|codex'; }
 h2="$(push cloud/v1 "READY: feature complete")"; tick 1
 ev="$(events)"
+fp="$OSRC_HOME/review/items/cloud1-${h2:0:7}.json"
+jq -e '.builder_family=="anthropic" and .review_family=="unknown"' "$fp" >/dev/null \
+  && ok "enqueue freezes the actual builder and leaves an absent reviewer unknown" || bad "enqueue family evidence"
 grep -q "^EVENT done cloud1 $OSRC_NOW READY ${h2:0:7}" <<<"$ev" && ok "READY push emits EVENT done with sha7 and timestamp" || bad "no READY event: $ev"
 grep -q '^NEXT osrc review reviewer <tmux-session>' <<<"$ev" && ok "with no reviewer the NEXT command tells you to set one" || bad "NEXT wrong: $ev"
 [ -f "$OSRC_HOME/review/items/cloud1-${h2:0:7}.json" ] && ok "READY lane auto-enqueued (item cloud1-${h2:0:7})" || bad "not enqueued"
@@ -119,6 +126,8 @@ cmd_review queue add cloud1 >/dev/null 2>&1; n=$(ls "$OSRC_HOME/review/items/" |
 cmd_lane add cloud2 --branch cloud/v2 --repo "$REMOTE" >/dev/null
 h3="$(push cloud/v2 "add parser" cloud2.READY)"; tick 1
 events >/dev/null; [ -f "$OSRC_HOME/review/items/cloud2-${h3:0:7}.json" ] && ok "<id>.READY file at the tip counts as READY" || bad "file marker ignored"
+jq -e '.builder_family=="unknown" and .review_family=="unknown"' "$OSRC_HOME/review/items/cloud2-${h3:0:7}.json" >/dev/null \
+  && ok "a lane without model evidence stays unknown" || bad "unknown lane family"
 # custom marker
 cmd_lane add cloud6 --branch cloud/v6 --repo "$REMOTE" --ready SHIPPED >/dev/null
 push cloud/v6 "READY but wrong marker" >/dev/null; tick 1; events >/dev/null
@@ -140,12 +149,24 @@ cp "$FIX/cc-working-spinner.txt" "$FAKE_TMUX/rv.screen"
 cmd_review next >/dev/null 2>&1; rc=$?
 [ "$rc" -eq 4 ] && [ ! -f "$FAKE_TMUX/rv.sent" ] && ok "review next refuses to type into a working reviewer (rc 4, nothing sent)" || bad "sent into busy reviewer rc=$rc"
 cp "$FIX/cc-idle-composer-ctx37.txt" "$FAKE_TMUX/rv.screen"
-out="$(cmd_review next 2>&1)"; rc=$?
+out="$(
+  _session_registry_last_event() { echo '{"event":"start","provider":"cc","resolved_model":"sol"}'; }
+  _managed_endpoint_live() { return 0; }
+  _session_model_observe() { echo sonnet; }
+  cmd_review next 2>&1
+)"; rc=$?
 [ "$rc" -eq 0 ] && { _t3b_pipe="$(grep -c '^LIT:' "$FAKE_TMUX/rv.sent")" && grep -q '^1$' <<<"$_t3b_pipe"; } && ok "idle reviewer + queue: review next sends exactly one line" || bad "next did not send once rc=$rc out=$out"
 first_item="$(jq -r 'select(.state=="inflight") | .id' "$OSRC_HOME"/review/items/*.json)"
 grep -q "Review request $first_item: read $OSRC_HOME/review/$first_item.md" "$FAKE_TMUX/rv.sent" && grep -q "$first_item.VERDICT" "$FAKE_TMUX/rv.sent" \
   && ok "the instruction points at the brief file and names the VERDICT path" || bad "instruction text wrong: $(cat "$FAKE_TMUX/rv.sent")"
 b="$OSRC_HOME/review/$first_item.md"
+line="$(grep '^Review family:' <<<"$out")"
+[[ "$line" == *'same family'*'OUTSOURCERER_TMUX=review-codex-'*' osrc session start --provider codex -m sol' ]] &&
+  grep -Fxq "${line%%. *}" "$b" && ! grep -q 'session start' "$b" && jq -e '.reviewer_family=="anthropic" and .review_family=="same family"' "$fp" >/dev/null \
+  && ok "observed reviewer wins, next suggests a command and the brief carries only the fact" || bad "family line: $line / $out"
+[[ "$(cmd_review queue ls)" == *'Review family: same family'* ]] &&
+  [[ "$(_osrc_hub_lane_remote cloud1 | jq -r .note)" == *'Review family: same family'* ]] \
+  && ok "queue and Mission Control agree on this head" || bad "family missing from queue or hub"
 grep -q "$(jq -r .head "$OSRC_HOME/review/items/$first_item.json")" "$b" && grep -q 'git diff origin/main...FETCH_HEAD' "$b" && grep -qxF 'VERDICT: CHANGES must-fix=<n> nit=<n> pre-existing=<n>' "$b" \
   && ok "generated brief has branch, head sha, diff command and the verdict contract" || bad "brief incomplete"
 cp "$FIX/cc-idle-composer-ctx37.txt" "$FAKE_TMUX/rv.screen"; : > "$FAKE_TMUX/rv.sent.keep"
@@ -243,6 +264,12 @@ hd="$(push cloud/deadrun "wip")"; tick 1; events >/dev/null
 jq --arg h "$hd" '.head=$h | .head_ready=true | .check={head:$h,state:"running",rc:null,ts:1,log:"",pid:999999,why:""}' "$OSRC_HOME/remote/deadrun.json" > "$TMP/x.json" && mv "$TMP/x.json" "$OSRC_HOME/remote/deadrun.json"
 tick 1; ev="$(events)"
 grep -q '^EVENT failed deadrun .*check runner died' <<<"$ev" && [ "$(osrc_remote_state deadrun)" = failed ] && ok "dead check runner: EVENT failed naming it" || bad "dead runner not reported: $ev"
+lost="$TMP/lost.json"
+printf '{"check":{"head":"abcdefg","state":"running","ts":10,"pid":0}}' > "$lost"
+OSRC_CHECK_TIMEOUT=30 _osrc_lane_check_collect unlinked "$lost" 99
+jq -e '.check.state=="running"' "$lost" >/dev/null && ok "unlinked runner has time to finish" || bad "premature expiry"
+OSRC_CHECK_TIMEOUT=30 _osrc_lane_check_collect unlinked "$lost" 100
+jq -e '.check.state=="done" and .check.rc==125' "$lost" >/dev/null && ok "lost launch cannot wait forever" || bad "unlinked runner never expired"
 
 # ---- 11. queued item superseded by a newer push -------------------------------------------------------
 cmd_lane add cloud5 --branch cloud/v5 --repo "$REMOTE" >/dev/null
@@ -386,7 +413,18 @@ cmd_lane rm xx >/dev/null
 jq -n '{id:"L2-remote-abc1234",lane:"L2-remote",head:"abc1234abc1234abc1234abc1234abc1234abc12",state:"queued",enq_ts:1}' > "$OSRC_HOME/review/items/L2-remote-abc1234.json"
 _osrc_review_item_exists_for_lane L2 && bad "lane L2 matched items of L2-remote" || ok "item lookup matches the lane exactly, not a name prefix"
 
-# ---- 17. the CLI works end-to-end through a PATH symlink (the loader finds lib/ via BASH_SOURCE) ------------------------------
+# The branch and full head must both match a single job.
+mkdir -p "$OSRC_JOBS/plain"
+printf '{"model":"sol","actual_model":"opus"}\n' > "$OSRC_JOBS/plain/meta.json"
+printf '{"branch":"topic","head_sha":"aabbccdd"}\n' > "$OSRC_JOBS/plain/worktree.json"
+( _swarm_session_model() { echo terra; }; _OSRC_RV_BRANCH=topic _osrc_review_enqueue topic aabbccdd "" manual )
+jq -e '.builder_family=="anthropic" and .reviewer_family=="openai" and .review_family=="independent"' \
+  "$OSRC_HOME/review/items/topic-aabbccd.json" >/dev/null && [[ "$(_swarm_hub_note plain)" == *'Review family: independent' ]] \
+  && ok "manual branch review finds the exact job and its final route" || bad "manual branch join"
+_OSRC_RV_BRANCH=topic _swarm_enqueue_fields topic deadbeef topic | jq -e '.review_family=="unknown"' >/dev/null \
+  && ok "another commit cannot borrow job evidence" || bad "wrong head credited"
+
+# The CLI works through a PATH launcher symlink.
 mkdir -p "$TMP/linkbin"; ln -s "$SRC" "$TMP/linkbin/outsourcerer"
 out="$(OSRC_SOURCED= PATH="$TMP/linkbin:$PATH" outsourcerer lane ls 2>&1)"; grep -q 'LANE' <<<"$out" && ok "lane via a PATH launcher symlink" || bad "symlink launch: $out"
 out="$(OSRC_SOURCED= PATH="$TMP/linkbin:$PATH" outsourcerer review queue ls 2>&1)"; grep -q 'reviewer:' <<<"$out" && ok "review via a PATH launcher symlink" || bad "symlink review: $out"

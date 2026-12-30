@@ -11,6 +11,9 @@ _session_launch_cc() {
   [ -n "${OSRC_ACCOUNT_DIR:-}" ] && SESSION_LAUNCH+=("CLAUDE_CONFIG_DIR=$OSRC_ACCOUNT_DIR")
   [ -n "$EFFORT" ] && SESSION_LAUNCH+=("MAX_THINKING_TOKENS=$(_effort_thinking_tokens "$EFFORT")")
   SESSION_LAUNCH+=("claude")
+  if [ -n "${_main_launch_name:-}" ]; then
+    SESSION_LAUNCH+=(-n "$_main_launch_name" --permission-mode default)
+  fi
   [ "$MODEL_EXPLICIT" = "1" ] && SESSION_LAUNCH+=("--model" "$MODEL")
   local _ccflag; _ccflag="$(_cc_effort_flag "${EFFORT:-}")"
   if [ -n "$_ccflag" ] && _session_cc_effort_supported; then SESSION_LAUNCH+=("--effort" "$_ccflag"); fi
@@ -74,9 +77,14 @@ _session_cc_mcp_flags() {
 # Carry the long Claude safe command in the pane environment and type only its invocation.
 _session_create_pane() {
   local args=(new-session -d -s "$SESSION_NAME" -x 200 -y 50 -c "$PWD")
+  # Keep Claude as the pane process. A later keystroke can never reach a leftover shell.
+  if [ -n "${_main_launch_name:-}" ]; then
+    _main_pane="$(tmux "${args[@]}" -P -F '#{pane_id}' bash -c "export PATH=\"\$HOME/.local/bin:\$PATH\"; $(_cloud_pane_env) exec $pane_command")"
+    return
+  fi
   case "$PROVIDER:${PERM_PROFILE:-default}" in
     cc:safe|claude:safe)
-      args+=(-e "OSRC_PANE_LAUNCH=$launch")
+      args+=(-e "OSRC_PANE_LAUNCH=$pane_command")
       pane_command='bash -c "$OSRC_PANE_LAUNCH"' ;;
   esac
   tmux "${args[@]}"

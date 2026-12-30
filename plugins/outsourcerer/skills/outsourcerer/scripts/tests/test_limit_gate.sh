@@ -287,6 +287,7 @@ out="$( _session_limits() { printf 'codexwk=100\n'; }
 FAKEBIN="$TMP/bin"; mkdir -p "$FAKEBIN"
 # claude is stubbed too: a consented bg child must never reach a real CLI (real spend).
 for cli in codex devin claude; do printf '#!/usr/bin/env bash\nexit 0\n' > "$FAKEBIN/$cli"; chmod +x "$FAKEBIN/$cli"; done
+printf '#!/bin/sh\nif [ "$*" = "login status" ] && [ -f "$HOME/.codex/auth.json" ]; then echo "Logged in using ChatGPT"; fi\n' > "$FAKEBIN/codex"
 
 fake_codex_rollout() {  # <home> <weekly_pct> [old]
   local h="$1" wk="$2" old="${3:-0}" d f now reset
@@ -442,6 +443,7 @@ EOF
 chmod +x "$SFBIN/tmux"
 cat > "$SFBIN/codex" <<'EOF'
 #!/usr/bin/env bash
+[ "$*" != "login status" ] || echo "Logged in using ChatGPT"
 case "${1:-}" in --help|-h|help) printf 'Usage: codex [options]\n  -m, --model <id>   model override\n';; esac
 exit 0
 EOF
@@ -469,7 +471,7 @@ fi
 # what tmux does after is the spy's problem, not the gate's).
 : > "$SPY"
 out="$( cd "$SFCWD" && TMUX_SPY="$SPY" PATH="$SFBIN:$FAKEBIN:$PATH" HOME="$HH8" OSRC_HOME="$H8" \
-    OSRC_SOURCED= OUTSOURCERER_TMUX=l7sess OSRC_NO_ADVISE=1 \
+    OSRC_SOURCED= OUTSOURCERER_TMUX=l7sess OSRC_NO_ADVISE=1 OSRC_CLOUD_ACK=1 \
     bash "$SRC" session start --force-lane -m terra 2>&1 )"
 grep -q 'new-session' "$SPY" 2>/dev/null \
   && ok "integration: --force-lane session start reaches tmux new-session (gate consented)" \
@@ -598,6 +600,7 @@ case "$*" in *"auth status"*) [ -f "$HOME/.devin/auth.json" ] && echo "logged in
 exit 0
 EOF
 chmod +x "$SUM/bin/devin"
+cp "$FAKEBIN/codex" "$SUM/bin/codex"
 cat > "$SUM/bin/claude" <<'EOF'
 #!/bin/sh
 # `auth status` answers a claude.ai plan login (fake values) ONLY when this home's

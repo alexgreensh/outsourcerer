@@ -689,6 +689,25 @@ if hc_commit && [ ! -e "$HC/hook-ran" ] && [ -z "$(git -C "$HC" status --porcela
 else bad "harness commit or hook isolation"; fi
 hc_commit && bad "committed clean checkout" || ok "clean checkout skipped"
 
+# ---------------- a check teaches advise (lib/verdict.sh) ----------------
+vrow() { # <job>: the learnable rows for that job
+  cat "$ST"/outcomes-*.jsonl 2>/dev/null | jq -r --arg j "$1" 'select(.run_id==$j and .outcome!="completed_unverified") | "\(.outcome)|\(.lane)|\(.model)|\(.task_class)"'
+}
+mk_task t91 ship 'grep -q good a.txt'; commit_in t91 a.txt bad
+drv record_outcome completed_unverified "" "" j-t91 cx some-model code 123
+drv _factory_done_check p t91 >/dev/null 2>&1; drv _factory_done_check p t91 >/dev/null 2>&1
+[ "$(vrow j-t91)" = "failed|cx|some-model|code" ] && ok "a failed task check is recorded once, against its worker" || bad "task check verdict: '$(vrow j-t91)'"
+mk_task t92 ship 'no-such-command-here'; commit_in t92 v2.txt x
+drv record_outcome completed_unverified "" "" j-t92 cx some-model code 123
+drv _factory_done_check p t92 >/dev/null 2>&1
+[ "$(vrow j-t92)" = "blocked|cx|some-model|code" ] && ok "a check whose command is missing is never the worker's failure" || bad "missing command verdict: '$(vrow j-t92)'"
+mk_task t93 ship ''; commit_in t93 v3.txt x
+drv record_outcome completed_unverified "" "" j-t93 cx some-model code 123
+( cd "$REPO" && drv cmd_land j-t93 --check true --into main --dry-run ) >/dev/null 2>&1
+[ -z "$(vrow j-t93)" ] && ok "a dry-run land records nothing" || bad "dry-run land recorded '$(vrow j-t93)'"
+( cd "$REPO" && drv cmd_land j-t93 --check true --into main ) >/dev/null 2>&1
+[ "$(vrow j-t93)" = "passed|cx|some-model|code" ] && ok "landing a job records its pass" || bad "land verdict: '$(vrow j-t93)'"
+
 lg_land; lg_retry; lg_reviews; lg_time
 
 echo

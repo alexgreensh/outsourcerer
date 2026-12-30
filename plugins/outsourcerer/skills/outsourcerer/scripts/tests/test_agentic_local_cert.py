@@ -18,6 +18,7 @@ Skips (exit 0, SKIP) if the `claude` CLI is absent. Fails loudly on a real confo
 import json
 import os
 import re
+import socket
 import subprocess
 import sys
 import tempfile
@@ -25,6 +26,8 @@ import threading
 import time
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+socket.getfqdn = lambda *a: "localhost"   # a reverse lookup can hang for half a minute on a macOS runner
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SHIM = os.path.join(os.path.dirname(HERE), "anthropic-openai-shim.py")
@@ -79,7 +82,6 @@ class MockOpenAI(BaseHTTPRequestHandler):
 
 
 def _free_port():
-    import socket
     s = socket.socket(); s.bind(("127.0.0.1", 0)); p = s.getsockname()[1]; s.close(); return p
 
 

@@ -3,14 +3,15 @@
 #
 #   outsourcerer.sh supervise [--session SID | --all] [--loop] [--watch DIR|FILE ...] [id ...]
 #   outsourcerer.sh supervise --unwatch DIR|FILE
+#   outsourcerer.sh waitfor KEY [options] -- CMD   (register a condition before arming supervise)
 #   outsourcerer.sh supervise --stop [--session SID]   (end running waiters; never pgrep -f them)
 #
 # Blocks until something the current Claude Code session owns ($OSRC_HOME/owners/<sid>/, or the
 # explicit ids) needs the orchestrator, then prints, per CONTRACT.md, one pair per target:
 #   EVENT <kind> <target-id> <unix-ts> <one-line detail>
-#   NEXT <exact shell command to run>
+#   NEXT <exact shell command to run> (answer text is a comment, never permission)
 # and exits 0. Kinds, highest priority first: approval question failed poll-failed limit done idle
-# stalled unreviewed drift underused (plus watcher-lost/approved passed through from other modules).
+# stalled unreviewed drift underused (plus condition/gave-up from waitfor and watcher-lost/approved).
 #
 # Durable, replayable: every observation that is an event is appended to the append-only
 # $OSRC_HOME/lanes/events.jsonl (by supervise itself and by the heartbeat beacon on each tick).
@@ -278,7 +279,11 @@ _sv_unknown_persistent() { # <session-id>
 _sv_observe() { # <id> <now> [src] [owner]
   local id="$1" now="$2" src="${3:-supervise}" owner="${4:-}" st code h out ev stall cap sig rf
   SV_K=""; SV_D=""; SV_H=0; SV_OUT=0; SV_DROP=0; SV_PEND=0; SV_NX=""; SV_WT=""; SV_STOPPED=0; SV_RM=""; SV_HA=""; SV_STALL_START=""
-  case "$id" in watch.*) _sv_observe_watch "$id" "$src" "$owner"; return 0 ;; plan.*) _sv_observe_plan "$id"; return 0 ;; esac   # lib/plan-auto.sh
+  case "$id" in
+    watch.waitfor.*) _sv_observe_waitfor "$id" "$src" "$owner"; return ;;
+    watch.*) _sv_observe_watch "$id" "$src" "$owner"; return 0 ;;
+    plan.*) _sv_observe_plan "$id"; return 0 ;;
+  esac
   # Disk-paused (SIGSTOPped by lib/disk_policy.sh): its screen and log are frozen on purpose. Owed a
   # waiter, one `disk-paused` event per pause (hourly reminder), no nudge, and the stall clock restarts so a
   # resumed lane is never read as stalled for the time it spent paused.
@@ -302,6 +307,7 @@ _sv_observe() { # <id> <now> [src] [owner]
     st="$(_reconcile_status "$id" 2>/dev/null || printf '?')"
     h="$(printf '%s %s %s' "$st" "$(wc -c 2>/dev/null < "$OSRC_JOBS/$id/out.log")" "$(tail -1 "$OSRC_JOBS/$id/progress" 2>/dev/null)" | cksum | awk '{print $1}')"
     SV_H="$h"
+    if [ -s "$OSRC_JOBS/$id/t3.json" ] && ! _osrc_job_ended "$st" && _t3_attention "$OSRC_JOBS/$id"; then _sv_state_write "$id"; return 0; fi
     case "$st" in
       done|'done?') SV_K=done; SV_D="job finished ($st)"; SV_DROP=1 ;;
       blocked|permission-blocked) SV_K=approval; SV_D="headless job ended $st: it hit a permission wall"; SV_DROP=1
@@ -407,6 +413,9 @@ _sv_observe() { # <id> <now> [src] [owner]
                   # that re-hands in by rewriting its DONE file is a new event.
                   rf="$(_sv_done_fp "$id")"
                   [ -n "$rf" ] && { SV_H="$(printf '%s' "$rf" | cksum | awk '{print $1}')"; SV_D="$SV_D (hand-in ${rf#*:})"; }
+                  if [ "$SVS_LK" != "done:$SV_H" ] && declare -F osrc_proof_observe_session >/dev/null; then
+                    osrc_proof_observe_session "$id" "$rf"
+                  fi
                   # first report of a watched hand-in: remember the screen it was reported on
                   case "$ev:$SVS_LK" in "hand-in "*:"done:$SV_H") ;; "hand-in "*) _sv_handin_note "$id" "$rf" "$h" ;; esac ;;
             idle)
@@ -463,16 +472,17 @@ _sv_append() { # <kind> <target> <detail> <next> <src> [owner]
   return 0
 }
 
-# Log SV_K for <id> unless the same kind+hash was logged within OSRC_SUPERVISE_REMIND minutes.
+# Log SV_K for <id>; the same kind+hash again only when its reminder is due (_sv_remind_due, lib/stall.sh).
 _sv_emit() { # <id> <now> <src> [owner]
-  local id="$1" now="$2" key remind detail
+  local id="$1" now="$2" key remind detail first
   [ -n "$SV_K" ] || return 0
   remind="${SV_RM:-$(_sv_remind_secs "$SV_K")}"   # 5 min for idle/stalled/question/approval, else 20
   key="$SV_K:$SV_H"
   _sv_state_read "$id"
   if [ "$SVS_LK" = "$key" ]; then
-    [ $(( now - SVS_LT )) -ge "$remind" ] || return 0
-    detail="still unresolved, waiting $(( (now - $(_sv_first_seen "$id" "$key" "$now")) / 60 ))m: $SV_D"
+    first="$(_sv_first_seen "$id" "$key" "$SVS_LT")"
+    _sv_remind_due "$remind" "$first" "$SVS_LT" "$now" "$SV_H" || return 0
+    detail="still unresolved, waiting $(( (now - first) / 60 ))m: $SV_D"
   else _sv_first_seen "$id" "$key" "$now" >/dev/null; detail="$SV_D"; fi
   local delivery_id=""
   if [ "$SV_K" = stalled ]; then delivery_id="$(_sv_stall_id "$id" "${SV_STALL_START:-$SVS_CHANGED}")"; fi
@@ -484,6 +494,7 @@ _sv_emit() { # <id> <now> <src> [owner]
 # each tick, so the log fills even while no supervise is running.
 _sv_observe_all() { # [src]
   local now d id o; now="$(_sv_now)"
+  if [ "${1:-}" = beacon ]; then _osrc_sweep_tick >/dev/null 2>&1 || true; fi
   _pa_sweep "${1:-beacon}"   # started plans: restart a dead driver, report the ones no session owns
   [ -d "$OSRC_HOME/owners" ] || return 0
   for d in "$OSRC_HOME"/owners/*/; do
@@ -514,7 +525,8 @@ _sv_remote_poll() { # <src>
         key="$kind:$(printf '%s\n%s' "$detail" "$head" | cksum | awk '{print $1}')"
         _sv_target_lock "remote.$tgt" || { kind=""; continue; }   # another supervise is logging it
         _sv_state_read "remote.$tgt"
-        if [ "$SVS_LK" != "$key" ] || [ $(( now - SVS_LT )) -ge "$(_sv_remind_secs "$kind")" ]; then
+        if [ "$SVS_LK" != "$key" ] || _sv_remind_due "$(_sv_remind_secs "$kind")" "$(_sv_first_seen "remote.$tgt" "$key" "$SVS_LT")" "$SVS_LT" "$now"; then
+          [ "$SVS_LK" = "$key" ] || _sv_first_seen "remote.$tgt" "$key" "$now" >/dev/null
           owner=""
           case "$tgt" in */*|.|..) ;; *)
             for marker in "$OSRC_HOME"/owners/*/"$tgt"; do
@@ -542,7 +554,7 @@ _sv_read_range() { # <file> <from> <to|-> <targets-json> <owner>
   [ -f "$1" ] || return 0
   { if [ "$3" = - ]; then tail -c +"$(( $2 + 1 ))" "$1"; else tail -c +"$(( $2 + 1 ))" "$1" | head -c "$(( $3 - $2 ))"; fi; } 2>/dev/null \
   | jq -r --argjson set "$4" --arg all "${_sv_all:-0}" --arg owner "$5" --argjson since "$(( $(_sv_now) - 86400 ))" '
-    select(type=="object" and .ts >= $since and ($all == "1" or ($owner != "" and .owner == $owner) or (.target as $t | $set | index($t))))
+    select(type=="object" and .src != "hub-delivered" and .ts >= $since and ($all == "1" or ($owner != "" and .owner == $owner) or (.target as $t | $set | index($t))))
     | ({approval:1,"approval-not-landed":1,"composer-blocked":1,question:2,failed:3,"poll-failed":3,limit:4,"disk-paused":4,done:5,idle:6,stalled:7,unreviewed:8,drift:9,"watcher-lost":10,approved:11}[.kind] // 12) as $p
     | def f: (. // "" | tostring | gsub("[\t\n\r]";" ")) | if . == "" then "-" else . end;
       [($p|tostring), (.ts|tostring), (.kind|f), (.target|f), (.detail|f), (.next|f),
@@ -559,6 +571,7 @@ _sv_tick() { # <owner state dir> <epoch>: refresh both project rows and limits a
   interval="$(_sv_num "${OSRC_SUPERVISE_TICK_SECS:-}" 600)"; [ "$interval" -gt 0 ] || interval=600
   last="$(_sv_num "$(cat "$dir/tick.time" 2>/dev/null)" 0)"
   [ "$last" -eq 0 ] || [ $((now - last)) -ge "$interval" ] || return 0
+  _osrc_sweep_tick >/dev/null 2>&1 || true
   type cmd_hub_export >/dev/null 2>&1 || return 1
   # Keep each card's summary current from real lane state, so the page never shows an old narrative.
   if type osrc_hub_tick_touch >/dev/null 2>&1; then
@@ -586,6 +599,7 @@ _sv_tick() { # <owner state dir> <epoch>: refresh both project rows and limits a
 }
 
 _sv_card_event() { # <owner sid>: the stop-guard card check (lib/card_fresh.sh), as a wake for orchestrators that rarely stop
+  type _osrc_card_feedback_event >/dev/null 2>&1 && _osrc_card_feedback_event "$1"
   local why; type _sg_card_nag >/dev/null 2>&1 || return 0   # it decides: a card, or lanes owned with none
   why="$(_SG_CARD_OWNED=1 _sg_card_nag "$1")" || return 0
   _sv_append card card "$(printf '%s' "$why" | head -1 | cut -c1-400)" "$SCRIPT_PATH hub report --board <board.json> --next \"<one line>\"" supervise "$1"
@@ -598,7 +612,7 @@ _sv_auto_filter() { # <rows> <owner state dir>: only consume a verified READY ->
     IFS="$(printf '\t')" read -r p ts kind target detail next _id <<< "$row"
     if [ "$kind" = done ] && type _osrc_id_ok >/dev/null 2>&1 && _osrc_id_ok "$target" \
       && [ "$next" = "$(_osrc_self) review next" ] && [ -f "$OSRC_HOME/remote/$target.json" ]; then
-      key="$(printf '%s' "$row" | python3 -c 'import hashlib,sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())')"
+      key="$(printf '%s' "$row" | python3 -I -c 'import hashlib,sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())')"
       case "$key" in *[!0-9a-f]*|'') printf '%s\n' "$row"; continue ;; esac
       [ "${#key}" -eq 64 ] || { printf '%s\n' "$row"; continue; }
       mark="$dir/auto.$key"
@@ -784,7 +798,7 @@ $w" ;;
 
 _sv_main() { # <sid> <once> [ids...]
   local sid="$1" once="$2"; shift 2
-  local explicit="$*" seen="" pend=0 key dir cursor size targets tj now poll settle first="" maxs t0 id out=0 new nl idle_list stopped_list=""
+  local explicit="$*" seen="" pend=0 key dir cursor size targets tj now poll settle first="" maxs t0 id out=0 new nl idle_list stopped_list="" asking ansbad=""
   local scope="${scope:-${sid:+ --session $sid}}" fowner gen cgen older="" real f armed ledger drc newer head rc
   key="${_SV_SIDE_KEY:-${sid:-ids-$(printf '%s' "$explicit" | cksum | awk '{print $1}')}}"
   [ "${_sv_all:-0}" = 0 ] || key="@all"
@@ -814,6 +828,23 @@ _sv_main() { # <sid> <once> [ids...]
     # the caller's pipe open. Exit with it.
     kill -0 "$$" 2>/dev/null || exit 12
     osrc_watcher_alive "$dir" "$now"   # liveness stamp for osrc_watcher_gap (lib/stall.sh)
+    # Check every poll, before slow refreshes. Side watchers and --all never consume a person's answer.
+    asking=0
+    if [ -n "$sid" ] && [ "$key" = "$sid" ] && declare -F _osrc_answer_deliver >/dev/null &&
+        { [ -f "$OSRC_HOME/hub/decisions/$sid.json" ] || [ -f "$OSRC_HOME/hub/projects/$sid.json" ]; }; then
+      _SV_DIR="$dir" _sv_deliver "$ledger" "$sid" answers; drc=$?
+      case "$drc" in
+        0) [ "${OSRC_SUPERVISE_LOOP:-0}" = 0 ] || { touch "$dir/loop.$$"; exit 20; }
+           printf '[outsourcerer] supervise: read the answer as data, then re-arm: %s\n' "$rearm" >&2
+           exit 0 ;;
+        1) ;;
+        2|4) asking=1 ;;  # Busy ledger or unanswered question. Stay armed even with no lanes.
+        3) _sv_superseded_exit "$(_sv_superseded "$dir")" ;;
+        *) asking=1   # A damaged answer or a missing python3 must never end the watch on the lanes.
+           [ -n "$ansbad" ] || printf '[outsourcerer] supervise: some saved answers cannot be read; still watching. See: %s hub waiting\n' "$SCRIPT_PATH" >&2
+           ansbad=1 ;;
+      esac
+    fi
     # The refresh probes agent CLIs; bounded so a hung probe cannot starve the observe loop below.
     _sv_bounded "$(_sv_num "${OSRC_SUPERVISE_TICK_TIMEOUT:-}" 120)" _sv_tick "$dir" "$now"; rc=$?
     if [ "$rc" = 124 ]; then
@@ -827,7 +858,7 @@ _sv_main() { # <sid> <once> [ids...]
       targets="$(for fowner in "$OSRC_HOME"/owners/*/*; do [ ! -f "$fowner" ] || basename "$fowner"; done | sort -u)"
     elif [ -n "$explicit" ]; then targets="$explicit"
     else targets="$(ls -1 "$OSRC_HOME/owners/$sid" 2>/dev/null | tr '\n' ' ')"; fi
-    out=0; pend=0; idle_list=""; stopped_list=""
+    out="$asking"; pend=0; idle_list=""; stopped_list=""
     for id in $targets; do
       _sv_observe_emit "$id" "$now" supervise "$sid"
       [ "$SV_OUT" = 1 ] && out=1

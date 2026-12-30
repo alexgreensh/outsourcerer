@@ -2,15 +2,19 @@
 
 Source: `scripts/factory-flow.sh`. Tests: `scripts/tests/test_factory_flow.sh` and `test_factory_flow_l5.sh`.
 
-## `plan start <plan> <tasks-file|-> [--goal "..."] [--max-parallel N] [--run] [--dry-run]`
+## `plan start <plan> <tasks-file|-> [--goal "..."] [--max-parallel N] [--run] [--differ[=KIND]] [--dry-run]`
 
 The one entry from a list of tasks to a running plan. One task per line; blank lines and `#` lines are skipped:
 
 ```
 <key> | <what to do> [| after=k1,k2] [| files=a/b.sh,docs/] [| shape=ship|scout] [| verb=...] [| model=...]
-      [| provider=...] [| check="cmd"] [| retries=N] [| hold=question [| default=answer | until=+2h] [| risk=paid]]
+      [| provider=...] [| judge=true|false] [| check="cmd"] [| retries=N] [| hold=question [| default=answer | until=+2h] [| risk=paid]]
 ```
 
+- For independent opinions, `plan start opinions questions.txt --differ=plan --dry-run` previews
+  [difference cards](parallel-and-fanout.md#different-angles-on-one-question). Give 2 to 8 rows
+  distinct keys and the same question. Only `shape=scout`, `model` and `provider` are optional
+  on those rows. Drop `--dry-run` to start. Leave off `--differ` when dividing work.
 - `after` names keys of earlier lines only, so a list cannot form a cycle. A bad list creates nothing.
 - `files` declares the paths a task changes; a task with `files` defaults to `shape=ship`. Files never order tasks:
   each build branches from the plan base, so a wait would not give the later task the earlier work. `plan start`
@@ -25,6 +29,36 @@ The one entry from a list of tasks to a running plan. One task per line; blank l
 - It prints, per task, `starts now` or `after X (declared)`, creates the plan in the
   current repo, adds every task through `task add`, then runs one `plan run --once` pass so the first wave starts in
   parallel. `--run` drives the plan to the end instead; `--dry-run` prints the order and creates nothing.
+
+## Give the reviewer a different model family
+
+```text
+build | Implement the parser and check its output | files=src/parser.sh
+review | Inspect the parser changes and report defects | after=build
+```
+
+Run `outsourcerer plan start parser tasks.txt --run` with those rows in `tasks.txt`.
+Plain scout tasks named exactly `review`, `reviewer` or `judge` with dependencies get this
+preference automatically. Use `judge=true` for another key, or `judge=false` to opt that
+row out. The equivalent flag on `task add` is `--judge true`. This adds no verdict requirement.
+
+At launch the reviewer takes the first eligible model in the existing `advise` ranking
+outside **every** input family. The lane needs an installed, signed-in engine, quota and
+cap headroom, and proven subscription or free billing. Exclusions apply even with spend
+consent. The model must meet or exceed the reviewer's tier. With no model or tier yet,
+the first recommendation sets the minimum. If evidence is missing or no candidate
+qualifies, the current choice stands and the scheduler says why.
+
+An explicit `model=sol` or `task add -m sol` stays pinned. Normal launch restrictions still
+apply. A flow with a primary **and alternatives** authorizes the existing ordered selection
+within that list. A single flow model stays pinned. Set `OSRC_REVIEW_OTHER_FAMILY=0` to
+disable automatic selection and queue suggestions. Explicit lists and reporting still work.
+
+`outsourcerer task show t2 --plan parser` reports **independent**, **same family** or **unknown**.
+The JSON view exposes `builder_family` (space-separated for multiple inputs), `reviewer_family`
+and `review_family`. The comparison uses the model dispatched on each job's latest attempt,
+including hops. A legacy request alone cannot establish independence. A single known
+overlap establishes the same family even if another input is unknown.
 
 ## Repo profile (optional): `<repo>/.outsourcerer.toml`
 
@@ -94,7 +128,7 @@ Drives a plan until it is finished or needs you. Each pass ("tick") does two thi
      `OSRC_FACTORY_SWAP_MAX_PCT` (off by default: a healthy Mac sits at 90%+ because macOS grows swap on demand; set a percent to turn it on). The reason names
      the reading and the setting; 0 turns a check off. A paused pass starts nothing and fails nothing, and the
      reason prints when it changes. Missing readings never pause. `OSRC_FACTORY_GATE=off` turns the gate off.
-     (Heavy commands use their own macOS thresholds, `OSRC_MAC_LOAD_MAX_PC`, 2, and `OSRC_MAC_SWAP_MAX_PCT`, 80.)
+     (Heavy commands and background jobs use `OSRC_MAC_LOAD_MAX_PC`, 2, and `OSRC_MAC_SWAP_MAX_PCT`, off unless set; loop checks default it to 80.)
    - Review cap: `review_rounds` counts review rounds that failed and were sent back. A further round past
      `OSRC_FACTORY_REVIEW_ROUNDS` (default 3) holds the reviewer for the captain and writes a pending record at
      `$OSRC_HOME/plans/<plan>/escalations/<reviewer-tid>-r<round>.json`, one per round. `task release <reviewer> --answer "..."` runs the
@@ -168,7 +202,7 @@ has the exact `NEXT` command and repeats on the usual reminder clock until it is
   reports a finished job nobody checked. The passes log to `plans/<plan>/auto.log`.
 - The process ends with the plan, or once the plan cannot move and nothing changed for `OSRC_PLAN_KEEP_HOURS` (24).
 
-## `flow ls | show <name> | run <name> [--plan p] [--var k=v ...] [--repo path] [--dry-run]`
+## `flow ls | show <name> | run <name> [--plan p] [--var k=v ...] [--repo path] [--dry-run] [--same]`
 
 A flow is a reusable recipe of tasks. `flow run` turns it into tasks in a plan, then you run `plan run <plan>`.
 
@@ -182,7 +216,11 @@ A flow is a reusable recipe of tasks. `flow run` turns it into tasks in a plan, 
 - `--var k=v`: fill a flow variable. Missing required vars and unknown names (typos) are refused before anything is written.
   Values are inserted as plain text: quotes, `$( )` and backticks are never run. (The `check` var IS a shell
   command by design: the done check runs it in the task's worktree.)
-- `--dry-run`: show the tasks it would add, write nothing.
+- `--dry-run` shows the tasks and their cards before creating the plan.
+- `best-of-n` gives independent candidates different build methods and the same check.
+  `council-build` gives the two advisors different planning constraints. `--same` skips cards
+  and keeps sibling isolation. The judge, shared build and later stages keep their usual briefs.
+  Each task keeps its first card through retries, even if the model changes.
 
 Built-in flows (`references/flows/`); your own in `$OSRC_HOME/flows/<name>.json` override them by name:
 
@@ -235,9 +273,9 @@ excluded the task gets no model and the router picks (which also respects the li
   Copies from one flow run cannot `lane msg` each other (a direct message is refused, a broadcast skips them) until a
   stage that depends on them starts, and their brief says not to read each other's branches or worktrees. Every lane
   runs as the same OS user, so the worktree rule is an instruction, not a lock. Orchestrator messages always go through.
-- `judge: true` (and every `verdict: true` reviewer): at dispatch the stage moves to the first allowed candidate in
-  its `model`/`fallback` list whose model family none of its inputs ran on (`judge_family_note` says why). When none
-  qualifies it keeps its pick and the scheduler prints that the judge shares a family with its inputs.
+- `judge: true` and every `verdict: true` reviewer use the [review family preference](#give-the-reviewer-a-different-model-family).
+  A flow with alternatives keeps its pick if already outside the input families, or moves to the first
+  allowed outsider in its list. `judge_family_note` records the choice.
 - `land: "<stage>"`: no worker runs; when its deps are done the scheduler lands that stage's task through `land`.
   The target must be one non-repeated build (ship) stage, landed by only this stage. Each try is counted
   (`land_attempts`); a failed land holds the stage. Resolve the build's landing error first, then

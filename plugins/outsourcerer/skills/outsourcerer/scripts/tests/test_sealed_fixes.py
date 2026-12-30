@@ -294,6 +294,7 @@ print('data: [DONE]')
         driver.write_text(functions + '''
 have() { command -v "$1" >/dev/null; }
 die() { printf "%s\\n" "$*" >&2; exit 1; }
+_keycard_exec() { shift; "$@"; }
 _local_resolve() { printf 'http://127.0.0.1/v1|fixture'; }
 _with_preamble_render() { :; }
 resolve_tier() { printf fixture; }

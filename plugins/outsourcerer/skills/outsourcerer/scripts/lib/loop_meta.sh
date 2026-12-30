@@ -85,3 +85,32 @@ _loop_meta_set() {
   doc="$(_loop_meta_json set "$d/meta.json" "$2" "$3" 2>/dev/null)" || return 1
   _loop_meta_put "$d" "$doc"
 }
+
+# _loop_state <loop-dir> -> the loop's state, asked here by every reader (map: docs/STATE-MACHINES.md).
+# `running` is only true while the process that wrote it lives; a killed loop reads `interrupted`.
+_loop_state() {
+  local s p
+  s="$(cat "$1/state" 2>/dev/null)"
+  if [ "$s" = running ]; then
+    p="$(cat "$1/pid" 2>/dev/null)"
+    if [ -n "$p" ]; then _osrc_job_pid_alive "$1" "$p" || s=interrupted
+    # Loops from before 0.22 saved no process: a day without a write means it is gone.
+    elif [ -z "$(find "$1" -mmin -1440 2>/dev/null | head -n 1)" ]; then s=interrupted; fi
+  fi
+  printf '%s' "${s:-?}"
+}
+
+# _loop_claim <loop-dir> -> mark the loop running under this process; rc 1 when another live one has it.
+_loop_claim() {
+  local d="$1" n=0 rc=1
+  until _osrc_lock "$d/.claim"; do n=$((n + 1)); [ "$n" -lt 50 ] || return 1; sleep 0.1; done
+  local current; current="$(_loop_state "$d")"
+  if [ "$current" != running ] && [ "$current" != success ] && _loop_reap "$d" && _osrc_mutex_self_pid "$d"; then
+    _loop_owner="$_OSRC_MUTEX_SELF"
+    _osrc_start_utc "$_loop_owner" "$d/pid_start"
+    _pid_start_identity "$_loop_owner" > "$d/pid_start" 2>/dev/null || :
+    printf '%s\n' "$_loop_owner" > "$d/pid" && printf 'running\n' > "$d/state" && rc=0
+  fi
+  _osrc_unlock "$d/.claim"
+  return "$rc"
+}

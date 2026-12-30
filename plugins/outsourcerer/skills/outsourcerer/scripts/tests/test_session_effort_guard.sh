@@ -382,7 +382,7 @@ rm -f "$SDIR"/*.json
 # Wiring: _session_control_relaunch resolves the id and hands it to the vector.
 CAPTURE_ARGS="$TMP/relaunch-args"; : > "$CAPTURE_ARGS"
 _session_relaunch_command() { printf '%s\n' "$*" > "$CAPTURE_ARGS"; printf 'stub-launch'; }
-OSRC_CONTROL_VERIFY_POLLS=1 _session_control_relaunch sess-resume cc fable high >/dev/null 2>&1 || true
+( OSRC_CLOUD_ACK=1 OSRC_CONTROL_VERIFY_POLLS=1 _session_control_relaunch sess-resume cc fable high ) >/dev/null 2>&1 || true
 unset -f _session_relaunch_command
 # pane_pid is the dead default -> live lookup misses -> registry id is what ships.
 grep -q "$REG_SID" "$CAPTURE_ARGS" \

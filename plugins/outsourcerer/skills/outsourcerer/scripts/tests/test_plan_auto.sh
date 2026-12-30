@@ -154,7 +154,22 @@ O plan new old --no-repo >/dev/null 2>&1; O task add "stale" --shape scout --pla
 sleep 3; is old t1 .state todo && [ ! -e "$OSRC_HOME/plans/old/auto.json" ] && ok "a plan nobody started is left alone" || no "old t1 $(T old t1 .state)"
 }
 
-SC="finishes conflict_land held undriven by_hand"
+sc_damaged() {
+  newhome damaged
+  O plan new broken --no-repo >/dev/null 2>&1 || { no "create broken"; return; }
+  mkdir -p "$OSRC_HOME/owners/orch-1"
+  local marker="$OSRC_HOME/owners/orch-1/plan.broken" mode="$OSRC_HOME/plans/broken/auto.json"
+  : > "$marker"; printf '{' > "$mode"
+  if ! O plan auto off broken && ! O plan auto on broken && [ -f "$marker" ] && [ "$(cat "$mode")" = '{' ]; then
+    ok "failed mode changes preserve the record and owner"
+  else no "reported success or lost owner on damaged auto.json"; fi
+  printf '{"mode":"off"}' > "$mode"
+  if ! OSRC_PLAN_AUTO=0 O plan auto on broken && [ "$(jq -r .mode "$mode")" = off ]; then
+    ok "disabled driver refuses before saving on"
+  else no "disabled driver left the plan enabled"; fi
+}
+
+SC="finishes conflict_land held undriven by_hand damaged"
 for n in $SC; do ( trap - EXIT; "sc_$n"; echo "END" ) > "$TMP/$n.out" 2>&1 & done
 wait
 for n in $SC; do

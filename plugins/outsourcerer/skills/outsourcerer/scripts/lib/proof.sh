@@ -42,11 +42,21 @@ _osrc_proof_put() { # <path> <json>
 
 _osrc_proof_rounds() { # <lane> -> rounds JSON (defaults when missing)
   local f; f="$(_osrc_proof_rounds_file "$1")"
-  jq -c '{fails:(.fails // 0), stopped:(.stopped // false), counted:(.counted // []), last:(.last // null)}' "$f" 2>/dev/null \
-    || printf '{"fails":0,"stopped":false,"counted":[],"last":null}'
+  if [ ! -e "$f" ]; then printf '{"fails":0,"stopped":false,"counted":[],"last":null}'; return; fi
+  # Losing the stop flag must never let a previous passing stamp through.
+  jq -cse 'select(length == 1) | .[0] | objects
+    | if .fails == 0 and (has("stopped") | not) then .stopped = false else . end
+    | select((.fails | type == "number" and . >= 0 and floor == .) and (.stopped | type == "boolean")
+             and ((.counted // []) | type == "array"))
+    | {fails, stopped, counted:(.counted // []), last}' "$f" 2>/dev/null \
+    || printf '{"fails":0,"stopped":true,"damaged":true,"counted":[],"last":{"why":"Unreadable rounds.json. Review before proof reset.","lines":[]}}'
 }
 
 osrc_proof_stopped() { [ "$(_osrc_proof_rounds "$1" | jq -r .stopped)" = true ]; }
+_osrc_proof_stop_reason() {
+  if _osrc_proof_rounds "$1" | jq -e .damaged >/dev/null; then printf 'stopped because rounds.json is unreadable'
+  else printf 'stopped after %s failed proof rounds' "$(_osrc_proof_max)"; fi
+}
 
 # One failed round. <key> dedupes (the same stale hand-in seen twice is one round); empty = always count.
 # Prints the new fail count; sets .stopped when it reaches the cap.
@@ -55,9 +65,10 @@ _osrc_proof_note_fail() { # <lane> <key> <why> [lines-json-array]
   mkdir -p "$(_osrc_proof_dir "$lane")" 2>/dev/null || return 1
   printf '%s' "$lines" | jq -e 'type=="array"' >/dev/null 2>&1 || lines='[]'
   r="$(_osrc_proof_rounds "$lane" | jq -c --arg k "$key" --arg why "$why" --argjson lines "$lines" --argjson max "$(_osrc_proof_max)" '
-    if $k != "" and (.counted | index($k)) != null then .
+    if .damaged then error("unreadable rounds.json")
+    elif $k != "" and (.counted | index($k)) != null then .
     else .fails += 1 | .counted = ((.counted + (if $k == "" then [] else [$k] end))[-20:])
-         | .last = {why:$why, lines:$lines} | .stopped = (.fails >= $max) end')"
+         | .last = {why:$why, lines:$lines} | .stopped = (.fails >= $max) end')" || return 1
   _osrc_proof_put "$(_osrc_proof_rounds_file "$lane")" "$r" || return 1
   printf '%s' "$(printf '%s' "$r" | jq -r .fails)"
 }
@@ -77,7 +88,7 @@ _osrc_proof_note_pass() { # <lane>
 _osrc_proof_counts() { # <logfile>
   # Nothing follows the heredoc on its line: bash 3.2's `declare -f` moves a trailing `|| ...` below
   # the terminator, and that dump no longer parses (the disk monitor re-sources one).
-  if ! python3 - "$1" 2>/dev/null <<'PY'
+  if ! python3 -I - "$1" 2>/dev/null <<'PY'
 import re, sys
 lines = open(sys.argv[1], encoding="utf-8", errors="replace").read().splitlines()
 W = r"passed|passing|pass|ok|failed|failing|fail|failures?|errors?|skipped|skips?|todo|total|xfailed|xpassed|warnings?|deselected|pending"
@@ -302,7 +313,7 @@ _osrc_proof_guards() { # <dir> <base> <lane>
   [ -n "$b" ] || { _PR_GUARDS='"error: no base ref to pin --base to"'; return 2; }
   out="$( cd "$d" && cmd_guards run --json --base "$b" --lane "$lane" 2>/dev/null )"
   # The contract is one JSON object; accept it pretty-printed too, else the last one-line object.
-  j="$(printf '%s\n' "$out" | python3 -c '
+  j="$(printf '%s\n' "$out" | python3 -I -c '
 import json, re, sys
 t = sys.stdin.buffer.read().decode("utf-8", "replace"); best = ""; end = -1
 for m in re.finditer(r"^[ \t]*\{", t, re.M):
@@ -348,7 +359,7 @@ _osrc_proof_exec() { # <lane> <dir> <head> <base> <method> <reason> <source> <cm
   shift 7
   pdir="$(_osrc_proof_dir "$lane")"; mkdir -p "$pdir" 2>/dev/null || { echo "proof: cannot create $pdir" >&2; return 2; }
   if osrc_proof_stopped "$lane"; then
-    echo "proof: lane $lane is stopped after $(_osrc_proof_max) failed proof rounds; a person must look ($(_osrc_self) proof show $lane), then $(_osrc_self) proof reset $lane" >&2
+    echo "proof: lane $lane is $(_osrc_proof_stop_reason "$lane"); a person must look ($(_osrc_self) proof show $lane), then $(_osrc_self) proof reset $lane" >&2
     return 4
   fi
   if [ -n "$dir" ]; then
@@ -364,7 +375,7 @@ _osrc_proof_exec() { # <lane> <dir> <head> <base> <method> <reason> <source> <cm
     case "$c" in
       verify@*) vtmp="$pdir/verify.$$"
         git -C "$dir" show "${c#verify@}:.outsourcerer/verify" > "$vtmp" 2>/dev/null && chmod 700 "$vtmp" \
-          && _osrc_proof_one "$dir" "$(printf '%q' "$vtmp")" "$log" ".outsourcerer/verify (from ${c#verify@})" \
+          && _osrc_proof_one "$dir" "$(_osrc_q "$vtmp")" "$log" ".outsourcerer/verify (from ${c#verify@})" \
           || { ok=false; [ -s "$vtmp" ] || why="could not read .outsourcerer/verify from ${c#verify@}"; }
         rm -f "$vtmp" ;;
       *) _osrc_proof_one "$dir" "$c" "$log" "$c" || ok=false ;;
@@ -397,9 +408,15 @@ _osrc_proof_exec() { # <lane> <dir> <head> <base> <method> <reason> <source> <cm
     n="$(_osrc_proof_note_fail "$lane" "" "$stamp" "$(jq -c '[.commands[] | select(.exit != 0) | .tail[]] | .[-30:]' <<<"$rec")")"
   fi
   rec="$(jq -c --arg s "$stamp" --argjson n "${n:-0}" '. + {stamp:$s, round:$n}' <<<"$rec")"
+  local drive_report with_drive
+  if declare -F _osrc_drive_proof >/dev/null && drive_report="$(_osrc_drive_proof "$dir" "$base")" \
+      && with_drive="$(printf '%s\n%s\n' "$rec" "$drive_report" | jq -ecs '.[0] + {drive:.[1]}')"; then
+    rec="$with_drive"
+  fi
   _osrc_proof_put "$(_osrc_proof_file "$lane")" "$rec" || { echo "proof: could not write $(_osrc_proof_file "$lane")" >&2; return 2; }
   rm -f "$pdir"/run.$$.*.log 2>/dev/null
   _PR_RECORD="$rec"
+  if declare -F osrc_proof_observe_run >/dev/null; then osrc_proof_observe_run "$lane" "$dir" "$head" "$base" "$rec"; fi
   [ "$ok" = true ] && return 0
   r="$(_osrc_proof_rounds "$lane")"
   [ "$(jq -r .stopped <<<"$r")" = true ] && _osrc_proof_needs_you "$lane"
@@ -426,6 +443,7 @@ cmd_proof() {
   local sub="${1:-}"; shift || true
   have jq || die "proof needs jq"
   case "$sub" in
+    report|mark) _osrc_proof_report "$sub" "$@" ;;
     run) _osrc_proof_run "$@" ;;
     show) _osrc_proof_show "$@" ;;
     stamp) _osrc_proof_id_ok "${1:-}" || die "proof stamp <lane>"; osrc_proof_stamp "$1"; echo ;;
@@ -442,7 +460,7 @@ cmd_proof() {
         off) rm -f "$(_osrc_proof_root)/require"; echo "proof required only for lanes that have run proof" ;;
         '') [ -f "$(_osrc_proof_root)/require" ] && echo on || echo off ;;
         *) die "proof require [on|off]" ;; esac ;;
-    *) die "proof: run [--lane ID] [--dir DIR] [--base REF] [--cmd \"<check>\"]... [--method none|review --reason R] [--no-detect] [--json] | show <lane> [--json] | stamp <lane> | check <lane> [sha] | sendback <lane> | reset <lane> | base <lane> [--dir DIR] [REF|SHA] | require [on|off]" ;;
+    *) die "proof: report [--days N] [--json] | mark ID real|false-alarm|unreviewed | run [--lane ID] [--dir DIR] [--base REF] [--cmd \"<check>\"]... [--method none|review --reason R] [--no-detect] [--json] | show <lane> [--json] | stamp <lane> | check <lane> [sha] | sendback <lane> | reset <lane> | base <lane> [--dir DIR] [REF|SHA] | require [on|off]" ;;
   esac
 }
 
@@ -626,7 +644,7 @@ osrc_proof_stamp_for() { # <lane> <head>
 # <head> defaults to the current HEAD of the checkout the proof ran in.
 osrc_proof_gate() { # <lane> [head]
   local lane="$1" head="${2:-}" f p
-  if osrc_proof_stopped "$lane"; then printf 'stopped after %s failed proof rounds; needs a person' "$(_osrc_proof_max)"; return 2; fi
+  if osrc_proof_stopped "$lane"; then printf '%s; needs a person' "$(_osrc_proof_stop_reason "$lane")"; return 2; fi
   f="$(_osrc_proof_file "$lane")"
   [ -f "$f" ] || { printf 'no proof.json for %s: run `%s proof run --lane %s` in the lane worktree' "$lane" "$(_osrc_self)" "$lane"; return 1; }
   p="$(cat "$f")"
@@ -687,6 +705,7 @@ osrc_proof_handin() { # <lane> <fingerprint>
     for d in "$(_osrc_proof_root)"/*-"$lane"; do _osrc_proof_used "${d##*/}" || continue; [ -z "$hit" ] || { hit=""; break; }; hit="${d##*/}"; done
     [ -z "$hit" ] || lane="$hit"
   fi
+  ! declare -F osrc_proof_observe_handin >/dev/null || osrc_proof_observe_handin "$lane"
   osrc_proof_required "$lane" || return 0
   why="$(osrc_proof_gate "$lane")" || rc=$?
   if [ "$rc" = 0 ]; then
@@ -696,7 +715,7 @@ osrc_proof_handin() { # <lane> <fingerprint>
     local note; note="$(osrc_proof_review_note "$lane" | tr '\n' ' ')"
     case "$note" in *"H11 "*) claims="" ;; esac   # the READY guard run already named it
     _PR_EV_DETAIL="$lane hand-in proved, but guards require a reviewer: $note${claims:+ claim vs run (H11): $claims}"
-    _PR_EV_NEXT="$(_osrc_self) review queue add $(printf '%q' "$(git -C "$(jq -r .dir "$(_osrc_proof_file "$lane")")" rev-parse --abbrev-ref HEAD 2>/dev/null)") --repo $(printf '%q' "$(jq -r .dir "$(_osrc_proof_file "$lane")")")"
+    _PR_EV_NEXT="$(_osrc_self) review queue add $(_osrc_q "$(git -C "$(jq -r .dir "$(_osrc_proof_file "$lane")")" rev-parse --abbrev-ref HEAD 2>/dev/null)") --repo $(_osrc_q "$(jq -r .dir "$(_osrc_proof_file "$lane")")")"
     return 1
   fi
   osrc_proof_sendback "$lane" "$why" "handin:$fp"
@@ -729,16 +748,21 @@ _osrc_proof_remote_base() { # <id> <lane-json> <cache> -> prints the pinned base
 # No --done-when on the lane: with a verify script on base, run it (rc0, _PR_REMOTE_CHECK set); with
 # nothing to run, record an honest method-none proof so the lane is reviewed and stamped unverified.
 osrc_proof_remote_ready() { # <id> <lane-json> <head>
+  local _PR_OBSERVE_STAGE=ready
   local id="$1" f="$2" head="$3" cache
   _PR_REMOTE_CHECK=""; _PR_REMOTE_DETECTED=""; _PR_BASE_REF=""
   _osrc_proof_id_ok "$id" || return 1
   # Proved by hand on this sha already: keep that proof. A failing one sends the READY back (rc 2).
   if [ "$(jq -r '.head // ""' "$(_osrc_proof_file "$id")" 2>/dev/null)" = "$head" ]; then
+    ! declare -F osrc_proof_observe_ready >/dev/null || osrc_proof_observe_ready "$id" "$head"
     osrc_proof_gate "$id" "$head" >/dev/null && return 1
     OSRC_PROOF_NO_SEND=1 osrc_proof_sendback "$id" "READY ${head:0:7}: $(osrc_proof_gate "$id" "$head")" "remote:$head"
     return 2
   fi
-  if osrc_proof_stopped "$id"; then return 2; fi
+  if osrc_proof_stopped "$id"; then
+    ! declare -F osrc_proof_observe >/dev/null || osrc_proof_observe ready "$id" "" "$head" "" stopped
+    return 2
+  fi
   local bsha
   if cache="$(_osrc_lane_cache "$id" "$f" 2>/dev/null)" && bsha="$(_osrc_proof_remote_base "$id" "$f" "$cache")" \
      && git --git-dir="$cache" cat-file -e "$bsha:.outsourcerer/verify" 2>/dev/null; then
@@ -751,23 +775,28 @@ osrc_proof_remote_ready() { # <id> <lane-json> <head>
     fi
     looked="$_PR_DETECT_WHY"
   fi
-  _osrc_proof_exec "$id" "" "$head" "" none "no check configured: add --done-when to the lane or commit .outsourcerer/verify on the base branch ($looked)" remote >/dev/null 2>&1
+  _osrc_proof_exec "$id" "" "$head" "${bsha:-}" none "no check configured: add --done-when to the lane or commit .outsourcerer/verify on the base branch ($looked)" remote >/dev/null 2>&1
   return 1
 }
 
 osrc_proof_remote_run() { # <id> <worktree> <head> <check|__osrc_verify__> <log> <cache>   (background)
+  local _PR_OBSERVE_STAGE=ready _PR_RECORD=""
   local id="$1" wt="$2" head="$3" check="$4" log="$5" cache="$6" base="" method=tests rc=0 src=remote-check _PR_WATCH=""
   _PR_ARGS=()
   base="$(_osrc_proof_remote_base "$id" "$(_osrc_lane_json "$id")" "$cache")" || base=""
   _PR_BASE_REF="$(jq -r '.base // "main"' "$(_osrc_lane_json "$id")" 2>/dev/null)"
   if [ -n "$base" ] && git -C "$wt" cat-file -e "$base:.outsourcerer/verify" 2>/dev/null; then _PR_ARGS+=("verify@$base"); method=verify-run; fi
   [ "$check" = __osrc_verify__ ] || _PR_ARGS+=("$check")
-  [ "${#_PR_ARGS[@]}" -gt 0 ] || { echo "proof: nothing to run" >>"$log"; return 125; }
+  if [ "${#_PR_ARGS[@]}" -eq 0 ]; then
+    ! declare -F osrc_proof_observe >/dev/null || osrc_proof_observe ready "$id" "$wt" "$head" "$base" 125
+    echo "proof: nothing to run" >>"$log"; return 125
+  fi
   if [ -n "${_PR_REMOTE_DETECTED:-}" ] && [ "$check" = "$_PR_REMOTE_DETECTED" ] && _osrc_proof_detect "$cache" "${base:-osrc-base}"; then
     _osrc_proof_detect_note "base ${base:0:7}" "${OSRC_CHECK_TIMEOUT:-900}" >>"$log"
     src="detected:$_PR_DETECT_FILE"; _PR_WATCH="$_PR_DETECT_FILE"
   fi
   OSRC_PROOF_CMD_SECS="${OSRC_CHECK_TIMEOUT:-900}" _osrc_proof_exec "$id" "$wt" "$head" "$base" "$method" "" "$src" "${_PR_ARGS[@]}" >>"$log" 2>&1 || rc=$?
+  if [ -z "$_PR_RECORD" ] && declare -F osrc_proof_observe >/dev/null; then osrc_proof_observe ready "$id" "$wt" "$head" "$base" "$rc"; fi
   jq -r '.stamp, (.commands[] | "--- " + .cmd + " (exit " + (.exit|tostring) + ")", .tail[])' "$(_osrc_proof_file "$id")" >>"$log" 2>/dev/null
   return "$rc"
 }
@@ -779,7 +808,8 @@ osrc_proof_remote_next() { # <id> -> the NEXT for a remote lane whose proof fail
 
 osrc_proof_remote_note() { # <id> -> "; proof round 2 of 3" or "; STOPPED ..." (empty when no rounds)
   local r; r="$(_osrc_proof_rounds "$1")"
-  if [ "$(jq -r .stopped <<<"$r")" = true ]; then printf '; STOPPED after %s failed proof rounds, needs a person (%s proof show %s)' "$(_osrc_proof_max)" "$(_osrc_self)" "$1"
+  if [ "$(jq -r .damaged <<<"$r")" = true ]; then printf '; STOPPED unreadable rounds.json, needs a person (%s proof show %s)' "$(_osrc_self)" "$1"
+  elif [ "$(jq -r .stopped <<<"$r")" = true ]; then printf '; STOPPED after %s failed proof rounds, needs a person (%s proof show %s)' "$(_osrc_proof_max)" "$(_osrc_self)" "$1"
   elif [ "$(jq -r .fails <<<"$r")" -gt 0 ]; then printf '; proof round %s of %s' "$(jq -r .fails <<<"$r")" "$(_osrc_proof_max)"; fi
 }
 

@@ -120,6 +120,9 @@ OSRC_SUPERVISE_UNDERUSED=0 _sv_underused "$SID" 9000
 _sv_underused "$SID" 9100
 [ "$(rows | grep -c .)" = 4 ] && grep -q '1 ready task(s) wait (t6) while 3 of 6 lanes run' <<<"$(rows | tail -1)" \
   && ok "derived cap 6 for a 6-task plan with 3 running: the waiting task is underuse" || bad "cap 6: $(rows | tail -1)"
+_pa_set pu '.mode = "off"'; rm -f "$OSRC_HOME/supervise/$SID/underused.seen"; _sv_underused "$SID" 9500
+[ "$(rows | grep -c .)" = 4 ] && ok "a plan paused with plan auto off is not underuse: no event" || bad "paused: $(rows | tail -1)"
+_pa_set pu '.mode = "on"'
 _sv_underused other-orch 9000
 [ "$(rows | grep -c .)" = 4 ] && ok "another orchestrator with no current plan gets nothing from this plan" || bad "other owner: $(rows | tail -1)"
 

@@ -16,6 +16,7 @@ export OSRC_HOME="${TMPDIR%/}/osrc-test-home-$$"
 mkdir -p "$OSRC_HOME"
 # r11 F7: scratch HOME too — auth/billing probes read $HOME; never inherit the real one.
 export HOME="${TMPDIR%/}/osrc-test-home-$$-fakehome"; mkdir -p "$HOME"
+unset OSRC_CLOUD_ACK OSRC_CLOUD_ACKED OSRC_CLOUD_CONSENT
 
 # Load the script's functions. main "$@" runs with no args (prints help, returns 0);
 # all gate functions are then defined in this shell. set -u is inherited from the
@@ -52,6 +53,7 @@ out="$( ( cd "$TMP"; unset OSRC_CLOUD_ACKED; OSRC_CLOUD_ACK=1; _cloud_disclose "
 [ $rc -eq 0 ] && ok "cloud with OSRC_CLOUD_ACK=1 proceeds (rc=0)" || bad "cloud ack path failed (rc=$rc)"
 grep -q 'CLOUD DISCLOSURE' <<<"$out" && ok "disclosure block printed" || bad "disclosure block missing"
 grep -q 'repo content LEAVES' <<<"$out" && ok "disclosure states data leaves machine" || bad "disclosure omits data-leaves note"
+[ ! -e "$OSRC_CONSENT_FILE" ] && ok "environment ack leaves no grant" || bad "environment ack wrote permanent consent"
 
 # --- Scenario 4: a real .env in cwd scope => hard die with the path, ack or not. ---
 mkdir -p "$TMP/envscope"
@@ -99,7 +101,7 @@ unset OSRC_CLOUD_ACK; _consume_flags -m glm --cloud-ack "do a thing"
 [ "${OSRC_CLOUD_ACK:-0}" = "1" ] && ok "leading --cloud-ack flag sets the ack" || bad "leading --cloud-ack did not set ack"
 case " ${REST[*]:-} " in *' --cloud-ack '*) bad "--cloud-ack leaked into REST/prompt" ;; *) ok "--cloud-ack consumed, not left in REST" ;; esac
 # a prompt that merely mentions --cloud-ack (flag appears AFTER the positional task) must not ack
-unset OSRC_CLOUD_ACK; _consume_flags -m glm "please pass --cloud-ack somewhere"
+unset OSRC_CLOUD_ACK OSRC_CLOUD_CONSENT _OSRC_CLOUD_FLAG; _consume_flags -m glm "please pass --cloud-ack somewhere"
 [ "${OSRC_CLOUD_ACK:-0}" = "1" ] && bad "task-prompt mention of --cloud-ack bypassed the gate" || ok "task-prompt mention of --cloud-ack does NOT ack (no bypass)"
 if grep -q 'case " ${ORIG\[\*\]} " in \*.*--cloud-ack' "$SRC"; then bad "dead ORIG string-match for --cloud-ack still present"; else ok "ORIG string-match bypass removed"; fi
 
@@ -205,6 +207,102 @@ cmd_consent grant >/dev/null 2>&1
 [ -f "$OSRC_HOME/cloud-consent" ] && ok "consent grant writes the consent file" || bad "consent grant wrote nothing"
 cmd_consent revoke >/dev/null 2>&1
 [ ! -f "$OSRC_HOME/cloud-consent" ] && ok "consent revoke removes the consent file" || bad "consent revoke left the file"
+
+# Earlier scenarios leave fake credential files under $TMP.
+mkdir -p "$TMP/clean"
+# A fresh interpreter inherits only exported state, like __runjob or another
+# loop attempt. Keep this fixture offline and use the real gate and parser.
+cloud_child() {
+  OSRC_SOURCED=1 bash -c '
+    src=$1; shift
+    . "$src" >/dev/null 2>&1 || exit 71
+    _consume_flags "$@"
+    _cloud_disclose devin glm task
+  ' child "$SRC" "$@" </dev/null
+}
+
+(
+  cd "$TMP/clean" || exit 1
+  cmd_consent grant || exit 1
+  _bg_cloud_preack run -m glm task
+  case "$(_cloud_pane_env)" in *OSRC_CLOUD_ACK=1*) exit 1 ;; *OSRC_CLOUD_CONSENT=granted*) ;; *) exit 1 ;; esac
+  cloud_child task || exit 1
+  cmd_consent revoke || exit 1
+  msg="$(cloud_child task 2>&1)" && exit 1
+  [ ! -e "$OSRC_CONSENT_FILE" ] && grep -q 'CLOUD GATE.*revoked' <<<"$msg"
+) </dev/null >/dev/null 2>&1 && ok "revoke stops a remembered bg child and leaves no grant" || bad "bg child outlived revoke"
+
+(
+  cd "$TMP/clean" || exit 1
+  cmd_consent grant || exit 1
+  _cloud_disclose devin glm task
+  [ "${OSRC_CLOUD_ACKED:-}" = 1 ] || exit 1
+  cmd_consent revoke || exit 1
+  ( _cloud_disclose devin glm retry ) && exit 1
+  ( _bg_cloud_preack run task ) && exit 1
+  ( _cloud_ack_recheck ) && exit 1
+  [ ! -e "$OSRC_CONSENT_FILE" ]
+) </dev/null >/dev/null 2>&1 && ok "notice suppression cannot authorize a retry or fanout after revoke" || bad "cached notice defeated revoke"
+
+(
+  cd "$TMP/clean" || exit 1
+  export OSRC_CLOUD_ACK=1
+  _bg_cloud_preack run task
+  case "$(_cloud_pane_env)" in *OSRC_CLOUD_ACK=1*OSRC_CLOUD_CONSENT=one-run*) ;; *) exit 1 ;; esac
+  cloud_child task || exit 1
+  [ ! -e "$OSRC_CONSENT_FILE" ] || exit 1
+  _bg_cloud_preack run --cloud-ack -m glm -- task
+  grep -q '^granted-at: ' "$OSRC_CONSENT_FILE" || exit 1
+  [ "${_CLOUD_CHILD_ARGV[*]}" = "run -m glm -- task" ] || exit 1
+  cmd_consent revoke || exit 1
+  cloud_child "${_CLOUD_CHILD_ARGV[@]:1}" || exit 1
+  [ ! -e "$OSRC_CONSENT_FILE" ]
+) </dev/null >/dev/null 2>&1 && ok "explicit bg flag writes once, children can run after revoke without saving again" || bad "bg replay lost or renewed explicit consent"
+
+(
+  cd "$TMP/clean" || exit 1
+  cmd_consent revoke || exit 1
+  _consume_flags --cloud-ack task
+  _cloud_disclose devin glm task
+  grep -q '^granted-at: ' "$OSRC_CONSENT_FILE" || exit 1
+  # Avoid sleeping or depending on timestamp resolution.
+  printf 'granted-at: 2000-01-01T00:00:00+0000\n' > "$OSRC_CONSENT_FILE"
+  cloud_child --cloud-ack task || exit 1
+  cmd_consent grant || exit 1
+  [ "$(cat "$OSRC_CONSENT_FILE")" = 'granted-at: 2000-01-01T00:00:00+0000' ] || exit 1
+  cmd_consent revoke || exit 1
+  _consume_flags --cloud-ack task
+  _cloud_disclose devin glm retry
+  [ ! -e "$OSRC_CONSENT_FILE" ]
+) </dev/null >/dev/null 2>&1 && ok "flag writes once and repeated grants keep the first granted-at" || bad "flag or replay replaced the first grant"
+
+(
+  cd "$TMP/clean" || exit 1
+  cmd_consent grant || exit 1
+  export OSRC_CLOUD_ACK=1
+  _cloud_disclose devin glm task
+  export OSRC_CLOUD_ACK=0
+  msg="$(cloud_child --cloud-ack task 2>&1)" && exit 1
+  grep -q 'CLOUD GATE.*OSRC_CLOUD_ACK=0' <<<"$msg" || exit 1
+  ( _bg_cloud_preack run --cloud-ack task ) && exit 1
+  ( _cloud_disclose cc fable task session ) && exit 1
+  ( _cloud_disclose codex sol task session ) && exit 1
+  _cloud_disclose local llama task || exit 1
+  cmd_consent revoke
+) </dev/null >/dev/null 2>&1 && ok "zero beats an inherited yes, a flag and a grant, including sessions" || bad "zero did not block all cloud paths"
+
+(
+  cd "$TMP/clean" || exit 1
+  cmd_consent revoke || exit 1
+  export OSRC_CLOUD_ACKED=1
+  ( _cloud_disclose devin glm task ) && exit 1
+  _factory_global_flags run -- --cloud-ack
+  [ -z "${OSRC_CLOUD_ACK:-}" ] && [ ! -e "$OSRC_CONSENT_FILE" ] || exit 1
+  _factory_global_flags run --cloud-ack
+  [ -f "$OSRC_CONSENT_FILE" ] || exit 1
+  cmd_consent revoke || exit 1
+  cloud_child task && [ ! -e "$OSRC_CONSENT_FILE" ]
+) </dev/null >/dev/null 2>&1 && ok "plan flag covers children, task text and ACKED grant nothing" || bad "plan consent confused task text or inherited state with a flag"
 
 echo "RESULT: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

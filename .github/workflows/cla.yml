@@ -2,12 +2,11 @@ name: "CLA Assistant"
 on:
   issue_comment:
     types: [created]
-  pull_request_target:
-    types: [opened, closed, synchronize]
 
-# Deny by default at the workflow level; grant the minimum at the job level so the
-# elevated token's blast radius stays scoped (this workflow runs on pull_request_target,
-# which executes with the base repo's secrets even for fork PRs).
+# Comments only. pull_request_target would hand a third-party action a write token on every fork PR,
+# and GitHub refuses to start it here by default. The "please sign" reminder lives in
+# .github/pull_request_template.md; scripts/check_cla.py <pr> checks signatures before a merge, and
+# scripts/check_workflows.py fails if an elevated trigger comes back.
 permissions: {}
 
 jobs:
@@ -17,17 +16,13 @@ jobs:
       contents: write
       pull-requests: write
       statuses: write
-      # Required so that after a contributor signs, the action can re-run the failed
-      # CLA check on the PR's head commit and turn it green. Without this the post-sign
-      # re-run fails with "Resource not accessible by integration" and the PR stays red
-      # ("all checks have failed") even though the contributor signed. See
-      # contributor-assistant/github-action -> reRunLastWorkflowIfRequired (cla-assistant#39).
-      actions: write
+      # The action looks up earlier CLA runs after a signature; there is nothing to re-run.
+      actions: read
     env:
       FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
     steps:
       - name: "CLA Assistant"
-        if: (contains(github.event.comment.body, 'recheck') || contains(github.event.comment.body, 'I have read the CLA Document and I hereby sign the CLA')) || github.event_name == 'pull_request_target'
+        if: github.event.issue.pull_request && (contains(github.event.comment.body, 'recheck') || contains(github.event.comment.body, 'I have read the CLA Document and I hereby sign the CLA'))
         # Pinned to v2.6.1 SHA for supply-chain safety
         uses: contributor-assistant/github-action@ca4a40a7d1004f18d9960b404b97e5f30a505a08
         env:

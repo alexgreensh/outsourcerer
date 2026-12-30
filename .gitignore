@@ -19,6 +19,7 @@
 
 # Runtime state (Outsourcerer writes jobs/ledger under $HOME/.outsourcerer); repo guards are tracked
 .outsourcerer/*
+!.outsourcerer/product-map.json
 !.outsourcerer/guards/
 !.outsourcerer/guards.conf
 !.outsourcerer/verify

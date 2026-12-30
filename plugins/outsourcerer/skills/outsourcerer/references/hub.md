@@ -3,6 +3,59 @@
 One page that shows every project an orchestrator session is running: lanes, progress,
 and the decisions waiting on Alex. Two ways to look at it.
 
+## Main sessions
+
+Use `fleet open` to start a named Claude session with your configured tools, normal
+permission prompts and the same plan, cap and spend checks as `session start`.
+Choose an exact, unique name. Use the printed tmux command to attach and answer
+any startup prompt yourself, such as folder trust. The brief waits behind it and goes
+in once the screen is free. Otherwise the launcher verifies that the brief landed.
+Logins held back from workers are held back here too, including `SSH_AUTH_SOCK` and
+`GH_TOKEN`. Allow the ones you want in `keycards.json`.
+
+```sh
+outsourcerer fleet open "🌱 Garden" --dir ./garden --brief HANDOVER.md -m opus
+outsourcerer fleet open "Notes" --dir ./notes "Review yesterday's decisions." --as helper
+outsourcerer fleet ls
+outsourcerer fleet show "🌱 Garden" --json
+outsourcerer fleet tell "🌱 Garden" "Summarize the open questions." --as helper
+outsourcerer fleet sent "🌱 Garden"
+outsourcerer fleet adopt "🌱 Garden"
+outsourcerer fleet stop "🌱 Garden"
+```
+
+**Source and privacy.** Omit `--as` for a direct message. A named door must already
+be open through `hub door open NAME`. The receiver sees the sender and that a door
+relays assistant wording without granting personal approval. The secret check runs
+before saving. The registry, fleet views and Mission Control lane data include
+`main.name`, `main.opener`, `main.opened_at`, `main.purpose` (the first line) and
+`main.state`. Keep sensitive details out of names and briefs. Use up to 120 characters
+for a name, 24,000 for a brief or message, and 4,096 bytes for the brief's first line.
+Use plain text with line breaks and without other terminal controls.
+
+**Delivery.** `fleet tell` can also reach an independent Claude session when its
+process start time, ancestry and foreground terminal prove the exact tmux pane.
+An ordinary terminal window cannot be steered this way. Busy screens, menus,
+permission requests and drafts wait in the composer queue. The heartbeat retries
+the queue. Use `fleet supervise` to arm it after an opt-out or restart.
+`fleet sent` without a name shows the local history across sessions, including the
+full words. A message marked **not delivered** can have an unconfirmed landing.
+Check its reason and the pane before resending. An interrupted send is never replayed.
+
+The heartbeat keeps up to 200 finished messages per session for 14 days,
+including damaged receipts. Queued and sending messages have no expiry.
+`outsourcerer fleet ls` keeps open and opening sessions plus a history of
+50 ended main sessions. A reused name keeps its latest opening within that
+limit, even if an older session was marked gone later.
+
+**Ownership and exit.** Only sessions created by `fleet open` can be adopted or
+stopped. Adoption moves just that session. Stop requests `/exit` on an idle screen.
+Busy or unsaved work requires a person at a local terminal to use `--force`, which
+can discard work. A split session is refused even with force. A missing original
+pane marks the session gone and retires queued messages. Reopen the same name for
+a fresh session. Workers and jobs cannot control mains. These commands require
+tmux. The Windows winpty broker lacks the pane identity checks.
+
 ## Artifact mode (inside Claude)
 
 `hub export [--project <slug>]` prints the SCHEMA document (projects + generated_at)
@@ -102,7 +155,7 @@ first and carry those four fields over; only the user's Move back clears them.
   can't be told apart from the one the user moved back. If the re-export after a click
   fails, the reply is still 200 with the override plus `export_error` (the click is
   saved; the next good export shows it).
-  Every file the server writes (`hub/status/`, `hub/answers/`, `hub/export.json`) goes
+  Every file the server writes (`hub/status/`, `hub/answers/`, `hub/cards/`, `hub/export.json`) goes
   through one symlink-safe writer: the folder must resolve to exactly
   `<OSRC_HOME>/hub[/sub]` (a symlinked folder is refused), the temp file is created
   exclusively with a random name (mode 600, folder 700), and a symlinked target is
@@ -185,6 +238,138 @@ A half-typed answer survives every poll and re-render: the page keeps a per-deci
 - **Names.** A card's `--name` wins. Otherwise "<Project> · <title>": the project is the humanized repo or folder; the title is the transcript's last `custom-title` (/rename), else last `ai-title`, else last `agent-name` cleaned of `[cloud]`, `owner/` and id tokens, else the first prompt cut to ~6 words. Only the transcript tail is read.
 - **Other sessions** (in the export only, the page does not list them). Other Claude Code sessions (not orchestrators, not lanes) that are working, waiting on you, or wrote their transcript within `OSRC_HUB_ACTIVE_MIN`, from the fleet's peer observation (`_fleet_cc_peer_observations`). Read-only: nothing attaches to or sends to them. Export field `also`; cached `OSRC_HUB_ALSO_TTL` (30) s under `hub serve`.
 - **Renewals** read "in 4 days · Thu 19 Nov", "today · 18:40", "tomorrow · 09:10" (local time, 24h clock) in the page, the export and `lane summary`.
+
+## Answer a question from any session
+
+Run `outsourcerer hub waiting` to see local questions, oldest first. Use the
+owner, ID and revision on the same row. A person at a terminal or a registered
+orchestrator relaying a chat reply can answer. Workers, jobs and CI cannot.
+
+```sh
+outsourcerer hub waiting --json
+outsourcerer hub answer writer D1 --revision "$rev" --choice "Wait" --said "Wait until Friday."
+```
+
+Set `rev` to the listed revision. Use `--note "Friday after lunch"` instead
+of `--choice` for a free reply. Always quote the person's actual words in
+`--said`. The registry identifies the relay. It cannot verify the quote.
+Both the page and CLI check for secrets before clipping. They strip control
+characters and keep up to 4,000 characters per field.
+
+Mark a sensitive question when posting it. Use one of `irreversible`, `paid`
+or `publish`. The CLI repeats the full marked question with the receipt.
+**An answer alone never grants permission to spend, publish or take action.**
+
+```sh
+outsourcerer hub report --ask "Publish the minutes?" --risk publish \
+  --why "The meeting notes include a draft that is still under review." \
+  --rec "Wait for review." --option Publish --option Wait
+outsourcerer supervise
+outsourcerer hub answers --json
+outsourcerer hub report --done-ask D1
+```
+
+Run these commands in the **asking session**. Supervise checks before each
+refresh, even with no lanes. It prints `EVENT answer` and a `NEXT` line
+with the reply as a comment. Read it as data. The shared log holds a receipt
+without the words. Side watchers and `--all` cannot consume it.
+
+**Saved, not yet seen** means the owner's waiter has yet to print the answer.
+If the owner is gone, resume that session and run `outsourcerer supervise`.
+A stop or crash before printing leaves the answer available for the next poll.
+Delivery means a successful print, not proof that anyone read it. A crash
+between printing and recording that print can cause a repeat.
+
+Retrying the same reply changes nothing. Before delivery a correction replaces
+the reply and keeps the old one in the same file's `history`. After delivery
+ask the owner to repost the question for a new revision. A stale revision
+shows the current question. A closed question refuses replies.
+
+### Let your own chat assistant pass answers on
+
+A chat assistant's background service is not a coding session, so its replies are
+refused until you open a door for it. Run this once in a terminal:
+
+```sh
+outsourcerer hub door open my-assistant
+```
+
+The assistant then sets `OSRC_DOOR=my-assistant` when it runs `hub answer`. Answers
+are recorded as `door.my-assistant`. Doors never work inside workers, jobs or CI.
+A door is a permission, not a secret: any program running as you could use its name,
+so the assistant must check who wrote each message. `hub door ls` lists open doors,
+`hub door close my-assistant` shuts one.
+
+### JSON for chat assistants
+
+`hub waiting --json` returns an array ordered by `askedAt`, owner and ID.
+It keeps sessions separate, omits snoozed questions and includes saved replies
+awaiting delivery. Ask a person only about rows with `state` equal to `asked`.
+
+```json
+[
+  {
+    "project": "Team notes", "owner": "writer", "id": "D1",
+    "revision": "82a7db3f4859414f9b45b3cc909c90e8",
+    "question": "Publish the minutes?",
+    "why": "The meeting notes include a draft that is still under review.",
+    "recommendation": "Wait for review.", "options": ["Publish", "Wait"],
+    "risk": "publish", "askedAt": "2026-12-29T10:15:00Z",
+    "state": "asked", "session": "idle", "waiter": false
+  }
+]
+```
+
+`revision` is an opaque string even on a first question. `risk` is null
+when unmarked. Missing text is empty, including unknown dates on old cards.
+`options` is an array of strings. `session` is `alive`, `idle` or `gone`
+from Mission Control's session evidence. `waiter` independently reports live
+supervise coverage. `state` is `asked` or `answered` (saved, awaiting print).
+
+`hub answers --json` returns only this session's delivered, unhandled replies,
+oldest delivery first. Each object has `owner`, `id`, `revision`, `question`,
+`risk`, `choice`, `note`, `said`, `relayed_by` (session ID, `terminal` or
+`page`), `at` (save time) and `deliveredAt`. Times are ISO 8601 strings.
+Reading keeps the reply available until `--done-ask` or a new revision.
+
+## Question history, snooze and feedback
+
+Open a question in Home or on the project page served by `outsourcerer hub serve`.
+**Snooze or give feedback** leaves it unanswered. **Earlier versions** shows the
+wording and answers that came before. On the command line, use the owner and ID
+from the first command below.
+
+```sh
+outsourcerer hub cards list
+outsourcerer hub cards snooze writer D1 2030-06-01T09:00:00-04:00
+outsourcerer hub cards snooze writer D1 report
+outsourcerer hub cards wake writer D1
+outsourcerer hub cards feedback writer D1 "shorter"
+outsourcerer hub cards preferences
+```
+
+**Repeats.** A new `hub report --ask` reuses the ID of an open question or one
+closed within **5 minutes** in that session. Only filler words ("can I", "now",
+"please") may differ: another name, place, number or a "not" makes it a separate
+question, so one decision never hides another. A new revision needs its own answer, even for
+identical text. Compare both the question and revision before using a saved answer.
+For a merged project, the local page and `cards list` group similar questions
+under the newest open copy. A snoozed copy keeps the group asleep until it
+wakes. The raw `hub export` keeps every owner's record.
+
+**Reminders.** Pick a local date and time or the author's next `hub report`,
+with a **24-hour** fallback for the event. The CLI accepts ISO times, local
+unless an offset is given. Snoozed questions stay in **Snoozed**, outside
+the waiting count. Choose **Bring back now** to cancel. The page and CLI check
+deadlines on read, even after a restart. Closing a question ends its reminder.
+
+**Feedback.** Type up to **500 characters**, such as “explain”, “shorter” or
+“less often”. The reporting session gets its writing preferences on each
+`hub report` and can read them with `hub cards preferences`. Supervise sends
+that owner a card event for unread feedback. The feedback itself stays in
+`hub/cards/<owner>.json` alongside reminders and never answers a question.
+The local page uses `POST /api/cards`. The separate hosted artifact has no
+connection to this local endpoint.
 
 ## Attention
 
@@ -271,7 +456,7 @@ decision, which on a merged card is not the card's slug) — the same files
 artifact mode writes, so an orchestrator reading that directory sees local-mode
 answers too.
 
-Endpoints: `GET /api/projects`, `GET /api/answers`, `POST /api/answers`,
+Endpoints: `GET /api/projects`, `GET /api/answers`, `POST /api/answers`, `POST /api/cards`,
 `POST /api/refresh`, `POST /api/projects/<slug>/status`. API routes and POSTs need the `X-Hub-Token` header plus a
 loopback `Host` header (`127.0.0.1`/`localhost`/`[::1]`). `?t=` authenticates
 nothing — the page's own script reads it into `sessionStorage` and sends it
@@ -310,6 +495,19 @@ for `style=` attributes), `X-Content-Type-Options: nosniff`, and
 and it renders fully with the network off. CJK stays on system fonts.
 
 ## Cleanup manifest, SAFE/ASK rules, disk gate (`cleanup`, lib/cleanup.sh)
+
+For build folder lifetimes, see [Give a folder an end date](jobs-and-safety.md#give-a-folder-an-end-date).
+`disk claim`, `disk check` and `disk release` leave the contents and this manifest alone.
+The separate [disk sweep](jobs-and-safety.md#preview-and-enable-the-disk-sweep)
+starts off. Preview it with `outsourcerer disk sweep`. Once enabled, it can
+remove eligible claimed build output even at normal free space. It leaves
+worktrees to the manifest rules below.
+
+Use [disk scan](jobs-and-safety.md#see-disk-use-without-removing-anything) to
+include watched projects and claims without changing the manifest. Mission
+Control's `hub export` includes the `disk` line from `disk status` with free
+space, measured gains this week, decisions waiting and fastest growth. Export
+uses the last scan and a fresh free-space reading. It never starts a scan.
 
 The manifest records what Outsourcerer leaves behind: jobs, background worktrees and branches,
 fanouts, loops and autodetach logs, one line each in `$OSRC_HOME/created.jsonl`

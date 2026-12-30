@@ -23,6 +23,7 @@ osrc_mc_cmd_hook() { # <cmd> [args...]
   local cmd="${1:-}" sub="${2:-}"
   case "${OUTSOURCERER_DEPTH:-0}" in ''|0) ;; *) return 0 ;; esac
   case "$cmd" in
+    brief|doctor) _ws_daily_hint ;;
     session|review|hub|mc|mission-control)
       [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] && type osrc_watcher_warn >/dev/null 2>&1 && osrc_watcher_warn ;;
   esac
@@ -242,10 +243,10 @@ osrc_mc_auto_open() {
   [ -n "$(find "$m" -mmin -2 2>/dev/null)" ] && return 0
   : > "$m" 2>/dev/null || return 0
   if [ "${OSRC_MC_AUTO_OPEN:-link}" = 1 ]; then
-    ( nohup bash "${_OSRC_FACTORY_DIR:-$SCRIPT_DIR}/outsourcerer.sh" mc >/dev/null 2>&1 & ) >/dev/null 2>&1
+    ( set -m; nohup bash "${_OSRC_FACTORY_DIR:-$SCRIPT_DIR}/outsourcerer.sh" mc </dev/null >/dev/null 2>&1 & ) >/dev/null 2>&1
     printf '[outsourcerer] starting Mission Control in your browser (OSRC_MC_AUTO_OPEN=0 turns this off)\n' >&2
   else
-    ( OSRC_HUB_NO_OPEN=1 nohup bash "${_OSRC_FACTORY_DIR:-$SCRIPT_DIR}/outsourcerer.sh" mc >/dev/null 2>&1 & ) >/dev/null 2>&1
+    ( set -m; OSRC_HUB_NO_OPEN=1 nohup bash "${_OSRC_FACTORY_DIR:-$SCRIPT_DIR}/outsourcerer.sh" mc </dev/null >/dev/null 2>&1 & ) >/dev/null 2>&1
     printf '[outsourcerer] Mission Control is starting; `outsourcerer mc` opens it\n' >&2
   fi
   return 0

@@ -19,8 +19,8 @@
 # that changed since its task was added is refused (the plan would silently run the old spec).
 
 _osrc_fs_usage() {
-  echo 'usage: plan start <plan> <tasks-file|-> [--goal "..."] [--max-parallel N] [--run] [--dry-run]'
-  echo '  each line: <key> | <what to do> [| after=k1,k2] [| files=a,b] [| shape=ship|scout] [| hold=question] ...'
+  echo 'usage: plan start <plan> <tasks-file|-> [--goal "..."] [--max-parallel N] [--run] [--differ[=KIND]] [--dry-run]'
+  echo '  each line: <key> | <what to do> [| after=k1,k2] [| files=a,b] [| shape=ship|scout] [| judge=true] [| hold=question] ...'
 }
 
 # _osrc_fs_conflict <list-a> <list-b> (one path per line) -> "a -> b" for the first pair that is equal
@@ -78,6 +78,10 @@ _osrc_fs_parse() {
       [ -n "$f" ] || continue
       case "$f" in *=*) ;; *) die "plan start: line $n ($key): '$f' is not key=value" ;; esac
       k="$(_osrc_fs_trim "${f%%=*}")"; v="$(_osrc_fs_trim "${f#*=}")"
+      # Nothing strips quotes here, so check="bash t.sh" would look for one file of that name and fail every finished job.
+      case "$v" in \"*\"|\'*\') a="${v#?}"; a="${a%?}"
+        case "$a" in *[\"\']*) ;; *) die "plan start: line $n ($key): $k=$v: take the quotes off; everything up to the next | is the value" ;; esac ;;
+      esac
       case "$k" in
         after) after="$(printf '%s' "$v" | tr -d ' ')"
           case "$after" in *[!A-Za-z0-9_.,-]*) die "plan start: line $n ($key): after=$after may list only keys, separated by commas" ;; esac
@@ -85,10 +89,11 @@ _osrc_fs_parse() {
             case "$seen" in *" $a "*) ;; *) die "plan start: line $n ($key): after=$a names no earlier line (list a task before the tasks that wait for it)" ;; esac
           done ;;
         files) files="$v" ;;
+        judge) case "$v" in true|false) extra="$extra--judge$us$v$us" ;; *) die "plan start: line $n ($key): judge needs true or false" ;; esac ;;
         shape|verb|model|provider|check|retries) extra="$extra--$k$us$v$us" ;;
         hold) hq="$v"; extra="$extra--hold$us$v$us" ;;
         default|until|risk) hold="$hold--$k$us$v$us" ;;
-        *) die "plan start: line $n ($key): unknown field '$k' (after, files, shape, verb, model, provider, check, retries, hold, default, until, risk)" ;;
+        *) die "plan start: line $n ($key): unknown field '$k' (after, files, shape, verb, model, provider, judge, check, retries, hold, default, until, risk)" ;;
       esac
     done
     [ -z "$hold" ] || [ -n "$hq" ] || die "plan start: line $n ($key): default=, until= and risk= belong to a hold=question"
@@ -131,8 +136,10 @@ EOF
 cmd_plan_start() {
   local plan="" file="" goal="" max="" run=0 dry=0 rows key prompt after files extra hold tid deps a map=" " us out reuse=0 lh
   local -a args
+  local differ="" batch="" _dc_plan_card=null
   while [ $# -gt 0 ]; do
     case "$1" in
+      --differ) differ=auto; shift ;; --differ=?*) differ="${1#*=}"; shift ;;
       --goal) _factory_optval "$1" $# || return 1; goal="$2"; shift 2 ;;
       --max-parallel) _factory_optval "$1" $# || return 1; max="$2"; shift 2 ;;
       --run) run=1; shift ;;
@@ -148,6 +155,10 @@ cmd_plan_start() {
   elif [ -n "$(_osrc_fp_get factory parallel)" ]; then max_set="the repo profile's parallel"; fi
   if [ "$file" = - ]; then rows="$(_osrc_fs_parse /dev/stdin)" || return 1
   else [ -f "$file" ] || die "plan start: no such tasks file: $file"; rows="$(_osrc_fs_parse "$file")" || return 1; fi
+  if [ -n "$differ" ]; then
+    batch="$(_difference_plan "$differ")" || return 1
+    if [ "$dry" = 1 ]; then printf '%s' "$batch" | _osrc_fp_jq -r '.cards[] | .label + "\n" + .body + "\n"'; fi
+  fi
   local ntask capline; ntask="$(printf '%s\n' "$rows" | awk -F "$(printf '\036')" '$1 != "" { c++ } END { print c + 0 }')"
   max="$(_osrc_fp_max_parallel "$max" "$ntask")" || return 1
   if [ -z "$max_set" ]; then capline="$(_osrc_fo_auto_cap "$ntask")"; echo "Launch cap $max, from this machine: ${capline#*	}"
@@ -190,6 +201,11 @@ EOF
     while [ -n "$extra" ]; do args+=("${extra%%"$us"*}"); extra="${extra#*"$us"}"; done
     case " ${args[*]+${args[*]}} " in *" --check "*) ;; *)
       [ -z "$(_osrc_fp_check)" ] || args+=(--check "$(_osrc_fp_check)") ;; esac
+    local _rules_add_now=true
+    if [ -n "$batch" ]; then
+      _dc_plan_card="$(printf '%s' "$batch" | _osrc_fp_jq -ce --arg k "$key" '.cards[] | select(.label==$k)')" || return 1
+    fi
+    [ -z "$hold" ] || _rules_add_now=false
     out="$(_task_cli_add "$key" --prompt "$prompt" --plan "$plan" ${deps:+--deps "${deps#,}"} ${files:+--files "$files"} \
       ${args[@]+"${args[@]}"} 2>&1)" || die "plan start: could not add '$key': $(printf '%s' "$out" | tail -1). Rerun the same list to finish the plan."
     tid="$(printf '%s\n' "$out" | grep -E '^t[0-9]+$' | head -1)"
@@ -198,10 +214,12 @@ EOF
     map="$map$key=$tid "
     # The task is already held (--hold); this adds its default, deadline and risk. On failure it stays
     # held for the captain, which is the safe side.
+    printf '%s\n' "$out" | sed -n '/^Rule /p'
     [ -n "$hold" ] || continue
     args=(); while [ -n "$hold" ]; do args+=("${hold%%"$us"*}"); hold="${hold#*"$us"}"; done
     out="$(_task_cli_hold "$tid" --plan "$plan" "${args[@]}" 2>&1)" \
       || die "plan start: '$key' is held, but its default could not be set: $(printf '%s' "$out" | tail -1)"
+    printf '%s\n' "$out" | sed -n '/^Rule /p'
   done <<EOF
 $rows
 EOF

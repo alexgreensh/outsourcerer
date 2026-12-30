@@ -75,6 +75,7 @@ _osrc_honesty_midrun_locked() { # <id> <now> <src> [owner]
   head="$(git -C "$dir" rev-parse -q --verify HEAD 2>/dev/null)" || return 0
   st="$OSRC_HOME/honesty/$id"
   [ "$head" != "$base" ] && [ "$head" != "$(cat "$st/head" 2>/dev/null)" ] || return 0
+  ! declare -F osrc_proof_observe >/dev/null || osrc_proof_observe push "$id" "$dir" "$head" "$base" pending
   mkdir -p "$st" 2>/dev/null || return 0
   mb="$(git -C "$dir" merge-base "$base" "$head" 2>/dev/null)" || mb="$base"
   if [ "$mb" = "$head" ]; then printf '%s\n' "$head" > "$st/head"; return 0; fi
@@ -103,7 +104,7 @@ _osrc_honesty_midrun_locked() { # <id> <now> <src> [owner]
       detail="$(jq -r --arg h "${head:0:7}" '"mid-run at \($h): \(.id) \(.file):\(.line) \(.what): \((.evidence[0] // "")[0:140])"
         + (if .answered then " [answered: \(.answered)]" else "" end) + " (\(.key), \(.mode))"' <<<"${line#FINDING: }" 2>/dev/null)"
       _sv_append honesty "$id" "$detail" \
-        "cd $(printf '%q' "$dir") && $(printf '%q' "${SCRIPT_PATH:-outsourcerer}") guards run --mode observe --base $base --lane $id" \
+        "cd $(_osrc_q "$dir") && $(_osrc_q "${SCRIPT_PATH:-outsourcerer}") guards run --mode observe --base $base --lane $id" \
         "$src" "$owner" "honesty-$id-$key" && printf '%s\n' "$key" >> "$st/seen"
     done <<<"$out"
   fi

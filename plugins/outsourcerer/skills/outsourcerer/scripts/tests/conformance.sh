@@ -1,5 +1,13 @@
 #!/usr/bin/env bash
+# Join before scratch setup clears the caller's project and reserve settings.
+# Nested gate probes always select suites, even when testing an invalid filter.
+# Only GitHub Actions skips admission for a full, unfiltered gate.
+if [ "${GITHUB_ACTIONS:-}" != true ] && [ "${OSRC_CONFORMANCE_ADMITTED:-}" != 1 ] &&
+   [ -z "${OSRC_CONFORMANCE_SUITES:-}" ]; then
+  exec env -u OSRC_SOURCED OSRC_CONFORMANCE_ADMITTED=1 "$BASH" "$(dirname "$0")/../outsourcerer.sh" heavy run -- "$BASH" "$0" "$@"
+fi
 . "$(dirname "${BASH_SOURCE[0]}")/lib_sigint.sh" && _osrc_sigint_restore "$@"; _osrc_sigint_rc=$?   # before any trap or scratch dir
+unset OSRC_CONFORMANCE_ADMITTED
 . "$(dirname "${BASH_SOURCE[0]}")/lib_scratch.sh" || exit 1
 . "$(dirname "${BASH_SOURCE[0]}")/lib_shards.sh" || exit 1
 # sealed-run-requires: nested-sandbox
@@ -39,6 +47,7 @@ echo "=== STATIC gate: Phase-0 invariants wired ==="
 
 # 1. Every unit test suite is green (aggregate).
 # No suite downloads the live model catalog (test_model_catalog.sh switches it on over a fake curl).
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh"
 export OSRC_MODELS_AUTO_REFRESH=0
 # Nor does one read this machine's Codex model list (test_codex_names.sh writes its own).
 export OSRC_CODEX_MODELS_CACHE=/nonexistent/models_cache.json
@@ -54,12 +63,14 @@ _ALL_SUITES="test_atomic_mkdir_claim test_atomic_lock_paths test_stale_lock_race
          test_devin_alias_resolution test_build_target test_mutation_state_durability test_wake_queue \
          test_heartbeat_ownership test_bearings test_external_sessions test_external_send_opt_in test_session_claims test_session_reply_safety test_obligations"
 _ALL_SUITES="$_ALL_SUITES test_reverdict_residuals"
+_ALL_SUITES="$_ALL_SUITES test_hub_cards test_hub_answer_wake"
 _ALL_SUITES="$_ALL_SUITES test_session_effort"
 _ALL_SUITES="$_ALL_SUITES test_model_selection_parity"
 _ALL_SUITES="$_ALL_SUITES test_windows_drive_script_path"
 _ALL_SUITES="$_ALL_SUITES test_winpty_session"
 _ALL_SUITES="$_ALL_SUITES test_heartbeat_human"
 _ALL_SUITES="$_ALL_SUITES test_opencode_lane test_p56_billing test_p56_r2 test_p56_factory_child"
+_ALL_SUITES="$_ALL_SUITES test_t3_lane"
 _ALL_SUITES="$_ALL_SUITES test_endpoint_mutation_lock test_relaunch_bookkeeping test_noglob_splitting"
 _ALL_SUITES="$_ALL_SUITES test_heartbeat_reclaim"
 _ALL_SUITES="$_ALL_SUITES test_heartbeat_election_race"
@@ -76,7 +87,9 @@ _ALL_SUITES="$_ALL_SUITES test_tool_bugs_062"
 _ALL_SUITES="$_ALL_SUITES test_stderr_capture"
 _ALL_SUITES="$_ALL_SUITES test_managed_send"
 _ALL_SUITES="$_ALL_SUITES test_supervise"
-_ALL_SUITES="$_ALL_SUITES test_watchsvc"   # per-user watcher service: observe/wake/limit/install
+_ALL_SUITES="$_ALL_SUITES test_waitfor test_help_only"
+_ALL_SUITES="$_ALL_SUITES test_disk_claim_end test_disk_scan test_disk_sweep"
+_ALL_SUITES="$_ALL_SUITES test_watchsvc test_watch_main"   # per-user service and main-session prompts
 _ALL_SUITES="$_ALL_SUITES test_supervise_lifecycle test_supervise_dedupe test_supervise_lock test_preflight_map"
 _ALL_SUITES="$_ALL_SUITES test_stall test_mc_alive"   # stalled lanes + autonudge; Mission Control liveness
 _ALL_SUITES="$_ALL_SUITES test_fx_mc2"   # 0.18.0 release gate: one watched rule, card fields, hub liveness, locks, speed
@@ -91,13 +104,17 @@ _ALL_SUITES="$_ALL_SUITES test_tokenrouter_lane"
 _ALL_SUITES="$_ALL_SUITES test_fleet_cc_peers"
 _ALL_SUITES="$_ALL_SUITES test_fleet_states"
 _ALL_SUITES="$_ALL_SUITES test_proof"
+_ALL_SUITES="$_ALL_SUITES test_drive"
+_ALL_SUITES="$_ALL_SUITES test_repro"
+_ALL_SUITES="$_ALL_SUITES test_proof_default"
 _ALL_SUITES="$_ALL_SUITES test_proof_detect"   # proof finds the repo's check by default (lib/proof-detect.sh)
 _ALL_SUITES="$_ALL_SUITES test_fleet_names"
+_ALL_SUITES="$_ALL_SUITES test_main_sessions"
 _ALL_SUITES="$_ALL_SUITES test_devin_free_guard"
 _ALL_SUITES="$_ALL_SUITES test_fg_guard_forgery test_fanout_json test_version_gate test_version_parity test_explain"
 _ALL_SUITES="$_ALL_SUITES test_tap_statusline"
 _ALL_SUITES="$_ALL_SUITES test_detection test_pane_state test_wait test_feature_fixes test_droid_session"
-_ALL_SUITES="$_ALL_SUITES test_loop_escalate test_second_opinion_agree test_catalog_validation"
+_ALL_SUITES="$_ALL_SUITES test_loop_escalate test_loop_orphans test_second_opinion_agree test_catalog_validation"
 _ALL_SUITES="$_ALL_SUITES test_value_router"
 _ALL_SUITES="$_ALL_SUITES test_advise_dynamic_pool"
 _ALL_SUITES="$_ALL_SUITES test_advise_fixtures"
@@ -159,10 +176,16 @@ _ALL_SUITES="$_ALL_SUITES test_cash_cap_failclosed"   # cash cap refuses when it
 _ALL_SUITES="$_ALL_SUITES test_watch_lane"
 _ALL_SUITES="$_ALL_SUITES test_parity_insource_refresh"
 _ALL_SUITES="$_ALL_SUITES test_lib_symlink_loader"
-_ALL_SUITES="$_ALL_SUITES test_bench_routing"
+_ALL_SUITES="$_ALL_SUITES test_bench_routing test_shared_findings"
 _ALL_SUITES="$_ALL_SUITES test_devin_plan_quota_probe"
 _ALL_SUITES="$_ALL_SUITES test_devin_free_ratelimit"
 _ALL_SUITES="$_ALL_SUITES test_outcome_map"
+_ALL_SUITES="$_ALL_SUITES test_verdict"   # a check result teaches advise, about the model that ran (lib/verdict.sh)
+_ALL_SUITES="$_ALL_SUITES test_rules test_tool_boundaries test_decision_memory"
+_ALL_SUITES="$_ALL_SUITES test_state_map test_room_live test_acp_agent"   # state tables, encrypted local rooms, ACP stdio
+_ALL_SUITES="$_ALL_SUITES test_admit"   # machine-wide heavy runs and background job pressure
+_ALL_SUITES="$_ALL_SUITES test_load_plan"
+_ALL_SUITES="$_ALL_SUITES test_machine"   # a job sent to another computer runs once or not at all (lib/machine.sh, machine-host.sh)
 _ALL_SUITES="$_ALL_SUITES test_lane_plan_limit"
 _ALL_SUITES="$_ALL_SUITES test_limit_park"   # a session at its plan limit parks its lane and moves the work (lib/limit-park.sh)
 _ALL_SUITES="$_ALL_SUITES test_limit_hop_owner"   # one stopped session, one owner: one hop per stop, never hop + watcher continue (torture H4/H5)
@@ -194,10 +217,11 @@ _ALL_SUITES="$_ALL_SUITES test_cloudrun test_cloudrun_winpty test_lane_status te
 _ALL_SUITES="$_ALL_SUITES test_heavy"
 _ALL_SUITES="$_ALL_SUITES test_accounts"
 _ALL_SUITES="$_ALL_SUITES test_hub test_hub_truth test_hub_export_truth test_hub_attn test_hub_queue test_boost test_safe_claims test_hub_home test_hub_plan_refresh test_hub_project_state test_hub_mc2 test_hub_mc3 test_hub_mc4 test_hub_tanks test_hub_states test_hub_csp test_plan_probe test_limits_staleness test_cleanup_manifest test_limit_gate test_spend_consent test_lane_billing test_lanemsg test_portable_mtime test_disk_policy test_disk_monitor_proc test_disk_gate_failsafe test_disk_r2 test_disk_r3 test_disk_settings_lint test_disk_gate_env test_disk_stop_race test_hub_speed test_plan_meters"
-_ALL_SUITES="$_ALL_SUITES test_no_pipe_grep_q test_no_pipe_grep_q_fixtures test_tests_set_home test_no_real_browser test_no_gnu_timeout test_no_subst_ppid test_declare_f_roundtrip test_agy_headless test_agy_session_home"
+_ALL_SUITES="$_ALL_SUITES test_no_pipe_grep_q test_no_pipe_grep_q_fixtures test_case_in_substitution test_tests_set_home test_no_real_browser test_no_gnu_timeout test_no_subst_ppid test_declare_f_roundtrip test_agy_headless test_agy_session_home"
 _ALL_SUITES="$_ALL_SUITES test_attention"   # one attention state per lane (lib/attention.sh)
 _ALL_SUITES="$_ALL_SUITES test_hub_pileup test_job_slots test_hub_slow"   # exports never pile up; one job cap per machine; a slow export is waited for
 _ALL_SUITES="$_ALL_SUITES test_job_state"   # one meaning per job state, and the cancel transition (lib/job_state.sh)
+_ALL_SUITES="$_ALL_SUITES test_keycards"
 _ALL_SUITES="$_ALL_SUITES test_state_upkeep"   # files runs leave under OSRC_HOME, the event log rotation
 _ALL_SUITES="$_ALL_SUITES test_no_dead_pid_scan"
 _ALL_SUITES="$_ALL_SUITES test_python_utf8"
@@ -211,13 +235,13 @@ _ALL_SUITES="$_ALL_SUITES test_plumbing_lanes_plans"   # ship-task Devin rung, -
 _ALL_SUITES="$_ALL_SUITES test_naming_aliases"   # friendly aliases (checkin, spend, advisors, connect, supervise --install, autopilot/ask-first) reach the same handler
 _ALL_SUITES="$_ALL_SUITES test_first_run"   # install-cli launcher (resolution, never overwrite) + one-time first-run hello
 _ALL_SUITES="$_ALL_SUITES test_retry_search"   # retries search, not repeat: Tried already + start from the best attempt
-_ALL_SUITES="$_ALL_SUITES test_swarm"   # swarm hygiene: lane msg defaults to all, independent candidates, cross-family judges
+_ALL_SUITES="$_ALL_SUITES test_swarm test_difference_cards"   # independent peers, judges and finding coverage
 _ALL_SUITES="$_ALL_SUITES test_hub_phone test_hub_phone_ack"   # Mission Control on the phone: hub link pin, EVENT mc-sync, payload caps; baseline moves only on hub link synced, owned lock (M9/M10)
 _ALL_SUITES="$_ALL_SUITES test_conformance_zero_suites test_devin_probe_ratelimit"   # a filter selecting no suite fails; doctor + sibling probe know the free-model rate limit
 _ALL_SUITES="$_ALL_SUITES test_preflight_gate test_conformance_shards"   # the local gate and this list: silent crashes, missing files, even shards
 _ALL_SUITES="$_ALL_SUITES test_devin_mcp_reap test_devin_harvest test_sendq_races"   # D8 + D21 sendq races (torture); D8: Devin jobs get a lean MCP home (only --with mcp= servers)
 # test_devin_harvest (torture H12): overlay harvest keeps symlinks, never clobbers concurrent user edits, keeps Devin config.json writes
-_PYTHON_SUITES="test_approval_audit test_shim test_sealed_runner test_sealed_fixes test_review_packet test_supervise_signal test_lean_launch test_rotation_context test_supervise_auto test_agentic_local_cert test_review_lifecycle test_supervise_tick test_sandbox_final test_shell_scratch test_hub_post_body"
+_PYTHON_SUITES="test_approval_audit test_shim test_sealed_runner test_sealed_fixes test_review_packet test_supervise_signal test_lean_launch test_rotation_context test_supervise_auto test_agentic_local_cert test_review_lifecycle test_supervise_tick test_sandbox_final test_shell_scratch test_hub_post_body test_team_leads test_survival"
 _ALL_SUITES="$_ALL_SUITES $_PYTHON_SUITES"
 # Per-suite wall-clock bound. A suite that wedges must fail the gate loudly and quickly, not park
 # it: without a bound a busy-spinning suite would hold the gate indefinitely. Default 600s,

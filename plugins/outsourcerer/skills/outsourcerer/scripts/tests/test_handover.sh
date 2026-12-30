@@ -37,6 +37,7 @@ mkdir -p "$OSRC_HOME/owners/old-one" "$OSRC_HOME/owners/old-two"
 : > "$OSRC_HOME/owners/old-one/job-a"; : > "$OSRC_HOME/owners/old-one/job-b"
 : > "$OSRC_HOME/owners/old-two/sess-c"
 : > "$OSRC_HOME/owners/old-one/.stop-blocks"
+echo "no waiter" > "$OSRC_HOME/owners/old-one/.unguarded"
 out="$(CLAUDE_CODE_SESSION_ID=who-ever "$SRC" adopt --list 2>/dev/null)"
 grep -q $'^old-one\t2\t' <<<"$out" && ok "--list counts target files (dotfiles excluded)" \
   || no "--list row wrong: [$out]"
@@ -55,6 +56,8 @@ rc=$?
   || no ".stop-blocks handling wrong: $(ls -a "$OSRC_HOME/owners/old-one" 2>/dev/null | tr '\n' ' ')"
 grep -q 'job-a' <<<"$out" && grep -q 'job-b' <<<"$out" \
   && ok "adopt prints what moved" || no "moved ids not printed: [$out]"
+[ -f "$OSRC_HOME/owners/old-one/.unguarded" ] && [ ! -e "$OSRC_HOME/owners/new-sess/.unguarded" ] \
+  && ok "the old session keeps its warning" || no "adopt moved the unguarded warning as work"
 
 echo "=== adopt edge cases ==="
 out="$(CLAUDE_CODE_SESSION_ID=new-sess "$SRC" adopt new-sess 2>&1)"; rc=$?

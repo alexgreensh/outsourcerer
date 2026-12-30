@@ -1,0 +1,7 @@
+--- a/lib/hub-assets/hub-mc4.css
++++ b/lib/hub-assets/hub-mc4.css
+@@ -68,3 +68,3 @@
+   .prow { grid-template-columns: minmax(0, 1fr); }
+-  .qrow { padding: 14px; gap: 10px; } .qbody { padding: 0 14px 14px; }
++  .qrow { padding: 14px; gap: 10px; } .qbody { min-width: 420px; padding: 0 14px 14px; }
+ }

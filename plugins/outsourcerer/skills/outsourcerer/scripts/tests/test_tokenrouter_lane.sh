@@ -182,6 +182,7 @@ class H(http.server.BaseHTTPRequestHandler):
         self.send_header('Content-Type', 'application/json')
         self.end_headers()
         self.wfile.write(b'{"data":[{"id":"vendor-a/model-x"}]}')
+import socket; socket.getfqdn = lambda *a: "localhost"   # a reverse lookup can hang for half a minute on a macOS runner
 srv = http.server.HTTPServer(('127.0.0.1', int(sys.argv[1])), H)
 srv.serve_forever()
 PYEOF

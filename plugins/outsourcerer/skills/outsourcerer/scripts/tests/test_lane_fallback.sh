@@ -14,6 +14,7 @@ ok()  { echo "PASS: $1"; pass=$((pass+1)); }
 bad() { echo "FAIL: $1"; fail=$((fail+1)); }
 
 # Extract + eval only the pure functions (avoid running main).
+. "$SCRIPT_DIR/../lib/cloud-consent.sh"
 eval "$(sed -n '/^parse_model() {/,/^}/p' "$SRC")"
 # parse_model calls the --with validator; extract it (and the noglob splitter it uses) too, otherwise
 # the guard is silently undefined here and the suite stays green with it inert.
@@ -37,7 +38,7 @@ OSRC_ALLOW_DOWNGRADE=0; OSRC_CLOUD_ACK=0
 parse_model -m glm --tier capable --with skills=x --allow-downgrade --cloud-ack "task body"
 [ "${REST[*]}" = "task body" ] && ok "parse_model strips all osrc flags (only prompt in REST)" || bad "flags leaked: [${REST[*]}]"
 [ "$OSRC_ALLOW_DOWNGRADE" = "1" ] && ok "--allow-downgrade consumed" || bad "--allow-downgrade not set"
-[ "$OSRC_CLOUD_ACK" = "1" ] && ok "--cloud-ack consumed" || bad "--cloud-ack not set"
+[ "$OSRC_CLOUD_ACK" = "0" ] && ok "--cloud-ack consumed without overriding zero" || bad "--cloud-ack overrode zero"
 
 # A fallback reconstruction must not promote an implicit provider to an explicit one.
 PROVIDER=devin; PROVIDER_EXPLICIT=0

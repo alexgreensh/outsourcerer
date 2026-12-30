@@ -10,8 +10,7 @@
 # Worker worktrees are NEVER removed here (that stays with `cleanup`). The only worktree this file
 # creates is the throwaway integration worktree, and a trap removes it on every exit path.
 
-# Own names (never _factory_*): this file is sourced AFTER factory-tasks.sh, so redefining that
-# file's helpers here would silently replace its JSON validation and private (umask 077) writes.
+# Keep _fl helpers private so they never replace factory-tasks.sh helpers.
 _fl_now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 
 # Native Windows jq emits CRLF; retain jq's failure status while normalizing output.
@@ -81,7 +80,7 @@ _factory_scan_range() {
 # _FG_SIG (cksum of the normalized signature) and _FG_TAIL (last lines, capped).
 _factory_check_run() {
   local rc=0
-  _crew_check "$1" "$2" "$3"; rc=$?
+  _FG_OUT="$3"; _crew_check "$1" "$2" "$3"; rc=$?
   _FG_CHECK_RC="$rc"
   _FG_SIG="$(_check_signature < "$3" 2>/dev/null | cksum | awk '{print $1}')"
   _FG_TAIL="$(tail -n 20 "$3" 2>/dev/null | cut -c1-300 | head -c 4000)"
@@ -98,7 +97,7 @@ _factory_gate_reset() {
 # _FG_REASON (one plain line, says what to do next). Fills _FG_* for the evidence record.
 _factory_gate_ship() {
   local wt="$1" base="$2" job="$3" check="$4" outdir="$5" cont dirtyf rc start
-  _FG_BASE="$base"; _FG_CHECK="$check"
+  _FG_BASE="$base"; _FG_CHECK="$check"; _FG_WORKTREE="$wt"
   if [ -z "$job" ]; then _FG_REASON="no worker job is on record for this work yet; start it first"; return 1; fi
   if ! _factory_job_ok "$job"; then
     _FG_REASON="$(_factory_job_wait_reason "$job")"
@@ -228,9 +227,7 @@ _factory_done_eval() {
   return "$_FDC_RC"
 }
 
-# _factory_done_record <plan> <tid> -> persist what _factory_done_eval found: report.md (scout),
-# evidence.json, and the task's .evidence (+ .head_sha for ship). rc1 when the evidence could not be
-# saved (a pass is then downgraded: no proof on disk, no pass).
+# Persist the evaluation. No evidence on disk means no pass.
 _factory_done_record() {
   local plan="$1" tid="$2" tdir="$_FDC_TDIR" ev verdict ej
   mkdir -p "$tdir" 2>/dev/null; ev="$tdir/evidence.json"
@@ -239,8 +236,9 @@ _factory_done_record() {
     if ( umask 077; printf '%s\n' "$_FDC_REPORT" > "$rtmp" ) 2>/dev/null && mv -f "$rtmp" "$tdir/report.md"; then :
     else rm -f "$rtmp" 2>/dev/null; _FDC_RC=1; _FDC_REASON="could not save the report to $tdir/report.md"; fi
   fi
-  verdict="not_done"; [ "$_FDC_RC" = 0 ] && verdict="done"
+  verdict="not_done"; [ "$_FDC_RC" = 0 ] && verdict="done"; ! type _verdict_gate >/dev/null 2>&1 || _verdict_gate "$_FDC_JOB" "$_FDC_RC"
   ej="$(_factory_evidence_json "$tid" "$_FDC_SHAPE" "$_FDC_JOB" "$verdict" "$_FDC_REASON")"
+  if [ "$_FDC_SHAPE" = ship ] && declare -F osrc_proof_observe_ship >/dev/null; then osrc_proof_observe_ship "$plan/$tid"; fi
   if ! _fl_write_json "$ev" "$ej"; then
     echo "warning: could not write $ev" >&2
     if [ "$_FDC_RC" = 0 ]; then _FDC_RC=1; _FDC_REASON="could not save the evidence to $ev; fix the folder's permissions, then check again"; fi
@@ -515,7 +513,7 @@ _land_assert_current() {
   current="$(_task_get "$1" "$2")" || die "land: task $1/$2 disappeared"
   refusal="$(_land_state_refusal "$2" "$current" "$3" "$1")" && die "land: $refusal"
   [ "$(printf '%s' "$current" | _land_attempt)" = "$_LAND_ATTEMPT" ] \
-    || die "land: $1/$2 changed attempts while landing; run outsourcerer land $2 --plan $(printf %q "$1") again"
+    || die "land: $1/$2 changed attempts while landing; run outsourcerer land $2 --plan $(_osrc_q "$1") again"
   _land_reviews_current "$1" "$2" "$4" "$3"   # lib/land-guards.sh
 }
 
@@ -530,7 +528,7 @@ _land_error() {
 # _land_state_refusal <tid> <task-json> <force> -> rc0 + prints a plain refusal when the state forbids landing.
 _land_state_refusal() {
   local tid="$1" tj="$2" force="$3" st p
-  printf -v p '%q' "${4:-${plan:-<plan>}}"
+  p="$(_osrc_q "${4:-${plan:-<plan>}}")"
   st="$(_fl_jq -r '.state // ""' <<<"$tj")"
   case "$st" in
     running|verifying|done) return 1 ;;
@@ -571,8 +569,7 @@ EOF2
 
 cmd_land() { ( _land_run "$@" ); local rc=$?; _pa_poke land; return "$rc"; }   # a failed land is the plan's next event
 
-# _land_run -- body of `land`, always in a subshell so its EXIT trap (integration worktree + lock
-# cleanup) never replaces the main script's traps, and a die() anywhere still cleans up.
+# The subshell keeps the integration cleanup trap local to land.
 _land_run() {
   local target="" plan_arg="" check="" check_set=0 nocheck=0 setup="" into="" pr=0 dry=0 force=0
   while [ $# -gt 0 ]; do
@@ -602,7 +599,7 @@ _land_run() {
   case "$target" in
     t[0-9]*) mode=task ;;
     *) case "$target" in */*|*..*) die "land: '$target' is not a task or job id" ;; esac
-       [ -d "$OSRC_JOBS/$target" ] || die "land: no task or job named '$target' (tasks look like t3; see: outsourcerer task ls --plan $(printf %q "${plan_arg:-<plan>}"))"
+       [ -d "$OSRC_JOBS/$target" ] || die "land: no task or job named '$target' (tasks look like t3; see: outsourcerer task ls --plan $(_osrc_q "${plan_arg:-<plan>}"))"
        mode=job ;;
   esac
 
@@ -611,13 +608,13 @@ _land_run() {
     plan="$(_plan_resolve ${plan_arg:+"$plan_arg"})" || exit 1
     [ -n "$plan" ] || die "land: no plan given and no current plan set (use --plan or: outsourcerer plan use <name>)"
     tid="$target"
-    tj="$(_task_get "$plan" "$tid" 2>/dev/null)" || die "land: there is no task $tid in plan $plan (see: outsourcerer task ls --plan $(printf %q "$plan"))"
+    tj="$(_task_get "$plan" "$tid" 2>/dev/null)" || die "land: there is no task $tid in plan $plan (see: outsourcerer task ls --plan $(_osrc_q "$plan"))"
     _LAND_ATTEMPT="$(printf '%s' "$tj" | _land_attempt)"
     deliver="$(_fl_jq -r '.deliver // "local"' <<<"$tj")"
     [ "$deliver" = pr ] && pr=1
     [ "$pr" = 1 ] && deliver=pr
     intent="$(_fl_jq -c '.land_intent // empty' <<<"$tj")"
-    retry_hint="outsourcerer land $tid --plan $(printf %q "$plan")"
+    retry_hint="outsourcerer land $tid --plan $(_osrc_q "$plan")"
     pd="$(_plan_dir "$plan")"; ev_dir="$pd/tasks/$tid"; evf="$ev_dir/evidence.json"
     local shape landed refusal
     shape="$(_fl_jq -r '.shape // "ship"' <<<"$tj")"
@@ -634,7 +631,7 @@ _land_run() {
     [ "$force" = 1 ] && die "land: --force only applies to a plan task marked failed, not to a bare job"
     [ "$check_set" = 1 ] || die "land: a bare job has no check of its own. Pass --check \"<cmd>\" to verify it (or --no-check to land it unverified, on purpose)."
     jid="$target"; ev_dir="$OSRC_JOBS/$jid"; evf="$ev_dir/evidence.json"
-    retry_hint="outsourcerer land $(printf %q "$jid") --check $(printf %q "$check")"
+    retry_hint="outsourcerer land $(printf %q "$jid") --check $(_osrc_q "$check")"
     local wj="$OSRC_JOBS/$jid/worktree.json"
     [ -f "$wj" ] || die "land: job $jid did not run in its own worktree, so there is no branch to land (launch it with --worktree)"
     title="$(_fl_jq -r '.task_summary // .task // ""' "$OSRC_JOBS/$jid/meta.json" 2>/dev/null | head -1 | cut -c1-72)"
@@ -733,7 +730,7 @@ _land_run() {
     _factory_gate_reset
     if _factory_gate_ship "$wt" "$base" "$jid" "$check" "$out_dir"; then
       if [ "$dry" = 0 ]; then
-        local job_evidence
+        local job_evidence; ! type _verdict_gate >/dev/null 2>&1 || _verdict_gate "$jid" 0
         job_evidence="$(_factory_evidence_json "$jid" ship "$jid" done "$_FG_REASON")"
         if [ -n "$intent" ]; then job_evidence="$(_fl_jq --argjson receipt "$intent" '.land_intent=$receipt' <<<"$job_evidence")"; fi
         _fl_write_json "$evf" "$job_evidence" \
@@ -741,7 +738,7 @@ _land_run() {
       fi
       reason="$jid done: $_FG_REASON"
     else
-      [ "$dry" = 1 ] || _fl_write_json "$evf" "$(_factory_evidence_json "$jid" ship "$jid" not_done "$_FG_REASON")" || true
+      [ "$dry" = 1 ] || ! type _verdict_gate >/dev/null 2>&1 || _verdict_gate "$jid" 1; [ "$dry" = 1 ] || _fl_write_json "$evf" "$(_factory_evidence_json "$jid" ship "$jid" not_done "$_FG_REASON")" || true
       die "land: not landing $jid. $_FG_REASON"
     fi
     [ -n "$check" ] || echo "[land] note: --no-check given; neither the work nor the merged result is verified by a check." >&2
@@ -775,7 +772,6 @@ _land_run() {
   trap 'exit 130' INT TERM
   _land_lock_acquire "$root" "land $label into $into" || exit 1
   _land_prune_stale "$root"
-  # The task may have been held or canceled while we waited in the queue.
   if [ "$mode" = task ]; then
     _land_assert_current "$plan" "$tid" "$force" "$head"
     [ "$dry" = 1 ] || { type _task_event >/dev/null 2>&1 && _task_event "$plan" "$tid" land_started "into $into" >/dev/null 2>&1; }
@@ -786,7 +782,7 @@ _land_run() {
   local before; before="$(git -C "$root" rev-parse "refs/heads/$into")"
   if git -C "$root" merge-base --is-ancestor "$head" "$before" 2>/dev/null; then
     if ! _land_contained_via_land "$prev_land" "$into" "$head" "$root" "$plan"; then
-      die "land: not landing $label. Its commit ${head:0:12} is already in $into, but it did not get there through land, so the merged result was never checked by the gate. Check $into yourself; if it is good, mark the task with: outsourcerer task done ${tid:-<task>} --plan $(printf %q "${plan:-<plan>}") --force. Nothing was changed."
+      die "land: not landing $label. Its commit ${head:0:12} is already in $into, but it did not get there through land, so the merged result was never checked by the gate. Check $into yourself; if it is good, mark the task with: outsourcerer task done ${tid:-<task>} --plan $(_osrc_q "${plan:-<plan>}") --force. Nothing was changed."
     fi
     echo "$label is already contained in $into (${before:0:12}) by an earlier land; nothing to merge."
     if [ "$mode" = task ] && [ "$dry" = 0 ] && [ "$pr" = 0 ]; then
@@ -954,8 +950,8 @@ _land_run() {
   busy="$(_land_branch_busy "$root" "$into")"
   [ -z "$busy" ] || die "land: $into is in the middle of $busy. Finish or abort it there (git rebase --continue/--abort, or git bisect reset), then run land again. Nothing was changed."
   co="$(_land_checkout_of "$root" "$into")"
-  intent="$(_fl_jq -cn --arg t "$into" --arg h "$head" --arg m "$merged" --arg ts "$(_fl_now)" \
-    '{target:$t,verified_head:$h,merged_sha:$m,ts:$ts}')"
+  intent="$(_fl_jq -cn --arg t "$into" --arg h "$head" --arg m "$merged" --arg b "$before" --arg ts "$(_fl_now)" \
+    '{target:$t,verified_head:$h,merged_sha:$m,target_before:$b,ts:$ts}')"
   if [ "$mode" = task ]; then
     _task_update "$plan" "$tid" \
       "if $_LAND_OK_JQ and ([.attempt_token // \"\", .job // \"\", .worktree // \"\", .branch // \"\", .base_sha // \"\", .attempts // 0] == \$owner)
@@ -995,11 +991,9 @@ _land_run() {
   return 0
 }
 
-# _land_record <evidence.json> <land-json> -> merge {land: ...} into the evidence file (atomic).
 _land_record() {
-  local evf="$1" cur="{}"
-  [ -s "$evf" ] && cur="$(cat "$evf" 2>/dev/null)"
-  printf '%s' "$cur" | jq -e . >/dev/null 2>&1 || cur="{}"
+  local evf="$1" cur; cur="$(_fl_jq -ce . "$evf" 2>/dev/null)" || cur="{}"
+  if jq -e '.verdict=="landed"' >/dev/null <<<"$2"; then _survival_landed "$2" "$intent" "$root" "$plan" "$tid" "$jid" || true; fi
   _fl_write_json "$evf" "$(jq -cn --argjson c "$cur" --argjson l "$2" '$c + {land:$l}')" \
     || { echo "warning: could not record the land result in $evf" >&2; return 1; }
 }

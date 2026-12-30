@@ -238,7 +238,10 @@ kill "$st" 2>/dev/null
 echo 1 > "$OSRC_HOME/watchsvc/run.lock/pid"; i=0; while kill -0 "$d" 2>/dev/null && [ "$i" -lt 25 ]; do sleep 0.2; i=$((i+1)); done
 ! kill -0 "$d" 2>/dev/null && ok "a loop whose lock was taken over exits (no pile-up)" || no "loop kept running without its lock"
 fresh 6b; mkdir -p "$OSRC_HOME/watchsvc"; printf '# script: %s\n' "$SRC" > "$OSRC_HOME/watchsvc/launch"; echo fallback > "$OSRC_HOME/watchsvc/installed"
-mkdir -p "$HOME/.claude/plugins/cache"; ln -s "$SCRIPT_DIR/.." "$HOME/.claude/plugins/cache/plugin-v2"   # an installed plugin copy (a dev copy never repoints: test_fx_mc2)
+stage_plugin() {
+  mkdir -p "$1" && cp "$SCRIPT_DIR/../outsourcerer.sh" "$1/" && cp -R "$SCRIPT_DIR/../lib" "$1/"
+}
+stage_plugin "$HOME/.claude/plugins/cache/plugin-v2" || exit 1
 OSRC_WATCH_INTERVAL=1 "$SRC" watcher run >/dev/null 2>&1 & d=$!; PIDS="$PIDS $d"; sleep 1.5
 kill -0 "$d" 2>/dev/null || no "setup: loop did not start under its own launcher"
 S "SCRIPT_PATH='$HOME/.claude/plugins/cache/plugin-v2/outsourcerer.sh'; _ws_launcher"; i=0; until { grep -q 'plugin-v2/outsourcerer.sh watcher run' <<<"$(ps -o command= -p "$d" 2>/dev/null)" && [ "$(cat "$OSRC_HOME/watchsvc/run.lock/pid" 2>/dev/null)" = "$d" ]; } || [ "$i" -ge 25 ]; do sleep 0.2; i=$((i+1)); done
@@ -247,7 +250,8 @@ p="$(cat "$OSRC_HOME/watchsvc/run.lock/pid" 2>/dev/null)"
 S '_ws_stop_loop'
 fresh 6c; OSRC_SOURCED=1 OSRC_WATCH_INTERVAL=1 bash -c '. "$0" >/dev/null 2>&1; _ws_tick() { x="$(sleep 4713; :)"; }; _ws_run' "$SRC" watcher run >/dev/null 2>&1 & d=$!; PIDS="$PIDS $d"
 i=0; until pgrep -f '^sleep 4713' >/dev/null 2>&1 || [ "$i" -ge 25 ]; do sleep 0.2; i=$((i+1)); done
-S '_ws_stop_loop'; sleep 0.5
+S '_ws_uninstall' >/dev/null; sleep 0.5
+[ ! -e "$OSRC_HOME/watchsvc" ] && ok "uninstall during a hung tick leaves no watcher state" || no "watcher state recreated"
 ! kill -0 "$d" 2>/dev/null && ! pgrep -f '^sleep 4713' >/dev/null 2>&1 && ok "stopping the loop takes its in-flight tick with it" || { no "tick orphaned by stop"; pkill -f '^sleep 4713'; }
 fresh 6d; mkdir -p "$OSRC_HOME/supervise/sess6"
 OSRC_SUPERVISE_TICK_SECS=1 OSRC_SUPERVISE_TICK_TIMEOUT=600 bash -c 'export OSRC_SOURCED=1; . "$0" >/dev/null 2>&1; cmd_hub_export() { x="$(sleep 4714; :)"; }; cmd_supervise --session sess6' "$SRC" >/dev/null 2>&1 & d=$!; PIDS="$PIDS $d"
@@ -360,6 +364,8 @@ S "SCRIPT_PATH='$TMP/bin/fake-osrc'; _session_record() { printf 'codex\\tgpt-x\\
   && ok "a prompt on screen after the reset: no keys, retried with backoff" || no "prompt continue: sent=[$(cat "$TMP/sent4")]"
 
 echo "=== install / uninstall: explicit, idempotent, reversible ==="
+stage_plugin "$HOME/.claude/plugins/cache/plugin-v1" || exit 1
+SRC="$HOME/.claude/plugins/cache/plugin-v1/outsourcerer.sh"
 fresh 7; printf '#!/bin/sh\necho "systemctl $*" >> %s/sysd.log\n' "$TMP" > "$TMP/bin/systemctl"; chmod +x "$TMP/bin/systemctl"
 inst() { PATH="$TMP/bin:$PATH" OSRC_WATCH_SYSTEMD_DIR="$TMP/units" OSRC_WATCH_BACKEND=systemd OSRC_WATCH_INTERVAL=7 "$SRC" watcher "$@" 2>&1; }
 UNIT="$(S _ws_svc)"   # per-OSRC_HOME unit name: a sandbox never touches the account's own watcher
@@ -378,6 +384,18 @@ fresh 8; OSRC_WATCH_BACKEND=fallback OSRC_WATCH_INTERVAL=1 "$SRC" watcher instal
 p="$(cat "$OSRC_HOME/watchsvc/run.lock/pid" 2>/dev/null)"; [ -n "$p" ] && PIDS="$PIDS $p"
 [ "$(cat "$OSRC_HOME/watchsvc/installed" 2>/dev/null)" = fallback ] && [ -n "$p" ] && kill -0 "$p" && ok "fallback backend: a detached loop runs" || no "fallback not running"
 "$SRC" watcher status >/dev/null 2>&1 && ok "status rc 0 while covered" || no "status rc"
+kill -KILL "$p" 2>/dev/null; sleep 0.3
+out="$("$SRC" watcher status)"; rc=$?
+[ "$rc" = 3 ] && [[ "$out" = *coverage=NONE* ]] && [[ "$out" != *$'\n'* ]] &&
+  ok "one-line status refuses a dead loop with a fresh timestamp" || no "dead loop: $rc $out"
+S "SCRIPT_PATH='$TMP/dev/outsourcerer.sh'; _ws_refresh" 2>/dev/null
+i=0; until [ "$(cat "$OSRC_HOME/watchsvc/run.lock/pid" 2>/dev/null)" != "$p" ] && "$SRC" watcher status >/dev/null 2>&1; do
+  i=$((i+1)); [ "$i" -lt 25 ] || break; sleep 0.2
+done
+p="$(cat "$OSRC_HOME/watchsvc/run.lock/pid" 2>/dev/null)"
+[ -n "$p" ] && PIDS="$PIDS $p"
+[ "$i" -lt 25 ] && grep -qxF "$SRC" "$OSRC_HOME/watchsvc/run.lock/script" &&
+  ok "fallback restarts from the installed launcher even on a dev call" || no "fallback failed to recover"
 "$SRC" watcher uninstall >/dev/null 2>&1; sleep 0.5
 ! kill -0 "$p" 2>/dev/null && [ ! -d "$OSRC_HOME/watchsvc" ] && ok "uninstall stops the fallback loop" || no "fallback loop survived uninstall"
 "$SRC" watcher status >/dev/null 2>&1; [ "$?" = 3 ] && ok "status rc 3 when nothing watches" || no "status rc when down"
@@ -446,5 +464,40 @@ if [ -n "$jn" ]; then
 else no "no test lane with a nonzero offset found"; fi
 
 echo
+echo "=== watcher health and discovery ==="
+fresh 21
+out="$(S 'osrc_mc_cmd_hook brief; osrc_mc_cmd_hook doctor; osrc_mc_cmd_hook brief')"
+[ "$(grep -c 'watcher install' <<<"$out")" = 1 ] && [ ! -e "$OSRC_HOME/watchsvc" ] &&
+  ok "brief and doctor share a daily hint without installing" || no "daily hint [$out]"
+mkdir -p "$TMP/checkout/.git"; cp "$SRC" "$TMP/checkout/outsourcerer.sh"
+S "SCRIPT_PATH='$TMP/checkout/outsourcerer.sh'; _ws_install" >/dev/null 2>&1 &&
+  no "pinned a dev checkout" || ok "install rejects a dev checkout"
+mkdir -p "$HOME/.claude/.git"; S "_ws_install_path '$SRC'" && ok "a dotfiles repo around ~/.claude does not block install" || no "dotfiles repo refused"
+rmdir "$HOME/.claude/.git"
+printf '#!/bin/sh\necho "$*" >> "%s/launch.log"\n' "$TMP" > "$TMP/bin/launchctl"; chmod +x "$TMP/bin/launchctl"
+mac_watch() { PATH="$TMP/bin:$PATH" OSRC_WATCH_LAUNCHD_DIR="$TMP/agents" OSRC_WATCH_BACKEND=launchd "$SRC" watcher "$@"; }
+mac_watch install >/dev/null && grep -q bootstrap "$TMP/launch.log" && grep -q 'watchsvc/launch' "$TMP"/agents/*.plist &&
+  ok "launchd uses the stable launcher" || no "launchd install"
+out="$(mac_watch status)"; rc=$?
+[ "$rc" = 3 ] && [[ "$out" = *state=stale* ]] && [ -z "$(S '_ws_daily_hint')" ] &&
+  ok "a loaded unit alone proves no coverage and hides the install hint" || no "fake launchd status [$out]"
+mac_watch uninstall >/dev/null && grep -q bootout "$TMP/launch.log" && [ ! -e "$OSRC_HOME/watchsvc" ] &&
+  ok "launchd uninstall" || no "launchd cleanup"
+fresh 22; : > "$OSRC_HOME/watchsvc"
+out="$("$SRC" watcher status)"; rc=$?
+[ "$rc" = 3 ] && [[ "$out" = *state=broken* ]] && ! inst install >/dev/null &&
+  ok "unusable service directory fails install and reports broken" || no "unwritable status [$out]"
+fresh 23; mkdir -p "$OSRC_HOME/watchsvc/run.lock"
+S 'echo $$ > "$OSRC_HOME/watchsvc/run.lock/pid"; echo fixture > "$OSRC_HOME/watchsvc/run.lock/script"
+   _ws_tick() { :; }; OSRC_NOW=1000 _ws_cycle 2 && OSRC_NOW=1000 _ws_alive &&
+   ! OSRC_NOW=999 _ws_alive && ! OSRC_NOW=5000 _ws_alive &&
+   OSRC_NOW=5000 _ws_cycle 2 && OSRC_NOW=5000 _ws_alive' &&
+   ok "sleep, wake and backward jump need a new tick" || no "clock jump"
+S 'echo $$ > "$OSRC_HOME/watchsvc/run.lock/pid"; _ws_tick() { sleep 4; }
+   OSRC_NOW=5001 _ws_cycle 1 && ! OSRC_NOW=5001 _ws_alive &&
+   { _ws_tick() { :; }; OSRC_NOW=5002 _ws_cycle 2 && OSRC_NOW=5002 _ws_alive; }' &&
+   grep -q "rc 124" "$OSRC_HOME/watchsvc/service.log" &&
+   ok "hung tick loses coverage until a successful retry" || no "hung tick"
+
 echo "watchsvc: $pass passed, $fail failed"
 [ "$fail" = 0 ]

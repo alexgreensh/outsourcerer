@@ -260,7 +260,7 @@ b=$( HOME="$HB" bash -c '. "'"$SRC"'" >/dev/null 2>&1; have() { [ "$1" = claude 
 
 # cx: ChatGPT auth.json -> subscription; OPENAI_API_KEY -> metered; nothing -> unknown.
 mkdir -p "$HB/.codex"; printf '{"tokens":{"access_token":"x"}}' > "$HB/.codex/auth.json"
-b=$( HOME="$HB" bash -c '. "'"$SRC"'" >/dev/null 2>&1; osrc_lane_billing cx; osrc_lane_billing ci' )
+b=$( HOME="$HB" bash -c '. "'"$SRC"'" >/dev/null 2>&1; have() { [ "$1" = jq ]; }; osrc_lane_billing cx; osrc_lane_billing ci' )
 case "$b" in subscription$'\n'subscription) ok "r3 billing: cx + ci ChatGPT login -> subscription" ;; *) bad "r3 billing: cx/ci auth.json -> '$b'" ;; esac
 printf '{"OPENAI_API_KEY":"sk-x"}' > "$HB/.codex/auth.json"
 b=$( HOME="$HB" bash -c '. "'"$SRC"'" >/dev/null 2>&1; osrc_lane_billing cx; osrc_lane_billing ci' )
@@ -410,8 +410,7 @@ out="$( HOME="$HB" OSRC_HOME="$OSRC_HOME" bash -c '. "'"$SRC"'" >/dev/null 2>&1
   *) bad "r9 spend: claudex gate (rc=$rc): $(printf '%s' "$out" | head -4)" ;;
 esac
 # cx/ci auth.json: unproven shapes -> unknown -> refuse; api-key field -> metered -> refuse;
-# OAuth access_token -> subscription -> proceed. Real jq on PATH classifies; the codex
-# stub exits 99 so no CLI probe can rescue the unproven rows.
+# OAuth access_token without a CLI -> subscription -> proceed.
 mkdir -p "$HB/.codex"; printf '{}' > "$HB/.codex/auth.json"
 out="$( HOME="$HB" OSRC_HOME="$OSRC_HOME" bash -c '. "'"$SRC"'" >/dev/null 2>&1
   _osrc_spend_gate cx "" cxnative "r9 probe" 2>&1 </dev/null' )"; rc=$?
@@ -434,6 +433,7 @@ out="$( HOME="$HB" OSRC_HOME="$OSRC_HOME" bash -c '. "'"$SRC"'" >/dev/null 2>&1
 esac
 printf '{"tokens":{"access_token":"x"}}' > "$HB/.codex/auth.json"
 out="$( HOME="$HB" OSRC_HOME="$OSRC_HOME" bash -c '. "'"$SRC"'" >/dev/null 2>&1
+  have() { [ "$1" != codex ] && command -v "$1" >/dev/null; }
   _osrc_spend_gate cx "" cxnative "r9 probe" 2>&1 </dev/null; _osrc_spend_gate ci "" cxnative "r9 probe" 2>&1 </dev/null' )"; rc=$?
 [ $rc -eq 0 ] && ok "r9 spend: cx + ci ChatGPT auth.json -> proceed" || bad "r9 spend: cx/ci plan gate refused (rc=$rc): $(printf '%s' "$out" | head -4)"
 rm -rf "$HB/.codex"

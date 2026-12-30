@@ -47,7 +47,7 @@ function laneof(t,   i,n,A,j){
 # _OSRC_SCORE_AWK: single pass over tagged rows -> scored candidates + side channels.
 # Input tags: P|alias|resolved|lane|tier (pool), L|lane|aliases|disp|dbp|image|plan|clabel|windows,
 # B|permaslug|score|pin|pout (bench), R|resolved|slug (slug map), M|id|pin|pout (models pricing),
-# H|lane|mult (history), V|lane|resolved-or-* (plan lane that bills per use), D|resolved (denied), X|alias (excluded), T|name|val (limits tokens).
+# H|lane|mult (history), HM|lane|model|mult (history of one model, wins over H), V|lane|resolved-or-* (plan lane that bills per use), D|resolved (denied), X|alias (excluded), T|name|val (limits tokens).
 # Output: R|<9 score cols>|plan|measured, B|resolved|raw, N|C|conserve-note, N|L|limit-note, C|bench|total.
 _OSRC_SCORE_AWK='
 $1=="P"{ np++; pa[np]=$2; pr[np]=$3; pl[np]=$4; pt[np]=$5; next }
@@ -56,6 +56,7 @@ $1=="B"{ p=$2; if(!(p in bs)){ bseq[p]=++nb; bs[p]=$3; bpin[p]=$4; bpout[p]=$5 }
 $1=="R"{ if($3!="") rslug[$2]=$3; next }
 $1=="M"{ if(!($2 in mpin)){ mpin[$2]=$3; mpout[$2]=$4 } next }
 $1=="H"{ if($3 ~ /^[0-9.]+$/) hm[$2]=$3+0; hbf[$2]=$7+0; next }
+$1=="HM"{ if($4 ~ /^[0-9.]+$/) hmm[$2"|"$3]=$4+0; if($8=="revert") reverted[$2"|"$3]=1; next }
 $1=="D"{ deny[$2]=1; next }
 $1=="X"{ excl[$2]=1; next }
 $1=="V"{ bill[$2"|"$3]=1; next }
@@ -95,7 +96,8 @@ END{
     if(hit){ bc++; score=raw }
     else { score=((tier in px)?px[tier]:35); if(res in mpin){ pin=mpin[res]; pout=mpout[res] } }
     print "B|" res "|" score
-    m=((lane in hm)?hm[lane]:1.00); score=sprintf("%.4f",score*m)
+    rb=res; sub(/@[^@]*$/,"",rb); m=(((lane"|"rb) in hmm)?hmm[lane"|"rb]:((lane in hm)?hm[lane]:1.00)); score=sprintf("%.4f",score*m)
+    if((lane"|"rb) in reverted) print "N|R|" rb
     adj=0
     if(tier=="capable"){ adj+=8; if(eff=="high"||eff=="xhigh") adj+=2 }
     if(res=="kimi-k3" && dif=="hard" && cat=="reasoning") adj+=20
@@ -155,7 +157,7 @@ END{
 # _prof_mark/_prof_dump: micro-profiling for the advise hot path (debug flag _ADV_PROF).
 _prof_mark() {
   [ -z "${_ADV_PROF:-}" ] && return 0
-  local _n; _n="$(python3 -c 'import time;print(time.time())' 2>/dev/null)"
+  local _n; _n="$(python3 -I -c 'import time;print(time.time())' 2>/dev/null)"
   _prof_marks="${_prof_marks}${1}:$(awk -v a="$_n" -v b="$_prof_last" 'BEGIN{printf "%.3f", a-b}') "
   _prof_last="$_n"
 }
@@ -183,7 +185,7 @@ _adv_lane_id() {
 
 cmd_advise() {
   local _prof_last="" _prof_marks=""
-  [ -n "${_ADV_PROF:-}" ] && _prof_last="$(python3 -c 'import time;print(time.time())' 2>/dev/null)"
+  [ -n "${_ADV_PROF:-}" ] && _prof_last="$(python3 -I -c 'import time;print(time.time())' 2>/dev/null)"
   local do_refresh=0 json_out=0 legacy_out="${OSRC_ADVISE_LEGACY:-0}" task="" selection_effort="${OUTSOURCERER_EFFORT:-}"
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -338,28 +340,13 @@ $(_adv_bench_slug_rows "$_pool")
 "
   [ -z "${_ADV_PROF:-}" ] || _prof_mark slugs
 
-  # Local outcome history folded ONCE for every lane at this category (same math as _history_mult,
-  # grouped by lane instead of re-run per candidate). _hist_rows = "lane|mult|neff|peff|scope".
+  # Local outcome history folded ONCE for every lane at this category (lib/verdict.sh):
+  # _hist_rows = H rows per lane and HM rows per model on a lane, each ending in a newline.
   local -a _of=(); local _f _rk; _rk="$(_repo_key)"
   while IFS= read -r _f; do [ -n "$_f" ] && _of+=("$_f"); done < <(_outcomes_files)
   if [ "${#_of[@]}" -gt 0 ] && have jq; then
     _par_hist="$_par_root/.par-hist.$$"
-    ( jq -rR --arg cat "$category" --arg rk "$_rk" '
-      fromjson? // empty
-      | select(.event=="outcome" and .task_class==$cat and (.lane|type)=="string"
-             and (.outcome=="passed" or .outcome=="failed" or .outcome=="reverted" or .outcome=="blocked"))
-      | (try (.ts|fromdateiso8601) catch null) as $t | select($t != null)
-      | ((now - $t) / 86400) as $age | select($age <= 90)
-      | [ .lane, (if .repo_key==$rk then 1 else 0 end), (if $age<0 then 0 else $age end), (if .outcome=="passed" then 1 else 0 end), (.outcome|tostring), (.reason//""|tostring) ]
-      | @tsv' "${_of[@]}" 2>/dev/null | awk -F'\t' '
-      NF<4{next}
-      { l=$1; if($5=="blocked" && $6=="provider_error" && $3<=1) bf[l]++
-        if($5!="blocked"){ w=0.5^($3/60); tw[l]+=w; tp[l]+=w*$4; if($2==1){rw[l]+=w;rp[l]+=w*$4;rc[l]++} } }
-      END{ for(l in tw){ K=8;prior=0.70
-        if(rc[l]>=3 && rw[l]>=2.5){n=rw[l];s=rp[l];sc="repo"}else{n=tw[l];s=tp[l];sc="global"}
-        if(n<=0)continue
-        m=((K*prior)+s)/(prior*(K+n)); if(m<0.80)m=0.80; if(m>1.20)m=1.20
-        printf "H|%s|%.2f|%.2f|%.2f|%s|%d\n",l,m,n,s,sc,bf[l]+0 } }' >"$_par_hist" 2>/dev/null ) & _p_hist=$!
+    ( _history_fold "$category" "$_rk" "${_of[@]}" >"$_par_hist" 2>/dev/null ) & _p_hist=$!
   fi
   [ -z "${_ADV_PROF:-}" ] || _prof_mark history
 
@@ -403,7 +390,7 @@ $(_adv_bench_slug_rows "$_pool")
   [ -n "$_p_lim" ] && wait "$_p_lim"
   [ -n "$_par_lim" ] && [ -f "$_par_lim" ] && _limits_once="$(cat "$_par_lim")"
   [ -n "$_p_hist" ] && wait "$_p_hist"
-  [ -n "$_par_hist" ] && [ -f "$_par_hist" ] && _hist_rows="$(cat "$_par_hist")"
+  [ -n "$_par_hist" ] && [ -f "$_par_hist" ] && _hist_rows="$(cat "$_par_hist")"$'\n'   # without the newline the first deny/exclude row is glued on and lost
   wait "$_p_bill"; _bill_rows="$(cat "$_par_bill" 2>/dev/null)"
   rm -f "$_par_lim" "$_par_hist" "$_par_bill" 2>/dev/null
   [ "${OSRC_ADVISE_CONSERVE:-1}" != "0" ] && _adv_limits="$_limits_once"
@@ -465,7 +452,7 @@ $(_adv_bench_slug_rows "$_pool")
 
   # Demux the scored stream: results_p keeps the hidden plan column for the cohort pick;
   # results is the 9-col shape every downstream reader expects.
-  local _line _n
+  local _line _n _used_revert=""
   while IFS= read -r _line; do
     case "$_line" in
       R\|*) results_p="${results_p}${_line#R|}
@@ -473,6 +460,7 @@ $(_adv_bench_slug_rows "$_pool")
       B\|*) base_map="${base_map}${_line#B|}
 " ;;
       N\|C\|*) _n="${_line#N|C|}"; conserve_notes="${conserve_notes:+$conserve_notes; }$_n" ;;
+      N\|R\|*) _used_revert=1 ;;
       W\|*) _w_rows="${_w_rows}${_line}
 " ;;
       N\|L\|*) _n="${_line#N|L|}"
@@ -573,6 +561,7 @@ $(_adv_bench_slug_rows "$_pool")
       $1=="B" { raw[$2]=$3; next }
       $1=="M" { mpin[$2]=$3; mpout[$2]=$4; next }
       $1=="H" { hbf[$2]=$7+0; next }
+      $1=="HM" { next }
       $1=="K2"{ nr[$2]=nr[$2]" "$3; next }
       $1=="F" { fe=""; fb=$2
                 if (!($2 in nr) && match(fb, /@[^@]+$/)) { fe=substr(fb,RSTART+1); fb=substr(fb,1,RSTART-1) }
@@ -778,15 +767,12 @@ $(_adv_bench_slug_rows "$_pool")
     die "advise: every candidate lane is at/over OSRC_LANE_LIMIT_PCT (${_limit_notes}). Wait for a window reset, or set OSRC_LANE_LIMIT_GATE=0."
   fi
   [ -n "$rec_alias" ] || die "advise: no models found in the alias table to score"
+  [ -z "$_used_revert" ] || rec_reason="$rec_reason. Model history included a reverted landing for this kind of work"
 
   # Recompute the recommended model's history for the human/json explanation (raw + effective).
   # Pulled from the same _hist_rows map the scorer folded — one fold, no per-candidate re-query.
-  local _rh rec_mult rec_neff rec_peff rec_scope _rhrest _hl _rest
-  _rh=""
-  while IFS='|' read -r _htag _hl _rest; do
-    [ "$_hl" = "$rec_lane" ] && { _rh="$_rest"; break; }
-  done <<<"${_hist_rows:-}"
-  [ -n "$_rh" ] || _rh="1.00|0.00|0.00|none"
+  local _rh rec_mult rec_neff rec_peff rec_scope _rhrest
+  _rh="$(_history_pick "${_hist_rows:-}" "$rec_lane" "$rec_resolved")"
   rec_mult="${_rh%%|*}"; _rhrest="${_rh#*|}"; rec_neff="${_rhrest%%|*}"; _rhrest="${_rhrest#*|}"; rec_peff="${_rhrest%%|*}"; rec_scope="${_rh##*|}"
   case "$rec_mult" in ''|*[!0-9.]*) rec_mult="1.00" ;; esac
   local rec_pct; rec_pct="$(awk -v m="$rec_mult" 'BEGIN{printf "%+.0f", (m-1)*100}')"

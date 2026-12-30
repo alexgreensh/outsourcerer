@@ -34,6 +34,7 @@ _osrc_bench_usage() {
 usage: outsourcerer bench routing [--model LANE:MODEL] [--task a,b] [--run] [--spend-ok] [--out FILE] [--secs N]
   Same tasks, one named model (default cc:opus) vs routing (advise). Dry run unless --run.
   Paid (metered/unknown) lanes need --spend-ok with --run. Tasks: lib/bench-routing/.
+       outsourcerer bench sharing [--seed N] [--run --budget CALLS] [--resume ID | --cancel ID]
 EOF
 }
 
@@ -142,8 +143,9 @@ cmd_bench() {
   local sub="${1:-}"; shift || true
   case "$sub" in
     routing) ;;
+    sharing) python3 -I -B -X utf8 "$_OSRC_BENCH_DIR/../bench_sharing.py" "$_OSRC_BENCH_SELF" "$OSRC_HOME" "$@"; return ;;
     ""|-h|--help|help) _osrc_bench_usage; return 0 ;;
-    *) echo "bench: unknown bench '$sub' (have: routing)" >&2; _osrc_bench_usage; return 2 ;;
+    *) echo "bench: unknown bench '$sub' (have: routing, sharing)" >&2; _osrc_bench_usage; return 2 ;;
   esac
   local spec="cc:opus" only="" run=0 spend=0 out="" secs=900
   while [ $# -gt 0 ]; do

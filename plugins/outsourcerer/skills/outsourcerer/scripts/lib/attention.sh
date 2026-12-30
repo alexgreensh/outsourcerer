@@ -85,7 +85,7 @@ _fleet_ls_group() {
     [(.display_name // .task_summary // .job_id // .session_id // "(unnamed)"),(.kind // .harness // "-"),
      (if ((.observed_model // "")|length)>0 then .observed_model elif ((.requested_model // "")|length)>0 then .requested_model else (.lane // "-") end),
      (.state_label // .state // "unknown"),(.status_age // 0),(.started_at // 0),(.cwd // "-"),
-     (.attention // attn_fleet),(.self // 0)]
+     ((.attention // attn_fleet) + (if .main then "  \(.main.name) · \(.main.state) · \(.main.opener) · \(.main.opened_at) · \(.main.purpose)" else "" end)),(.self // 0)]
     | map(tostring | gsub("[[:cntrl:]]"; " ")) | @tsv')
   printf '\n'
 }

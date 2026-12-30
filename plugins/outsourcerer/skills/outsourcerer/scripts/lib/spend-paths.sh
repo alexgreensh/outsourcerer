@@ -33,7 +33,7 @@ _osrc_session_lane() {
 # relaunch exactly like a session start, then relaunch. A refusal dies before the
 # pane is touched.
 _osrc_session_relaunch_gated() {
-  [ -n "${OSRC_SPEND_NEXT:-}" ] || OSRC_SPEND_NEXT="$0 --spend-ok session control relaunch"
+  [ -n "${OSRC_SPEND_NEXT:-}" ] || OSRC_SPEND_NEXT="$(_osrc_q "$0") --spend-ok session control relaunch"
   _osrc_spend_gate "$(_osrc_session_lane "$2")" "$3" "$2" "session relaunch (a new process; consent covers one command)" || return 1
   _session_control_relaunch "$@"
 }
@@ -55,10 +55,10 @@ _osrc_session_model_gate() {
   [ -n "$name" ] && _exclude_refuse "$name" "session model"
   prov="$(_session_record "${SESSION_NAME:-}" 2>/dev/null | cut -f1)"
   if [ -n "$prov" ] && [ "${PROVIDER_EXPLICIT:-0}" = 1 ] && [ "$(_osrc_session_lane "${PROVIDER:-}")" != "$(_osrc_session_lane "$prov")" ]; then
-    die "session model refused: --provider ${PROVIDER:-} does not match session '${SESSION_NAME:-}', which runs $prov. Nothing was switched. Drop --provider:  $0 session model${name:+ $(printf '%q' "$name")}"
+    die "session model refused: --provider ${PROVIDER:-} does not match session '${SESSION_NAME:-}', which runs $prov. Nothing was switched. Drop --provider:  $(_osrc_q "$0") session model${name:+ $(_osrc_q "$name")}"
   fi
   prov="${prov:-${PROVIDER:-}}"
-  [ -n "${OSRC_SPEND_NEXT:-}" ] || OSRC_SPEND_NEXT="$0 --spend-ok session model${name:+ $(printf '%q' "$name")}"
+  [ -n "${OSRC_SPEND_NEXT:-}" ] || OSRC_SPEND_NEXT="$(_osrc_q "$0") --spend-ok session model${name:+ $(_osrc_q "$name")}"
   _osrc_spend_gate "$(_osrc_session_lane "$prov")" "$name" "$prov" "session model switch"
 }
 # _osrc_or_member_gate <model> -> delegate_cc / delegate_codex judge EVERY OpenRouter chain member
@@ -66,7 +66,7 @@ _osrc_session_model_gate() {
 # failure the chain escalates to the next metered model, which must be judged and shown too, so a
 # consent bound to the first model never covers a different one (torture-room arch F6).
 _osrc_or_member_gate() {
-  [ -n "${OSRC_SPEND_NEXT:-}" ] || OSRC_SPEND_NEXT="$0 --spend-ok run -m $(printf '%q' "${1:-}")"
+  [ -n "${OSRC_SPEND_NEXT:-}" ] || OSRC_SPEND_NEXT="$(_osrc_q "$0") --spend-ok run -m $(_osrc_q "${1:-}")"
   _osrc_spend_gate or "${1:-}" openrouter "OpenRouter chain model ${1:-} (consent names one model)"
 }
 
@@ -112,7 +112,9 @@ _osrc_loop_needs_approval() {
     *) return 1 ;;
   esac
   echo "[loop $1] $2: attempt $4 was not launched: a spend/cap gate needs your approval (nothing spent, no attempt counted). Approve with --spend-ok on the loop; each attempt's consent binds to that attempt's own lane/model." >&2
-  [ "$1" = escalate ] && [ "${OSRC_SPEND_OK:-0}" = 1 ] && echo "[loop escalate] --spend-ok covers only the rungs you named on the command line (-m / --ladder); a default-ladder rung asks first. The NEXT below names the ladder." >&2
+  if [ "$1" = escalate ]; then
+    echo "[loop escalate] --spend-ok covers only the rungs you named at launch. On resume it covers the saved rung only (${RUNGS[$rung]})." >&2
+  fi
   printf 'needs approval: %s\n' "${ev#EVENT approval * * }" > "$3/last_fail" 2>/dev/null || true
   printf '%s\n' "$(( $4 - 1 ))" > "$3/attempt" 2>/dev/null || true
   _osrc_event approval "loop:$2" "${ev#EVENT approval * * }" "$5" spend
@@ -139,7 +141,7 @@ _osrc_fanout_preflight() {
     { [ -n "$p" ] || [ "${PROVIDER_EXPLICIT:-0}" = 1 ]; } && _pf_provider=(--provider "${p:-$PROVIDER}")
     [ "$flag" = 1 ] && _pf_spend=(--spend-ok)
     [ -n "$m" ] && _pf_args+=(-m "$m"); _pf_args+=("fanout preflight")
-    r="$(OSRC_SPEND_OK= OSRC_CLOUD_ACK=1 OUTSOURCERER_DEPTH=0 OSRC_PROVIDER_ARG="${OSRC_PROVIDER_ARG:-0}" OSRC_PROVIDER_INJECTED="$(( ${#_pf_provider[@]} / 2 ))" \
+    r="$(OSRC_SPEND_OK= OUTSOURCERER_DEPTH=0 OSRC_PROVIDER_ARG="${OSRC_PROVIDER_ARG:-0}" OSRC_PROVIDER_INJECTED="$(( ${#_pf_provider[@]} / 2 ))" \
          OSRC_SPEND_NEXT="${OSRC_SPEND_NEXT:-}" _osrc_bg_preflight "$eng")" \
       || die "fanout: refusing to launch -- member ${labels[$i]} (${p:-$PROVIDER}${m:+ / $m}) failed the route preflight (spend/cap/dispatch, see above). Nothing was started."
     [ "$(printf '%s' "$r" | cut -d'|' -f5)" = 1 ] && asked=1
@@ -300,15 +302,4 @@ _osrc_pane_new() {
 _osrc_escalate_spend_ok() {
   [ "${OSRC_SPEND_OK:-0}" = 1 ] || return 0
   if [ -n "${ladder_arg:-}" ] || { [ -n "${model:-}" ] && [ "${1:-}" = 0 ]; }; then printf '%s' --spend-ok; fi
-}
-
-# _osrc_escalate_next <rung> -> the NEXT for an escalate rung the gate refused. An unnamed rung
-# refused under --spend-ok gets a NEXT that names the whole ladder, so the consent then covers it.
-# No output but the NEXT: the caller evaluates it for every attempt.
-_osrc_escalate_next() {
-  if [ "${OSRC_SPEND_OK:-0}" = 1 ] && [ -z "$(_osrc_escalate_spend_ok "${1:-}")" ]; then
-    printf '%q ' "$0" --spend-ok loop escalate --ladder "${_ladcsv:-}" --check "${check:-}" --max "${max:-}" --max-minutes "${maxmin:-0}" --per-tier "${pertier:-}" --verb "${verb:-edit}" -- "${task:-}"
-    return 0
-  fi
-  printf '%s' "${OSRC_SPEND_NEXT:-$0 --spend-ok loop escalate}"
 }

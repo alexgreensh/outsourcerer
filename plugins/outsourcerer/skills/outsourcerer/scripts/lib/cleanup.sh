@@ -387,7 +387,7 @@ _osrc_cleanup_verdict() {
       # whose result was collected, or past the 3-day TTL. A blocked or
       # still-running loop's state file is evidence, not trash.
       local lst
-      lst="$(cat "$OSRC_HOME/loops/$sess/state" 2>/dev/null)"
+      lst="$(_loop_state "$OSRC_HOME/loops/$sess")"
       case "$lst" in
         success|done)
           _osrc_job_collected "$sess" \
@@ -497,7 +497,7 @@ _osrc_cleanup_remote_branches() {
     [ "$(_osrc_review_verdict_for "$id" "$head" 2>/dev/null)" = BLOCK ] || _osrc_review_item_closed_merged "$id" "$head" 2>/dev/null || continue
     names="$(jq -r '.poll_branch // .branch' "$f")"   # the branch the lane actually pushed: a missing target fails the whole push
     url="$(jq -r 'if .transport=="gh" then "https://github.com/" + .url + ".git" else .url end' "$f" 2>/dev/null)"
-    echo "  OFFER  remote branches of lane $id (yours to delete): git push $(printf '%q' "$url") --delete $(printf '%q' "$names")"
+    echo "  OFFER  remote branches of lane $id (yours to delete): git push $(_osrc_q "$url") --delete $(_osrc_q "$names")"
   done
 }
 
@@ -612,20 +612,20 @@ _osrc_cleanup_apply() {
 
 _osrc_cleanup_ack() {
   have jq 2>/dev/null || die "cleanup --ack needs jq"
-  local items ah n_ask
+  local items ah n_ask ack tmp
   items="$(_osrc_cleanup_items --no-size)"
   n_ask="$(printf '%s' "$items" | jq -s '[.[]|select(.verdict=="ASK")]|length' 2>/dev/null)"; n_ask="${n_ask:-0}"
   [ "${n_ask:-0}" -gt 0 ] || { echo "[outsourcerer] cleanup: no ASK items — nothing to acknowledge."; return 0; }
   ah="$(_osrc_cleanup_ask_hash "$items")"
   mkdir -p "$(_osrc_cl_root)" 2>/dev/null || die "cannot create $(_osrc_cl_root)"
-  printf '%s\n' "$ah" > "$(_osrc_cl_ack)"
+  ack="$(_osrc_cl_ack)"
+  [ -n "$ah" ] && [ ! -d "$ack" ] && [ ! -L "$ack" ] || die "cleanup: cannot save acknowledgment at $ack"
+  tmp="$(mktemp "$ack.XXXXXX")" || die "cleanup: cannot create acknowledgment"
+  printf '%s\n' "$ah" > "$tmp" && mv -f "$tmp" "$ack" || die "cleanup: cannot save acknowledgment at $ack"
   echo "[outsourcerer] cleanup: ASK list acknowledged. New leftovers will re-block launches below the disk launch floor until reviewed."
 }
 
-# ---- supervisor hook ------------------------------------------------------------
-
-# _osrc_cleanup_tick_run -> one scan + conditional apply + ASK wake. Runs detached
-# from the heartbeat so lsof/du never stall the beacon.
+# Detached so lsof and du never stall the heartbeat.
 _osrc_cleanup_tick_run() {
   have jq 2>/dev/null || return 0
   local free_kb items n_ask n_safe ah last_alerted alert_dir
@@ -949,7 +949,7 @@ cmd_gc() {
   case "$cap" in 0) ;; *[!0-9]*|'') cap=20 ;; esac
   type _osrc_tmp_sweep >/dev/null 2>&1 && _osrc_tmp_sweep   # lib/tmp_sweep.sh
   [ -d "$OSRC_JOBS" ] || { echo "[outsourcerer] no jobs to gc."; return 0; }
-  local removed=0 skipped=0 checked=0 kept=0 d st mtime now cutoff
+  local removed=0 skipped=0 checked=0 kept=0 d st mtime now cutoff skip_trim= warning
   now=$(date +%s)
   cutoff=$(( now - days * 86400 ))
   for d in "$OSRC_JOBS"/*/; do
@@ -980,6 +980,12 @@ cmd_gc() {
       skipped=$((skipped+1)); continue
     fi
     if [ "$mtime" -lt "$cutoff" ]; then
+      local owner="${d%/}"
+      if ! warning="$(_osrc_folder preserve-job "${owner##*/}" ${skip_trim:+--skip-trim} 2>&1)"; then
+        [ -z "$warning" ] || printf '%s\n' "$warning" >&2
+        skipped=$((skipped+1)); continue
+      fi
+      if [ -n "$warning" ]; then printf '%s\n' "$warning" >&2; skip_trim=1; fi
       rm -rf "$d"
       removed=$((removed+1))
     else

@@ -1,0 +1,258 @@
+"""Compare docs/STATE-MACHINES.md with the states the code writes. Prints one line per problem.
+
+usage: state_map.py <map.md> <scripts-dir>
+"""
+import ast
+import pathlib
+import re
+import sys
+
+WORD = r"([a-z][a-z_-]*\??)"
+JSON_STATE = r'(?<!check)\.state *= *\\?"' + WORD + r'\\?"'
+# How each machine writes its state in the code.
+WRITES = {
+    "survival": r'\["state"\] = "' + WORD + '"',
+    "fleet_main": r'_main_state ' + WORD + r'|(?P<expired>keep = retained_mains\(mains\))',
+    "fleet_message": r'_main_receipt ' + WORD + r'|(?P<expired>os\.unlink\(path\))',
+    "drive": r'\btransition\("' + WORD + r'"\)',
+    "repro": r'\btransition\("' + WORD + r'"\)',
+    "main_wait": r'wait\["phase"\] = "' + WORD + '"',
+    "watcher": r'\b_ws_state=' + WORD + r'\b',
+    "screen_cache": (r'(?P<fresh>mv -f "\$pf\.\$\$" "\$pf")'
+                     r'|(?P<stale>hub/cache/scr/\.wanted)'),
+    "export": (r'(?P<warming>self\.warming = True)|(?P<running>self\.export_lock\.acquire)'
+               r'|(?P<cached>self\.cache = data)|(?P<failed>self\.export_error = msg)'),
+    "probe": (r'(?P<fresh>mv -f "\$f\.\$\$" "\$f")|(?P<failed>"ok":false)'
+              r'|(?P<stale>_osrc_probe_refresh_bg "\$id")|(refresh_failed):'),
+    "proof_stamp": r'(?P<passed>\bok=true)|(?P<failed>\bok=false)',
+    "session_consent": r"printf '(granted):",
+    "wake": r'(?P<queued>_state_append "\$OSRC_WAKE_QUEUE")|(?P<acked>_state_append "\$OSRC_WAKE_ACK")',
+    "connection": r'S\.(dead) = true',
+    "cleanup_ack": r'cleanup/(ask-ack)',
+    "reminder": r'hub/(card-nag)|underused\.(seen)',
+    "escalation": r'\bstatus(?::| = )"' + WORD + '"',
+    "landing": r'_land_json ' + WORD + r'|verdict:"(conflict|landed)"|\.delivered=\\"' + WORD + r'|\.(land_intent)=',
+    "done_cache": r'\bstate=' + WORD,
+    "registry": r'_session_registry_append (?:start|effort|end) \S+ \S+ \S+ ' + WORD,
+    "obligation": r'state:"(pending)"|_obligation_append "\$\w+" "\$\w+" ' + WORD,
+    "inbox": r'\$1\.(read)\b',
+    "screen": r'(?:_osrc_scr_set |OSRC_SCR_STATE=)' + WORD,
+    "allowance": r'\bstate=' + WORD,
+    "park": r'_posture_set "\$lane" "(down)"',
+    "limit_claim": r'_osrc_limit_claim "\$id" ' + WORD,
+    "disk_pause": r'\.(resuming)\.|_osrc_disk_keepalive "\$jd" "(paused)\b',
+    "cleanup": r"printf '([A-Z]+)\\t",
+    "orch_view": r'\bstate=' + WORD,
+    "project_report": r"(?<=\|)" + WORD + r"(?=[|)])",
+    "shipping": r'''(?:\["status"\] = |["']?status["']?:\s*)["']''' + WORD,
+    "refresh": r"dataset\.state = '" + WORD,
+    "advice": r'(?:\\nstatus=|meta\.update\(status=")' + WORD,
+    "remote_check": r'\.check(?:\.state=|=\{[^}]*?state:)"' + WORD + '"',
+    "owner": r'(?P<owned>: > "\$OSRC_HOME/owners/\$s/\$1")',
+    "owner_view": r"(?:printf '|_OLS_ST=)" + WORD + r"\b",
+    "stop_guard": r'decision:"' + WORD + '"',
+    "send_queue": r'\.(msg|sending)\b',
+    "cloud_start": r'\$\d\.(orphan)\b',
+    "proof_round": r'\.(stopped) = \(\.fails >= \$max\)',
+    "lease": r'(?P<held>holder:\$h,ttl:\$ttl,until:)',
+    "plan_mode": r'\.mode = "' + WORD + r'"|_pa_enroll "\$[^"]+" (on|check)\b',
+    "plan_view": r'\bPA_ST=' + WORD,
+    "team": r'team\["state"\] = "' + WORD + '"',
+    "team_worker": r'worker\["state"\] = "' + WORD + '"',
+    "acp_session": r'\bsession\.state = "' + WORD + r'"',
+    "t3": r'phase\(job, info, "' + WORD + r'"|state, note = "' + WORD + r'"',
+    "discovery": r'\bresult\["state"\] = "' + WORD + r'"',
+    "hub_answer": r'\breturn "' + WORD + r'"',
+    "difference": r'coverage\["assignment"\] = "' + WORD + r'"',
+    "finding": r'"finding": "' + WORD + '"',
+    "bench_sharing": r'run\["state"\] = "' + WORD + '"',
+    "room_lifetime": r"\broomState = '" + WORD + "'",
+    "room_record": r"\brecordState = '" + WORD + "'",
+    "room_notice": r"\bnoticeState = '" + WORD + "'",
+    "room_member": r"\.memberState = '" + WORD + "'",
+    "room_invite": r"\.inviteState = '" + WORD + "'",
+    "room_message": r"\.messageState = '" + WORD + "'",
+    "room_question": r"(?:questionState:\s*|question\(key, name, )'" + WORD + "'",
+    "room_agent": r"\bagentState\s*(?:=(?!=)|:)\s*'" + WORD + "'",
+    "consent": r'\bOSRC_CLOUD_CONSENT=' + WORD + r'\b',
+    "sweep": r'\bstate = "' + WORD + r'"',
+    "inventory": r'row\["group"\] = "' + WORD + r'"',
+    "folder": r'\b\w+\["state"\]\s*=\s*"' + WORD + r'"',
+    "waitfor": r'record\["state"\] = "' + WORD + r'"',
+    "observation": r'verdict = "' + WORD + '"',
+    "admission": r'_osrc_admit_record ' + WORD + r'\b',
+    "devin_harvest": r'_dv_harvest_warn ' + WORD + r'\b',
+    "load_plan": r'\bstate = "' + WORD + r'"|\breturn "' + WORD + r'", \w+, ""',
+    "card": r'\bstatus="' + WORD + r'"',
+    "job": r'echo "?' + WORD + r'"? > "\$(?:jd|1)/status"',
+    "loop_ladder": r'data\["phase"\] = "' + WORD + r'"',
+    "loop": r"(?:\bstate=\"" + WORD + r"\"|printf '" + WORD + r"\\n' > \"\$(?:d|ldir)/state\")",
+    "verdict": r"printf '?(passed|failed|blocked)\b",
+    "task": JSON_STATE,
+    "rules": r'\["state"\] = "' + WORD + r'"',
+    "decision_memory": r'\bstate = "' + WORD + r'"',
+    "review": JSON_STATE,
+    "sent": JSON_STATE + r'|(?P<local>_bg_on="")',
+    "hosted": JSON_STATE + r'|_mhost_end "\$id" ' + WORD,
+    "lane": r"printf (live|ready|done|failed|gone)\b",
+}
+# Only these functions count, where the same words mean something else in the rest of the file.
+INSIDE = {"loop": {"cmd_loop", "cmd_loop_escalate", "_loop_claim", "_loop_ladder_launch", "_loop_ladder_open"},
+          "hub_answer": {"answer_state"}, "project_report": {"cmd_hub_report"}}
+# Lines that write some machine's state; a file with one must be on the map.
+ANY_WRITE = re.compile(
+    r'\.(?:state|status|phase)\s*=(?!=)|[{,]\s*["\x27]?(?:state|status|phase)["\x27]?\s*:\s*["$]'
+    r'|(?:echo|printf)[^|#]*>+\s*["\x27]?[^ \n;]+/(?:state|status|phase)\b'
+    r'|(?:\\n|\b)(?:state|status|phase)=["\x27]?[a-z][a-z_-]*\b')
+FIELD = r'(?:state|status|phase|\w+_(?:state|status|phase)|\w+(?:State|Status|Phase))'
+JS_WRITE = re.compile(
+    rf'''(?:\b{FIELD}|\[\s*['"]{FIELD}['"]\s*\])\s*(?:=|\?\?=|\|\|=|&&=)(?!=|>)'''
+    rf'''|[{{,]\s*(?:['"]{FIELD}['"]|{FIELD})\s*:'''
+    rf'''|\.set\s*\(\s*['"]{FIELD}['"]\s*,'''
+    r'''|\b(?:append|write)File(?:Sync)?\s*\([^,;]*?['"\x60/](?:state|status|phase)['"\x60]''')
+JS_EXT = {".js", ".mjs", ".cjs"}
+HEAD = re.compile(r"<!-- machine: (\w+); files: ([^;]+); start: (\S+); final: ([^;]*?)(?:; derived: ([^;]*?))? -->")
+
+
+def python_writer(source):
+    """Distinguish stores from lookups, comparisons, annotations and comments."""
+    def field(name):
+        return isinstance(name, str) and re.fullmatch(FIELD, name)
+
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Dict) and any(field(getattr(k, "value", None)) for k in node.keys):
+            return True
+        if isinstance(node, ast.keyword) and field(node.arg):
+            return True
+        if isinstance(getattr(node, "ctx", None), ast.Store):
+            if isinstance(node, ast.Attribute) and field(node.attr):
+                return True
+            if isinstance(node, ast.Name) and field(node.id):
+                return True
+            if isinstance(node, ast.Subscript):
+                key = node.slice
+                if sys.version_info < (3, 9) and isinstance(key, ast.Index):
+                    key = key.value
+                if field(getattr(key, "value", None)):
+                    return True
+        if isinstance(node, ast.Call):
+            call = getattr(node.func, "attr", getattr(node.func, "id", ""))
+            if call in {"write_text", "write_bytes", "open", "setattr", "setdefault"}:
+                if call == "open" and not any(
+                        isinstance(v, ast.Constant) and isinstance(v.value, str) and re.fullmatch("[wax][bt+]?", v.value)
+                        for v in node.args + [kw.value for kw in node.keywords]):
+                    continue
+                if any(isinstance(n, ast.Constant) and isinstance(n.value, str)
+                       and field(n.value.rsplit("/", 1)[-1]) for n in ast.walk(node)):
+                    return True
+    return False
+
+
+def writes_state(path):
+    if path.suffix == ".py":
+        return python_writer(path.read_text(encoding="utf-8"))
+    if path.suffix in JS_EXT:
+        source = path.read_text(encoding="utf-8")
+        source = re.sub(r'(?m)^\s*//[^\n]*|/\*[\s\S]*?\*/', '', source)
+        return JS_WRITE.search(source)
+    return any(ANY_WRITE.search(line) for line in code_lines(path))
+
+
+def code_lines(path):
+    text = path.read_text(encoding="utf-8", errors="replace")
+    return [line for line in text.splitlines() if not line.lstrip().startswith("#")]
+
+
+def written(machine, files):
+    found = set()
+    for path in files:
+        function = ""
+        for line in code_lines(path):
+            opened = re.match(r"def (\w+)\(" if path.suffix == ".py" else r"(\w+)\(\)", line)
+            function = opened[1] if opened else function
+            if machine in INSIDE and function not in INSIDE[machine]:
+                continue
+            if machine == "project_report" and not line.strip().startswith('case "$st" in'):
+                continue
+            for match in re.finditer(WRITES[machine], line):
+                # Named captures identify a file marker or a field instead of a literal state.
+                if match.lastgroup:
+                    found.add(match.lastgroup)
+                else:
+                    found.update(group for group in match.groups() if group)
+    return found
+
+
+def rows(block):
+    for line in block.splitlines():
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        if line.startswith("|") and len(cells) == 4 and cells[0] != "From" and not cells[0].startswith("-"):
+            yield cells
+
+
+def check(doc, scripts):
+    text = doc.read_text(encoding="utf-8")
+    sources = list(scripts.glob("*.sh")) + sorted(
+        p for p in (scripts / "lib").rglob("*") if p.suffix in JS_EXT | {".py", ".sh"} and p.is_file())
+    functions = set(re.findall(r"^(\w+)\(\)", "\n".join(
+        p.read_text(encoding="utf-8", errors="replace") for p in sources if p.suffix == ".sh"), re.M))
+    heads = list(HEAD.finditer(text))
+    problems = [f"{name}: machine missing from the map" for name in WRITES if name not in {h[1] for h in heads}]
+    for head in heads:
+        name, start, final, derived = head[1], head[3], set(head[4].split()), set((head[5] or "").split())
+        if name not in WRITES:
+            problems.append(f"{name}: no rule for finding its writes")
+            continue
+        end = text.find("\n## ", head.end())
+        table = list(rows(text[head.end(): end if end > 0 else len(text)]))
+        states = {start} | final | {row[0] for row in table} | {row[2] for row in table}
+        files = [scripts / f for f in head[2].split()]
+        code = written(name, files)
+        owners = functions.copy()
+        for path in files:
+            if path.suffix in JS_EXT:
+                owners.update(re.findall(r"^\s*(?:export )?(?:async )?function (\w+)\(", path.read_text(encoding="utf-8"), re.M))
+            if path.suffix == ".py":
+                source = path.read_text(encoding="utf-8")
+                owners.update(re.findall(r"^\s*(?:async )?def (\w+)\(", source, re.M))
+                if name == "folder":
+                    # Saving new merge evidence appends a claim without changing its state.
+                    documented = {row[3].strip("`") for row in table}
+                    for body in re.split(r"(?m)^def ", source)[1:]:
+                        writer = body.partition("(")[0]
+                        if re.search(r"(?m)^ +append\(stream,", body) and writer not in documented:
+                            problems.append(f"folder: journal writer '{writer}' missing from the map")
+        problems += [f"{name}: the code writes '{s}', the map does not have it" for s in sorted(code - states)]
+        problems += [f"{name}: the map has '{s}', nothing writes it" for s in sorted(states - code - derived)]
+        reached, left = {start}, True
+        while left:
+            left = {row[2] for row in table if row[0] in reached} - reached
+            reached |= left
+        problems += [f"{name}: '{s}' cannot be reached from '{start}'" for s in sorted(states - reached)]
+        exits = {row[0] for row in table if row[2] != row[0]}
+        if final:
+            problems += [f"{name}: '{s}' has no way out and is not final" for s in sorted(states - exits - final)]
+        for row in table:
+            owner = row[3].strip("`")
+            if owner not in owners:
+                problems.append(f"{name}: {row[0]} -> {row[2]} names '{owner}', which is not a function")
+    mapped = {file for head in heads for file in head[2].split()}
+    notes = text.partition("\n## Readers and displays\n")[2].partition("\n## ")[0]
+    readers = set(re.findall(r"^- `([^`]+)` (?:reads|displays|copies|reports) \S.+$", notes, re.M))
+    for path in sources:
+        relative = path.relative_to(scripts).as_posix()
+        if relative not in mapped and relative not in readers:
+            try:
+                writer = writes_state(path)
+            except SyntaxError as error:
+                problems.append(f"{relative}: cannot inspect state writes: {error}")
+                continue
+            if writer:
+                problems.append(f"{relative}: writes a state and is not on the map")
+    return problems
+
+
+if __name__ == "__main__":
+    found = check(pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]))
+    print("\n".join(found) or "OK")
+    sys.exit(1 if found else 0)

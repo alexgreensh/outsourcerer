@@ -9,17 +9,17 @@
 # tier banners (for every tier), and stderr diagnostics never initialize a job.
 _delegate_has_model_output() { # <out.log> <progress>
   local log="$1" progress="${2:-}"
-  [ -s "$progress" ] && grep -aqE '^OSRC::(PROGRESS|PLAN|BLOCKED|NEED_INPUT|DONE)' "$progress" 2>/dev/null && return 0
+  local dir; dir="$(dirname "$log")"
+  [ -s "$progress" ] && [ -n "$(_job_marker "$dir" name "$progress")" ] && return 0
   [ -f "$log" ] || return 1
+  if grep -aqF 'OSRC::' "$log" && [ -n "$(_job_marker "$dir" name "$log")" ]; then return 0; fi
   awk '
     /^[[:space:]]*$/ { next }
-    # POSITIVE 1: our own orchestrator progress markers (same set the progress-file check accepts)
-    /OSRC::(PROGRESS|PLAN|BLOCKED|NEED_INPUT|DONE)/ { found=1; exit }
     # POSITIVE 2: explicit assistant role provenance
     /"role"[[:space:]]*:[[:space:]]*"assistant"/ { found=1; exit }
     # POSITIVE 3: real token/content stream event TYPES (NOT bare "message", NOT lifecycle)
     /"type"[[:space:]]*:[[:space:]]*"(content_block_delta|content_block_start|output_text|output_text_delta|assistant_message|agent_message|model_output|item\.completed)"/ { found=1; exit }
-    # From here down: definitely-not-output. Skip diagnostics/lifecycle/chatter, never set found.
+    /OSRC::/ { next }
     /^>>>[[:space:]]/ { next }
     /^[[:space:]]*tier=[^,[:space:]]+([,[:space:]]|$)/ { next }
     /^[[:space:]]*(ERROR|ERR|FATAL|WARN|WARNING)(:|[[:space:]])/ { next }
@@ -90,7 +90,15 @@ _agy_fs_activity() {
 # _supervise <job-dir> <stall_warn> <stall_kill> <hard_timeout> -- <cmd...>
 # Byte-growth watchdog + OSRC:: semantic layer + exit contract (0 done / 2 done? / 3 blocked /
 # 124 timeout / 125 wedged / other = delegate rc).
-_supervise() { _supervise_run "$@"; local rc=$?; _osrc_slots_release "$1"; return "$rc"; }   # its slot: lib/job_slots.sh
+_supervise() {
+  _supervise_run "$@"; local rc=$?
+  _osrc_slots_release "$1"
+  if [ -f "$1/team.json" ]; then
+    _team_record finish "${1##*/}"
+    if [ "$(_osrc_cashcap_get "$1" .applied)" = true ]; then _osrc_cashcap_spent "$1" >/dev/null; fi
+  fi
+  return "$rc"
+}
 _supervise_run() {
   local jd="$1" warn="$2" kill_after="$3" hard="$4"; shift 4
   [ "${1:-}" = "--" ] && shift
@@ -99,6 +107,9 @@ _supervise_run() {
   # because it can contain tool output. The chmod is best-effort for the same reason as the
   # directory mode: a filesystem without permission bits cannot be made to express one.
   _mkdir_private "$jd"
+  if [ -n "${OSRC_MARK:-}" ]; then
+    printf '%s\n' "$OSRC_MARK" > "$jd/mark" || { echo failed > "$jd/status"; return 1; }
+  fi
   : > "$jd/out.log"; chmod 600 "$jd/out.log" 2>/dev/null || true
   # One cap for the whole machine (lib/job_slots.sh): may wait here, before the clock of this job starts.
   _osrc_slots_wait "$jd" || true
@@ -126,6 +137,12 @@ _supervise_run() {
   if [ -n "$_ccr" ]; then
     echo failed > "$jd/status"; printf 'cash-cap-refused: %s\n' "$_ccr" > "$jd/reason" 2>/dev/null || true; echo 1 > "$jd/exit"
     printf '>>> [cash-cap] job %s refused before launch: %s\n' "${jd##*/}" "$_ccr" >&2; return 1
+  fi
+  if [ -f "$jd/team.json" ]; then
+    if ! _team_arm "$jd"; then
+      echo failed > "$jd/status"; echo team-policy-refused > "$jd/reason"; echo 1 > "$jd/exit"; return 1
+    fi
+    set -- python3 -I "$_OSRC_FACTORY_DIR/lib/team_guard.py" serve "$jd" "$@"
   fi
   local _mon=0; case "$-" in *m*) _mon=1 ;; esac
   [ "$_mon" = 1 ] || set -m
@@ -172,6 +189,9 @@ _supervise_run() {
   fi
   # Signal trap: kill the delegate tree if the supervisor is signaled.
   trap '_kill_job "$jd" "$pid"; _osrc_slots_release "$jd"; echo interrupted > "$jd/status"; printf "interrupted:signal\n" > "$jd/reason" 2>/dev/null || true; exit 130' TERM INT
+  if [ -f "$jd/t3-job" ]; then
+    trap '_kill_job "$jd" "$pid"; _osrc_slots_release "$jd"; printf "T3 watcher interrupted. Use resume %s.\n" "${jd##*/}" > "$jd/progress"; exit 130' TERM INT
+  fi
   # Exploration-spiral guard: a mutating verb that reads/greps forever grows the log, so the
   # byte-growth timer never trips. Track WRITES too. First expose "exploring?" so it can be steered;
   # if it then remains both write-free AND output-silent for another bounded window, stop it as a
@@ -251,11 +271,13 @@ _supervise_run() {
     # EVENT limit + wrap-up NEXT (deduped per job+spec inside _osrc_cap_poll); the job is never
     # killed for it — "no new work" is enforced by the session-send gate and the pre-launch gate.
     _osrc_cap_poll "$(basename "$jd")" "$_jlane" "$_jmodel"
+    # Killing this CLI cannot stop T3. Request a stop at the deadline and keep observing.
+    if [ "$_jlane" = t3 ] && [ -s "$jd/t3.json" ]; then _t3_tick "$jd" "$hard" "$((now - t0))"; continue; fi
     # Cash cap: 80% warns once, 100% asks for a wrap-up note, then parks the job (rc 3, status blocked).
     if declare -F _osrc_cashcap_poll >/dev/null; then _osrc_cashcap_poll "$jd" "$pid" || return $?; fi
     if [ "$size" -gt "$last_size" ]; then
       last_size=$size; last_change=$now
-      grep -a -E 'OSRC::(PROGRESS|PLAN|BLOCKED|NEED_INPUT|DONE)' "$jd/out.log" 2>/dev/null | tail -1 > "$jd/progress"
+      _job_marker "$jd" > "$jd/progress"
       case "$(cat "$jd/status" 2>/dev/null)" in
         stalled?) echo running > "$jd/status" ;;
         # A WRITE clears exploring? for edit/yolo (their deliverable IS a file write, so a write-free
@@ -537,13 +559,30 @@ _supervise_run() {
       echo "[outsourcerer] WARN job $(basename "$jd"): no output for ${idle}s (kill at ${kill_after}s)" >&2
     fi
   done
-  wait "$pid"; local rc=$?; echo "$rc" > "$jd/exit"
+  local rc=0
+  wait "$pid" || rc=$?
+  if [ -f "$jd/team.json" ] && [ -s "$jd/lead.exit" ]; then rc="$(cat "$jd/lead.exit")"; fi
+  if [ "$_jlane" = t3 ] && _t3_pending "$jd"; then
+    printf 'T3 disconnected. Use resume %s to reconnect.\n' "${jd##*/}" > "$jd/progress"; return 2
+  fi
+  _supervise_finish "$jd" "$rc"
+}
+
+_supervise_finish() {
+  local jd="$1" rc="$2"
+  echo "$rc" > "$jd/exit"
   # `cancel` kills the delegate out of band and writes `canceled` as the authoritative terminal state.
   # When the loop above exits on that kill, don't overwrite it with a post-mortem verdict (`failed`/
   # `done?`) — that would misreport a user cancel as a provider failure in the outcome ledger.
   # The marker, not the word: cancel writes the word only after its kill, which this loop can outrun.
   if _osrc_job_cancel_requested "$jd"; then _osrc_job_mark_canceled "$jd"; return "$rc"; fi
   [ "$(cat "$jd/status" 2>/dev/null)" = canceled ] && return "$rc"
+  if [ -f "$jd/team.json" ] && [ "$(jq -r .state "$jd/team.json")" = expired ]; then
+    echo timeout > "$jd/status"; echo team-deadline > "$jd/reason"; echo 124 > "$jd/exit"; return 124
+  fi
+  if [ "$rc" != 0 ] && [ -f "$jd/t3-let-go" ]; then
+    echo failed > "$jd/status"; echo 't3-let-go: unconfirmed, may still be running in T3' > "$jd/reason"; return "$rc"
+  fi
   # The delegate stopped on its own after a cash-cap wrap-up request: that is a park, not a finish.
   if declare -F _osrc_cashcap_finish >/dev/null && _osrc_cashcap_finish "$jd"; then return 3; fi
   # A clean process exit is not a successful delegation when it emitted only launcher/disclosure
@@ -566,7 +605,9 @@ _supervise_run() {
   # sentence, so a delegate that finishes and then echoes that reminder would be graded on the echo and
   # its completed work reported as blocked. Same class as the print-mode and truncation scans: a
   # signature matched anywhere in a log is one the delegate can forge just by quoting it.
-  local last; last="$(_last_marker "$jd/out.log")"
+  local last terminal
+  terminal="$(_job_marker "$jd" terminal)"
+  last="${terminal#OSRC::}"; last="OSRC::${last%%[!A-Z_]*}"
   case "$last" in
     OSRC::BLOCKED|OSRC::NEED_INPUT)
       echo blocked > "$jd/status"
@@ -574,8 +615,7 @@ _supervise_run() {
       # `blocked` verdict carries its reason. Bounded + best-effort: fall back to a marker token
       # if no trailing text is extractable. The reason file is private to the job dir (600).
       local _btxt
-      _btxt="$(grep -aoE 'OSRC::(BLOCKED|NEED_INPUT)(#[0-9A-Fa-f]+)?[[:space:]].+' "$jd/out.log" 2>/dev/null | tail -1 \
-              | sed -E 's/^OSRC::(BLOCKED|NEED_INPUT)(#[0-9A-Fa-f]+)?[[:space:]]*//' | cut -c1-200)"
+      _btxt="$(printf '%s\n' "$terminal" | sed -E 's/^[^[:space:]]+[[:space:]]*//' | cut -c1-200)"
       [ -n "$_btxt" ] || _btxt='blocked:delegate-marker'
       printf '%s\n' "$_btxt" > "$jd/reason" 2>/dev/null || true
       return 3 ;;

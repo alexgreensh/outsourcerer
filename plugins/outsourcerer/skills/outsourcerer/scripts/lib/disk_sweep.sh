@@ -1,0 +1,73 @@
+# Folder claims live separately from pause records and the cleanup manifest.
+_osrc_folder() {
+  python3 -I "$_OSRC_FACTORY_DIR/lib/disk_sweep.py" "$OSRC_HOME" "$@"
+}
+
+_osrc_inventory() {
+  python3 -I "$_OSRC_FACTORY_DIR/lib/disk_scan.py" "$OSRC_HOME" "$@"
+}
+
+_osrc_sweep_tick() {
+  if declare -F _loop_tick >/dev/null; then _loop_tick; fi
+  [ -f "$OSRC_HOME/disk-claims/sweep.on" ] || return 0
+  ( set -m; nohup python3 -I "$_OSRC_FACTORY_DIR/lib/disk_pass.py" "$OSRC_HOME" _tick \
+      </dev/null >/dev/null 2>&1 7>&- 8>&- 9>&- & ) 2>/dev/null || true   # a sandbox may refuse the new group; the shell says so on stderr
+}
+
+_osrc_sweep() {
+  local _OL_SELF="" _OL_SELF_KIND=""
+  case "$#:${1:-}" in
+    0:|1:off) ;;
+    1:on)
+      if [ ! -t 0 ] || [ ! -t 1 ] || [ "${OUTSOURCERER_DEPTH:-0}" != 0 ] ||
+         [ -n "${_PA_KEEPER:-}${OSRC_JOB_DIR:-}${OSRC_TASK_REF:-}" ] || _osrc_lane_self; then
+        echo "disk sweep on requires a person's terminal outside a lane or plan." >&2
+        return 2
+      fi ;;
+    *) echo "usage: disk sweep [on|off]" >&2; return 2 ;;
+  esac
+  python3 -I "$_OSRC_FACTORY_DIR/lib/disk_pass.py" "$OSRC_HOME" "$@"
+}
+
+_osrc_disk_dispatch() {
+  case "${1:-status}" in
+    sweep) shift; _osrc_sweep "$@" ;;
+    claim|release|check) _osrc_folder "$@" ;;
+    watch|unwatch|scan|adopt) _osrc_inventory "$@" ;;
+    build-dir) shift; _osrc_disk_build_dir "$@" ;;
+    status)
+      [ "$#" -eq 0 ] || shift
+      if [ "$#" -eq 0 ]; then _osrc_disk_cmd status || return; fi
+      _osrc_inventory status "$@" ;;
+    resume) _osrc_disk_cmd resume ;;
+    help|-h|--help)
+      cat <<'EOF'
+disk claim PATH --for WHY --until job:ID|session:ID|merged:BRANCH|tag:NAME|date:ISO|idle:DAYS
+disk check PATH     Show the current claim, state and reason as JSON.
+disk release PATH   End the claim and leave the folder in place.
+disk build-dir [--until COND]   Print a new claimed path. Defaults to the current job or session.
+disk watch ROOT     Include this project folder in future scans.
+disk unwatch ROOT   Stop watching this exact path, even if it is gone.
+disk scan           List build output and worktrees. Nothing is removed.
+disk sweep          Preview the next pass, including reasons and known sizes.
+disk sweep on|off   Enable or stop removal of eligible claimed build output. Default off.
+disk adopt PATH --until COND   Claim a watched folder with an end condition.
+disk status         Show free space, measured gains, decisions and growth.
+disk resume         Resume paused lanes.
+Add --json to watch, unwatch, scan, adopt or status for machine-readable output.
+EOF
+      ;;
+    *) echo "disk: claim | check | release | build-dir | watch | unwatch | scan | sweep | adopt | status | resume" >&2; return 2 ;;
+  esac
+}
+
+_osrc_disk_build_dir() {
+  if [ "$#" -gt 0 ]; then _osrc_folder build-dir "$@"; return; fi
+  local _OL_SELF="" _OL_SELF_KIND="" until=""
+  if _osrc_lane_self && [ "$_OL_SELF_KIND" = lane ]; then
+    if [ -d "$OSRC_JOBS/$_OL_SELF" ]; then until="job:$_OL_SELF"
+    else until="session:$_OL_SELF"; fi
+  fi
+  [ -n "$until" ] || { echo "disk build-dir: --until is required outside a job or session" >&2; return 2; }
+  _osrc_folder build-dir --until "$until"
+}

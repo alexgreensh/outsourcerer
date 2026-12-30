@@ -240,8 +240,8 @@ _osrc_fp_escalation_write() {
 _osrc_fp_escalation_approve() {
   local f; f="$(ls -1 "$(_plan_dir "$1")/escalations/$2"-r*.json 2>/dev/null | sed 's/.*-r\([0-9]*\)\.json$/\1 &/' | sort -n | tail -1 | cut -d' ' -f2-)"
   [ -n "$f" ] && [ -f "$f" ] || return 0
-  _osrc_fp_jq --arg a "$3" --arg at "$(_factory_now)" 'if .status != "pending" then . else .status = "approved"
-    | .approved = true | .by = "captain (task release)" | .answer = $a | .approved_at = $at end' \
+  _osrc_fp_jq --arg a "$3" --arg by "${4:-unknown}" --arg at "$(_factory_now)" 'if .status != "pending" then . else .status = "approved"
+    | .approved = true | .by = $by | .answer = $a | .approved_at = $at end' \
     "$f" > "$f.tmp" 2>/dev/null && mv -f "$f.tmp" "$f" 2>/dev/null || rm -f "$f.tmp"
 }
 
@@ -318,7 +318,7 @@ _task_worker_prompt() {
 _ff_next_default() {
   _task_list "$1" | _ff_jq -r '[.[] | select(.state == "held" and ((.hold.default // "") | test("\\S"))
       and ((.hold.until_epoch // 0) | type == "number") and (.hold.until_epoch // 0) > 0
-      and (((.hold.risk // "") as $r | $r == "" or $r == "reversible" or $r == "safe")))]
+      and (.hold.person_only != true) and (((.hold.risk // "") as $r | $r == "" or $r == "reversible" or $r == "safe")))]
     | sort_by(.hold.until_epoch) | first // empty | "\(.hold.until_epoch | floor) \(.id)"' 2>/dev/null
 }
 
@@ -331,11 +331,11 @@ _ff_apply_defaults() {
   for tid in $(_task_list "$plan" | _ff_jq -r --argjson now "$now" '.[]
       | select(.state == "held" and ((.hold.default // "") | test("\\S")) and ((.hold.until_epoch // 0) | type == "number")
                and (.hold.until_epoch // 0) > 0 and (.hold.until_epoch // 0) <= $now
-               and (((.hold.risk // "") as $r | $r == "" or $r == "reversible" or $r == "safe"))) | .id'); do
+               and (.hold.person_only != true) and (((.hold.risk // "") as $r | $r == "" or $r == "reversible" or $r == "safe"))) | .id'); do
     d="$(_task_get "$plan" "$tid" | _ff_jq -r '.hold.default // ""')"
     FACTORY_EVENT_NOTE="no answer by the deadline; used the default: $d" _task_update "$plan" "$tid" \
       'if .state != "held" or ((.hold.until_epoch // 0) > $now) or (.hold.until_epoch // 0) <= 0 or (.hold.default // "") == "" then error("moved")
-       else .state = "todo" | .hold.answer = .hold.default | .hold.defaulted = true | .hold.until_epoch = 0 end' \
+       else .state = "todo" | .hold.answer = .hold.default | .hold.answered_by = "default" | .hold.defaulted = true | .hold.until_epoch = 0 end' \
       --argjson now "$now" >/dev/null 2>&1 || continue
     printf '  %s: nobody answered by the deadline, so it goes ahead with the default: %s\n' "$tid" "$d"
   done
@@ -397,11 +397,10 @@ _ff_dispatch() {   # <plan> <max-parallel>
     fi
     # Model: skip one the exclude list now names; the stored fallbacks keep the stage's intent.
     m="$(_ff_next_model "$t" dispatch)"
-    if [ "$m" != "$(printf '%s' "$t" | _ff_jq -r '.model // ""')" ]; then
+    if [ "$m" != "$(printf '%s' "$t" | _ff_jq -r '.model // ""')" ] && ! { declare -F _swarm_is_judge >/dev/null && _swarm_is_judge "$t"; }; then
       _task_update "$plan" "$tid" 'if .state != "todo" then error("moved") else . end | .model = $m' --arg m "$m" >/dev/null 2>&1 \
         && printf '  %s: model %s is excluded now; using %s\n' "$tid" "$(printf '%s' "$t" | _ff_jq -r '.model // "(none)"')" "${m:-whatever the router picks}"
     fi
-    declare -F _swarm_judge_apply >/dev/null && m="$(_swarm_judge_apply "$plan" "$tid" "$t" "$m")"   # judges from another family
     if [ "$(printf '%s' "$t" | _ff_jq -r '.require_verdict // false')" = true ]; then
       target="$(_ff_review_target "$t" "$(_task_list "$plan")")"
       if [ -n "$target" ]; then
@@ -411,6 +410,7 @@ _ff_dispatch() {   # <plan> <max-parallel>
       fi
     fi
     out="$( _task_dispatch "$plan" "$tid" 2>&1 )"; rc=$?
+    printf '%s\n' "$out" | grep -F "  $tid: review family" >&2 || true
     if [ "$rc" -eq 0 ]; then
       active=$((active + 1))
       printf '  %s: started job %s\n' "$tid" "$(printf '%s' "$out" | tail -1)"
@@ -462,6 +462,9 @@ _ff_review_failed() (
   # This pass's verdict line; the reason stored at the last hold only when the captain asks for a redo.
   if [ "$who" = captain ]; then r="$(printf '%s' "$v" | _ff_jq -r '.verdict_failed.reason // ""')"
   else r="${_FF_VERDICT_LINE#VERDICT: FAIL}"; r="${r# - }"; fi
+  if [ "$who" != captain ] && [ -n "$r" ]; then
+    printf -- '- %s\n' "$r" | _rules finding "$(_task_file "$plan" "$vt")" || echo "Review rule learning failed." >&2
+  fi
   [ -n "$r" ] || r="no reason given"
   answer="$(printf '%s' "$v" | _ff_jq -r '.hold.answer // ""')"
   # The build under review: the reviewer's direct dependencies that are build (ship) tasks.
@@ -502,7 +505,7 @@ _ff_review_failed() (
   br="$(printf '%s' "$t" | _ff_jq -r '.branch // ""')"; head="$(printf '%s' "$t" | _ff_jq -r '.head_sha // ""')"
   note="A reviewer ($vt) did not pass your previous attempt: $r"
   [ -n "$answer" ] && note="$note
-The captain adds: $answer"
+Answer from $(printf '%s' "$v" | _ff_jq -r '.hold.answered_by // "unknown"'): $answer"
   note="$note
 Full review: $out"
   [ -n "$br" ] && note="$note
@@ -526,7 +529,7 @@ That build was redone. Review the new attempt from scratch, and check that this 
      | .review_rounds = $rr | .attempt_base = ([(.attempts // 0), ((.jobs // []) | length)] | max)' \
     --arg note "$vnote" --argjson rr "$rounds")" || return 1
   _ff_pair_commit "$plan" "$t" "$nt" "$v" "$nv" || return 1
-  [ "$who" != captain ] || _osrc_fp_escalation_approve "$plan" "$vt" "$answer"
+  [ "$who" != captain ] || _osrc_fp_escalation_approve "$plan" "$vt" "$answer" "$(printf '%s' "$v" | _ff_jq -r '.hold.answered_by // "unknown"')"
   _ff_event "$plan" "$vt" review-failed "redo $target: $r"
   printf '  %s: reviewer said FAIL (%s); %s goes back for a redo, then %s reviews again\n' "$vt" "$r" "$target" "$vt"
   _FF_MOVED=1

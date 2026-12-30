@@ -17,7 +17,7 @@ BIN="$TMP/bin"; mkdir -p "$BIN"
 printf '#!/usr/bin/env bash\nexit 0\n' > "$BIN/tmux"; chmod +x "$BIN/tmux"   # no panes: identity comes from OSRC_JOB_DIR
 export PATH="$BIN:$PATH"
 for _v in $(env | sed -En 's/^((CLAUDE_|OSRC_|TMUX)[A-Za-z0-9_]*)=.*/\1/p'); do
-  case "$_v" in OSRC_HOME) ;; *) unset "$_v" 2>/dev/null || true ;; esac
+  case "$_v" in OSRC_HOME|OSRC_MAC_LOAD_MAX_PC|OSRC_FACTORY_LANE_MB) ;; *) unset "$_v" 2>/dev/null || true ;; esac
 done
 unset _v
 
@@ -67,8 +67,62 @@ task pj t4 '{"id":"t4","state":"todo","model":"sol","deps":["t1"],"fallback":["s
 m="$(_swarm_judge_apply pj t3 "$(_task_get pj t3)" sol 2>/dev/null)"
 eq "$m" opus "reviewer over openai builders is dispatched on opus"
 eq "$(jq -r .model "$OSRC_HOME/plans/pj/tasks/t3.json")" opus "the switch is stored on the task"
-jq -e '.judge_family_note | test("openai")' "$OSRC_HOME/plans/pj/tasks/t3.json" >/dev/null && ok "the task records why the judge moved" || bad "no judge_family_note"
+jq -e '.judge_family_note | test("inputs unknown, planned openai")' "$OSRC_HOME/plans/pj/tasks/t3.json" >/dev/null && ok "the task records why the judge moved" || bad "no judge_family_note"
 eq "$(_swarm_judge_apply pj t4 "$(_task_get pj t4)" sol 2>/dev/null)" sol "a non-judge stage is never moved"
+
+echo "== automatic review family =="
+# On the old code t5 stays empty, every guard case lacks a reason, and
+# task show has no family evidence even when the final job differs.
+mkdir -p "$OSRC_JOBS/build" "$OSRC_JOBS/check"
+printf '{"model":"opus"}\n' > "$OSRC_JOBS/build/meta.json"
+OSRC_JOB_DIR="$OSRC_JOBS/build" _job_child=1 _swarm_record_route sol
+task pj t1 '{"id":"t1","state":"done","model":"opus","job":"build","deps":[]}'
+task pj t2 '{"id":"t2","state":"done","actual_model":"gemini-pro","deps":[]}'
+review_task='{"id":"t5","plan":"pj","title":"review","state":"todo","shape":"scout","model":"","deps":["t1","t2"]}'
+task pj t5 "$review_task"
+pick_review() (
+  local PROVIDER=devin
+  _fallback_shortlist() { printf '%s\n' 'sol|gpt-5.6-sol|cx' 'gemini-pro|gemini-pro|gm' 'sonnet|sonnet|cc' 'opus|opus|cc'; }
+  _model_excluded() { [ "$guard" = excluded ] && [ "$1" = opus ]; }
+  _fallback_lane_ready() { [ "$guard" != missing ]; }
+  _osrc_harness_detected() { [ "$guard" != logout ]; }
+  _osrc_limit_gate() { [ "$guard" != limit ] || exit 9; }
+  _osrc_cap_gate() { [ "$guard" != cap ] || exit 9; }
+  _quota_gate() { [ "$guard" != quota ]; }
+  osrc_lane_billing() { case "$guard" in unknown|metered) echo "$guard" ;; *) echo subscription ;; esac; }
+  _osrc_account_select() { :; }
+  _swarm_judge_apply pj t5 "$(_task_get pj t5)" "${1:-}" 2>"$TMP/family-note"
+)
+guard=clear
+eq "$(pick_review)" opus "default sees the hop and both input families and skips the weaker outsider"
+eq "$(_task_get pj t5 | jq -r .builder_family)" 'openai google' "job route wins over requested model"
+for guard in missing logout limit cap quota excluded unknown metered; do
+  task pj t5 "$review_task"
+  result="$(pick_review)"
+  [ -z "$result" ] && grep -q 'no ready other family' "$TMP/family-note" \
+    && ok "$guard leaves the router in control with a reason" || bad "$guard: $result / $(cat "$TMP/family-note")"
+done
+guard=clear
+task pj t5 "$(jq '.title="audit" | .require_verdict=true | .model="sol" | .model_pinned=false' <<<"$review_task")"
+eq "$(pick_review sol)" opus "an unpinned verdict reviewer gets a new family without a fallback list"
+task pj t5 "$(jq '.title="audit" | .judge=true | .model="sol" | .fallback=["sol"]' <<<"$review_task")"
+[ "$(pick_review sol)" = sol ] && grep -q 'pinned sol' "$TMP/family-note" && ok "a flow primary alone is pinned" || bad "singleton flow pin"
+task pj t5 "$(jq '.judge=true | .model="terra"' <<<"$review_task")"
+[ "$(pick_review terra)" = terra ] && grep -q 'pinned terra' "$TMP/family-note" && ok "explicit pin is noted" || bad "pin lost or silent"
+[ -z "$(pick_review '')" ] && grep -q 'terra is excluded now' "$TMP/family-note" && ok "a pin never brings an excluded model back" || bad "excluded pin restored"
+task pj t5 "$review_task"
+[ -z "$(OSRC_REVIEW_OTHER_FAMILY=0 pick_review)" ] && grep -q 'choice off' "$TMP/family-note" && ok "opt out is visible" || bad "switch ignored"
+task pj t5 "$(jq '.deps+=["t99"]' <<<"$review_task")"
+[ -z "$(pick_review)" ] && grep -q 'input family unknown' "$TMP/family-note" && ok "missing input stays unknown" || bad "missing builder guessed"
+task pj t5 "$(jq '.judge=true | .builder_family="openai google" | .job="check" | .state="done" | .model="opus"' <<<"$review_task")"
+printf '{"model":"opus","actual_model":"terra"}\n' > "$OSRC_JOBS/check/meta.json"
+eq "$(_task_cli_show t5 --plan pj --json | jq -r .review_family)" 'same family' "task show follows a reviewer hop too"
+eq "$(_swarm_hub_note check '' pj/t5)" ' · Review family: same family' "Mission Control shows the same plan fact"
+eq "$(_swarm_fields 'openai unknown' opus | jq -r .review_family)" unknown "partial input evidence cannot prove independence"
+eq "$(_swarm_fields openai mystery | jq -r .review_family)" unknown "an unknown alias never proves independence"
+task pj t5 "$review_task"
+result="$( _task_update() { return 1; }; pick_review sol )"
+[ "$result" = sol ] && grep -q 'could not check' "$TMP/family-note" && ok "failed write preserves dispatch" || bad "failed family update did not preserve the pick"
 
 echo "== flows carry the flags =="
 REPO="$TMP/repo"; mkdir -p "$REPO"; git -C "$REPO" init -q; git -C "$REPO" -c user.email=t@t -c user.name=t commit -q --allow-empty -m init

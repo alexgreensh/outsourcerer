@@ -174,6 +174,35 @@ for c in "$(printf 'true\nfalse')" "$(printf 'true\nmax: 5')"; do
   case "$out" in *"could not save whole"*) [ ! -s "$DELEGATE_LOG" ] && ok "an old record with a cut value is refused ($n)" || bad "delegate ran before the refusal" ;; *) bad "wrong refusal: $out" ;; esac
 done
 
+# ---------------------------------------------------------------------------------------------
+# A killed loop has a way out, and a loop has one runner at a time (docs/STATE-MACHINES.md).
+# ---------------------------------------------------------------------------------------------
+kd="$OSRC_HOME/loops/killed-one"
+bash -c 'src="$1" home="$2" del="$3"; set --; . "$src" >/dev/null 2>&1; export OSRC_HOME="$home"; SCRIPT_PATH="$del"; _new_job_id() { printf killed-one; }
+  cmd_loop verify -m fake --max 3 --check "sleep 5.1; false" "get killed"' _ "$SRC" "$OSRC_HOME" "$SCRIPT_PATH" >/dev/null 2>&1 &
+kp=$!
+for _ in $(seq 100); do [ -f "$kd/attempt" ] && break; sleep 0.1; done
+[ "$(_loop_state "$kd")" = running ] && ok "a live loop reads running" || bad "live loop reads '$(_loop_state "$kd")'"
+out="$( ( cmd_loop resume killed-one --max 5 ) 2>&1 )" && bad "a live loop was resumed"
+case "$out" in *"state: running"*) ok "a live loop cannot be resumed" ;; *) bad "live resume said: $out" ;; esac
+kill -9 "$kp" 2>/dev/null; wait "$kp" 2>/dev/null
+case "$(cmd_loop status)" in *"killed-one"*" interrupted "*) ok "a killed loop reads interrupted" ;; *) bad "killed loop status: $(cmd_loop status | grep killed-one)" ;; esac
+_loop_meta_set "$kd" check true
+( cmd_loop resume killed-one ) >/dev/null 2>&1
+[ "$(cat "$kd/state")|$(cat "$kd/attempt")" = "success|1" ] && ok "a killed loop resumes at the attempt it never finished" || bad "resume after a kill: $(cat "$kd/state")|$(cat "$kd/attempt")"
+
+old_loop old-dead true; echo running > "$OSRC_HOME/loops/old-dead/state"
+[ "$(_loop_state "$OSRC_HOME/loops/old-dead")" = running ] && ok "an older loop without a saved process stays running while it is fresh" || bad "fresh old loop called dead"
+touch -t 202601010000 "$OSRC_HOME/loops/old-dead"/* "$OSRC_HOME/loops/old-dead"
+[ "$(_loop_state "$OSRC_HOME/loops/old-dead")" = interrupted ] && ok "after a day without a write it reads interrupted" || bad "stale old loop still running"
+
+cd1="$OSRC_HOME/loops/claim-race"; mkdir -p "$cd1"; echo blocked > "$cd1/state"; : > "$TMP/wins"; cps=""
+for _ in 1 2 3 4; do
+  bash -c 'src="$1" home="$2" d="$3" w="$4"; set --; . "$src" >/dev/null 2>&1; export OSRC_HOME="$home"; _loop_claim "$d" && { echo won >> "$w"; sleep 4; }' _ "$SRC" "$OSRC_HOME" "$cd1" "$TMP/wins" >/dev/null 2>&1 & cps="$cps $!"
+done
+wait $cps
+[ "$(grep -c won "$TMP/wins")" = 1 ] && ok "of four resumes at once, one runs" || bad "$(grep -c won "$TMP/wins") claims won"
+
 echo
 echo "RESULT: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

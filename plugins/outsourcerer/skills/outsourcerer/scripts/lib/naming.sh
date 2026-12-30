@@ -6,6 +6,9 @@
 #                                           as the name it stands for.
 #   _osrc_names_help                     -> the alias block printed at the end of --help.
 #
+#   _osrc_help_only <verb> [args...]     -> prints a launching verb's help when the args ask for it (rc 0),
+#                                           so `bg --help` can never start a job on the word "--help".
+#
 # The table (alias -> canonical):
 #   checkin                -> brief            (the session-start check-in)
 #   advisors               -> second-opinion   (ask two cheap models; they disagree -> escalate)
@@ -61,4 +64,27 @@ Names to hold (old names keep working):
   Ask the advisors:  advisors "<question>"  (= second-opinion)
   Other hosts:       connect codex|droid|cursor|hermes|devin   (= parity-<host>, parity)
 EOF
+}
+
+_osrc_help_only() {
+  local verb="$1" a; shift
+  case "$verb" in
+    run|explore|research|edit|yolo|bg|fanout|crew|continue|cont|image|second-opinion) ;;
+    session) [ "${1:-}" = start ] || return 1 ;;
+    *) return 1 ;;
+  esac
+  for a in "$@"; do
+    case "$a" in
+      --) return 1 ;;   # what follows is task text
+      -h|--help)
+        printf 'usage: outsourcerer %s [flags] "<task>"   Nothing was started.\n' "${verb/#session/session start}"
+        awk -v v="$verb" 'NR > 1 && !/^#/ { exit }
+          /^#   [a-z]/ { split($2, n, /[|[]/); on = 0; for (i in n) if (n[i] == v) on = 1 }
+          !/^#    ? ? ? *[^ ]/ { on = 0 }
+          on { sub(/^# ?/, ""); print }' "$0"
+        echo 'All commands: outsourcerer --help'
+        return 0 ;;
+    esac
+  done
+  return 1
 }

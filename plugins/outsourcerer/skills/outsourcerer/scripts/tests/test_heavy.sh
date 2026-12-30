@@ -16,6 +16,7 @@ export OSRC_HOME="${TMPDIR%/}/osrc-test-L10h-home-$$"
 export HOME="$OSRC_HOME/fakehome"
 mkdir -p "$OSRC_HOME" "$HOME"
 export OSRC_HEAVY_LOCK_WAIT=5
+unset OSRC_MAC_LOAD_MAX_PC   # readings are stubbed here, so the shipped limit applies
 
 . "$SRC" >/dev/null 2>&1
 SCRIPT_PATH="$SRC"

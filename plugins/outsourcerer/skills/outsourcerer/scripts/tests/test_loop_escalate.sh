@@ -11,16 +11,15 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SRC="$HERE/../outsourcerer.sh"
 [ -f "$SRC" ] || { echo "FAIL: cannot find $SRC"; exit 1; }
 
-TMP="$(mktemp -d)"; export OSRC_HOME="$TMP"
+TMP="$(mktemp -d)"; export HOME="$TMP" OSRC_HOME="$TMP"
 trap 'rm -rf "$TMP"' EXIT
 pass=0; fail=0
 ok(){ echo "PASS: $1"; pass=$((pass+1)); }
 bad(){ echo "FAIL: $1"; fail=$((fail+1)); }
 
-# Source the script with the main dispatcher stripped, so cmd_loop/_escalate_ladder/die are defined.
-sed '/^[[:space:]]*main "\$@"[[:space:]]*$/d' "$SRC" > "$TMP/src.sh"
-set +e; . "$TMP/src.sh" >/dev/null 2>&1; set +e
-. "$(dirname "$SRC")/lib/loop_meta.sh"   # the copy above has no lib/ beside it
+OSRC_SOURCED=1
+. "$SRC" >/dev/null 2>&1
+unset OSRC_SOURCED
 
 # Mock delegate: records the -m model it was called with (one per line) and bumps a counter, so
 # tests can prove WHICH tier ran. Captures the foreground contract; optionally emits BLOCKED or
@@ -185,12 +184,12 @@ grep -q "$(basename "$_ld")" <<<"$out" \
   && ok "loop status surfaces the escalate loop alongside verify loops" \
   || bad "loop status does not list the escalate loop"
 
-# 16. `loop resume` refuses escalate loops: the rung position and per-tier stall budget are not
-#     saved, so resuming would silently grade a fresh ladder against old feedback.
+# 16. `loop resume` continues an escalate loop from its saved tier (test_loop_resume). The ladder, check
+#     and budget are fixed at the start, so a resume that tries to raise one is refused.
 e="$( ( cmd_loop resume "$(basename "$_ld")" --max 9 ) 2>&1 )"
-[ $? -ne 0 ] && grep -qi 'escalate' <<<"$e" \
-  && ok "loop resume refuses an escalate loop, saying why" \
-  || bad "resume of an escalate loop was not refused"
+[ $? -ne 0 ] && grep -q 'ladder, check and budget are fixed' <<<"$e" \
+  && ok "loop resume refuses a raised budget on an escalate loop, saying why" \
+  || bad "a raised budget was not refused: $e"
 
 # 17. The guidance names the new shape with its use-case, so picking it never requires reading
 #     the source.

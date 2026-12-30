@@ -110,9 +110,8 @@ _osrc_hub_lane_job() { # <id> -> lane json or nothing
   local st meta verb prov model lane cwd wt br task_ref reason note ds
   st="$(_osrc_hub_job_state "$id")"
   meta="$jd/meta.json"
-  # One read of the launch record, not one per field (six forks per job, a hundred jobs per export).
   IFS=$'\x1f' read -r prov model lane verb wt br <<EOF
-$(jq -r '[(.provider // ""), (.model // ""), (.lane // .provider // ""), (.verb // ""), (.worktree // ""), (.branch // "")] | map(tostring | gsub("[\n\r\u001f]"; " ")) | join("\u001f")' "$meta" 2>/dev/null)
+$(jq -r '[(.provider // ""), (.actual_model // .model // ""), (.lane // .provider // ""), (.verb // ""), (.worktree // ""), (.branch // "")] | map(tostring | gsub("[\n\r\u001f]"; " ")) | join("\u001f")' "$meta" 2>/dev/null)
 EOF
   _OSRC_LL=""; type _osrc_hub_lane_label >/dev/null 2>&1 && _osrc_hub_lane_label "$lane"
   task_ref=""; [ ! -f "$jd/task_ref" ] || IFS= read -r task_ref < "$jd/task_ref"
@@ -125,18 +124,19 @@ EOF
   local mstat="${mapped%%|*}"; mapped="${mapped#*|}"; local mpct="${mapped%%|*}"; note="${mapped#*|}"
   note="$(_osrc_hub_note "$note")"
   case "$mstat" in Building|Paused) local pn; pn="$(_osrc_disk_paused_note "$id" 2>/dev/null)" && { mstat=Paused; note="$pn"; } ;; esac   # the exact floor, never a generic "paused; paused"
-  local short="${task_ref:-}"
+  local short="${task_ref:-}" team=null
+  note="$note$(_swarm_hub_note "$id" "" "$task_ref" 2>/dev/null)"
+  [ ! -f "$jd/team.json" ] || team="$(_team_view "$id" json)"
   [ -n "$short" ] || short="${lane:-$prov} ${verb:-run} ${id##*-}"
-  jq -cn --arg id "$id" --arg short "$short" --arg status "$mstat" --arg pct "$mpct" \
+  jq -cn --arg id "$id" --arg short "$short" --arg status "$mstat" --arg pct "$mpct" --argjson team "$team" \
     --arg note "$note" --arg model "$model" --arg br "$br" --arg wt "$wt" --arg ll "${_OSRC_LL:-}" \
-    '{id:$id, short:$short, status:$status}
+    '{id:$id, short:$short, status:$status} + (if $team then {team:$team} else {} end)
      + (if $pct=="" then {} else {pct:($pct|tonumber)} end)
      + (if $note=="" then {} else {note:$note} end)
      + ({model:$model, lane:$ll} | with_entries(select(.value != "")))
      + (if $br=="" then {} else {branch:$br} end)
      + (if $wt=="" then {} else {worktree:$wt} end)'
 }
-
 _osrc_hub_lane_session() { # <id> -> lane json or nothing (tmux/autodetach target)
   local id="$1" st model state
   type _osrc_hub_prof >/dev/null 2>&1 && _osrc_hub_prof "ls.$id.pre"
@@ -183,12 +183,11 @@ _osrc_hub_lane_remote() { # <id> -> lane json or nothing
   # One jq for the five fields (was five). \037 separates; tabs/newlines become spaces as the note does.
   local url veh model perr
   IFS=$'\037' read -r branch head msg repo url veh model perr < <(jq -r 'def c: (if type == "string" then . else tojson end) | sub("\n+$"; "") | gsub("[\t\n\u001f]"; " ");
-    [(.branch // "" | c), (.head // "" | c), (.head_msg // "" | c), (.repo // "" | c), (.url // "" | c), (.vehicle // "" | c), (.model // "" | c),
+    [(.branch // "" | c), (.head // "" | c), (.head_msg // "" | c), (.repo // "" | c), (.url // "" | c), (.vehicle // "" | c), (.actual_model // .resolved_model // .model // "" | c),
      (if (.err_count // 0) > 0 then "\(.err_kind // "net"): \(.err_msg // "")" else "" end | c)] | join("\u001f")' "$f" 2>/dev/null)
   _OSRC_LL=""; type _osrc_hub_lane_label >/dev/null 2>&1 && _osrc_hub_lane_label remote "$veh"
   head7="${head:0:7}"; msg="$(_osrc_hub_note "$msg")"
   repo="$(_osrc_hub_repo_name "$repo" "$url")"
-  # Verdict from the review queue when present; ready+verdict refines the state.
   rv=""
   if type _osrc_review_verdict_for >/dev/null 2>&1 && [ -n "$head" ]; then
     rv="$(_osrc_review_verdict_for "$id" "$head" 2>/dev/null)"
@@ -200,7 +199,7 @@ _osrc_hub_lane_remote() { # <id> -> lane json or nothing
   # the last poll failed: what the card shows is stale, say so instead of Building
   [ "$st" != live ] || [ -z "$perr" ] || mapped="Can't check||can't check the branch: $perr"
   mstat="${mapped%%|*}"; mapped="${mapped#*|}"; mpct="${mapped%%|*}"; note="${mapped#*|}"
-  note="$(_osrc_hub_note "$note")"
+  note="$(_osrc_hub_note "$note")$(_swarm_hub_note "$id" "$head" 2>/dev/null)"
   jq -cn --arg id "$id" --arg short "$id" --arg status "$mstat" --arg pct "$mpct" \
     --arg note "$note" --arg br "$branch" --arg repo "$repo" --arg ll "${_OSRC_LL:-}" --arg model "$model" \
     '{id:$id, short:$short, status:$status}
@@ -786,10 +785,7 @@ _osrc_hub_need() {
 
 # _osrc_hub_export_run: the export itself; cmd_hub_export (lib/hub-truth.sh) runs it single-flight.
 _osrc_hub_export_run() {
-  # The fast path is the export under `hub serve` (hub_server.py exports with OSRC_HUB_FAST=1):
-  # settled-project caches, memoised tmux/registry reads, stale-while-revalidate screens and queued
-  # done-probes. A plain `hub export` stays synchronous so a one-shot caller never reads a cached
-  # doc as current; OSRC_HUB_FAST=1 opts in, OSRC_HUB_REFRESH=1 still forces a rebuild.
+  # Only hub serve defaults to cached reads. OSRC_HUB_REFRESH=1 forces a rebuild.
   : "${OSRC_HUB_FAST:=0}"; export OSRC_HUB_FAST
   _osrc_hub_need jq date stat sort tr sed cut basename awk grep cat head
   type _osrc_cwd_safe >/dev/null 2>&1 && _osrc_cwd_safe   # git calls below need a cwd that exists
@@ -852,14 +848,17 @@ _osrc_hub_export_run() {
   local limits; if type _osrc_hub_limits_cached >/dev/null 2>&1; then limits="$(_osrc_hub_limits_cached)"; else limits="$(_osrc_hub_limits 2>/dev/null)"; fi
   jq -e 'type == "array"' >/dev/null 2>&1 <<<"$limits" || limits='[]'; ! type _osrc_hub_limits_fresh >/dev/null 2>&1 || limits="$(_osrc_hub_limits_fresh <<<"$limits")"   # renews from renews_at, now
   type _osrc_hub_prof >/dev/null 2>&1 && _osrc_hub_prof "limits.done"
-  # Re-read the queued stale screens in ONE detached worker: off the export's clock and off its
-  # tmux queue. Fork now, while the memoised raw reader still exists.
+  # Refresh stale screens while the memoised reader still exists.
   type _osrc_hub_scr_flush_wanted >/dev/null 2>&1 && _osrc_hub_scr_flush_wanted
   type _osrc_hub_memo_end >/dev/null 2>&1 && _osrc_hub_memo_end
   local also='[]'; [ -n "$proj" ] || ! type _osrc_hub_also >/dev/null 2>&1 || also="$(_osrc_hub_also)"   # other sessions
   jq -e 'arrays' >/dev/null 2>&1 <<<"$also" || also='[]'
+  if [ -z "$proj" ] && type _t3_external >/dev/null 2>&1 && have t3; then
+    also="$(printf '%s\n' "$also" "$(_t3_external)" | jq -cs '.[0] + (.[1] | map({key:.session_id,name:.task_summary,model:.observed_model,state,harness,read_only}))')"
+  fi
   type _osrc_hub_prof >/dev/null 2>&1 && _osrc_hub_prof "also.done"
-  doc="$(printf '%s\n' "$projects" "$limits" "$also" | jq -cn --argjson now "$now" 'input as $ps | input as $ls | input as $also | {generated_at:$now, projects:$ps, limits:$ls, also:$also}' | _osrc_hub_name_finish)"
+  local disk; disk="$(_osrc_inventory status 2>/dev/null)" || disk="Disk status unavailable"
+  doc="$(printf '%s\n' "$projects" "$limits" "$also" "$(_survival_export "$proj" || echo null)" | jq -cn --argjson now "$now" --arg disk "$disk" 'input as $ps | input as $ls | input as $also | {generated_at:$now, projects:$ps, limits:$ls, also:$also, disk:$disk, outcomes:input}' | _osrc_hub_name_finish)"
   # An empty answer is a failed export, never "nothing is running": the server then keeps its last good one.
   case "$doc" in '{'*) printf '%s\n' "$doc" ;; *) echo "hub export: could not assemble the export" >&2; return 1 ;; esac
 }
@@ -962,7 +961,7 @@ cmd_hub_mc() {
     mkdir -p "$OSRC_HOME/hub" && chmod 700 "$OSRC_HOME/hub" 2>/dev/null
     [ -L "$log" ] && die "mc: $log is a symlink, refusing to write it"
     : >"$log" 2>/dev/null || die "mc: cannot write $log"   # empty first: never read a dead hub's URL
-    ( OSRC_HUB_NO_OPEN=1 nohup bash "$dir/outsourcerer.sh" hub serve --no-open >"$log" 2>&1 & ) >/dev/null 2>&1
+    ( set -m; OSRC_HUB_NO_OPEN=1 nohup bash "$dir/outsourcerer.sh" hub serve --no-open </dev/null >"$log" 2>&1 & ) >/dev/null 2>&1
     for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30; do
       url="$(grep -oE 'http://127\.0\.0\.1:[0-9]+/\?t=[0-9a-fA-F]+' "$log" 2>/dev/null | tail -1)"
       [ -n "$url" ] && { ! type _osrc_mc_url_live >/dev/null 2>&1 || _osrc_mc_url_live "$url"; } && break; url=""; sleep 0.5
@@ -976,16 +975,17 @@ cmd_hub_mc() {
   if type _osrc_mc_open_url >/dev/null 2>&1; then _osrc_mc_open_url "$url"; _osrc_mc_mark_opened
   else python3 -I -c 'import sys, webbrowser; webbrowser.open(sys.argv[1])' "$url" >/dev/null 2>&1 || true; fi
 }
-
 cmd_hub() {
   local sub="${1:-}"
   case "$sub" in
     export) shift; cmd_hub_export "$@" ;;
+    cards) shift; cmd_hub_cards "$@" ;;
+    waiting|answer|answers|door) cmd_hub_answers "$@" ;;
     serve) shift; cmd_hub_serve "$@" ;;
     limits) shift; type cmd_hub_limits >/dev/null 2>&1 || die "hub limits: lib/hub-limits.sh is missing"; cmd_hub_limits "$@" ;;
     link) shift; type cmd_hub_link >/dev/null 2>&1 || die "hub link: lib/hub-phone.sh is missing"; cmd_hub_link "$@" ;;
-    report) shift; type cmd_hub_report >/dev/null 2>&1 || die "hub report: lib/hub-report.sh is missing"; cmd_hub_report "$@" ;;
-    *) die "hub: export [--project SLUG] | serve [--port N] [--no-open] [--new-token] | limits | report --status/--pct/--eta/--next/--name/--ask/--done-ask | link [<url>|off|on|synced [<id>]|--clear]" ;;
+    report) shift; type cmd_hub_report >/dev/null 2>&1 || die "hub report: lib/hub-report.sh is missing"; if [ -n "${OSRC_TEAM_JOB:-}" ]; then _team_hub_report "$@"; else cmd_hub_report "$@"; fi ;;
+    *) die "hub: export [--project SLUG] | serve [--port N] [--no-open] [--new-token] | limits | report --status/--pct/--eta/--next/--name/--ask/--done-ask | waiting [--json] | answer --help | answers [--json] | door open|close|ls | cards --help | link [<url>|off|on|synced [<id>]|--clear]" ;;
   esac
 }
 

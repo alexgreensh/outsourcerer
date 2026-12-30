@@ -69,6 +69,7 @@ export PATH="$TMP/bin:$PATH" DEVIN_ARGV="$TMP/devin.argv"
 
 # ---------------------------------------------------------------- 1. Devin ship tasks run tests
 DLIB="$TMP/delegate.sh"
+ln -s "$HERE/../lib" "$TMP/lib"   # the copy looks for lib/ beside itself
 sed '/^[[:space:]]*main "\$@"[[:space:]]*$/d' "$SRC" > "$TMP/osrc-src.sh"
 cat > "$DLIB" <<EOF
 OUTSOURCERER_DEPTH=0; source "$TMP/osrc-src.sh" >/dev/null 2>&1
@@ -136,8 +137,8 @@ v="$(OSRC_JOB_TASK_SHAPE=ship bash -c ". '$DLIB'; . '$HERE/../lib/task-perm.sh';
 [ "$v" = "ship|0" ] && ok "the job child reads the shape once, keeps it across a re-source, exports none of it" || bad "job child shape/env: $v"
 
 # End to end through run_job: a ship job on a non-Devin lane (droid) whose worker calls
-# outsourcerer on the Devin lane. The worker sees no shape and the nested Devin call keeps
-# accept-edits; a Devin ship job itself still runs on smart.
+# outsourcerer on the Devin lane. The worker sees no shape and cannot re-delegate.
+# A Devin ship job itself still runs on smart.
 E2E="$TMP/e2e"; mkdir -p "$E2E/bin"
 git -C "$E2E" init -q 2>/dev/null; echo a > "$E2E/a"; git -C "$E2E" add a; git -C "$E2E" commit -q -m i
 for b in droid devin; do cat > "$E2E/bin/$b" <<'EOF'
@@ -166,9 +167,13 @@ e2e() {   # <provider> -> the worker log once the worker's nested call has retur
 }
 log="$(e2e droid droid-default)"
 case "$log" in *"droid mode= env="*) ok "a droid ship worker does not see the task shape" ;; *) bad "droid worker env: $log" ;; esac
-case "$log" in *"devin mode=accept-edits env="*) ok "a nested Devin call under a droid ship task keeps accept-edits" ;; *) bad "nested devin under droid: $log $(grep -m2 ERROR "$TMP/e2e.log.nested" 2>/dev/null)" ;; esac
+if grep -q 'recursion guard\|a delegate cannot launch another job' "$TMP/e2e.log.nested" && ! grep -q 'devin mode=' "$TMP/e2e.log"; then
+  ok "a droid ship worker cannot re-delegate even with MAX_DEPTH=3"
+else bad "nested devin under droid: $log; nested: $(tail -c 600 "$TMP/e2e.log.nested")"; fi
 log="$(e2e devin swe)"
-case "$log" in *"devin mode=smart env="*"devin mode=accept-edits env="*) ok "a Devin ship job runs on smart through run_job; its nested Devin call keeps accept-edits" ;; *) bad "devin e2e: $log" ;; esac
+if [ "$log" = "devin mode=smart env=" ] && grep -q 'recursion guard\|a delegate cannot launch another job' "$TMP/e2e.log.nested"; then
+  ok "a Devin ship job runs on smart through run_job and cannot re-delegate"
+else bad "devin e2e: $log; nested: $(tail -c 600 "$TMP/e2e.log.nested")"; fi
 
 # _task_dispatch hands the task's shape to the launcher (the seam into bg).
 REPO="$TMP/repo"; mkdir -p "$REPO"

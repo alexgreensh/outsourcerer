@@ -3,7 +3,7 @@
   "description": "Build N candidates in parallel on different cheap capable models, have a frontier reviewer compare them, then the captain picks the winner.",
   "vars": {"goal": "required", "n": {"default": "3"}, "check": "optional"},
   "stages": [
-    {"id": "candidate", "title": "Candidate {{i}} of {{n}}: {{goal}}", "shape": "ship", "verb": "edit", "repeat": "{{n}}", "independent": true,
+    {"id": "candidate", "title": "Candidate {{i}} of {{n}}: {{goal}}", "shape": "ship", "verb": "edit", "repeat": "{{n}}", "independent": true, "difference": "build",
      "models": ["devin-free", "sonnet", "gemini-flash", "terra", "haiku"], "check": "{{check}}",
      "prompt": "Implement this goal: {{goal}}\nYou are candidate {{i}} of {{n}} built independently; do your own best version. Commit your work on the current branch with a clear message."},
     {"id": "compare", "title": "Compare the candidates", "shape": "scout", "verb": "research", "deps": ["candidate"], "judge": true,

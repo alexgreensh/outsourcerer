@@ -34,7 +34,7 @@ function f32() {
   vm.runInContext(read('hub-assets/hub-attn.js'), sb);
   sb.A = sb.window.OSRC_HUB_ATTN({ el: (t, c, x) => new El(t, c, x), openDecs: () => [] });
   const api = vm.runInContext('let sigP = "", firstPull = true, pullErr = "", projects = [], current = null, renders = 0;'
-    + 'function pickStart() { return null; } function renderRail() {} function pollRender() { renders++; }\n' + slice
+    + 'function pickStart() { return null; } function renderRail() {} function scheduleWake() {} function pollRender() { renders++; }\n' + slice
     + '\n({ apply: applyProjects, get projects() { return projects; }, get renders() { return renders; } })', sb);
   const snap = (att, ex) => { const p = { id: 'p1', name: 'P', exported_at: ex, lanes: [{ id: 'l1', status: 'Building', attention: att }] }; return { docs: [{ id: 'p1', data: () => p }] }; };
   api.apply(snap('working', 1)); api.apply(snap('approval', 2));

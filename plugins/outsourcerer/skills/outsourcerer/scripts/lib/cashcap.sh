@@ -177,7 +177,7 @@ _osrc_cashcap_arm() {
      && [ "$(_osrc_cashcap_get "$jd" .cap)" != "" ] \
      || { rm -f "$jd/cashcap.json.tmp" 2>/dev/null; _OSRC_CC_REFUSED="could not write $jd/cashcap.json, so the cap could not be enforced; refusing to run uncapped"; return 2; }
   # The user's own args: everything after the verb in the child argv, consent and cap stripped.
-  local seen=0 pre_prov="" prev="" a verb="${OSRC_JOB_VERB:-}"
+  local with_pending=0 literal=0 seen=0 pre_prov="" prev="" a verb="${OSRC_JOB_VERB:-}"
   : > "$jd/cashcap.argv"
   for a in "$@"; do
     if [ "$seen" = 0 ]; then
@@ -185,7 +185,19 @@ _osrc_cashcap_arm() {
       [ -n "$verb" ] && [ "$a" = "$verb" ] && [ "$prev" != "--provider" ] && seen=1
       prev="$a"; continue
     fi
-    case "$a" in --spend-ok) continue ;; esac
+    if [ "$literal" = 0 ]; then
+      if [ "$with_pending" = 1 ]; then
+        with_pending=0
+        [ "$a" != unfiltered-environment=yes ] || continue
+        printf '%s\0' --with >> "$jd/cashcap.argv"
+      else
+        case "$a" in
+          --spend-ok) continue ;;
+          --with) with_pending=1; continue ;;
+          --) literal=1 ;;
+        esac
+      fi
+    fi
     printf '%s\0' "$a" >> "$jd/cashcap.argv"
   done
   printf '%s\n' "$pre_prov" > "$jd/cashcap.provider"
@@ -199,7 +211,10 @@ _osrc_cashcap_arm() {
 
 # _osrc_cashcap_spent <jd> -> dollars spent so far (6dp): carry + max(live log reading, ledger rows).
 _osrc_cashcap_spent() {
-  local jd="$1" id="${1##*/}" live ledger carry
+  if [ -f "$1/team.json" ]; then _team_cash "$1" _osrc_cashcap_one; else _osrc_cashcap_one "$1"; fi
+}
+_osrc_cashcap_one() {
+  local jd="$1" id="${2:-${1##*/}}" live ledger carry
   live="$(grep -aoE '"total_cost_usd"[[:space:]]*:[[:space:]]*[0-9.]+|(^|\\n|")[[:space:]]*OSRC::COST(#[0-9A-Fa-f]+)?[[:space:]]+\$?[0-9.]+' "$jd/out.log" 2>/dev/null \
     | grep -oE '[0-9]+(\.[0-9]+)?$' | awk 'BEGIN{m=0} {if ($1+0>m) m=$1+0} END{printf "%.6f", m}')"
   ledger=0
@@ -240,6 +255,9 @@ _osrc_cashcap_or_live() {
 # stamped more than a day before the job's first miss is not one of its calls (quoted from a file or
 # an old log), so it is left out.
 _osrc_cashcap_unpriced() {
+  if [ -f "$1/team.json" ]; then _team_cash "$1" _osrc_cashcap_missing; else _osrc_cashcap_missing "$1"; fi
+}
+_osrc_cashcap_missing() {
   local tries="${OSRC_CASHCAP_UNPRICED_TRIES:-6}" secs="${OSRC_CASHCAP_UNPRICED_SECS:-300}"
   case "$tries" in ''|*[!0-9]*) tries=6 ;; esac
   case "$secs" in ''|*[!0-9]*) secs=300 ;; esac
@@ -259,7 +277,7 @@ _osrc_cashcap_poll() {
   [ "$(_osrc_cashcap_get "$jd" .applied)" = true ] || return 0
   [ "$(_osrc_cashcap_get "$jd" .parked)" = true ] && return 0
   local cap spent pct stuck why
-  cap="$(_osrc_cashcap_get "$jd" .cap)"; spent="$(_osrc_cashcap_spent "$jd")"
+  cap="$(_osrc_cashcap_get "$jd" .cap)"; spent="$(_osrc_cashcap_spent "$jd")" || spent="$cap"
   pct="$(awk -v s="$spent" -v c="$cap" 'BEGIN{printf "%d", (c>0)?(s*100/c):0}')"
   if [ "$pct" -ge 80 ] && [ ! -f "$jd/.cashcap.warned" ]; then
     : > "$jd/.cashcap.warned"
@@ -329,7 +347,7 @@ _osrc_cashcap_park() {
   if [ -z "$note" ]; then
     src=log
     note="$(printf 'The delegate did not answer the wrap-up request in time, so this note is built from its log.\n\nLast progress lines:\n%s\n\nLast output:\n%s\n' \
-      "$(grep -aoE 'OSRC::(PROGRESS|PLAN)[^"\\]*' "$jd/out.log" 2>/dev/null | tail -5 | sed 's/^/- /')" \
+      "$(_job_marker "$jd" history | sed 's/^/- /')" \
       "$(_osrc_cashcap_text_after "$jd" 0 | grep -av '^[[:space:]]*$' | tail -12)")"
   fi
   local more; more="$(awk -v c="$cap" 'BEGIN{printf "%.2f", c*2}')"
@@ -397,6 +415,11 @@ osrc_cashcap_resume() {
   [ -f "$jd/cashcap.json" ] && [ "$(_osrc_cashcap_get "$jd" .parked)" = true ] \
     || die "resume: job $id is not parked at a cash cap (only cash-cap parks resume this way)"
   local spent verb prov; spent="$(_osrc_cashcap_get "$jd" .spent_at_park)"
+  local -a lead=()
+  if [ -f "$jd/team.json" ]; then
+    lead=(--resume-lead "$id")
+    spent="$(_osrc_cashcap_spent "$jd")" || die "team: cannot confirm prior spend"
+  fi
   verb="$(jq -r '.verb // ""' "$jd/meta.json" 2>/dev/null)"
   [ -n "$verb" ] && [ -s "$jd/cashcap.argv" ] || die "resume: job $id has no recorded command to resume"
   [ -n "$cap" ] || die "resume: name the new cap. Job $id spent \$$(_osrc_cashcap_money "$spent"); anything above that sends the next step (e.g. resume $id --cash-cap $(awk -v s="$spent" 'BEGIN{printf "%.2f", s*2}'))"
@@ -417,7 +440,7 @@ osrc_cashcap_resume() {
   date '+%Y-%m-%dT%H:%M:%S' > "$jd/.resume.claim/at" 2>/dev/null
   printf '>>> [cash-cap] resuming %s: new cap $%s total ($%s already spent)\n' "$id" "$cap" "$(_osrc_cashcap_money "$spent")" >&2
   OSRC_CASH_CAP="$cap" OSRC_CASHCAP_CARRY="$spent" OSRC_CASHCAP_RESUME_FROM="$id" \
-    "${OSRC_CASHCAP_SELF:-$SCRIPT_PATH}" ${pre[@]+"${pre[@]}"} bg "$verb" ${args[@]+"${args[@]}"}
+    "${OSRC_CASHCAP_SELF:-$SCRIPT_PATH}" ${pre[@]+"${pre[@]}"} bg ${lead[@]+"${lead[@]}"} "$verb" ${args[@]+"${args[@]}"}
   local rc=$?
   if [ "$rc" = 0 ]; then
     jq '.resumed=true' "$jd/cashcap.json" > "$jd/cashcap.json.tmp" 2>/dev/null && mv -f "$jd/cashcap.json.tmp" "$jd/cashcap.json"

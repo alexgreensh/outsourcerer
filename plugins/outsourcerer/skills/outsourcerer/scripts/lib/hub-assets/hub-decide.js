@@ -14,6 +14,81 @@
       main.querySelectorAll('textarea[data-k]').forEach((t) => { const f = forms[t.dataset.k]; if (f) { f.h = t.style.height; f.top = t.scrollTop; } });
     }
 
+    function past(d) {
+      const list = Array.isArray(d.history) ? d.history.filter((x) => x && x.q) : [];
+      if (!list.length) return null;
+      const box = el('details', 'card-tools');
+      box.append(el('summary', null, 'Earlier versions (' + list.length + ')'));
+      list.slice().reverse().forEach((x) => {
+        const at = Date.parse(x.askedAt), row = el('div');
+        row.append(el('strong', null, x.q));
+        if (Number.isFinite(at)) row.append(el('p', 'mono', new Date(at).toLocaleString()));
+        if (x.why) row.append(el('p', null, x.why));
+        if (x.rec) row.append(el('p', null, 'Earlier pick: ' + x.rec));
+        if (x.answer || x.note) row.append(el('p', null, 'Earlier answer: ' + [x.answer, x.note].filter(Boolean).join(' ')));
+        else if (x.doneAt) row.append(el('p', null, 'Closed'));
+        box.append(row);
+      });
+      return box;
+    }
+
+    function controls(p, d, f) {
+      const asleep = !!d.snooze && Date.parse(d.snooze.until) > Date.now();
+      const box = el(asleep ? 'div' : 'details', 'card-tools');
+      const msg = el('span', 'saved', f.receipt || ''); msg.setAttribute('aria-live', 'polite');
+      const buttons = [];
+      function button(text, action, value) {
+        const b = el('button', null, text); b.type = 'button'; buttons.push(b);
+        b.addEventListener('click', async () => {
+          const v = value && value();
+          if (action === 'snooze' && !v) { msg.textContent = 'Choose a future time.'; return; }
+          if (action === 'feedback' && !v) { msg.textContent = 'Type a suggestion first.'; return; }
+          saving++; buttons.forEach((x) => { x.disabled = true; });
+          msg.textContent = 'Saving…'; msg.classList.remove('err');
+          try {
+            await ctx.db.card({ owner: d.owner || p.id, id: d.id, q: d.q, revision: d.revision || null, action, value: v });
+            f.receipt = action === 'feedback' ? 'Saved for this agent to read on its next report.' : '';
+            if (action === 'feedback') { f.feedback = ''; feedback.value = ''; }
+            msg.textContent = f.receipt;
+          } catch (e) {
+            msg.classList.add('err'); msg.textContent = 'Could not confirm. Refresh and try again.';
+          } finally {
+            saving--; buttons.forEach((x) => { x.disabled = false; }); ctx.flush(!box.isConnected);
+          }
+        });
+        return b;
+      }
+      if (asleep) {
+        const until = new Date(d.snooze.until).toLocaleString();
+        box.append(el('p', null, (d.snooze.event ? 'Back at the next report or by ' : 'Back at ') + until),
+          button('Bring back now', 'wake'), msg);
+        return box;
+      }
+      box.open = !!f.expanded;
+      box.addEventListener('toggle', () => { f.expanded = box.open; });
+      box.append(el('summary', null, 'Snooze or give feedback'));
+      const times = el('div', 'actions'), time = el('input');
+      time.type = 'datetime-local'; time.setAttribute('aria-label', 'Bring back at local time');
+      time.value = f.until || ''; time.addEventListener('input', () => { f.until = time.value; });
+      times.append(time, button('Snooze', 'snooze', () => {
+        const ms = Date.parse(time.value); return ms > Date.now() ? new Date(ms).toISOString() : '';
+      }), button('Until next report (24 h max)', 'snooze', () => 'report'));
+      const notes = el('div', 'actions'), feedback = el('input');
+      feedback.type = 'text'; feedback.maxLength = 500; feedback.value = f.feedback || '';
+      feedback.placeholder = 'Explain, shorter, less often…'; feedback.setAttribute('aria-label', 'Feedback for this agent');
+      feedback.addEventListener('input', () => { f.feedback = feedback.value; });
+      notes.append(feedback, button('Save feedback', 'feedback', () => feedback.value.trim()));
+      box.append(times, el('p', null, 'Feedback stays with this agent and leaves the question open.'), notes, msg);
+      return box;
+    }
+
+    function reminder(p, d) {
+      const c = el('div', 'card dec');
+      c.append(el('strong', null, p.name || p.id), el('span', 'q', d.q));
+      if (ctx.db && ctx.db.card) c.append(controls(p, d, {}));
+      return c;
+    }
+
     function decCard(p, d) {
       const db = ctx.db;
       // Ids carry the owning session: two sessions' D1 on one merged card stay distinct (focus, deep links).
@@ -27,10 +102,13 @@
       const asked = Date.parse(d.askedAt || ''), mins = isNaN(asked) ? -1 : Math.round((Date.now() - asked) / 60000);
       const meta = [d.when ? (/^(before|by|after|now|today|when|once|at|on|until)\b/i.test(d.when) ? 'Needed ' : 'Needed by ') + d.when : '', mins >= 0 ? 'Asked ' + (mins < 60 ? mins + ' min' : mins < 2880 ? Math.floor(mins / 60) + ' h' : Math.floor(mins / 1440) + ' days') + ' ago' : ''].filter(Boolean).join(' · ');
       if (meta) c.append(el('span', 'mono', meta));
+      if (d.mainWait) return c;
       const dsi = window.OSRC_HUB_CLEAN && window.OSRC_HUB_CLEAN.decStale ? window.OSRC_HUB_CLEAN.decStale(p, d) : null;
       if (dsi) { c.classList.add('stale'); c.append(el('p', 'dec-stale', dsi.text)); }
       const a = el('div', 'ans'); const opts = el('div', 'opts');
-      const key = (d.owner || p.id) + '--' + d.id, f = forms[key] || (forms[key] = { choice: '', note: '', msg: '', err: false }); f.btns = [];
+      const version = d.revision || d.q, draft = (d.owner || p.id) + '--' + d.id;
+      if (forms[draft] && forms[draft].version !== version) delete forms[draft];
+      const key = (d.owner || p.id) + '--' + d.id, f = forms[key] || (forms[key] = { version, choice: '', note: '', msg: '', err: false }); f.btns = [];
       (d.options || []).forEach((opt, i) => {
         const b = el('button', 'opt', opt); b.type = 'button'; b.id = 'opt-' + o + '-' + i; b.setAttribute('aria-pressed', String(opt === f.choice));
         b.addEventListener('click', () => { f.choice = f.choice === opt ? '' : opt; f.btns.forEach((x) => x.setAttribute('aria-pressed', String(x.textContent === f.choice))); sync(); });
@@ -47,15 +125,17 @@
       go2.addEventListener('click', async () => {
         go2.disabled = true; say('Saving…'); saving++;   // renders hold while a send is in flight
         try {
-          await db.doc('answers/' + (d.owner || p.id) + '--' + d.id).set({ project: d.owner || p.id, decision: d.id, question: d.q, choice: f.choice, note: ta.value.trim(), at: new Date().toISOString() });
+          await db.doc('answers/' + (d.owner || p.id) + '--' + d.id).set({ project: d.owner || p.id, decision: d.id, question: d.q, revision: d.revision || null, choice: f.choice, note: ta.value.trim(), at: new Date().toISOString() });
           say('Saved. Your orchestrator reads it when it checks Mission Control.'); delete forms[key];
         } catch (e) { say(e && e.timeout ? 'Not sent, try again' : 'Not saved: ' + ((e && e.message) || 'try again'), true); sync(); }
         finally { saving--; ctx.flush(!c.isConnected); }   // navigated away mid-send: re-render so the live card shows the outcome
       });
       a.append(opts, ta, go2, st); c.appendChild(a);
+      const previous = past(d); if (previous) c.append(previous);
+      if (db && db.card) c.append(controls(p, d, f));
       return c;
     }
 
-    return { decCard, capture, busy: () => saving > 0 };
+    return { decCard, reminder, past, capture, busy: () => saving > 0 };
   };
 })();

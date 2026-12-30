@@ -20,27 +20,31 @@
 # Every caller that answers a menu (session answer, the approver) unblocks first, under the endpoint
 # lock, and verifies the menu closed afterwards; a menu that stays open is rc != 0, never success.
 
-_osrc_sendq_dir() { printf '%s/sendq/%s' "$OSRC_HOME" "$1"; }
+_osrc_sendq_dir() {
+  if [ "${2:-}" = fleet ]; then printf '%s/sendq/.fleet/%s' "$OSRC_HOME" "$1"
+  else printf '%s/sendq/%s' "$OSRC_HOME" "$1"; fi
+}
 
 osrc_sendq_put() { # <sid> <message>  -> OSRC_SENDQ_LAST = the exact file it queued
   local sid="$1" d f t
   OSRC_SENDQ_LAST=""
   case "$sid" in ""|.*|*/*) return 1 ;; esac
-  d="$(_osrc_sendq_dir "$sid")"; mkdir -p "$d" 2>/dev/null || return 1
+  d="$(_osrc_sendq_dir "$sid" "${3:-}")"; mkdir -p "$d" 2>/dev/null || return 1
   # Private temp, then a no-clobber link to <epoch>-<6-digit seq>-<pid><rand>.msg: plain glob order
   # is queue order, and two puts in one second can never share a name or a temp file.
   t="$(umask 077; mktemp "$d/.put.XXXXXX")" || return 1
   printf '%s' "$2" > "$t" || { rm -f "$t"; return 1; }
   while :; do
-    f="$d/$(date +%s)-$(printf '%06d' "$(( $(osrc_sendq_count "$sid") + 1 ))")-$$${RANDOM}.msg"
+    f="$d/$(date +%s)-$(printf '%06d' "$(( $(osrc_sendq_count "$sid" "${3:-}") + 1 ))")-$$${RANDOM}.msg"
     ln "$t" "$f" 2>/dev/null && break
-    [ -d "$d" ] || { rm -f "$t"; return 1; }
+    # Only a name collision can be fixed by choosing another name.
+    [ -e "$f" ] || { rm -f "$t"; return 1; }
   done
   rm -f "$t"; OSRC_SENDQ_LAST="$f"
 }
 
 osrc_sendq_count() { # <sid>
-  local d n=0 f; d="$(_osrc_sendq_dir "$1")"
+  local d n=0 f; d="$(_osrc_sendq_dir "$1" "${2:-}")"
   for f in "$d"/*.msg; do [ -f "$f" ] && n=$((n + 1)); done
   printf '%s' "$n"
 }

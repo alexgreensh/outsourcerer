@@ -58,7 +58,7 @@
     if (!d || d.status === 'done') return null;
     const limH = (p && typeof p.decisionStaleH === 'number' && isFinite(p.decisionStaleH)) ? p.decisionStaleH : 2;
     const now = nowMs || Date.now();
-    const raw = d.confirmedAt || d.askedAt || (p && p.reportedAt) || '';
+    const raw = d.snooze && Date.parse(d.snooze.until) <= now ? d.snooze.until : d.confirmedAt || d.askedAt || (p && p.reportedAt) || '';
     const ts = Date.parse(raw);
     if (isNaN(ts)) {
       if (!d.stale) return null;
@@ -178,6 +178,8 @@ return TIMELIKE.test(et) ? 'Ships ' + et : '';
     // db.doc('projects/<id>').update() into POST /api/projects/<id>/status.
     async function setShipped(p, on) {
       const db = ctx.db; if (!db) return;
+      // A new move replaces the last one's Undo, or its own result would stay hidden behind it.
+      undoUntil = 0; if ($('utoast')) $('utoast').hidden = true;
       // A pull since the click (Undo comes 0-6 s later) replaces every project object; act on the live one.
       p = ctx.projects.find((x) => x.id === p.id) || p;
       const prev = { status: p.status, shippedAt: p.shippedAt, shippedBy: p.shippedBy, prevStatus: p.prevStatus };
@@ -348,6 +350,7 @@ return TIMELIKE.test(et) ? 'Ships ' + et : '';
       if (db && !err) { const v = vitals(running); if (v) ph.append(v); }
       if (Q) {
         const sec = Q.queue(q, all.some((x) => isTop(x.d)) ? 'These are top-priority decisions for you right now.' : 'Questions waiting for your answer'); if (sec) main.append(sec);
+        const later = ctx.reminders && ctx.reminders(projects); if (later) main.append(later);
         if (awaySec) main.append(awaySec);
         const active = live.filter((p) => !isQuiet(p)), quiet = live.filter((p) => isQuiet(p));
         active.sort((a, b) => (agents(b) > 0) - (agents(a) > 0));   // working first; the export's order inside each group
@@ -355,7 +358,12 @@ return TIMELIKE.test(et) ? 'Ships ' + et : '';
         if (list.length) { const s2 = el('section'); s2.append(el('h2', null, active.length ? 'Your projects' : 'Shipped'), Q.rows(list)); main.append(s2); }
         if (quiet.length) main.append(Q.fold('quiet-fold', 'mc-quiet-open', quiet.length + (quiet.length === 1 ? ' quiet project' : ' quiet projects'), Q.rows(quiet), false));
       }
-      // No session lists on Home ("Also running" removed); projects and decisions only.
+      if (ctx.t3Threads && ctx.t3Threads.length) {
+        const list = el('details');
+        list.append(el('summary', null, 'T3 Code threads · read-only (' + ctx.t3Threads.length + ')'));
+        for (const t of ctx.t3Threads) list.append(el('p', null, [t.name, t.model, t.state, t.key].join(' · ')));
+        main.append(list);
+      }
       if (live.length && shipped.length) main.append(el('p', 'foot', shipped.length + ' shipped, listed under Shipped in the sidebar.'));
       ctx.staleCheck(); paint();
     }

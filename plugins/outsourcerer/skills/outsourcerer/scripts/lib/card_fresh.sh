@@ -92,7 +92,7 @@ _sg_card_nag() {
   [ -z "$unnamed" ] || printf ' These board tracks do not say who built them: %s.' "$unnamed"
   printf '\nBefore ending your turn, from this session:\n  %s hub report --pct <N> --next "<one line>" [--status building|review|waiting|shipped]\n' "$SCRIPT_PATH"
   printf '  For every question already answered anywhere (chat, a board): %s hub report --done-ask <id>\n' "$SCRIPT_PATH"
-  printf '  A question still open: re-ask it with --why "<background>" --rec "<your pick>" and close the old id, so its age is honest.\n'
+  printf '  A question still open: re-ask it with --why "<background>" --rec "<your pick>" and choices. A repeat refreshes the same id, so leave it open.\n'
   printf '  Publish your board (the same JSON your board page renders: release, freeze, themes, tasks with human names, decisions): %s hub report --board <board.json>\n' "$SCRIPT_PATH"
   printf '  Every task names its "model" and "lane" (e.g. "Opus 5.5", "Claude cloud"), plus "issues"/"prs" ("#80 #82"), "reviewer" and "branch" when known: the hover card shows them.\n'
   printf 'Plain human words only: no code names, job ids or lane ids anywhere the user reads.'

@@ -266,41 +266,34 @@ _OSRC_HEAVY_SEGS
 
 # ---- Mac load ----------------------------------------------------------------------------------
 # osrc_mac_load -> "load_per_core=<f> swap_pct=<n> (load1=<x> cores=<n> swap=<u>M/<t>M)".
-# Uses only sysctl + uptime (both stubbed in tests). "?" fields when unmeasurable -> the gate
+# Includes available memory from fanout. "?" fields when unmeasurable -> the gate
 # treats unknown load as NOT overloaded (fail-open; documented in the L10 report).
 osrc_mac_load() {
-  local cores load1 up swapline tot used pct lpc
+  local cores load1 up swapline tot used pct lpc mem="" LC_ALL=C
   cores="$(sysctl -n hw.ncpu 2>/dev/null)"
   case "$cores" in ''|*[!0-9]*|0) cores="$(sysctl -n hw.logicalcpu 2>/dev/null)" ;; esac
-  case "$cores" in ''|*[!0-9]*|0) cores=1 ;; esac
+  case "$cores" in ''|*[!0-9]*|0) cores="$(_osrc_fp_ncpu 2>/dev/null)" ;; esac
   up="$(uptime 2>/dev/null)"
   load1="$(printf '%s' "$up" | grep -oE 'load averages?:[^0-9]*[0-9]+(\.[0-9]+)?' | grep -oE '[0-9]+(\.[0-9]+)?$' | head -1)"
   swapline="$(sysctl -n vm.swapusage 2>/dev/null)"
   tot="$(printf '%s' "$swapline" | sed -n 's/.*total = \([0-9.]*\)[MG].*/\1/p' | head -1)"
   used="$(printf '%s' "$swapline" | sed -n 's/.*used = \([0-9.]*\)[MG].*/\1/p' | head -1)"
   lpc="?"; pct="?"
-  [ -n "$load1" ] && lpc="$(awk -v l="$load1" -v c="$cores" 'BEGIN{printf "%.2f", l/c}')"
+  [ -n "$load1" ] && [ -n "$cores" ] && lpc="$(awk -v l="$load1" -v c="$cores" 'BEGIN{printf "%.2f", l/c}')"
   if [ -n "$tot" ] && [ -n "$used" ]; then
     pct="$(awk -v u="$used" -v t="$tot" 'BEGIN{if (t+0>0) printf "%d", int(u*100/t+0.5); else print "?"}')"
   fi
-  printf 'load_per_core=%s swap_pct=%s (load1=%s cores=%s swap=%sM/%sM)\n' \
-    "$lpc" "$pct" "${load1:-?}" "$cores" "${used:-?}" "${tot:-?}"
+  mem="$(_osrc_fo_mem_mb 2>/dev/null)"
+  printf 'load_per_core=%s swap_pct=%s (load1=%s cores=%s swap=%sM/%sM) available_mb=%s\n' \
+    "$lpc" "$pct" "${load1:-?}" "${cores:-?}" "${used:-?}" "${tot:-?}" "${mem:-?}"
 }
 
 # _osrc_mac_overloaded -> rc 0 when 1-min load per core exceeds OSRC_MAC_LOAD_MAX_PC (default 2)
 # or swap use exceeds OSRC_MAC_SWAP_MAX_PCT (default 80). Unknown readings never overload.
 _osrc_mac_overloaded() {
-  local load lpc spct
-  load="$(osrc_mac_load 2>/dev/null)"
-  lpc="$(printf '%s' "$load" | sed -n 's/.*load_per_core=\([^ ]*\).*/\1/p')"
-  spct="$(printf '%s' "$load" | sed -n 's/.*swap_pct=\([^ ]*\).*/\1/p')"
-  case "$lpc" in ''|?|*[!0-9.]*) ;; *)
-    awk -v a="$lpc" -v b="${OSRC_MAC_LOAD_MAX_PC:-2}" 'BEGIN{exit !(a+0>b+0)}' && return 0 ;;
-  esac
-  case "$spct" in ''|?|*[!0-9.]*) ;; *)
-    awk -v a="$spct" -v b="${OSRC_MAC_SWAP_MAX_PCT:-80}" 'BEGIN{exit !(a+0>b+0)}' && return 0 ;;
-  esac
-  return 1
+  local reason
+  reason="$(_osrc_admit_pressure "$(osrc_mac_load)" 0 80)"
+  [ -n "$reason" ]
 }
 
 # ---- events: L1's lanes/events.jsonl contract + stderr mirror -------------------------------
@@ -419,7 +412,7 @@ _osrc_heavy_stall() {
   brief="$(_osrc_heavy_brief "$id" "$check" "$repo" "$base" "$sha" 2>/dev/null)"
   self="${SCRIPT_PATH:-${BASH_SOURCE[1]:-$0}}"
   if [ -n "$repo" ] && [ -n "$base" ] && [ -n "$brief" ]; then
-    next="\"$self\" cloud start $id --repo $(printf '%q' "$repo") --base $(printf '%q' "$base") --brief $(printf '%q' "$brief") --vehicle auto"
+    next="$(_osrc_q "$self") cloud start $id --repo $(_osrc_q "$repo") --base $(_osrc_q "$base") --brief $(_osrc_q "$brief") --vehicle auto"
   else
     next="(no git origin/base in $dir — rerun manually with: cloud start <id> --repo <owner/name> --base <branch> --brief <file>)"
   fi
@@ -528,7 +521,7 @@ _osrc_heavy_gate() {
             # never a drifting HEAD); devin's metered lane needs the per-launch --spend-ok.
             local spendflag="" evf evhits dup=0
             [ "$veh" = "devin" ] && spendflag=" --spend-ok"
-            next="\"$self\" cloud start $id --repo $(printf '%q' "$repo") --base $(printf '%q' "$base") --brief $(printf '%q' "$brief") --vehicle $veh$spendflag --sha $sha"
+            next="$(_osrc_q "$self") cloud start $id --repo $(_osrc_q "$repo") --base $(_osrc_q "$base") --brief $(_osrc_q "$brief") --vehicle $veh$spendflag --sha $sha"
             # one approval EVENT per lane id — repeats of the same offer do not re-ask
             evf="$OSRC_HOME/lanes/events.jsonl"
             if [ -f "$evf" ]; then

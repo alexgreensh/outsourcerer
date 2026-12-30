@@ -35,7 +35,10 @@ _pa_file() { printf '%s/auto.json' "$(_plan_dir "$1")"; }
 _pa_get() { _ff_jq -r --arg k "$2" '.[$k] // "" | tostring' "$(_pa_file "$1")" 2>/dev/null; }
 _pa_set() { # <plan> <jq filter> [jq args...]
   local f cur new p="$1" flt="$2"; shift 2
-  f="$(_pa_file "$p")"; cur="$(cat "$f" 2>/dev/null)"; [ -n "$cur" ] || cur='{}'
+  f="$(_pa_file "$p")"; cur='{}'
+  if [ -e "$f" ]; then
+    cur="$(_ff_jq -cse 'select(length == 1) | .[0] | objects' "$f")" || return 1
+  fi
   new="$(printf '%s' "$cur" | _ff_jq -c "$@" "$flt")" && [ -n "$new" ] && _factory_write_json "$f" "$new"
 }
 _pa_owner() { # <plan> -> the session that owns it now (`adopt` moves the marker), else the recorded one
@@ -54,7 +57,7 @@ _pa_enroll() {
   local prov=""; [ "${PROVIDER_EXPLICIT:-0}" != 1 ] || prov="${PROVIDER:-}"
   _pa_set "$1" '{mode:$m, finished:false, owner:$o, cwd:$c, depth:$d, max:$x, auto_land:($l == "1"), setup:$s, provider:$p}' \
     --arg m "$2" --arg o "$(_owner_sid)" --arg c "$PWD" --arg d "${OUTSOURCERER_DEPTH:-0}" --arg x "${3:-}" --arg l "${4:-0}" \
-    --arg s "${5:-}" --arg p "$prov" || return 0
+    --arg s "${5:-}" --arg p "$prov" || return 1
   _pa_disown "$1"; _pa_own "$1"
 }
 
@@ -103,7 +106,7 @@ _pa_eval() {
   pd="$(_plan_dir "$plan")"; [ -f "$pd/plan.json" ] || return 0
   PA_ST=off; mode="$(_pa_get "$plan" mode)"; case "$mode" in on|check|capped) ;; *) return 0 ;; esac
   v="$(_task_view "$plan" 2>/dev/null)" || v=""
-  printf -v q '%q' "$plan"; s="$SCRIPT_PATH"; us="$(printf '\037')"; now="$(date +%s)"
+  q="$(_osrc_q "$plan")"; s="$(_osrc_q "$SCRIPT_PATH")"; us="$(printf '\037')"; now="$(date +%s)"
   if [ -z "$v" ]; then _pa_item plan failed "its task files cannot be read" "$s plan show $q"; return 0; fi
   [ "$v" != '[]' ] || return 0
   PA_ST=moving
@@ -119,10 +122,10 @@ _pa_eval() {
       land)
         into="$(_ff_jq -r '.land.into // ""' "$pd/tasks/$id/evidence.json" 2>/dev/null)"; into="${into:-$base}"
         _pa_contained "$repo" "$head" "$into" && continue
-        row="$s land $id --plan $q"; [ -z "$into" ] || [ "$into" = "$base" ] || row="$row --into $(printf %q "$into")"
+        row="$s land $id --plan $q"; [ -z "$into" ] || [ "$into" = "$base" ] || row="$row --into $(_osrc_q "$into")"
         # The land that conflicted recorded it with the build it tried; the wording of the reason varies.
         if [ -d "$wt" ] && [ -n "$into" ] && _ff_jq -e --arg h "$head" '.land.verdict == "conflict" and .land.head_sha == $h' "$pd/tasks/$id/evidence.json" >/dev/null 2>&1; then
-          row="git -C $(printf %q "$wt") rebase $(printf %q "$into") && $row"; fi
+          row="git -C $(_osrc_q "$wt") rebase $(_osrc_q "$into") && $row"; fi
         _pa_item "$id" failed "not landed: $why" "$row" ;;
     esac
   done <<EOF_NEED
@@ -232,7 +235,8 @@ _pa_ensure() { # <plan>: start its driver unless one is alive
     export OUTSOURCERER_DEPTH="$(_ff_num "$(_pa_get "$1" depth)" 0)" CLAUDE_CODE_SESSION_ID="$(_pa_owner "$1")"
     [ -n "$CLAUDE_CODE_SESSION_ID" ] || unset CLAUDE_CODE_SESSION_ID
     cd "$(_pa_get "$1" cwd)" 2>/dev/null || cd "$OSRC_HOME" || exit 0
-    nohup "${OSRC_PLAN_KEEPER_EXE:-$SCRIPT_PATH}" plan keep "$1" </dev/null >/dev/null 2>&1 7>&- 8>&- 9>&- & )
+    set -m   # own group: the job that starts it must not take it down
+    nohup "${OSRC_PLAN_KEEPER_EXE:-$SCRIPT_PATH}" plan keep "$1" </dev/null >/dev/null 2>&1 7>&- 8>&- 9>&- & ) 2>/dev/null
   return 0
 }
 
@@ -257,6 +261,7 @@ cmd_plan_keep() { # <plan>: internal, the detached driver
   while own="$(cat "$pd/keeper.lock/owner" 2>/dev/null)" && [ "$own" = "$_FF_LOCK_OWNER" ]; do
     mode="$(_pa_get "$plan" mode)"; [ "$(_pa_get "$plan" finished)" != true ] || break
     case "$mode" in on|check|capped) ;; *) break ;; esac
+    _osrc_sweep_tick >/dev/null 2>&1 || true
     _pa_eval "$plan"
     if [ "$PA_MOVE" = 1 ]; then
       [ "$(_ff_num "$(wc -c 2>/dev/null < "$pd/auto.log" | tr -d ' ')" 0)" -le 262144 ] || { tail -c 65536 "$pd/auto.log" > "$pd/auto.log.1" && mv -f "$pd/auto.log.1" "$pd/auto.log"; }
@@ -307,10 +312,15 @@ cmd_plan_auto() { # [status|on|off] [plan]
   [ -d "$(_plan_dir "$plan")" ] || die "no plan named '$plan' (see: plan ls)"
   case "$sub" in
     on)
-      if [ -f "$(_pa_file "$plan")" ]; then _pa_set "$plan" '.mode = "on" | .finished = false'; _pa_own "$plan"; else _pa_enroll "$plan" on; fi
       _pa_enabled || { echo "$plan: automatic advancing is switched off here (OSRC_PLAN_AUTO, OSRC_HEARTBEAT_DISABLED, OSRC_FLEET_SUPERVISION, or Windows); use: outsourcerer plan run $plan" >&2; return 1; }
+      if [ -f "$(_pa_file "$plan")" ]; then
+        _pa_set "$plan" '.mode = "on" | .finished = false' && _pa_own "$plan"
+      else
+        _pa_enroll "$plan" on
+      fi || { echo "$plan: cannot save automatic advancing or its owner, check $(_pa_file "$plan")" >&2; return 1; }
       _pa_ensure "$plan"; echo "$plan advances by itself." ;;
-    off) _pa_set "$plan" '.mode = "off"'; _pa_disown "$plan"; echo "$plan no longer advances by itself; running jobs keep going. Resume with: outsourcerer plan run $plan" ;;
+    off) _pa_set "$plan" '.mode = "off"' || { echo "$plan: cannot disable advancing, check $(_pa_file "$plan")" >&2; return 1; }
+      _pa_disown "$plan"; echo "$plan no longer advances by itself; running jobs keep going. Resume with: outsourcerer plan run $plan" ;;
     *) mode="$(_pa_get "$plan" mode)"; _pa_eval "$plan"
        printf '%s: %s, %s%s%s\n' "$plan" "${mode:-never started}" "$PA_ST" "$(_pa_alive "$(_plan_dir "$plan")" && printf ', driver running')" "${PA_D:+
   $PA_D

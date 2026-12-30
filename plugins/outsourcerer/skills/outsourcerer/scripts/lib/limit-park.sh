@@ -131,10 +131,10 @@ _osrc_limit_hop() {
   prov="$(_fallback_provider_for_lane "$to" 2>/dev/null)" || prov="$to"
   hf="$(_osrc_limit_handoff "$id" "$cap")" || hf=""
   note="[handoff] This work was running in session $id on $(_lane_plan_display "$lane" 2>/dev/null || printf '%s' "$lane") (${model:-its default model}) and stopped at that harness's plan limit.${hf:+ Its screen history (the brief and the progress so far) is saved at $hf: read it first.} Continue from the CURRENT repo state: inspect git status and git diff, keep everything already done, finish only what remains. Do not redo completed steps and do not revert existing changes."
-  cmd="$(printf '%q ' "$SCRIPT_PATH" --provider "$prov" session start)"
-  [ -n "$tm" ] && cmd="$cmd$(printf -- '-m %q ' "$tm")"
-  cmd="$cmd$(printf '%q' "$note")"
-  [ -n "$cwd" ] && cmd="cd $(printf '%q' "$cwd") && $cmd"
+  cmd="$(_session_shell_command "$SCRIPT_PATH" --provider "$prov" session start) "
+  [ -n "$tm" ] && cmd="$cmd-m $(_osrc_q "$tm") "
+  cmd="$cmd$(_osrc_q "$note")"
+  [ -n "$cwd" ] && cmd="cd $(_osrc_q "$cwd") && $cmd"
   LP_NEXT="$cmd"
   mode="$(_mode_read 2>/dev/null)"
   if [ "$mode" = auto ] && [ "${OSRC_LIMIT_HOP_AUTO:-1}" != 0 ] && [ -n "$cwd" ] && [ -d "$cwd" ]; then
@@ -142,7 +142,7 @@ _osrc_limit_hop() {
     # the watcher already continued is never given a second agent in the same worktree
     if owner_of="$(_osrc_limit_claim "$id" hop)"; then
       lg="$(_sv_lanes)/handoff/$id.hop.log"
-      ( cd "$cwd" && CLAUDE_CODE_SESSION_ID="${owner:-${CLAUDE_CODE_SESSION_ID:-}}" nohup bash -c "$cmd" > "$lg" 2>&1 < /dev/null & ) 2>/dev/null
+      ( set -m; cd "$cwd" && CLAUDE_CODE_SESSION_ID="${owner:-${CLAUDE_CODE_SESSION_ID:-}}" nohup bash -c "$cmd" > "$lg" 2>&1 < /dev/null & ) 2>/dev/null
       LP_ACT=launched
       LP_DETAIL="moved to $to (${tm:-its default model}, ${why}): auto mode launched a fresh session that resumes from the repo state and the saved screen (log: $lg)"
       LP_NEXT="$SCRIPT_PATH fleet ls"

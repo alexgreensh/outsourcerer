@@ -24,7 +24,7 @@ _osrc_mins() { # <minutes> -> seconds
   case "${1:-}" in ''|*[!0-9]*) set -- 0 ;; esac
   printf '%s' $(( $1 * ${OSRC_TIME_UNIT:-60} ))
 }
-_osrc_self() { if [ -n "${OSRC_SELF:-}" ]; then printf '%s' "$OSRC_SELF"; else printf '%q' "${SCRIPT_PATH:-outsourcerer}"; fi; }
+_osrc_self() { if [ -n "${OSRC_SELF:-}" ]; then printf '%s' "$OSRC_SELF"; else _osrc_q "${SCRIPT_PATH:-outsourcerer}"; fi; }
 _osrc_rdir() { printf '%s/remote' "$OSRC_HOME"; }
 _osrc_lane_json() { printf '%s/remote/%s.json' "$OSRC_HOME" "$1"; }
 
@@ -87,7 +87,7 @@ _osrc_emit() {
 }
 
 _osrc_run_timeout() { # <secs> <dir> <shell-command>  -> rc (124 on timeout), runs in its own process group
-  python3 - "$1" "$2" "$3" <<'PY'
+  python3 -I - "$1" "$2" "$3" <<'PY'
 import os, signal, subprocess, sys
 secs, cwd, cmd = float(sys.argv[1]), sys.argv[2], sys.argv[3]
 p = subprocess.Popen(["/bin/bash", "-c", cmd], cwd=cwd, start_new_session=True)
@@ -102,7 +102,7 @@ PY
 # process group, killed after OSRC_NET_TIMEOUT seconds (default 20), rc 124 + "timed out" on stderr.
 # A hung connection must not hold the lane lock or block osrc_remote_events.
 _osrc_net() { # <command> [args...]
-  python3 - "${OSRC_NET_TIMEOUT:-20}" "$@" <<'PY'
+  python3 -I - "${OSRC_NET_TIMEOUT:-20}" "$@" <<'PY'
 import os, signal, subprocess, sys
 secs, argv = float(sys.argv[1]), sys.argv[2:]
 try:
@@ -300,6 +300,9 @@ _osrc_lane_poll_locked() { # <id> <json> <now>
   elif type _osrc_review_item_exists_for_lane >/dev/null 2>&1 \
        && [ "${OSRC_REVIEW_REREVIEW_ANY:-0}" = 1 ] && _osrc_review_item_exists_for_lane "$id"; then
     _osrc_lane_check_and_enqueue "$id" "$f" "$head" "$now"
+  elif declare -F osrc_proof_observe >/dev/null; then
+    if [ -n "$rrc" ]; then osrc_proof_observe ready "$id" "" "$head" "" "$rrc"
+    else osrc_proof_observe push "$id" "" "$head" "" pending; fi
   fi
   return 0
 }
@@ -394,6 +397,7 @@ _osrc_lane_check_start() { # <id> <json> <head> <now> <command>
   local id="$1" f="$2" head="$3" now="$4" check="$5" sha7 cache log rcfile pid
   sha7="${head:0:7}"; log="$OSRC_HOME/remote/$id-$sha7.check.log"; rcfile="$OSRC_HOME/remote/$id-$sha7.rc"
   if ! cache="$(_osrc_lane_cache "$id" "$f")"; then
+    ! declare -F osrc_proof_observe >/dev/null || osrc_proof_observe ready "$id" "" "$head" "" 125
     _osrc_jq_set "$f" --arg h "$head" --argjson now "$now" '.check={head:$h,state:"done",rc:125,ts:$now,log:"",pid:0,why:"could not fetch the branch to run the check"}'
     return 0
   fi
@@ -415,6 +419,7 @@ _osrc_lane_check_run() { # <id> <cache> <head> <command> <log> <rcfile>   (backg
     git --git-dir="$cache" worktree prune >/dev/null 2>&1
   else
     rc=125
+    ! declare -F osrc_proof_observe >/dev/null || osrc_proof_observe ready "$id" "$cache" "$head" "" 125
   fi
   printf '%s' "$rc" > "$rcfile.tmp" && mv -f "$rcfile.tmp" "$rcfile"
 }
@@ -425,8 +430,20 @@ _osrc_lane_check_collect() { # <id> <json> <now>   (called under the lane lock)
   head="$(jq -r '.check.head' "$f")"; sha7="${head:0:7}"; rcfile="$OSRC_HOME/remote/$id-$sha7.rc"; pid="$(jq -r '.check.pid // 0' "$f")"
   if [ ! -s "$rcfile" ]; then
     # runner gone without a result (killed, reaped by a sandbox)? say so instead of waiting forever
-    if [ "$pid" -gt 0 ] 2>/dev/null && ! kill -0 "$pid" 2>/dev/null && [ ! -s "$rcfile" ]; then
-      _osrc_jq_set "$f" '.check.state="done" | .check.rc=125 | .check.why="check runner died before writing a result"'
+    local why="check runner died before writing a result" limit="${OSRC_CHECK_TIMEOUT:-900}"
+    if [ "$pid" -gt 0 ] 2>/dev/null; then
+      kill -0 "$pid" 2>/dev/null && return 0
+    else
+      # The poller may have died between publishing running and linking the child.
+      case "$limit" in ''|*[!0-9]*) limit=900 ;; esac
+      if jq -e --arg now "$3" --arg limit "$limit" '
+        .check.ts | numbers | select(. <= ($now|tonumber))
+        | . + ($limit|tonumber) + 60 > ($now|tonumber)' "$f" >/dev/null; then return 0; fi
+      why="check runner pid missing and no result recorded"
+    fi
+    if [ ! -s "$rcfile" ]; then
+      _osrc_jq_set "$f" --arg why "$why" '.check.state="done" | .check.rc=125 | .check.why=$why'
+      ! declare -F osrc_proof_observe >/dev/null || osrc_proof_observe ready "$id" "" "$head" "" cancelled
     fi
     return 0
   fi
@@ -464,7 +481,7 @@ _osrc_remote_rec_set() { # <one \037-separated record line>
 }
 _osrc_remote_rec_or_say() { # <id> <json> <renotify>: _osrc_remote_rec, else one `failed` per window
   _osrc_remote_rec "$2" && return 0
-  _osrc_ev_due "$1" unreadable "$3" && _osrc_emit failed "$1" "lane record unreadable: $2" "jq . $(printf '%q' "$2")"
+  _osrc_ev_due "$1" unreadable "$3" && _osrc_emit failed "$1" "lane record unreadable: $2" "jq . $(_osrc_q "$2")"
   return 1
 }
 _osrc_remote_state_rec() { # <id>: osrc_remote_state from the _RR_* record
@@ -515,7 +532,7 @@ osrc_remote_events() {
     fi
     if [ -n "$head" ] && [ "$_RR_chead" = "$head" ] && [ "$_RR_cstate" = done ] \
        && [ "$_RR_crc" != 0 ] && _osrc_ev_due "$id" "checkfail:$head" "$renotify"; then
-      _osrc_emit failed "$id" "done-when check failed on $sha7 (rc=$_RR_crc$(jq -r '.check.why // "" | if . == "" then "" else ", " + . end' "$f")), no review spent; log $(jq -r '.check.log' "$f")$(type osrc_proof_remote_note >/dev/null 2>&1 && osrc_proof_remote_note "$id")" "$(nx=""; ! type osrc_proof_remote_next >/dev/null 2>&1 || nx="$(osrc_proof_remote_next "$id")"; [ -n "$nx" ] && printf '%s' "$nx" || printf 'tail -40 %q' "$(jq -r '.check.log' "$f")")"
+      _osrc_emit failed "$id" "done-when check failed on $sha7 (rc=$_RR_crc$(jq -r '.check.why // "" | if . == "" then "" else ", " + . end' "$f")), no review spent; log $(jq -r '.check.log' "$f")$(type osrc_proof_remote_note >/dev/null 2>&1 && osrc_proof_remote_note "$id")" "$(nx=""; ! type osrc_proof_remote_next >/dev/null 2>&1 || nx="$(osrc_proof_remote_next "$id")"; [ -n "$nx" ] && printf '%s' "$nx" || printf 'tail -40 %s' "$(_osrc_q "$(jq -r '.check.log' "$f")")")"
     fi
     if [ -n "$head" ] && [ -n "$_RR_rrc" ] && _osrc_ev_due "$id" "resultrc:$head" 0; then
       _osrc_emit failed "$id" "READY $sha7 on $_RR_pbranch, but its $id.RESULT reports rc=$_RR_rrc: not queued for review" "$(_osrc_self) lane show $id"
@@ -571,7 +588,7 @@ _osrc_lane_poll_failed() { # <id> <json> <err-count> <kind>: EVENT poll-failed, 
   case "$k" in
     auth) nx="gh auth status" ;;
     rate) nx="gh api rate_limit --jq .rate" ;;
-    cwd) nx="cd $(printf '%q' "$OSRC_HOME") && $(_osrc_self) lane poll $id   # the poller's folder was deleted: run it from one that exists" ;;
+    cwd) nx="cd $(_osrc_q "$OSRC_HOME") && $(_osrc_self) lane poll $id   # the poller's folder was deleted: run it from one that exists" ;;
     *) nx="$(_osrc_self) lane poll $id" ;;
   esac
   _osrc_emit poll-failed "$id" "can't check $_RR_pbranch ($k, ${n}x): $m" "$nx"
@@ -652,6 +669,7 @@ cmd_lane() {
     events) osrc_remote_events ;;
     msg) [ -n "${1:-}" ] || die "lane msg [<to|all|orchestrator>] \"<text>\" (no recipient = all)"; osrc_lane_msg "$@" ;;
     inbox) osrc_lane_inbox "$@" ;;
+    finding) _finding_lane "$@" ;;
     # L7 spend/cap verbs (lib/spend.sh + lib/limits.sh): billing classifier, standing caps, limits feed.
     cap)     osrc_lane_cap "$@" ;;
     cash-cap) osrc_lane_cash_cap "$@" ;;   # per-job dollar cap default for a paid lane (lib/cashcap.sh)

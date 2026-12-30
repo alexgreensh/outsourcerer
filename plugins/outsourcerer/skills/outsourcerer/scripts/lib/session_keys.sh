@@ -23,18 +23,25 @@ _osrc_dv_command_prompt() { # <pane>
 # devin/codex/others: Ctrl-D). Verified by polling until the pane returns to a shell prompt (the TUI
 # is gone). Does NOT kill the tmux session and does NOT discard work (the worktree is untouched).
 _session_control_exit() { # <pane> <provider>
-  local pane="$1" prov="$2" i cap bottom trim key
-  _endpoint_mutation_lock "$pane" || return 1
-  key="$(printf '%s' "$pane" | cksum | awk '{print $1}')"
+  local pane="$1" prov="$2" i cap bottom trim key lock_target="$1"
+  [ "${3:-}" != fleet ] || lock_target="$_mid"
+  _endpoint_mutation_lock "$lock_target" || return 1
+  key="$(printf '%s' "$lock_target" | cksum | awk '{print $1}')"
   # An open approval menu would take these keys (Enter picks its highlighted row): type nothing.
   if ! _osrc_keys_ok "$pane" "$prov"; then
     _osrc_keys_refused "session control exit" "$pane"; _endpoint_mutation_unlock "$key"; return 1
   fi
   case "$prov" in
     cc|claude)
-      _tmux_reset_input "$pane"   # wipe any draft so /exit is not concatenated onto stale input
+      if [ "${3:-}" = fleet ]; then
+        _main_solo && _main_ready stop || { _endpoint_mutation_unlock "$key"; return 1; }
+      else
+        _tmux_reset_input "$pane"
+      fi
       tmux send-keys -t "$pane" -l -- "/exit" 2>/dev/null || { _endpoint_mutation_unlock "$key"; return 1; }
-      if ! _osrc_keys_enter_ok "$pane" "$prov"; then   # a menu opened while typing
+      if [ "${3:-}" = fleet ]; then
+        _main_composed /exit || { _endpoint_mutation_unlock "$key"; return 1; }
+      elif ! _osrc_keys_enter_ok "$pane" "$prov"; then   # a menu opened while typing
         _osrc_keys_refused "session control exit" "$pane"; _endpoint_mutation_unlock "$key"; return 1
       fi
       tmux send-keys -t "$pane" Enter 2>/dev/null || { _endpoint_mutation_unlock "$key"; return 1; }
@@ -46,6 +53,11 @@ _session_control_exit() { # <pane> <provider>
   _endpoint_mutation_unlock "$key"
   i=0
   while [ "$i" -lt "${OSRC_CONTROL_VERIFY_POLLS:-30}" ]; do
+    if [ "${3:-}" = fleet ]; then
+      tmux has-session -t "=$_mid" 2>/dev/null || return 0
+      [ "$(tmux display-message -p -t "$pane" '#{pane_dead}')" != 1 ] || return 0
+      sleep 0.1; i=$((i+1)); continue
+    fi
     cap="$(tmux capture-pane -t "$pane" -p 2>/dev/null)" || break
     bottom="$(printf '%s\n' "$cap" | grep -v '^[[:space:]]*$' | tail -1)"
     trim="$(printf '%s' "$bottom" | sed -E 's/[[:space:]]+$//')"

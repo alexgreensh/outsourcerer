@@ -27,7 +27,7 @@ _osrc_pinned_assert() {
 _osrc_pin_provider() {
   case "$1" in
     devin) printf devin ;; codexor) printf codex ;; ccor) printf cc ;;
-    ccnative|cxnative|gmnative|local|claudex|droid|cursor|hermes|warp|cline|pi|grokbot|tokenrouter|opencode) printf '%s' "$1" ;;
+    ccnative|cxnative|gmnative|local|claudex|droid|cursor|hermes|warp|cline|pi|grokbot|tokenrouter|opencode|t3) printf '%s' "$1" ;;
     *) return 1 ;;
   esac
 }
@@ -63,7 +63,7 @@ _osrc_pinned_resolve() {
     ccnative) _route_check_cc ;;
     cxnative) _route_check_cx ;;
     claudex) RESOLVED_LANE="$(lane_from_name "$MODEL" 2>/dev/null)"; _route_provider_claudex ;;
-    droid|cursor|hermes|warp|cline|pi|grokbot|tokenrouter|opencode) _lane_cli_gate "$(_lane_by_provider "$PROVIDER")" ;;
+    droid|cursor|hermes|warp|cline|pi|grokbot|tokenrouter|opencode|t3) _lane_cli_gate "$(_lane_by_provider "$PROVIDER")" ;;
   esac
 }
 

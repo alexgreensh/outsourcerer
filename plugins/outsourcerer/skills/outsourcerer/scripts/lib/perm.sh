@@ -34,13 +34,20 @@ _session_probe_help() {
   rm -f "$probe_file"
 }
 
+# Quote one word for a shell. bash 3.2 '%q' escapes only some bytes of an emoji or a Hebrew
+# letter, which leaves broken text in tmux, in JSON and on screen.
+_osrc_q() {
+  local LC_ALL=C quoted
+  case "$1" in
+    *[[:cntrl:]]*) printf '%q' "$1" ;;
+    *[!\ -~]*) quoted="$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; printf "'%s'" "$quoted" ;;
+    *) printf '%q' "$1" ;;
+  esac
+}
+
 _session_shell_command() {
-  local arg quoted out=""
-  for arg in "$@"; do
-    printf -v quoted '%q' "$arg"
-    [ -n "$out" ] && out="$out "
-    out="$out$quoted"
-  done
+  local arg out=""
+  for arg in "$@"; do out="$out${out:+ }$(_osrc_q "$arg")"; done
   printf '%s\n' "$out"
 }
 
@@ -548,7 +555,7 @@ _osrc_perm_banner() {
 }
 
 # osrc_perm_string_suffix <engine> <profile> -> prints " <flag> <flag>..." with each
-# flag %q-quoted, for launch vectors carried as ONE shell string (tmux send-keys,
+# flag shell-quoted, for launch vectors carried as ONE shell string (tmux send-keys,
 # winpty launch.bash is an array and does NOT use this, respawn-pane). default or a
 # no-rung engine prints nothing; rc 1 when safe was requested but osrc_perm_flags is
 # unavailable, so callers can die loudly instead of launching unprotected.
@@ -556,7 +563,7 @@ osrc_perm_string_suffix() {
   local eng="$1" prof="${2:-default}" _pa out=""
   [ "$prof" = "safe" ] || return 0
   type osrc_perm_flags >/dev/null 2>&1 || return 1
-  while IFS= read -r _pa; do [ -n "$_pa" ] && out="$out $(printf '%q' "$_pa")"; done < <(osrc_perm_flags "$eng" "$prof" "$PWD")
+  while IFS= read -r _pa; do [ -n "$_pa" ] && out="$out $(_osrc_q "$_pa")"; done < <(osrc_perm_flags "$eng" "$prof" "$PWD")
   printf '%s' "$out"
 }
 
@@ -630,7 +637,7 @@ _session_relaunch_cc() {
   [ -n "$tokens" ] || return 1
   suffix="$(osrc_perm_string_suffix cc "${PERM_PROFILE:-default}")" || return 1
   flag="$(_cc_effort_flag "$2")"
-  printf 'env MAX_THINKING_TOKENS=%q -u CLAUDECODE -u CLAUDE_CODE_ENTRYPOINT -u CLAUDE_CODE_SESSION_ID -u CLAUDE_CODE_CHILD_SESSION -u CLAUDE_CODE_EXECPATH claude --model %q' "$tokens" "$1"
+  printf 'env MAX_THINKING_TOKENS=%q -u CLAUDECODE -u CLAUDE_CODE_ENTRYPOINT -u CLAUDE_CODE_SESSION_ID -u CLAUDE_CODE_CHILD_SESSION -u CLAUDE_CODE_EXECPATH claude --model %s' "$tokens" "$(_osrc_q "$1")"
   if _session_cc_uuid_valid "$resume"; then printf ' --resume %q' "$resume"
   elif [ -n "$resume" ]; then printf ' --continue'; echo "session relaunch: resume id '$resume' is not a UUID; falling back to --continue" >&2
   else printf ' --continue'; fi
@@ -639,7 +646,7 @@ _session_relaunch_cc() {
   # Lean like session start (lib/leanlaunch.sh): the declared copy if this session has one, else no servers.
   [ "$(_session_mcp_mode)" = full ] && return 0   # the recorded mode, restored by _osrc_perm_restore_profile
   local mc; mc="$(_session_mcp_copy)"; [ -f "$mc" ] || mc='{"mcpServers":{}}'
-  printf ' --strict-mcp-config --mcp-config %q' "$mc"
+  printf ' --strict-mcp-config --mcp-config %s' "$(_osrc_q "$mc")"
 }
 
 # Relaunch command for codex/cx. --perm safe applies the SAME substitution as
@@ -651,7 +658,7 @@ _session_relaunch_cx() { # <model> <effort> -> relaunch command string
   code_mode_host="$(_codex_code_mode_host_flag)" || return 1
   sbx="-s workspace-write"
   [ "${PERM_PROFILE:-default}" = "safe" ] && sbx="--approve-for-me"
-  printf 'codex -m %q %s -c features.code_mode_host=%q -c model_reasoning_effort=%q' "$cid" "$sbx" "$code_mode_host" "$2"
+  printf 'codex -m %s %s -c features.code_mode_host=%q -c model_reasoning_effort=%q' "$(_osrc_q "$cid")" "$sbx" "$code_mode_host" "$2"
 }
 
 # osrc_perm_flags <engine> <profile> <workdir> — see header. Engine keys accept both

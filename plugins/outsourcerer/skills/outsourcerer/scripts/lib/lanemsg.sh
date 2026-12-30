@@ -729,11 +729,12 @@ _osrc_team_export_json() {
 osrc_team() {
   local sub="${1:-help}"; [ "$#" -gt 0 ] && shift
   case "$sub" in
+    worker|ask|reply|inbox|list|result) _team_command "$sub" "$@" ;;
     score)  osrc_team_score "$@" ;;
     record) osrc_team_record "$@" ;;
     budget) osrc_team_budget "$@" ;;
-    -h|--help|help) printf 'team verbs: score [--json] [--plan P|--fleet SID|--lane ID] · record <id> --passed N [--total M] [--sha S] · budget <scope> <tokens>|--clear|--list\n' ;;
-    *) die "unknown team verb '$sub' (score | record | budget)" ;;
+    -h|--help|help) printf 'team verbs: score [--json] [--plan P|--fleet SID|--lane ID] · record <id> --passed N [--total M] [--sha S] · budget <scope> <tokens>|--clear|--list\nbg --lead N [--team-total N] [--team-seconds N] edit -m MODEL "task"\nInside the job: team worker NAME TASK | list | result NAME | ask KIND QUESTION | inbox | reply NAME ANSWER\n' ;;
+    *) die "unknown team verb '$sub' (see team --help)" ;;
   esac
 }
 
@@ -807,9 +808,9 @@ _watch_digest() {
   local id="$1" interval="$2" next="$3" st="$4"
   local jd="$OSRC_JOBS/$id"
   local prog started now elapsed
-  prog="$(tail -1 "$jd/progress" 2>/dev/null)"
+  prog="$(_job_progress "$jd")"
   case "$prog" in
-    *OSRC::*) prog="OSRC::$(printf '%s' "${prog##*OSRC::}" | tr -d '"\\')" ;;
+    OSRC::*) ;;
     'waiting for a free slot'*) ;;
     *) prog="(none yet)" ;;
   esac
@@ -852,7 +853,7 @@ cmd_watch() {
     # HEARTBEAT: print on a status change OR when a NEW OSRC::PROGRESS marker lands.
     # Before this, watch was silent for the entire multi-minute 'running' phase even while the delegate
     # emitted progress — the native equivalent of "going dark" the whole time work is happening.
-    local prog; prog="$(tail -1 "$jd/progress" 2>/dev/null)"
+    local prog; prog="$(_job_progress "$jd")"
     if [ "$st" != "$last" ] || { [ -n "$prog" ] && [ "$prog" != "$lastprog" ]; }; then
       _status_line "$id"; last="$st"; lastprog="$prog"
     fi
@@ -883,17 +884,14 @@ cmd_fleet() {
   local sub="${1:-ls}"
   case "$sub" in --*) sub=ls ;; *) [ "$#" -gt 0 ] && shift ;; esac
   case "$sub" in
-    adopt) _fleet_todo "$sub" ;;
-    compact) _fleet_todo "$sub" ;;
+    open|tell|sent|stop|adopt) _main_command "$sub" "$@" ;;
     ls) cmd_fleet_ls "$@" ;;
     name) cmd_fleet_name "$@" ;;
-    sent) _fleet_todo "$sub" ;;
     show) cmd_fleet_show "$@" ;;
     status) local _fsid; _fsid="$(_owner_sid 2>/dev/null)"
             if [ -n "$_fsid" ] && [ -d "$OSRC_HOME/owners/$_fsid" ]; then osrc_team_score --fleet "$_fsid" "$@"
             else osrc_team_score "$@"; fi ;;   # team score for this fleet (lane-messages release)
     supervise) cmd_heartbeat start ;;
-    tell) _fleet_todo "$sub" ;;
-    *) die "fleet subcommand: ls | show | status | supervise | tell | name | compact | adopt | sent" ;;
+    *) die "fleet subcommand: ls | show | status | supervise | open | tell | name | stop | adopt | sent" ;;
   esac
 }

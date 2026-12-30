@@ -26,6 +26,21 @@ _sv_remind_secs() { # <kind>
   case "$1" in idle|stalled|question|approval|approval-not-landed|composer-blocked) printf 300 ;; *) printf 1200 ;; esac
 }
 
+# When an unresolved event may be reported again. The gap grows with the time already waited: the kind's
+# base, then doubling up to an hour, then once a day after the first day. A session that is gone cannot
+# change, so it goes quiet after a week. An OSRC_SUPERVISE_REMIND set by the user stays a fixed gap.
+_sv_remind_due() { # <base secs> <first seen> <last reported> <now> [gone]
+  local base="$1" age=$(( $3 - $2 )) gap="$1"
+  if [ -z "${OSRC_SUPERVISE_REMIND:-}" ]; then
+    [ "${5:-}" != gone ] || [ $(( $4 - $2 )) -lt 604800 ] || return 1
+    if [ "$age" -ge 86400 ]; then gap=86400
+    elif [ "$age" -ge 3600 ]; then gap=3600
+    else gap="$age"; fi
+    [ "$gap" -ge "$base" ] || gap="$base"
+  fi
+  [ $(( $4 - $3 )) -ge "$gap" ]
+}
+
 # ---- what an idle lane's last words say ---------------------------------------------------------------
 # Read from the last prose lines of the history region (never the composer, so the orchestrator's own
 # typed text is not evidence); the turn-summary line is skipped.
@@ -52,7 +67,7 @@ _SV_NUDGE_BG='You are idle while waiting on a background task. Check its output 
 _SV_NUDGE_QUIET='You have been idle with no hand-in for a while. If your brief is finished, write its hand-in now; if you are waiting on something, check it now; otherwise continue your brief.'
 _sv_nudge_text() { case "$1" in quiet) printf '%s' "$_SV_NUDGE_QUIET" ;; *) printf '%s' "$_SV_NUDGE_BG" ;; esac; }
 _sv_nudge_cmd() { # <id> <why> -> the shell command that nudges (a NEXT)
-  printf 'OUTSOURCERER_TMUX=%s %s session send %q' "$1" "$SCRIPT_PATH" "$(_sv_nudge_text "$2")"
+  printf 'OUTSOURCERER_TMUX=%s %s session send %s' "$(_osrc_q "$1")" "$(_osrc_q "$SCRIPT_PATH")" "$(_osrc_q "$(_sv_nudge_text "$2")")"
 }
 _sv_nudge_send() { # <id> <why>: through session send, which refuses to type into a menu and verifies
   # the text was submitted. OSRC_NUDGE_SEND_CMD (tests) receives <id> <text> instead.

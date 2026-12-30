@@ -302,6 +302,11 @@ gate="$(OSRC_HOME="$OSRC_HOME" OSRC_SOURCED=1 bash -c '
   _osrc_free_kb() { printf "6291456"; }   # 6GB: above critical (<=4GB), below launch (>=10GB) on any volume
   _osrc_disk_gate; echo "gate-rc=$?"' 2>&1)"
 grep -q 'refusing new lane launches' <<<"$gate" && ok "disk gate refuses under 10GB with unanswered ASK" || bad "gate did not refuse: $gate"
+mkdir -p "$OSRC_HOME/cleanup/ask-ack"
+out="$(run cleanup --ack 2>&1)"; rc=$?
+[ "$rc" != 0 ] && grep -q "cannot save acknowledgment" <<<"$out" \
+  && ok "acknowledgment requires a successful write" || bad "unwritable ack: rc=$rc $out"
+rmdir "$OSRC_HOME/cleanup/ask-ack"
 run cleanup --ack >/dev/null 2>&1 && [ -f "$OSRC_HOME/cleanup/ask-ack" ] \
   && ok "--ack writes ask-ack" || bad "--ack did not write ask-ack"
 # The gate rescans live, so a matching ack passes even without a state file.

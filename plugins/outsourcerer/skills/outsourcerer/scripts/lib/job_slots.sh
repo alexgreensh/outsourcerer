@@ -22,7 +22,7 @@ _osrc_slots_max() {
 # _osrc_slots_mark <pid> -> its slot file: line 1 the pid, line 2 its start time. In UTC: a job started under
 # another TZ read as dead, and its slot was given away.
 # A ps without lstart leaves line 2 empty, and the pid alone decides.
-_osrc_slots_mark() { echo "$1"; TZ=UTC0 LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null || :; }
+_osrc_slots_mark() { echo "$1"; TZ=UTC0 LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null || echo; }
 
 # _osrc_slots_drop <file> -> its process is gone. A running job's slot goes to its delegate when that one is
 # still alive (pid and start time as the supervisor wrote them): rc 0. Anything else is removed: rc 1.
@@ -57,16 +57,28 @@ _osrc_slots_lives() {
 # _osrc_slots_count <file...> -> sets _OSRC_SLOTS_N to how many of their processes still run; the files of the
 # dead go through _osrc_slots_drop. One ps for all of them: one each was 32 launches per look with 12 running and 20 waiting.
 _osrc_slots_count() {
-  local f p s ids="" now=""
+  local f p s ids="" now="" mode=count extra
+  case "${1:-}" in --list|--preview) mode="$1"; shift ;; esac
   _OSRC_SLOTS_N=0
   for f in "$@"; do p=""; { read -r p; } 2>/dev/null < "$f"; case "$p" in ''|*[!0-9]*) ;; *) ids="$ids,$p" ;; esac; done
   [ -z "$ids" ] || now="$(TZ=UTC0 LC_ALL=C ps -o pid=,lstart=,stat= -p "${ids#,}" 2>/dev/null | sed 's/^ *//;s/ *$//')"
   for f in "$@"; do
     [ -f "$f" ] || continue
     p=""; s=""; { read -r p; read -r s; } 2>/dev/null < "$f"
-    case "$p" in ''|*[!0-9]*) rm -f "$f"; continue ;; esac
-    if _osrc_slots_lives "$p" "$s" || _osrc_slots_drop "$f"; then _OSRC_SLOTS_N=$((_OSRC_SLOTS_N + 1)); fi
+    case "$p" in ''|*[!0-9]*) [ "$mode" = --preview ] || rm -f "$f"; continue ;; esac
+    # A heavy supervisor may have handed this ticket to its child between reads.
+    case "$mode,$ids," in
+      count,*|*,"$p",*) ;;
+      *) extra="$(TZ=UTC0 LC_ALL=C ps -o pid=,lstart=,stat= -p "$p" 2>/dev/null | sed 's/^ *//;s/ *$//')"
+         [ -z "$extra" ] || now="$now
+$extra" ;;
+    esac
+    if _osrc_slots_lives "$p" "$s" || { [ "$mode" != --preview ] && _osrc_slots_drop "$f"; }; then
+      _OSRC_SLOTS_N=$((_OSRC_SLOTS_N + 1))
+      [ "$mode" = count ] || printf '%s\n' "${f##*/}"
+    fi
   done
+  return 0
 }
 
 # _osrc_slots_try <dir> <ticket> <id> <cap> -> 0 when this job got a slot. Sets _OSRC_SLOTS_BUSY.
@@ -78,7 +90,7 @@ _osrc_slots_try() {
   _OSRC_SLOTS_LOOK=$((${_OSRC_SLOTS_LOOK:-0} + 1))
   for f in "$d"/run.*; do [ ! -f "$f" ] || run=$((run + 1)); done
   for f in "$d"/wait.*; do [ "$f" != "$t" ] || break; ahead=$((ahead + 1)); done   # the glob sorts by time
-  if [ "$ahead" -gt 0 ] && [ $((run + ahead)) -ge "$cap" ] && [ $((_OSRC_SLOTS_LOOK % 10)) != 0 ]; then _OSRC_SLOTS_BUSY="$run"; return 1; fi
+  if [ "${OSRC_JOBS_FORCE:-0}" != 1 ] && [ "$ahead" -gt 0 ] && [ $((run + ahead)) -ge "$cap" ] && [ $((_OSRC_SLOTS_LOOK % 10)) != 0 ]; then _OSRC_SLOTS_BUSY="$run"; return 1; fi
   if ! _osrc_atomic_mkdir "$lk"; then
     m="$(_mtime "$lk")"
     # No lock there: just released, or it cannot be made at all. Five times in a row means the latter.
@@ -92,8 +104,15 @@ _osrc_slots_try() {
   _osrc_slots_count "$d"/run.*; run="$_OSRC_SLOTS_N"
   set --; for f in "$d"/wait.*; do [ "$f" != "$t" ] || break; set -- "$@" "$f"; done
   _osrc_slots_count "$@"; ahead="$_OSRC_SLOTS_N"
+  [ "${OSRC_JOBS_FORCE:-0}" != 1 ] || ahead=0   # earlier tickets may also be waiting for load to fall
   _OSRC_SLOTS_BUSY="$run"
-  if [ $((run + ahead)) -lt "$cap" ]; then mv -f "$t" "$d/run.$id" 2>/dev/null && rc=0; fi
+  _OSRC_SLOTS_PRESSURE=""
+  if [ $((run + ahead)) -lt "$cap" ]; then
+    if [ "${OSRC_JOBS_FORCE:-0}" != 1 ]; then
+      _OSRC_SLOTS_PRESSURE="$(_osrc_admit_pressure "$(osrc_mac_load)" "${OSRC_FACTORY_LANE_MB:-768}")"
+    fi
+    if [ -z "$_OSRC_SLOTS_PRESSURE" ]; then mv -f "$t" "$d/run.$id" 2>/dev/null && rc=0; fi
+  fi
   { IFS= read -r lp < "$lk/pid"; } 2>/dev/null; [ "$lp" != "$$" ] || rm -rf "$lk" 2>/dev/null   # taken over meanwhile: not ours
   return "$rc"
 }
@@ -101,6 +120,7 @@ _osrc_slots_try() {
 # _osrc_slots_wait <job-dir> -> 0 when the job may start, 1 when it was canceled while it waited.
 # A folder that cannot be used never holds a job back; the job's own error output says the cap is off.
 _osrc_slots_wait() {
+  local _OSRC_SLOTS_PRESSURE="" note="" previous=""
   local jd="$1" id="${1##*/}" d="$OSRC_HOME/job-slots" cap t said=0 _OSRC_SLOTS_N=0 _OSRC_SLOTS_BUSY="" _OSRC_SLOTS_MISS=0 _OSRC_SLOTS_LOOK=0
   cap="$(_osrc_slots_max)"
   [ "$cap" -gt 0 ] || return 0
@@ -116,8 +136,13 @@ _osrc_slots_wait() {
     if _osrc_job_cancel_requested "$jd"; then rm -f "$t"; [ "$said" = 0 ] || : > "$jd/progress"; return 1; fi
     # A fresh start time keeps a waiting job from being called stillborn, and lets a killed one be.
     date +%s > "$jd/started_at" 2>/dev/null
-    if [ "$said" = 0 ] && [ -n "${_OSRC_SLOTS_BUSY:-}" ]; then said=1
-      printf 'waiting for a free slot: %s of %s jobs running (OSRC_JOBS_MAX)\n' "$_OSRC_SLOTS_BUSY" "$cap" > "$jd/progress" 2>/dev/null
+    if [ -n "${_OSRC_SLOTS_BUSY:-}" ]; then
+      note="waiting for a free slot: $_OSRC_SLOTS_BUSY of $cap jobs running (OSRC_JOBS_MAX)"
+      [ -z "$_OSRC_SLOTS_PRESSURE" ] || note="waiting for a free slot: $_OSRC_SLOTS_PRESSURE"
+      if [ "$note" != "$previous" ]; then
+        printf '%s\n' "$note" > "$jd/progress" 2>/dev/null
+        previous="$note"; said=1
+      fi
     fi
     sleep "${OSRC_JOBS_POLL:-3}"
   done

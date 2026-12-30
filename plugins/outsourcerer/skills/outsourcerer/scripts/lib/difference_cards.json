@@ -1,0 +1,74 @@
+{
+  "research": [
+    ["Reverse citations", "Trace a primary study to work that replicated or challenged it."],
+    ["Implementation records", "Compare release notes with issue threads and the code that shipped."],
+    ["Theses and appendices", "Look for methods, negative results and omitted populations."],
+    ["Practitioner reports", "Follow references between independent field reports and verify dates."],
+    ["Historical sources", "Compare earlier public versions with the current claim."],
+    ["Other languages", "Try regional terms and check the original wording before translating."],
+    ["Standards", "Read definitions and exceptions in the relevant specification."],
+    ["Neighbouring fields", "Find an analogous result and test whether its assumptions transfer."]
+  ],
+  "bugs": [
+    ["Input boundaries", "Follow missing, empty and extreme values from the public entry point."],
+    ["Competing writers", "Interleave two requests at the last read before a write."],
+    ["Interrupted work", "Trace a stop and restart between consecutive side effects."],
+    ["Ownership", "Trace which caller may read and change each resource."],
+    ["Time and expiry", "Check both sides of deadlines, clock changes and stale caches."],
+    ["Resource lifetime", "Track handles and locks through every early return."],
+    ["Partial failure", "Follow a failed dependency through error reporting and rollback."],
+    ["Compatibility", "Trace an old saved record through the newest reader."]
+  ],
+  "review": [
+    ["Caller contracts", "Check changed inputs and outputs against existing callers."],
+    ["Data integrity", "Trace persistence and recovery for an interrupted update."],
+    ["User journey", "Walk the main path and the first recoverable mistake."],
+    ["Regression tests", "Identify the changed promise a passing test could still miss."],
+    ["Operational cost", "Count repeated work on the largest supported input."],
+    ["Rollout", "Check old and new versions coexisting and rolling back."],
+    ["Trust boundaries", "Check how external text and permissions travel through the change."],
+    ["Maintainability", "Check for a second source of truth and drifting defaults."]
+  ],
+  "debug": [
+    ["Recent change", "Compare a known good path with the first failing one."],
+    ["Configuration drift", "Compare effective defaults between failing and working contexts."],
+    ["Stale state", "Predict what a clean read would change and check against saved state."],
+    ["Timing", "Compare event order for serial and overlapping operations."],
+    ["Malformed input", "Reduce to the smallest input that still exhibits the symptom."],
+    ["Dependency boundary", "Compare the observed reply with the caller's expectation."],
+    ["Capacity", "Compare resource use immediately before success and failure."],
+    ["Misleading signal", "Check whether the reported symptom matches the underlying result."]
+  ],
+  "plan": [
+    ["Smallest useful change", "Start with the shortest complete user journey and cut optional steps."],
+    ["Safest rollout", "Start with rollback, checkpoints and the cost of a failed step."],
+    ["Shortest timeline", "Work backward from delivery and identify the longest dependency chain."],
+    ["Remove first", "Find work or code that can disappear before adding anything."],
+    ["Stable interfaces", "Specify compatibility promises and migration order first."],
+    ["Verification first", "Define observable acceptance checks and work backward to milestones."],
+    ["Operating budget", "Start with the recurring costs and bound the expensive path."],
+    ["First-time users", "Walk through setup, discovery and recovery from a mistake."]
+  ],
+  "build": [
+    ["Reuse", "Extend existing primitives and keep new surface area small."],
+    ["Explicit contracts", "Start at the caller boundary and make invariants visible."],
+    ["Test first", "Start with a failing example and implement the smallest complete fix."],
+    ["Simplify", "Look for redundant branches and keep one source of truth."],
+    ["Data flow", "Separate transformations from effects where that reduces complexity."],
+    ["Failure recovery", "Design the interrupted path first, then complete the normal path."],
+    ["Bounded work", "Avoid repeated scans and keep intermediate storage small."],
+    ["Compatibility", "Start with existing consumers and preserve their observable behavior."],
+    ["Observability", "Start with clear failure messages and remove ambiguous outcomes."],
+    ["Portability", "Use the narrowest common platform primitives that meet the goal."]
+  ],
+  "ideas": [
+    ["First encounter", "Find a real beginner's question and use it as the opening."],
+    ["Experienced users", "Look for a documented workaround experts rely on."],
+    ["Sceptics", "Start from a concrete objection and show what would settle it."],
+    ["Unexpected audience", "Find a neighbouring community with the same need."],
+    ["Before and after", "Use a documented change to illustrate the difference."],
+    ["Constraints", "Explore an example with very little time or budget."],
+    ["Counterexample", "Start with a case where conventional advice breaks."],
+    ["Everyday practice", "Trace a repeated activity and look for a missed opportunity."]
+  ]
+}
