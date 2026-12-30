@@ -5,6 +5,7 @@ const fs = require('fs'), vm = require('vm'), dir = process.argv[2];
 let fail = 0;
 const ok = (c, m, got) => { if (!c) fail++; console.log((c ? 'PASS: ' : 'FAIL: ') + m + (c || got === undefined ? '' : ' (got ' + JSON.stringify(got) + ')')); };
 class El {
+  get classList() { return { add: c => { this.className += ' ' + c; } }; }
   constructor(t) { this.tagName = t; this.children = []; this.attrs = {}; this.className = ''; this.style = {}; this._t = ''; this.on = {}; this.scrolled = 0; this.top = 0; }
   append(...x) { x.forEach((c) => this.children.push(c)); }
   setAttribute(k, v) { this.attrs[k] = v; }
@@ -37,19 +38,21 @@ ok(P.pace({ k: 'claude7d', left: 60, renews_at: (now - H) / 1000 }, now).even ==
 const claude = { id: 'claude', name: 'Claude', windows: { claude5h: { left: 80 }, claude7d: { left: 40 } } };
 ok(P.tanks(claude).length === 1 && P.tanks(claude)[0].left === 40, 'windows over the same models are one tank: the tightest', P.tanks(claude));
 const old = { id: 'agy', name: 'Antigravity', state: 'unknown', left: '2% left', windows: { a: { label: 'Week', left: 2 } } };
-ok(P.rows(old, el, () => el('span')) === null, 'a reading too old to trust draws no bar');
-ok(P.rows(Object.assign({}, old, { state: 'out' }), el, () => el('span')).length === 1, 'an exhausted plan keeps its bar');
+ok(P.plan(old, el).all('lbar').length === 0, 'a reading too old to trust draws no bar');
+ok(P.plan({ ...old, state: 'out' }, el).all('lbar').length === 1, 'an exhausted plan keeps its bar');
 const agy = { id: 'agy', name: 'Antigravity', windows: { a: { label: 'Gemini Models · 5 hours', left: 90 }, b: { label: 'Gemini Models · Week', left: 70 }, c: { label: 'Claude and GPT Models · Week', left: 20 } } };
 ok(P.tanks(agy).map((t) => t.name + t.left).join() === 'Gemini70,Claude/GPT20', 'each model group is its own tank', P.tanks(agy).map((t) => t.name + t.left));
-const rs = P.rows(agy, el, () => el('span'));
-ok(rs.length === 2 && /Antigravity · Gemini/.test(rs[0].textContent) && /70%/.test(rs[0].textContent), 'the sidebar names the plan, the group and the percent', rs.map((r) => r.textContent));
-ok(P.rows({ id: 'x', windows: {} }, el, () => el('span')) === null, 'a plan with no meter draws no tank');
-ok(rs[1].all('lbar')[0].attrs['aria-label'] === '20% left', 'a screen reader hears the percent');
+const row = P.plan(agy, el), windows = row.all('lwin');
+ok(row.children[0].textContent.includes('Antigravity') && windows.length === 3 &&
+  /Gemini.*90%/.test(windows[0].textContent) && /Gemini.*70%/.test(windows[1].textContent) &&
+  /Claude\/GPT.*20%/.test(windows[2].textContent), 'expanded plans name every group and its reading', row.textContent);
+ok(P.plan({ id: 'x', windows: {} }, el).all('lbar').length === 0, 'a plan with no meter draws no bar');
+ok(row.all('lbar').map(b => b.attrs['aria-label']).join() === '90% left,70% left,20% left', 'a screen reader hears each percent');
 
 const W = { ok: 'Working', out: 'Out', unknown: 'No reading' };
 ok(P.word({ state: 'out', windows: { a: { label: 'Week', left: 9 } } }, W) === 'Nearly out' && P.word({ state: 'out', windows: { a: { label: 'Week', left: 0 } } }, W) === 'Out', '"Out" only when nothing is left');
 ok(P.word({ state: 'out', cap: '40%', windows: { a: { label: 'Week', left: 60 } } }, W) === 'Out', 'your own cap stops a plan that still has room');
-ok(P.windows(old, el) === null, 'the hover card draws no bar for an old reading either');
+ok(P.windows(old, el) === null, 'expanded details hide stale readings too');
 const late = new Date(now); late.setDate(late.getDate() + 1); late.setHours(2, 10, 0, 0);
 ok(P.says({ k: 'claude5h', left: 0, renews_at: late.getTime() / 1000 }, { tone: 'lb-out' }) === 'Used up until tomorrow 02:10', 'a time after midnight says tomorrow', P.says({ k: 'claude5h', left: 0, renews_at: late.getTime() / 1000 }, { tone: 'lb-out' }));
 const mk = (key, def) => F.make('f', key, '3 finished', el('div'), def, el, () => el('svg'));

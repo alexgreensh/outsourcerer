@@ -55,6 +55,7 @@
     </div>
     <details id="plans">
       <summary id="lfold">Your plans</summary>
+      <p id="plan-stamp" hidden></p>
       <div id="llist"></div>
       <button type="button" id="checkplans" hidden>Refresh</button>
     </details>
@@ -89,10 +90,20 @@
   const $ = (id) => document.getElementById(id);
   const el = (tag, cls, text) => { const e = document.createElement(tag); e.setAttribute('dir', 'auto'); if (cls) e.className = cls; if (text != null) e.textContent = window.OSRC_HUB_VIEW.plain(text); return e; };
   const NS = 'http://www.w3.org/2000/svg';
-  let projects = [], answers = {}, limits = [], db = null, current = null, canWrite = null, firstPull = true, sigP = '', sigA = '', sigL = '', composing = false, pending = false, A = null;  // drafts: hub-decide.js; A: hub-attn.js
+  let projects = [], answers = {}, limits = [], db = null, current = null, canWrite = null, firstPull = true, sigP = '', sigA = '', sigL = '', composing = false, pending = false, typedAt = 0, A = null;  // drafts: hub-decide.js; A: hub-attn.js
   // ---- data adapter: artifact db (window.claude) or local API (hub serve) ----
   let mode = 'none', pullErr = '', unsubs = [];
-  const TOKEN = (() => { try { const t = new URLSearchParams(location.search).get('t') || ''; if (t) { sessionStorage.setItem('osrc-hub-t', t); try { const u = new URL(location.href); u.searchParams.delete('t'); history.replaceState(null, '', u.pathname + u.search + u.hash); } catch (e2) {} } return t || sessionStorage.getItem('osrc-hub-t') || ''; } catch (e) { return ''; } })();
+  const TOKEN = (() => {
+    const u = new URL(location.href), t = u.searchParams.get('t');
+    if (t) {
+      // Even with storage blocked, use the link for this tab and clear it from the address bar.
+      try { sessionStorage.setItem('osrc-hub-t', t); } catch {}
+      u.searchParams.delete('t');
+      try { history.replaceState(null, '', u.pathname + u.search + u.hash); } catch {}
+      return t;
+    }
+    try { return sessionStorage.getItem('osrc-hub-t') || ''; } catch { return ''; }
+  })();
   function api(path, opts) {
     opts = opts || {};
     opts.headers = Object.assign({ 'X-Hub-Token': TOKEN }, opts.headers || {});
@@ -134,7 +145,7 @@
   // Local-mode adapter: same collection()/doc() surface the artifact db exposes,
   // backed by GET/POST /api/* on hub serve. Polls every 15s; limits ride inside
   // the /api/projects payload as a top-level array.
-  let plansChecked = 0, sessions = [];
+  let sessions = [];
   function makeLocalDb() {
     const subs = { projects: [], answers: [], limits: [] };
     let timer = null, seq = 0; const applied = {};
@@ -142,8 +153,7 @@
     const stopPlans = window.OSRC_HUB_PLANS?.startChecks($('checkplans'), async () => {
       const data = await api('/api/refresh?plans', { method: 'POST' });
       if (data.busy) throw new Error('busy');   // another export has the turn: the button offers Retry, the old time stays
-      plansChecked = data.exported_at * 1000;
-      await pull('limits', data); renderLimits();
+      await pull('limits', data);
     });
     function docsFor(name, data) {
       if (name === 'projects') return (data.projects || []).map((p) => ({ id: p.id, data: () => p }));
@@ -293,7 +303,7 @@
 
   const FO = window.OSRC_HUB_FOLD;
   const phone = matchMedia('(max-width: 860px)');
-  const loading = () => firstPull && !pullErr && mode === 'local';
+  const loading = () => firstPull && !pullErr;
   function setMenu(open) {
     $('rail').classList.toggle('show', open);
     $('menu').setAttribute('aria-expanded', String(open));
@@ -303,7 +313,17 @@
   document.addEventListener('keydown', e => { if (e.key === 'Escape') setMenu(false); });
   $('plans').open = FO.get(phone.matches ? 'phone-plans' : 'desktop-plans', !phone.matches);
   $('plans').addEventListener('toggle', () => FO.set(phone.matches ? 'phone-plans' : 'desktop-plans', $('plans').open));
+  function planStamp() {
+    const V = window.OSRC_HUB_VIEW, stamp = $('plan-stamp');
+    const at = Math.max(0, ...limits.filter(l => !l.paid && l.state !== 'unknown').map(l => V.ms(l.updatedAt)));
+    stamp.hidden = !at;
+    if (!at) return;
+    const warning = V.stale(at), time = new Date(at).toTimeString().slice(0, 5);
+    stamp.className = warning ? 'warning' : '';
+    stamp.textContent = (warning ? warning + ' · ' : 'Checked ') + time;
+  }
   function renderLimits() {
+    planStamp();
     const PW = window.OSRC_HUB_PLANS, list = $('llist');
     list.replaceChildren();
     const warnings = [], rest = el('div');
@@ -318,6 +338,7 @@
     paint();
   }
   phone.addEventListener('change', () => { setMenu(false); $('plans').open = FO.get(phone.matches ? 'phone-plans' : 'desktop-plans', !phone.matches); renderLimits(); });
+  let lastSelection;
   function renderRail() {
     if (loading()) return;
     const list = $('plist'), shipped = el('div');
@@ -328,8 +349,10 @@
       const b = el('button', 'prline', v.p.name);
       b.setAttribute('aria-current', v.p.id === current ? 'page' : 'false');
       b.addEventListener('click', () => go(v.p.id));
+      if (v.closed && v.p.id === current && lastSelection !== current) FO.set('mc-shipped-open', true);
       (v.closed ? shipped : list).append(b);
     }
+    lastSelection = current;
     if (shipped.childElementCount) list.append(FO.make('shipped', 'mc-shipped-open', 'Shipped', shipped, false, el, ic));
     paint();
   }
@@ -341,6 +364,7 @@
     if (A && !firstPull) A.refresh(projects);
     const main = $('main');
     if (loading()) return;
+    pending = false;
     const ae = document.activeElement, keep = ae && ae.id && main.contains(ae) ? { id: ae.id, s: ae.selectionStart, e: ae.selectionEnd, d: ae.selectionDirection } : null;
     D.capture(main);
     const views = H.views(), selected = views.projects.find(v => v.p.id === current);
@@ -350,12 +374,23 @@
     paint(); refocus(keep);
   }
   function refocus(keep) { const n = keep && $(keep.id); if (n) { n.focus({ preventScroll: true }); if (keep.s != null && n.setSelectionRange) try { n.setSelectionRange(keep.s, keep.e, keep.d || 'none'); } catch (e) {} } }
-  // Poll-driven renders wait while a field is mid-IME (Hebrew/CJK) or a send is in flight; a click (go, Home) never waits.
-  function pollRender() { if (composing && compEl !== document.activeElement) composing = false; if (composing || (D && D.busy())) { pending = true; return; } renderMain(); }
+  // Leave the field in place while typing. A cursor resting in a box must not freeze the page, so the hold
+  // ends 30 seconds after the last key; the draft and the caret survive the redraw.
+  function pollRender() {
+    const field = document.activeElement;
+    if (composing && compEl !== field) composing = false;
+    if (composing || D.busy() || (/^(TEXTAREA|INPUT)$/.test(field?.tagName) && Date.now() - typedAt < 30000)) { pending = true; return; }
+    renderMain();
+  }
   const flush = (force) => { if ((pending || force) && !composing && !(D && D.busy())) { pending = false; renderMain(); } };
   let compEl = null;   // the composing field; losing it (focusout, removed, window switch) ends the hold, so the board never stops updating
+  document.addEventListener('input', () => { typedAt = Date.now(); });
   document.addEventListener('compositionstart', (e) => { composing = true; compEl = e.target; }); document.addEventListener('compositionend', () => { composing = false; flush(); });
-  document.addEventListener('focusout', (e) => { if (composing && e.target === compEl) { composing = false; flush(); } });
+  document.addEventListener('focusout', (e) => {
+    if (e.target === compEl) composing = false;
+    // Replacing a button between pointer down and click would swallow the click.
+    if (pending && !e.relatedTarget) setTimeout(() => { if (pending) pollRender(); }, 0);
+  });
 
   history.scrollRestoration = 'manual';
   function pickStart() {
@@ -397,21 +432,18 @@
     get current() { return current; }, get canWrite() { return canWrite; }, set canWrite(v) { canWrite = v; },
   });
   A = window.OSRC_HUB_ATTN({ el, openDecs });
-  setInterval(() => { if (!firstPull) { renderRail(); pollRender(); } }, 60000);
+  setInterval(() => { if (!firstPull) { planStamp(); renderRail(); pollRender(); } }, 60000);
   (async () => {
-    const timer = setTimeout(() => { if (!projects.length) { renderRail(); if (db) renderMain(); } }, 10000);
     let real = null;
     try { real = window.claude && window.claude.use ? await window.claude.use('db') : null; } catch (e) { real = null; }
     if (real) {
       mode = 'artifact'; db = real;
       try { const u = await window.claude.use('user'); if (u && u.can) canWrite = await u.can('data.write'); } catch (e) { canWrite = null; }
       subscribe(db);
-      clearTimeout(timer);
       return;
     }
     mode = 'local';
     if (!TOKEN) {
-      clearTimeout(timer);
       const w = $('welcome'), pe = $('plist-empty');
       if (w) {
         w.querySelector('h1').textContent = 'Open the link hub serve printed';
@@ -422,8 +454,6 @@
     }
     db = makeLocalDb();
     subscribe(db);
-    clearTimeout(timer);
-    // No blind timer: the first answer (applyProjects) or the first failure (onSnapshot error) ends "Loading".
   })();
 
 })();

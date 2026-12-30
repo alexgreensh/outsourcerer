@@ -1,7 +1,4 @@
-/* Mission Control plans card helpers (0.16.3). Served from /assets/hub-plans.js; hub.html calls
-   window.OSRC_HUB_PLANS.windows(row, el, ic) and falls back to its single "Renews" line when this file
-   is missing. Every metered window (Claude and Codex 5-hour + weekly, Devin today + week,
-   Antigravity's model groups) gets a bar with what is left and its own renew time. */
+/* Plan summaries show usable capacity. Expand a plan to read its windows and reset times. */
 (function () {
   const SHORT = { claude5h: '5 hours', claude7d: 'Week', codex5h: '5 hours', codexwk: 'Week' };
   const DAY = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'], MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -65,20 +62,7 @@
     const n = tanks(l).map((w) => w.left).filter((x) => typeof x === 'number');
     return l.state === 'out' && !l.cap && n.length && Math.min(...n) > 0 ? 'Nearly out' : words[l.state || 'ok'] || l.state;
   }
-  const left = (w) => { const n = document.createElement('span'), u = document.createElement('span'); n.className = 'lfn'; n.textContent = Math.round(w.left) + '%'; u.className = 'lfu'; u.textContent = ' left'; n.append(u); return n; };
-  // Sidebar: name and percent on one line, the bar and its reset on the next.
-  // A reading too old to trust arrives as "unknown": no bar, because a bar reads as a live number.
-  function rows(l, el, name) {
-    if (l && l.state === 'unknown') return null;
-    const ts = tanks(l).filter((w) => typeof w.left === 'number'); if (!ts.length) return null;
-    return ts.map((w, i) => {
-      const p = pace(w), t = el('span', 'tank'), nm = el('span', 'nm'); nm.append(name(i), el('span', 'nmt', (l.name || l.id) + (w.name ? ' · ' + w.name : '')));
-      const r = when(w); t.append(nm, left(w), bar(w, p), el('span', 'lwr', r ? r.replace(/^(today|tomorrow) · /, (m, d) => (d === 'today' ? '' : 'tomorrow ')) : w.span));
-      const s = says(w, p); if (s) t.append(el('span', 'lsay', s));
-      return t;
-    });
-  }
-  // Hover card: every window of the plan, each with its bar and reset.
+  // Each window keeps its own bar and reset when the plan is expanded.
   function windows(l, el) {
     const ws = l && l.state === 'unknown' ? [] : list(l);   // too old to trust: its age in words, no bar
     if (!ws.length) return l && l.short ? el('span', 'lwhy', l.short) : null;
@@ -145,5 +129,5 @@
     }
     return row;
   }
-  window.OSRC_HUB_PLANS = { summary, plan, windows, rows, word, tanks, pace, says, list, renew, startChecks };
+  window.OSRC_HUB_PLANS = { summary, plan, windows, word, tanks, pace, says, list, renew, startChecks };
 })();

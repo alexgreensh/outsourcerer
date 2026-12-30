@@ -1,7 +1,7 @@
 /* One scale for the page, controls, connection messages and expanded details. */
 :root {
   --paper: #fbfaf7; --ink: #1f1f1c; --card: white; --edge: #d7d3ca; --fill: #efede7;
-  --danger: #84213b; --low: #fbe3e6; --hi: #ffe866; --target: 40px;
+  --danger: #84213b; --low: #fbe3e6; --hi: #ffe866; --target: 44px;
   color-scheme: light;
 }
 :root[data-osrc-theme="dark"] {
@@ -22,7 +22,7 @@ h3, .pt-name, .task strong, .brand, .lede { font-size: 18px; }
 ul { list-style: none; }
 code { font: inherit; }
 button, textarea, input, summary, a {
-  color: inherit; font: inherit; min-height: var(--target); max-width: 100%;
+  color: inherit; font: inherit; min-height: var(--target); min-width: var(--target); max-width: 100%;
 }
 button, input, textarea {
   background: var(--card); border: 1px solid var(--edge); border-radius: 8px; padding: 8px 16px;
@@ -71,7 +71,7 @@ section { margin-block: 48px; gap: 16px; }
 }
 .prline, .home-btn { font-weight: 400; }
 .rail [aria-current=page] { background: var(--fill); font-weight: 700; }
-.prline, .pt-name, h1, .text-link { word-break: normal; overflow-wrap: normal; }
+.rail, .prline, .pt-name, h1, .text-link { word-break: normal; overflow-wrap: anywhere; }
 .lrow { padding: 0 8px; border-radius: 8px; margin-block: 8px; }
 .lrow.low { background: var(--low); }
 .lrow summary span, .lwin, .lwr { display: block; }
@@ -121,7 +121,6 @@ textarea { width: 100%; min-height: 96px; resize: vertical; }
   .opt:enabled:hover { background-color: var(--hi); border-color: #1f1f1c; }
   .go:enabled:hover, .tgl button[aria-pressed=true]:hover { background: var(--ink); text-decoration: underline; }
 }
-@media (pointer: coarse), (max-width: 860px) { :root { --target: 44px; } }
 @media (max-width: 860px) {
   h1 { font-size: 30px; }
   .app { display: block; }
