@@ -42,7 +42,7 @@
     stalled: 'No progress', failed: 'Task failed', blocked: 'Work stopped' };
   function reason(l) {
     const text = String(l.why || '').trim();
-    return text && !/^[{[]/.test(text) ? text : reasons[l.attention] || reasons[l.state] || 'Work stopped';
+    return text && !/^[{[]/.test(text) ? text.replace(/\.$/, '') : reasons[l.attention] || reasons[l.state] || 'Work stopped';
   }
   const movement = l => ms(l.since) || ms(l.activeAt) || (Number.isFinite(l.stateAgeMin) ? Date.now() - l.stateAgeMin * 60000 : ms(l.startedAt));
   function grouped(p) {
@@ -103,7 +103,8 @@
     const recent = !shipped && !p.cardStale && Date.now() - heard(p) < day;
     const detail = [linked[0]?.title, g.progress.find(l => l.state === 'working')?.short,
       recent && p.next, recent && p.tagline].find(s => s && s !== p.name);
-    const summary = closed ? 'Shipped.' : p.reopened || (live ? (detail || (shipped ? 'Work has resumed.' : 'Work is underway.')) :
+    // Loose runs share no goal, so they get a count and no finish line.
+    const summary = p.id === 'unowned' && g.stuck.length ? number(g.stuck.length, 'run') + ' stopped.' : closed ? 'Shipped.' : p.reopened || (live ? (detail || (shipped ? 'Work has resumed.' : 'Work is underway.')) :
       g.stuck.length ? 'Work has stopped.' : open.length ? 'Waiting for your decision.' :
       p.status === 'paused' ? 'Paused.' : p.tagline || 'Nobody is working right now.');
     return { p, open, ...g, linked, live, closed, quiet, eta, finish, summary: String(summary).replace(/([^.!?])$/, '$1.') };

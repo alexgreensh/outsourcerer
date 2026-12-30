@@ -44,7 +44,7 @@ jq -cn --argjson p "$doc" '{projects:[$p],generated_at:7250}' \
 jq -e '.projects[0] | .counts == {decide:2,stuck:5,working:0,finished:1,inProgress:2,notStarted:1,total:4}
   and .reopened and (.active|not) and .etaPast and .etaSaid == 50 and .repo == "team/sample"
   and all(.lanes[]; .repo == "team/sample" and (has("_task")|not))
-  and .lanes[0].short == "Check the schema." and .lanes[1].short == "Unnamed task"
+  and .lanes[0].short == "Check the schema." and .lanes[1].short == "Fixes"
   and any(.jobsWaiting[]; .ask == "owner" and .why == "Allow writing the report?" and .since == 75)
   and any(.jobsWaiting[]; .ask == "lead" and .why == "Pick a date." and .since == 72 and .note == "Pick a date. More.")
   and all(.jobsWaiting[]; .why and (.why|length) <= 160 and (.why|contains("phase")|not))' "$TMP/export" >/dev/null
@@ -82,6 +82,9 @@ print("PASS: estimate boundaries and usable plan windows")
 marked = dict(p, shippedBy="user", shippedAt=80)
 assert not view(marked)["alerts"] and view(marked)["counts"]["stuck"] == 4
 assert "reopened" not in view(marked)
+named = view(dict(jobsWaiting=[dict(id="20261227-201840-6a02595f0236", short="cx edit 6a02595f0236", attention="failed"),
+    dict(id="x", short="To opus56 orch", attention="stalled"), dict(id="y", short="To opus56", attention="failed")]))["jobsWaiting"]
+assert [r["short"] for r in named] == ["Edit run from 27 Dec, 20:18", "Coordination", "Unnamed task"], named
 late = view(dict(alerts=[dict(kind="stalled", lane="w", since=30)], jobsWaiting=[dict(id="w", attention="stalled", activeAt=90)]))
 assert late["jobsWaiting"][0]["since"] == 30, "a heartbeat after the stop must not move the stop time"
 assert "reopened" not in view(dict(marked, jobsWaiting=[dict(attention="limit", activeAt=81)]))

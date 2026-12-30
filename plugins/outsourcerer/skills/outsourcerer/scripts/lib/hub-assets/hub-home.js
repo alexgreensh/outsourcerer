@@ -277,7 +277,7 @@ return TIMELIKE.test(et) ? 'Ships ' + et : '';
       stamp.dataset.at = p.reportedAt || p.updatedAt || '';
       refreshBtn(stamp, true);
       const progress = v.total ? v.done + ' of ' + v.total + ' finished.' : '';
-      header.append(el('h1', '', p.name), stamp, el('p', 'lede', [v.summary, progress, v.finish].filter(Boolean).join(' ')));
+      header.append(el('h1', '', p.name), stamp, el('p', 'lede', (p.id === 'unowned' ? [v.summary] : [v.summary, progress, v.finish]).filter(Boolean).join(' ')));
       if (p.exportError) header.append(el('p', 'err', 'Some project data might be missing. ' + p.exportError));
       for (const x of p.extraLinks || []) {
         if (!/^https:\/\//i.test(x.url)) continue;

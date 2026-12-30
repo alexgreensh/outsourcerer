@@ -156,13 +156,31 @@ STUCK = {"stalled", "proof", "review", "limit", "question", "failed"}
 MODEL_NAME = re.compile(r"^to[\s_-]+(?:opus|sonnet|haiku|gpt|codex|gemini|claude)[\d._-]*(?:\s|$)", re.I)
 
 
+RUN_NAME = re.compile(r"^\s*(?:\S+ )?(\w+) [0-9a-f]{12}$")
+
+
+def readable(row, task):
+    """A name a person can recognise, from the brief, the session's own label or the start time."""
+    short = str(row.get("short", ""))
+    if MODEL_NAME.match(short):
+        title = sentence(task)
+        if title and not MODEL_NAME.match(title):
+            return title
+        rest = MODEL_NAME.sub("", short).strip()
+        return {"orch": "Coordination"}.get(rest.lower(), rest[:1].upper() + rest[1:]) or "Unnamed task"
+    run, day = RUN_NAME.match(short), re.match(r"(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)", str(row.get("id", "")))
+    if run and day and 1 <= int(day[2]) <= 12:
+        month = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()[int(day[2]) - 1]
+        return f"{run[1].capitalize()} run from {int(day[3])} {month}, {day[4]}:{day[5]}"
+    return short
+
+
 def track(source, repo, alert, reported, marked):
     row = dict(source)
     repository(row, repo)
     task = row.pop("_task", None) or row.get("task")
-    if MODEL_NAME.match(str(row.get("short", ""))):
-        title = sentence(task)
-        row["short"] = title if title and not MODEL_NAME.match(title) else "Unnamed task"
+    if row.get("short"):
+        row["short"] = readable(row, task)
         if row["short"] == "Unnamed task":
             row["unnamed"] = True
     if "note" in row:
@@ -183,9 +201,8 @@ def track(source, repo, alert, reported, marked):
     note = sentence(row.get("prompt") or row.get("note"))
     if re.fullmatch(r"(?:interactive session|auto-detached run|[\w-]+)(?:;.*)?", note, re.I):
         note = ""
-    why = sentence(alert.get("text")) if reason == "stalled" else ""
-    if reason in ("limit", "proof", "review", "stalled"):
-        why = why or REASONS[reason]
+    # The alert's own text is written for the watching session, so the page gets the plain reason.
+    why = REASONS[reason] if reason in ("limit", "proof", "review", "stalled") else ""
     row.update(ask="owner" if owner else "lead", since=since,
                why=why or note or REASONS.get(reason, "No reason was reported."))
     return row
