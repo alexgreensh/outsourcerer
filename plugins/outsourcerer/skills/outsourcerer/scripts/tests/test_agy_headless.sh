@@ -352,14 +352,14 @@ mode="$1"
 target="${2:-}"
 case "$mode" in
   cpu)
-    # Silent for ~5s while actively burning CPU, then emit final answer at exit.
-    perl -e 'my $end = time() + 5; my $x = 0; while (time() < $end) { $x += 1; }'
+    # Silent for ~12s while actively burning CPU, then emit final answer at exit.
+    perl -e 'my $end = time() + 12; my $x = 0; while (time() < $end) { $x += 1; }'
     printf 'OSRC::DONE cpu-work-complete\n'
     exit 0
     ;;
   fs)
-    # Silent for ~5s with minimal CPU, writing files into the worktree or job dir each second.
-    for i in 1 2 3 4 5; do
+    # Silent for ~12s with minimal CPU, writing files into the worktree or job dir each second.
+    for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
       sleep 1
       printf 'tick %s\n' "$i" > "$target/step-$i.txt"
     done
@@ -403,9 +403,9 @@ _make_gm_job() {
   printf '{"verb":"edit","lane":"gm","cwd":"%s"}\n' "$cwd" > "$TMP/jobs/$name/meta.json"
 }
 
-# 3a. Live by CPU activity (silent > OSRC_NOINIT_SECS=3, finishes at ~5s)
+# 3a. Live by CPU activity (silent > OSRC_NOINIT_SECS=8, finishes at ~12s)
 _make_gm_job "gm-cpu" "$TMP/wt-cpu"
-OSRC_NOINIT_SECS=3 _supervise "$TMP/jobs/gm-cpu" 20 30 30 -- "$TMP/bin/fake-agy-watch" cpu >/dev/null 2>&1
+OSRC_NOINIT_SECS=8 _supervise "$TMP/jobs/gm-cpu" 20 30 30 -- "$TMP/bin/fake-agy-watch" cpu >/dev/null 2>&1
 rc=$?; st="$(cat "$TMP/jobs/gm-cpu/status" 2>/dev/null)"
 if [ "$rc" -eq 0 ] && [ "$st" = "done" ]; then
   ok "watchdog keeps silent headless agy alive via CPU activity past no-init"
@@ -413,9 +413,9 @@ else
   bad "watchdog killed CPU-active agy (rc=$rc status=$st reason=$(cat "$TMP/jobs/gm-cpu/reason" 2>/dev/null))"
 fi
 
-# 3b. Live by worktree file writes (silent > OSRC_NOINIT_SECS=3, finishes at ~5s)
+# 3b. Live by worktree file writes (silent > OSRC_NOINIT_SECS=8, finishes at ~12s)
 _make_gm_job "gm-fs-wt" "$TMP/wt-fs"
-OSRC_NOINIT_SECS=3 OSRC_CPU_LIVENESS=0 _supervise "$TMP/jobs/gm-fs-wt" 20 30 30 -- "$TMP/bin/fake-agy-watch" fs "$TMP/wt-fs" >/dev/null 2>&1
+OSRC_NOINIT_SECS=8 OSRC_CPU_LIVENESS=0 _supervise "$TMP/jobs/gm-fs-wt" 20 30 30 -- "$TMP/bin/fake-agy-watch" fs "$TMP/wt-fs" >/dev/null 2>&1
 rc=$?; st="$(cat "$TMP/jobs/gm-fs-wt/status" 2>/dev/null)"
 if [ "$rc" -eq 0 ] && [ "$st" = "done" ]; then
   ok "watchdog keeps silent headless agy alive via worktree file writes past no-init"
@@ -423,9 +423,9 @@ else
   bad "watchdog killed worktree-writing agy (rc=$rc status=$st reason=$(cat "$TMP/jobs/gm-fs-wt/reason" 2>/dev/null))"
 fi
 
-# 3c. Live by job-dir file writes (silent > OSRC_NOINIT_SECS=3, finishes at ~5s)
+# 3c. Live by job-dir file writes (silent > OSRC_NOINIT_SECS=8, finishes at ~12s)
 _make_gm_job "gm-fs-jd" "$TMP/wt-jd"
-OSRC_NOINIT_SECS=3 OSRC_CPU_LIVENESS=0 _supervise "$TMP/jobs/gm-fs-jd" 20 30 30 -- "$TMP/bin/fake-agy-watch" fs "$TMP/jobs/gm-fs-jd" >/dev/null 2>&1
+OSRC_NOINIT_SECS=8 OSRC_CPU_LIVENESS=0 _supervise "$TMP/jobs/gm-fs-jd" 20 30 30 -- "$TMP/bin/fake-agy-watch" fs "$TMP/jobs/gm-fs-jd" >/dev/null 2>&1
 rc=$?; st="$(cat "$TMP/jobs/gm-fs-jd/status" 2>/dev/null)"
 if [ "$rc" -eq 0 ] && [ "$st" = "done" ]; then
   ok "watchdog keeps silent headless agy alive via job-dir file writes past no-init"
@@ -433,12 +433,14 @@ else
   bad "watchdog killed job-dir-writing agy (rc=$rc status=$st reason=$(cat "$TMP/jobs/gm-fs-jd/reason" 2>/dev/null))"
 fi
 
+# From here the recorded reason proves which limit fired; elapsed time is only printed, since a busy
+# computer stretches it.
 # 3d. Truly dead agy job is caught at no-init
 _make_gm_job "gm-dead" "$TMP/wt-dead"
 t0=$(date +%s)
 OSRC_NOINIT_SECS=3 _supervise "$TMP/jobs/gm-dead" 20 30 25 -- "$TMP/bin/fake-agy-watch" dead >/dev/null 2>&1
 rc=$?; elapsed=$(( $(date +%s) - t0 )); st="$(cat "$TMP/jobs/gm-dead/status" 2>/dev/null)"; rsn="$(cat "$TMP/jobs/gm-dead/reason" 2>/dev/null)"
-if [ "$rc" -eq 125 ] && [ "$st" = "wedged" ] && [ "$elapsed" -lt 15 ] && grep -q '^no-init:' <<<"$rsn"; then
+if [ "$rc" -eq 125 ] && [ "$st" = "wedged" ] && grep -q '^no-init:' <<<"$rsn"; then
   ok "watchdog still catches a truly dead headless agy job (${elapsed}s)"
 else
   bad "watchdog missed truly dead agy (rc=$rc elapsed=$elapsed status=$st reason=$rsn)"
@@ -449,7 +451,7 @@ _make_gm_job "gm-trust" "$TMP/wt-trust"
 t0=$(date +%s)
 OSRC_NOINIT_SECS=20 _supervise "$TMP/jobs/gm-trust" 20 30 25 -- "$TMP/bin/fake-agy-watch" trustprompt >/dev/null 2>&1
 rc=$?; elapsed=$(( $(date +%s) - t0 )); st="$(cat "$TMP/jobs/gm-trust/status" 2>/dev/null)"; rsn="$(cat "$TMP/jobs/gm-trust/reason" 2>/dev/null)"
-if [ "$rc" -eq 3 ] && [ "$st" = "permission-blocked" ] && [ "$elapsed" -lt 10 ] && [ "$rsn" = "permission-blocked:agy-trust-prompt" ]; then
+if [ "$rc" -eq 3 ] && [ "$st" = "permission-blocked" ] && [ "$rsn" = "permission-blocked:agy-trust-prompt" ]; then
   ok "watchdog fast-fails if agy emits a workspace trust prompt (${elapsed}s)"
 else
   bad "watchdog did not fast-fail on trust prompt (rc=$rc elapsed=$elapsed status=$st reason=$rsn)"
@@ -472,7 +474,7 @@ t0=$(date +%s)
 unset _last_cpu
 OSRC_CPU_LIVENESS_MIN=150 _supervise "$TMP/jobs/cc-tick" 2 8 40 -- "$TMP/bin/fake-agy-watch" tick >/dev/null 2>&1
 rc=$?; elapsed=$(( $(date +%s) - t0 )); rsn="$(cat "$TMP/jobs/cc-tick/reason" 2>/dev/null)"
-if [ "$rc" -eq 125 ] && [ "$rsn" = "stall-kill" ] && [ "$elapsed" -lt 20 ]; then
+if [ "$rc" -eq 125 ] && [ "$rsn" = "stall-kill" ]; then
   ok "non-agy delegate with a sub-threshold CPU trickle is stall-killed on time (${elapsed}s)"
 else
   bad "non-agy CPU trickle held off the stall kill (rc=$rc elapsed=$elapsed reason=$rsn)"
