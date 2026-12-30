@@ -131,31 +131,11 @@ _osrc_disk_swap() {
 _osrc_disk_report_oneline() {
   local free_kb vol_kb launch pause crit
   free_kb="$(_osrc_free_kb 2>/dev/null)"; vol_kb="$(_osrc_disk_vol_kb)"
+  case "$free_kb:$vol_kb" in *[!0-9:]*|:*|*:) printf '(free space or volume size unknown)'; return 0 ;; esac
   read -r launch pause crit <<<"$(_osrc_disk_floors_kb 2>/dev/null)"
   printf '(free %s/%s, launch floor %s, pause %s, critical %s, swap %s)' \
     "$(_osrc_disk_fmt_kb "$free_kb")" "$(_osrc_disk_fmt_kb "$vol_kb")" "$(_osrc_disk_fmt_kb "$launch")" \
     "$(_osrc_disk_fmt_kb "$pause")" "$(_osrc_disk_fmt_kb "$crit")" "$(_osrc_disk_swap)"
-}
-
-# _osrc_disk_report [items] -> free space, swap, biggest dirs under OSRC_HOME, and a bounded
-# list of the Outsourcerer-created items that could free space. Best-effort; never fails.
-_osrc_disk_report() {
-  local items="${1:-}" top
-  printf 'disk %s\n' "$(_osrc_disk_report_oneline)"
-  top="$(_osrc_disk_rejected)"
-  [ -z "$top" ] || printf 'settings rejected (not a whole number of GB, at most 7 digits), default used: %s\n' "$top"
-  printf 'launch floor from: %s\npause floor from: %s\n' "$(_osrc_disk_floor_src launch)" "$(_osrc_disk_floor_src pause)"
-  top="$(_timeout 20 du -sk "$OSRC_HOME"/* 2>/dev/null | sort -rn | head -3 | awk '{n=$2; sub(/.*\//,"",n); printf "%s=%sK ", n, $1}')"
-  printf 'top under OSRC_HOME: %s\n' "${top:-none}"
-  have jq 2>/dev/null || return 0
-  [ -n "$items" ] || items="$(_osrc_cleanup_items --no-size 2>/dev/null)"
-  [ -n "$items" ] || { printf 'outsourcerer-created reclaimable: none recorded\n'; return 0; }
-  printf 'outsourcerer-created reclaimable (first 10; auto = deleted under pressure once the lane is proven merged):\n'
-  printf '%s\n' "$items" | jq -r 'select(.verdict=="SAFE")
-    | (if (.kind=="worktree" or .kind=="branch") then "auto" else "manual" end)
-      + "  " + .kind + "  " + .path' 2>/dev/null | head -10 | sed 's/^/  /'
-  printf '  %s ASK item(s) need review; dry run: %s cleanup\n' \
-    "$(printf '%s\n' "$items" | jq -s '[.[]|select(.verdict=="ASK")]|length' 2>/dev/null)" "$0"
 }
 
 # ---- override (explicit, one command, logged) -------------------------------------
@@ -978,11 +958,7 @@ _osrc_disk_session_gate() {
 _osrc_disk_cmd() {
   local d; d="$(_osrc_disk_dir)"
   case "${1:-status}" in
-    status)
-      _osrc_disk_report
-      _osrc_disk_records | sed 's/^/paused: /'
-      _osrc_disk_audit
-      _osrc_disk_heartbeat || : ;;
+    status) _osrc_disk_status ;;
     resume)
       # The hold goes down BEFORE the resume, so a monitor tick in between pauses nothing new (it
       # re-checks the hold per lane and after each SIGSTOP). Only when something is paused, so no

@@ -42,8 +42,14 @@ _osrc_disk_dispatch() {
     build-dir) shift; _osrc_disk_build_dir "$@" ;;
     status)
       [ "$#" -eq 0 ] || shift
-      if [ "$#" -eq 0 ]; then _osrc_disk_cmd status || return; fi
-      _osrc_inventory status "$@" ;;
+      if [ "$#" -eq 0 ]; then
+        _osrc_disk_cmd status || return
+        _osrc_disk_part 'disk inventory and growth' 2 _osrc_inventory status
+      elif [ "$#" -eq 1 ] && [ "$1" = --json ] && declare -F _timeout >/dev/null; then
+        local result
+        if result="$(_timeout 8 _osrc_inventory status --json)"; then printf '%s\n' "$result"
+        else printf '%s\n' '{"partial":true,"warnings":["disk inventory unavailable or timed out"]}'; fi
+      else _osrc_inventory status "$@"; fi ;;
     resume) _osrc_disk_cmd resume ;;
     help|-h|--help)
       cat <<'EOF'
