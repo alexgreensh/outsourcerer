@@ -71,5 +71,5 @@ _osrc_disk_rec_taken() {
     case "$s" in ''|.*|*.|*.*.*|*[!0-9.]*) continue ;; *.*) : ;; *) continue ;; esac   # another record's claim
     _osrc_disk_claim_adopt "$c" || { _osrc_disk_claim_live "$c" && return 0; }
   done
-  [ -f "$1" ]
+  [ -f "$1" ] || [ -f "$(_osrc_disk_copy "$1")" ]
 }

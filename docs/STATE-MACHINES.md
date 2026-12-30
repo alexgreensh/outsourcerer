@@ -1236,17 +1236,30 @@ checked and unlinked by their own identity. Neither blocks recovery.
 
 ## Disk pause records
 
-A job or registered session has a pause receipt before any stop signal. Two monitors compete
-for exclusive creation. Resume renames the receipt before continuing processes and banks paused
-time for job clocks. Missing records cannot identify stopped processes.
+Before STOP, publish and flush two independent receipts with each pid, UTC start time
+and process group. Jobs use `disk-paused` and `disk-paused.identity` in the job folder.
+Registered lanes use `disk-policy/paused/` and `disk-policy/identities/`. A checksum
+covers the entire list so a truncated copy cannot hide a child. Only an individual pid
+whose start time still matches receives a signal. A group number never authorizes it.
 
-<!-- machine: disk_pause; files: lib/disk_policy.sh lib/disk_claims.sh lib/disk_bank.sh; start: running; final: running; derived: running -->
+`outsourcerer disk status` lists stopped processes with fewer than two agreeing copies.
+Zero means investigate manually. A job tree helps find stopped work but cannot authorize
+a signal. `outsourcerer disk resume` uses either intact copy and banks the interval once.
+Disk cleanup remains off by default.
+
+<!-- machine: disk_pause; files: lib/disk_policy.sh lib/disk_claims.sh lib/disk_bank.sh lib/disk_identity.sh lib/disk_stopped.py; start: running; final: running; derived: running uncertain -->
 
 | From | Event | To | Code |
 |---|---|---|---|
 | running | Record write or readback fails, retry next tick | running | `_osrc_disk_rec_write` |
-| running | Below floor, save identities and stop job | paused | `_osrc_disk_pause_job` |
-| running | Save registered process list and stop | paused | `_osrc_disk_pause_reg` |
+| running | Below floor, publish both receipts under lock for job or registered lane | recorded | `_osrc_disk_publish` |
+| running | Write, sync or lock fails before STOP | running | `_osrc_disk_publish` |
+| recorded | Check identity again and stop each process | paused | `_osrc_disk_stop_rec` |
+| recorded | Monitor dies before or during STOP, resume verified processes | resuming | `_osrc_disk_resume_rec` |
+| paused | One receipt missing or damaged, list with one matching copy | paused | `_osrc_disk_audit_one` |
+| paused | Neither copy agrees with a stopped process, display only | uncertain | `_osrc_disk_audit` |
+| uncertain | Identity missing or conflicting, refuse signal on retry | uncertain | `_osrc_disk_choose` |
+| uncertain | Intact identity available again | resuming | `_osrc_disk_reserve_resume` |
 | paused | Between floors, hold without a timer | paused | `_osrc_disk_monitor_tick` |
 | paused | Manual resume, recovered space or unreadable disk sample | resuming | `_osrc_disk_resume_rec` |
 | paused | Cancel, terminal job or recorded work gone | resuming | `_osrc_disk_record_sweep` |
@@ -1822,7 +1835,7 @@ The checker accepts these lines only with a reason. A passing mention of a filen
 |---|---|---|
 | A sender dies after admission but before saving typing intent | The reserved id cannot replay. An in-flight sender and an abandoned reservation look alike. | Open. Decide how to prove abandonment before releasing a reservation. |
 | A launch has no recorded replacement identity | Recovery shows both names but cannot prove the replacement gone. | Held for manual investigation. Never infer death from time or a missing record. |
-| A disk pause record disappears or loses process identities | A stopped process can outlive its receipt. | Open. Require independent process identity before manual recovery. |
+| Both pause receipts and the link to the job or registration are lost | An orphan cannot be attributed to this job. | No automatic signal without matching identity. |
 | A queue flusher dies after Enter but before removing its claim | A later flush can send twice. A damaged claim can also be skipped indefinitely. | Open. Tie the claim to a durable receipt before choosing whether to replay. |
 | Two cloud starts pass the id check together, or a launcher dies before recording its result | A session may run without a warning or a lane. Check the provider dashboard before retrying. | Open. Reserve the id before writing the shared pack and reconcile interrupted starts with the provider. |
 | A killed worker guard can leave its group alive | The slot stays occupied and shutdown reports the survivor | Confirm ownership before manual cleanup. A stale record cannot authorize a signal. |
