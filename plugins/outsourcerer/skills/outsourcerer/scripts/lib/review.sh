@@ -170,12 +170,12 @@ _osrc_review_lane_removed() { # <lane>: delete that lane's items and files; a la
 # hand, or reviewed somewhere the queue never saw); left queued it alerts "READY, no review
 # started" forever. Close it as merged. Local git only, queued items only, no fetch: a head that
 # cannot be proven merged stays queued.
-_osrc_review_item_merged() { # <item-json> <head> -> 0 when the destination base contains head
+_osrc_review_item_merged() { # <item-or-lane-json> <head> -> 0 when the destination base contains head
   local p="$1" head="$2" base lane lf repo url ref
   base="$(jq -r '.base // "main"' "$p")"
   case "$head" in ''|*[!0-9a-fA-F]*) return 1 ;; esac
   git check-ref-format "refs/heads/$base" >/dev/null || return 1
-  lane="$(jq -r '.lane // ""' "$p")"; lf="$(_osrc_lane_json "$lane")"
+  lane="$(jq -r '.lane // .id // ""' "$p")"; lf="$(_osrc_lane_json "$lane")"
   if [ -f "$lf" ]; then
     url="$(_osrc_lane_fetch_url "$lf")" || return 1
     repo="$(jq -r '.repo // ""' "$lf")"
@@ -231,15 +231,16 @@ _osrc_review_item_closed_merged() { # <lane> <head> -> rc0 when that head's item
 # Local evidence only: the lane's own record, its review item, the base branch, or a merged PR of an approved head
 # (a squash merge leaves no other trace).
 _osrc_review_head_landed() { # <lane> <head>
-  local p f slug; p="$(_osrc_rv_item "$1-${2:0:7}")"; f="$(_osrc_lane_json "$1")"
-  [ -n "$2" ] || return 1
+  local f slug; f="$(_osrc_lane_json "$1")"
+  [ -n "$2" ] && [ "$(jq -r .head "$f" 2>/dev/null)" = "$2" ] || return 1
   [ "$(jq -r '.landed // false' "$f" 2>/dev/null)" = true ] && return 0
-  [ -f "$p" ] && [ "$(jq -r .head "$p" 2>/dev/null)" = "$2" ] || return 1
   _osrc_review_item_closed_merged "$1" "$2" && return 0
-  _osrc_review_item_merged "$p" "$2" && return 0
+  if jq -e '.branch_deleted == true' "$f" >/dev/null && _osrc_review_item_merged "$f" "$2"; then return 0; fi
   [ "$(_osrc_review_verdict_for "$1" "$2")" = MERGE ] && type _osrc_hub_pr_heads >/dev/null 2>&1 || return 1
   slug="$(_osrc_hub_gh_slug "$(_osrc_lane_fetch_url "$f")" remote)"; [ -n "$slug" ] || return 1
-  _osrc_hub_pr_heads "$slug" merged | jq -e --arg b "$(jq -r '.poll_branch // .branch // ""' "$f")" '.[$b] == true' >/dev/null 2>&1
+  _osrc_hub_pr_heads "$slug" merged | jq -e --arg head "$2" --slurpfile lane "$f" '
+    $lane[0] as $l | any(.[$l.poll_branch // $l.branch][]?;
+      .headRefOid == $head and .baseRefName == ($l.base // "main"))' >/dev/null 2>&1
 }
 
 _osrc_review_verdict_for() { # <lane> <head> -> verdict of a VALID (non-stale) review of exactly this head

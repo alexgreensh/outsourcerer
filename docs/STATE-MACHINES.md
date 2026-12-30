@@ -926,8 +926,8 @@ that record, without the network.
 | ready | MERGE or BLOCK, or the head already landed | done | `_osrc_remote_state_rec` |
 | failed | a new push | live | `_osrc_remote_state_rec` |
 | live | no push and no review verdict for a day: listed as stale, shown as parked, not counted as working | live | `_osrc_lane_moving` |
-| live | branch deleted after its head merged | done | `_osrc_remote_state_rec` |
-| failed | its deleted head proves merged: landed record, base branch, or the merged PR of an approved head | done | `_osrc_remote_state_rec` |
+| live | deleted head is in the configured base, even without a review item | done | `_osrc_remote_state_rec` |
+| failed | deleted head has a landed record, merged review, base ancestry, or approval and a merged PR matching repo, branch, full head and base | done | `_osrc_remote_state_rec` |
 | live | `lane rm` | gone | `osrc_remote_state` |
 | failed | `lane rm` | gone | `osrc_remote_state` |
 | ready | `lane rm` | gone | `osrc_remote_state` |
