@@ -177,7 +177,7 @@ _osrc_hub_lane_remote() { # <id> -> lane json or nothing
     st="live"
     [ "$(jq -r '.branch_deleted // false' "$f")" = "true" ] && st="failed"
     [ "$(jq -r '.check.head // ""' "$f")" = "$(jq -r '.head // ""' "$f")" ] && [ "$(jq -r '.check.rc // 0' "$f")" != "0" ] && st="failed"
-    [ "$(jq -r '.head_ready // false' "$f")" = "true" ] && st="ready"
+    [ "$(_osrc_jq_text -r '.head_ready // false' "$f")" = "true" ] && st="ready"
   fi
   case "$st" in gone) return 1 ;; esac
   # One jq for the five fields (was five). \037 separates; tabs/newlines become spaces as the note does.
