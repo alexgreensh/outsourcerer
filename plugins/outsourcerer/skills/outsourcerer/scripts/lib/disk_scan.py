@@ -116,7 +116,7 @@ def check_open_files(path, identity, observed):
     # identities instead, including directories and names outside the tree.
     # Linux names other users' processes without showing their files. macOS leaves them out.
     mine = ["-u", str(os.getuid())] if sys.platform.startswith("linux") and os.getuid() else []
-    result = subprocess.run(["lsof", "-nP", *mine, "-F0pftDin"], timeout=min(1, claims.remaining()),
+    result = subprocess.run(["lsof", "-nP", *mine, "-F0pftDin"], timeout=min(8, claims.remaining()),
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     if result.stderr or result.returncode or not result.stdout.endswith(b"\0\n"):
         raise ValueError("could not verify open files")

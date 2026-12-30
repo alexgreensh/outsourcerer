@@ -81,6 +81,8 @@ settings 'OSRC_DISK_MIN_GB=20
 out="$(OSRC_DISK_MIN_GB=8 L '_osrc_disk_report_oneline; echo; _osrc_disk_floor_src launch')"
 grep -q 'OSRC_DISK_MIN_GB=8 from the environment, over OSRC_DISK_MIN_GB=20 in .*/disk-policy/settings' <<<"$out" && grep -q 'launch floor 8.0G' <<<"$out" \
   && ok "disk status: env floor named, with the file value it overrides" || bad "status source: $out"
+out="$(L '_osrc_free_kb() { echo 1048576; }; _osrc_disk_vol_kb() { :; }; _osrc_disk_report_oneline')"
+grep -q '(free 1.0G/unknown, launch floor ' <<<"$out" && ok "disk status: a missing volume size keeps the known free space" || bad "partial reading: $out"
 out="$(L '_osrc_disk_floor_src launch')"
 grep -q 'OSRC_DISK_MIN_GB=20 in .*/disk-policy/settings' <<<"$out" && ok "disk status: settings floor named" || bad "settings source: $out"
 settings ''

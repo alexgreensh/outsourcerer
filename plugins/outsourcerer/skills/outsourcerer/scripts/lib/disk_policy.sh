@@ -128,13 +128,13 @@ _osrc_disk_swap() {
   printf '?'
 }
 
+_osrc_disk_known_kb() { case "$1" in ''|*[!0-9]*) printf unknown ;; *) _osrc_disk_fmt_kb "$1" ;; esac; }
 _osrc_disk_report_oneline() {
   local free_kb vol_kb launch pause crit
   free_kb="$(_osrc_free_kb 2>/dev/null)"; vol_kb="$(_osrc_disk_vol_kb)"
-  case "$free_kb:$vol_kb" in *[!0-9:]*|:*|*:) printf '(free space or volume size unknown)'; return 0 ;; esac
   read -r launch pause crit <<<"$(_osrc_disk_floors_kb 2>/dev/null)"
   printf '(free %s/%s, launch floor %s, pause %s, critical %s, swap %s)' \
-    "$(_osrc_disk_fmt_kb "$free_kb")" "$(_osrc_disk_fmt_kb "$vol_kb")" "$(_osrc_disk_fmt_kb "$launch")" \
+    "$(_osrc_disk_known_kb "$free_kb")" "$(_osrc_disk_known_kb "$vol_kb")" "$(_osrc_disk_fmt_kb "$launch")" \
     "$(_osrc_disk_fmt_kb "$pause")" "$(_osrc_disk_fmt_kb "$crit")" "$(_osrc_disk_swap)"
 }
 
