@@ -166,6 +166,15 @@ rm -f "$H/disk-policy/override.log"
 for i in 1 2 3 4; do ( OSRC_DISK_OK="$c" osrc "$H" '_osrc_disk_gate fg >/dev/null 2>&1; echo gate-rc=$?' > "$TMP/race.$i" ) & done; wait
 n="$(cat "$TMP"/race.* | grep -c 'gate-rc=0')"
 [ "$n" = 1 ] && ok "four racing commands: one admitted" || bad "racing take admitted $n"
+# The slow one: it read the code, then another command used it and a third was refused, before it claims.
+c="$(code_of "$(osrc "$H" '_osrc_disk_gate fg')")"; export RACE="$TMP/slow"
+( OSRC_DISK_OK="$c" osrc "$H" 'read() { builtin read "$@" || return; [ "$*" != "-r code exp" ] || [ -e "$RACE.read" ] || { : > "$RACE.read"; for i in $(seq 1 600); do [ ! -e "$RACE.go" ] || break; sleep 0.1; done; }; }
+  _osrc_disk_gate fg >/dev/null 2>&1; echo gate-rc=$?' > "$TMP/race.slow" ) & slow=$!
+for i in $(seq 1 600); do [ ! -e "$RACE.read" ] || break; sleep 0.1; done
+g="$(OSRC_DISK_OK="$c" osrc "$H" '_osrc_disk_gate fg >/dev/null 2>&1; echo gate-rc=$?')"
+osrc "$H" '_osrc_disk_gate fg' >/dev/null; : > "$RACE.go"; wait "$slow"
+[ -n "$c" ] && [ -e "$RACE.read" ] && grep -q 'gate-rc=0' <<<"$g" && ! grep -q 'gate-rc=0' "$TMP/race.slow" \
+  && ok "a refusal in between does not let a used code pass twice" || bad "used code: '$c' first $g, slow $(cat "$TMP/race.slow")"
 
 echo "=== CC F1: the monitor is detached from its launcher ==="
 H="$(home m1)"; setfree 52428800

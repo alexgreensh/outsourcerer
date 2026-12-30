@@ -10,12 +10,16 @@ set --
 tmux() { return 1; }
 _osrc_disk_heartbeat() { :; }
 _osrc_disk_report() { :; }
-sleep 180 & pid=$!
+# A stopped process in the runner's own process group lets the kernel hang up that whole group, runner included.
+apart() { exec python3 -I -c 'import os, sys; os.setsid(); os.execvp(sys.argv[1], sys.argv[1:])' "$@"; }
+settled() { local i; for ((i=0;i<400;i++)); do [ "$(ps -o pgid= -p "$1" | tr -d ' ')" != "$1" ] || return 0; sleep 0.05; done; echo "FAIL no session for $1"; return 1; }
+apart sleep 180 & pid=$!
 trap 'kill -9 "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; rm -rf "$root"' EXIT
 jd="$OSRC_JOBS/unit"
 rec="$jd/disk-paused"
 copy="$jd/disk-paused.identity"
 mkdir -p "$jd" "$OSRC_HOME/disk-policy"
+settled "$pid" || exit 1
 echo running > "$jd/status"
 echo "$pid" > "$jd/pid"
 _pid_start_identity "$pid" > "$jd/pid_start" || exit 1
@@ -116,7 +120,7 @@ interrupted() {
 check 'killed resumer leaves a recoverable pause' interrupted
 # A build forks between the reading of the list and the STOP. That child must freeze and thaw too.
 late_child() (
-  set -m; bash -c 'sleep 181 & echo $! > "$HOME/kid"; wait' & lead=$!; set +m
+  apart bash -c 'sleep 181 & echo $! > "$HOME/kid"; wait' & lead=$!
   trap 'kill -9 -- "-$lead" 2>/dev/null' EXIT
   for ((i=0;i<200;i++)); do [ ! -s "$root/kid" ] || break; sleep 0.05; done
   kid="$(cat "$root/kid")"; at() { case "$(ps -o stat= -p "$1")" in *T*) return 0 ;; *) return 1 ;; esac; }
@@ -131,8 +135,9 @@ late_child() (
 check 'a child started after the list was read freezes and thaws with its group' late_child
 # Short commands come and go inside a lane. One that ended after the list was read must not cancel the pause.
 ended_child() (
-  sleep 182 & work=$!; sleep 183 & brief=$!
+  apart sleep 182 & work=$!; apart sleep 183 & brief=$!
   trap 'kill -9 "$work" 2>/dev/null' EXIT
+  settled "$work" && settled "$brief" || return 1
   je="$OSRC_JOBS/ended"; mkdir -p "$je"; rec="$je/disk-paused"
   list="since|$(date +%s)"$'\n'"proc|d|$work|0|$(_osrc_disk_ident "$work")"$'\n'"proc|d|$brief|0|$(_osrc_disk_ident "$brief")"$'\n'
   kill -9 "$brief"; wait "$brief" 2>/dev/null

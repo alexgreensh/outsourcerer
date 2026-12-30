@@ -181,7 +181,8 @@ _osrc_disk_override_offer() {
     t="$d/override.code.old.$$"
     if mv "$d/override.code" "$t" 2>/dev/null && cur="$(_osrc_disk_code_live "$t")"; then mv -f "$t" "$d/override.code" 2>/dev/null
     else
-      rm -f "$t" "$d"/override.taken.* 2>/dev/null; cur=""
+      # A claim outlives its 15-minute code: a command that read the code before this must still find it taken.
+      rm -f "$t" 2>/dev/null; find "$d" -name 'override.taken.*' -mmin +30 -exec rm -f {} + 2>/dev/null; cur=""
       code="$(od -An -N4 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n')"
       [ "${#code}" = 8 ] && ( set -C; printf '%s %s\n' "$code" "$(( $(date +%s) + 900 ))" > "$d/override.code" ) 2>/dev/null
       cur="$(_osrc_disk_code_live "$d/override.code")" || return 0

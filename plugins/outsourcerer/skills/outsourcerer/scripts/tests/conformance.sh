@@ -306,7 +306,7 @@ _run_unit_suite_bounded() {   # <suite.sh>; results in _suite_out, _suite_rc, _s
     *) secs="$OSRC_SUITE_TIMEOUT" ;;
   esac
   _suite_secs="$secs"
-  out_file="$(mktemp "${TMPDIR%/}/osrc-suite-out.XXXXXX")" || { _suite_rc=127; return 127; }
+  out_file="${_suite_out_at:-}"; [ -n "$out_file" ] || out_file="$(mktemp "${TMPDIR%/}/osrc-suite-out.XXXXXX")" || { _suite_rc=127; return 127; }
   pid_file="$out_file.pid"
   expired="$out_file.expired"
   # Never risk an empty OSRC_HOME: the suite would run against the user's real ~/.outsourcerer.
@@ -568,6 +568,7 @@ else
       if [ -f "$_suite_path" ]; then
         mkdir -p "$_conf_tmux_dir/$t"
         ( export TMUX_TMPDIR="$_conf_tmux_dir/$t"
+          _suite_out_at="$_par_dir/$t.live"   # a worker that dies leaves behind what its suite had printed
           _run_unit_suite_bounded "$_suite_path"
           printf '%s' "$_suite_out" > "$_par_dir/$t.out"
           printf '%s %s %s %s\n' "$_suite_rc" "$_suite_timed_out" "$_suite_secs" "$_suite_took" > "$_par_dir/$t.meta.tmp"
@@ -588,7 +589,8 @@ else
       if [ -z "${_par_done[$_k]:-}" ] && [ ! -f "$_par_dir/${_par_order[$_k]}.meta" ] && [ "$_moved" = 0 ] \
          && case "$(ps -o state= -p "${_par_pid[$_k]}" 2>/dev/null | tr -d '[:space:]')" in Z*) true ;; '') ! kill -0 "${_par_pid[$_k]}" 2>/dev/null ;; *) false ;; esac \
          && [ ! -f "$_par_dir/${_par_order[$_k]}.meta" ]; then
-        echo "FAIL: the worker running ${_par_order[$_k]} exited without a result" > "$_par_dir/${_par_order[$_k]}.out"
+        { cat "$_par_dir/${_par_order[$_k]}.live" 2>/dev/null
+          echo "FAIL: the worker running ${_par_order[$_k]} exited without a result"; } > "$_par_dir/${_par_order[$_k]}.out"
         echo "1 0 0 0" > "$_par_dir/${_par_order[$_k]}.meta"
       fi
       if [ -z "${_par_done[$_k]:-}" ] && [ -f "$_par_dir/${_par_order[$_k]}.meta" ]; then

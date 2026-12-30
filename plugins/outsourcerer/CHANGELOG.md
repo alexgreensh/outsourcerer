@@ -10,6 +10,7 @@ All notable changes to the Outsourcerer plugin are documented here.
 - **Windows: finished cloud lanes no longer show as `failed`.** `jq` ended lines with an extra character there. Every `jq` call now reads the same on all systems. (#105)
 - **Unsent Codex messages of two or three rows are read whole**, so a send no longer mistakes one for an empty box. (#102)
 - **Mission Control reads Claude Code session files that lack a last newline.** (#103)
+- **A one-time low-disk code works once.** A second command could use the same code if another launch was refused at the same moment.
 
 **Interrupted work can be picked up**
 

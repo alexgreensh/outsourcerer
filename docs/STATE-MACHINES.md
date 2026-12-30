@@ -253,6 +253,23 @@ The viewer override is separate.
 | shipped | Reopen | building | `cmd_hub_report` |
 | building | Invalid update, cancel, failed write or crash before rename | building | `_osrc_hub_write_json` |
 
+## One-use disk code
+
+A launch refused for low disk space offers a code that admits one command. `lib/disk_policy.sh` owns it.
+
+<!-- machine: diskcode; files: lib/disk_policy.sh; start: none; final: used expired; derived: none expired -->
+
+| From | Event | To | Code |
+|---|---|---|---|
+| none | A launch is refused | offered | `_osrc_disk_override_offer` |
+| offered | Another launch is refused, same code shown | offered | `_osrc_disk_code_live` |
+| offered | A command claims it first | used | `_osrc_disk_override_take` |
+| offered | 15 minutes pass | expired | `_osrc_disk_override_take` |
+| used | The same command checks again, admitted | used | `_osrc_disk_override_take` |
+| used | Any other command brings it, even one that read it before it was used, refused | used | `_osrc_disk_override_take` |
+| used | The next refusal, new code; the old claim is kept for 30 minutes | offered | `_osrc_disk_override_offer` |
+| expired | The next refusal, new code | offered | `_osrc_disk_override_offer` |
+
 ## Viewer shipping override
 
 The page shows the click immediately. The server reapplies the saved choice over warm exports.
