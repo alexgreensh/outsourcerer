@@ -650,7 +650,7 @@ _cloudrun_ls() {
     veh="$(jq -r '.vehicle // "-"' "$f" 2>/dev/null)"
     if type _osrc_lane_status >/dev/null 2>&1; then st="$(_osrc_lane_status "$id" 2>/dev/null)"; st="${st%%	*}"
     elif type osrc_remote_state >/dev/null 2>&1; then st="$(osrc_remote_state "$id" 2>/dev/null)"
-    else st="$(jq -r 'if .head_ready then "ready" elif .head != "" then "live" else "pending" end' "$f" 2>/dev/null)"; fi
+    else st="$(_osrc_jq_text -r 'if .head_ready then "ready" elif .head != "" then "live" else "pending" end' "$f" 2>/dev/null)"; fi
     printf '%-24s %-8s %-10s %s\n' "$id" "${veh:--}" "${st:-?}" "$(jq -r '.branch // "?"' "$f" 2>/dev/null)"
   done
   [ "$any" = 1 ] || echo "(no remote lanes; add one with: cloud start <id> --repo <owner/name> --base <branch> --brief <file>)"
