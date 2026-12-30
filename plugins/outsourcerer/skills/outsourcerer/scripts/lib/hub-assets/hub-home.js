@@ -198,8 +198,9 @@ return TIMELIKE.test(et) ? 'Ships ' + et : '';
             V.age(since), l.mainWait ? 'Open the original session' : 'Lead session to resume'].filter(Boolean).join(' · ')));
         } else {
           b.append(name, el('span', '', v.summary));
+          if (kind === 'working' && v.agents) b.append(el('span', 'meta', V.number(v.agents, 'agent') + ' working'));
           if (kind === 'working' && v.eta) b.append(el('span', 'meta', 'Estimated finish ' + v.eta));
-          if (kind === 'tile') b.append(el('span', 'meta', [V.progress(v), V.stamp(p)].filter(Boolean).join(' · ')));
+          if (kind === 'tile') b.append(el('span', V.warning(p) ? 'meta warning' : 'meta', [V.progress(v), V.stamp(p)].filter(Boolean).join(' · ')));
         }
         list.append(b);
       }
@@ -272,12 +273,13 @@ return TIMELIKE.test(et) ? 'Ships ' + et : '';
 
     function renderProject(v) {
       const p = v.p, main = $('main'), header = el('header');
-      const stamp = el('div', 'stamp-top meta', V.stamp(p));
+      const stamp = el('div', V.warning(p) ? 'stamp-top meta warning' : 'stamp-top meta', V.stamp(p));
       stamp.dataset.rk = 'project:' + p.id;
       stamp.dataset.at = p.reportedAt || p.updatedAt || '';
       refreshBtn(stamp, true);
       const progress = v.total ? v.done + ' of ' + v.total + ' finished.' : '';
-      header.append(el('h1', '', p.name), stamp, el('p', 'lede', [v.summary, progress, v.finish].filter(Boolean).join(' ')));
+      const agents = v.agents ? V.number(v.agents, 'agent') + ' working.' : '';
+      header.append(el('h1', '', p.name), stamp, el('p', 'lede', [v.summary, agents, progress, v.finish].filter(Boolean).join(' ')));
       if (p.exportError) header.append(el('p', 'err', 'Some project data might be missing. ' + p.exportError));
       for (const x of p.extraLinks || []) {
         if (!/^https:\/\//i.test(x.url)) continue;

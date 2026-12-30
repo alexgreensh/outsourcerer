@@ -21,6 +21,7 @@ unset CLAUDE_CODE_SESSION_ID OSRC_HUB_FAST
 mkdir -p "$HOME" "$OSRC_HOME" "$XDG_CONFIG_HOME"
 printf '[user]\n\tname = t\n\temail = t@t\n' > "$GIT_CONFIG_GLOBAL"
 . "$HERE/lib_mc3_seed.sh"
+NODE="$(command -v node)"
 export PATH="$T/bin:/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin"
 
 pass=0; fail=0
@@ -33,10 +34,7 @@ ago() { touch -t "$(date -r $(( $(date +%s) - $1 )) +%Y%m%d%H%M.%S 2>/dev/null |
 echo "=== empty state: nothing has run ==="
 E="$(eng hub export 2>"$T/err")"; rc=$?
 [ "$rc" = 0 ] && jq -e '.projects == [] and .also == []' >/dev/null <<<"$E" && ok "empty machine exports projects:[] and also:[] cleanly" || bad "empty export: rc=$rc $(head -c 300 <<<"$E") $(head -c 300 "$T/err")"
-HJ="$S/lib/hub-assets/hub-home.js"
-grep -q "'Nothing is running right now'" "$HJ" && grep -q 'outsourcerer bg edit' "$HJ" && ok "empty page says nothing is running and how to start" || bad "empty-state copy missing from hub-home.js"
-grep -q "No projects yet" "$HJ" && bad "old empty headline still present" || ok "old 'No projects yet' headline gone"
-
+"$NODE" "$HERE/hub_rv_dom.js" "$S/lib" empty && ok "empty page offers a first task" || bad "empty page"
 echo "=== seed: orchestrators, a between-lanes session, other sessions ==="
 mc3_seed
 X="$(eng hub export)"
@@ -138,8 +136,7 @@ grep -Eq '[0-9]+h [0-9]+m' <<<"$L" && bad "CLI table still counts hours: $L" || 
 grep -q "syntax error" <<<"$L" && bad "CLI table crashed under bash 3.2: $L" || ok "CLI table renders under /bin/bash"
 eng hub export | jq -e '[.limits[] | select(.renews != null)] | length > 0 and all(.[]; .renews | test("^(today|tomorrow) · [0-2][0-9]:[0-5][0-9]$|^in [0-9]+ days · [A-Z][a-z]{2} [0-9]{1,2} [A-Z][a-z]{2}$"))' >/dev/null \
   && ok "export renewals use the same wording" || bad "export renews: $(eng hub export | jq -c '[.limits[].renews]')"
-grep -q "(st === 'ok' || st === 'low' ? 'Renews ' : 'Back ')" "$S/lib/hub.html" && ok "page says Renews for a working plan, Back only when out" || bad "page renew label"
-
+"$NODE" "$HERE/hub_rv_dom.js" "$S/lib" resets && ok "plan resets and availability" || bad "plan resets"
 echo "=== 5. also running ==="
 before="$(cd "$HOME/.claude/sessions" && ls -la | cksum)"
 A="$(eng hub export | jq -c '.also')"

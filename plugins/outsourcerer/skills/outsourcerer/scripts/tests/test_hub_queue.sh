@@ -29,7 +29,7 @@ is "and once answered there it is done" "$(brd '[{"id":"X","title":"Pick the hos
 is "an answer on the board counts as one" "$(brd '[{"id":"X","title":"Pick the host","a":"east"}]' '[{"id":"D1","q":"Pick the host","status":"wait"}]' | jq -c '[.[] | select(.[0] == "X") | .[1]]')" '["done"]'
 
 echo "=== page rules ==="
-grep -qF "d.status !== 'done' && d.status !== 'note'" "$PAGE" && ok "a rule never counts as waiting" || bad "notes counted"
+node "$HERE/hub_rv_dom.js" "$LIB" queue && ok "questions, ages and folds" || bad "queue behavior"
 for f in hub-queue.js; do grep -qF "assets/$f" "$PAGE" && ok "page loads $f" || bad "$f not loaded"; done
 grep -qF 'assets/hub-mc4.css' "$PAGE" && grep -qF '.rail-mid { overflow-x: hidden; overflow-x: clip;' "$AS/hub-mc4.css" && ok "the sidebar cannot scroll sideways" || bad "sidebar overflow"
 miss="$(python3 - "$PAGE" "$AS" <<'P'
@@ -40,32 +40,6 @@ print(' '.join(sorted((set(re.findall(r"\b(?:ic|key)\('([a-z0-9-]+)'",a))|set(re
 P
 )"
 [ -z "$miss" ] && ok "every icon the page asks for exists" || bad "icons that draw nothing: $miss"
-if command -v node >/dev/null 2>&1; then
-  out="$(node - "$AS/hub-home.js" "$AS/hub-queue.js" <<'EOF' 2>&1
-const fs = require('fs'), vm = require('vm'); const win = {};
-const env = { window: win, document: { createTextNode: (t) => ({ t }) }, localStorage: { getItem() { throw new Error('blocked'); }, setItem() { throw new Error('blocked'); } }, setTimeout, clearTimeout };
-process.argv.slice(2).forEach((f) => vm.runInNewContext(fs.readFileSync(f, 'utf8'), env));
-const C = win.OSRC_HUB_CLEAN, F = win.OSRC_HUB_FOLD, ago = (h) => new Date(Date.now() - h * 3600000).toISOString();
-F.set('k', true); const a = F.get('k'); F.set('k', false);
-const d = (h) => ({ id: 'D1', q: 'Q?', status: 'wait', askedAt: ago(h) });
-const r = { fold: a === true && F.get('k') === false && F.get('new', true) === true,
-  shippedFresh: C.decOld({ status: 'shipped' }, d(1)) === false, old: C.decOld({ status: 'building' }, d(24 * 8)) === true && C.decOld({ status: 'building' }, d(72)) === false,
-  eta: ['Ship target 17:00 today', 'Friday', 'in 3 days', '~2h', 'Dec 24'].every((x) => C.shipEta(x)) && ['Billing migration and nightly sync', 'Search, the next big version', 'v0.19.2'].every((x) => C.shipEta(x) === ''),
-  name: C.name('Docs Site Redesign 2026 12 09 · Docs site', 'x') === 'Docs Site Redesign · Docs site' };
-console.log(Object.entries(r).map(([k, v]) => k + '=' + v).join(' '));
-EOF
-)"
-  is "folds work with storage blocked; age decides 'older'; titles are not dates; names lose folder dates" "$out" "fold=true shippedFresh=true old=true eta=true name=true"
-else echo "SKIP: node not installed"; fi
-if command -v node >/dev/null 2>&1; then
-  out="$(node - "$PAGE" <<'EOF' 2>&1
-const s = require('fs').readFileSync(process.argv[2], 'utf8'), i = s.indexOf('  const same = (a, b)'), j = s.indexOf('  const openDecs', i);
-const at = new Function('answers', s.slice(i, j) + 'return answerOf;')({ 'p--D1': { choice: 'yes', question: 'Ship  it?' }, 'p--D2': { choice: 'old' } }), p = { id: 'p' };
-console.log([at(p, { id: 'D1', q: 'ship it?' }), at(p, { id: 'D1', q: 'Drop the table?' }), at(p, { id: 'D2', q: 'Any?' }), at(p, { id: 'D3', q: 'x' })].map((x) => !!x).join());
-EOF
-)"
-  is "an answer stays with its own question when a board reuses the id" "$out" "true,false,true,false"
-fi
 echo "=== background workers: one of a kind, one registry read ==="
 have() { command -v "$1" >/dev/null 2>&1; }
 _sv_num() { case "${1:-}" in ''|*[!0-9]*) printf '%s' "$2" ;; *) printf '%s' "$1" ;; esac; }

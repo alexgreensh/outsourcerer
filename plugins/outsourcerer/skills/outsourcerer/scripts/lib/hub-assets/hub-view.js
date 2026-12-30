@@ -12,7 +12,12 @@
   }
   const date = t => new Date(ms(t)).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
   const heard = p => ms(p.reportedAt) || ms(p.boardUpdated) || ms(p.updatedAt);
-  const stamp = p => heard(p) ? 'Last heard ' + age(heard(p)) : 'No report yet';
+  function stale(at) {
+    const minutes = Math.floor((Date.now() - ms(at)) / 60000);
+    return ms(at) && minutes > 45 ? 'Not updated for ' + minutes + ' min' : '';
+  }
+  const warning = p => p.status === 'shipped' ? '' : stale(p.updatedAt || heard(p));
+  const stamp = p => warning(p) || (heard(p) ? 'Last heard ' + age(heard(p)) : 'No report yet');
   // Translate display text only. Keys, question revisions, URLs and submitted answers stay verbatim.
   const words = { lane: 'task', track: 'task', orchestrator: 'lead session', board: 'plan',
     gate: 'check', delegate: 'agent', unowned: 'without a project' };
@@ -83,10 +88,11 @@
   const progress = v => v.closed ? '' : v.total ? v.done + ' of ' + v.total + ' finished' : Number.isFinite(v.p.pct) ? v.p.pct + '%' : '';
   function project(p, open, sessions) {
     const g = grouped(p), linked = sessions.filter(s => s.projectId === p.id);
-    const live = !!(linked.length || p.active || p.sessionsNow || p.counts?.working ||
+    const shippedAt = ms(p.shippedAt), shipped = p.status === 'shipped';
+    const agents = shipped && !p.reopened && !p.active ? 0 : p.sessionsNow ?? p.liveLanes ?? 0;
+    const live = !!(linked.length || p.active || agents || p.counts?.working ||
       (p.active == null && (p.liveLanes || p.orchestrators?.some(o => o.state === 'working') ||
         g.progress.some(l => l.state === 'working' || l.session && l.attention === 'working'))));
-    const shippedAt = ms(p.shippedAt), shipped = p.status === 'shipped';
     if (shipped && !p.reopened && !live) {
       g.stuck = g.stuck.filter(l => p.shippedBy !== 'user' && movement(l) > shippedAt);
     }
@@ -106,7 +112,7 @@
     const summary = closed ? 'Shipped.' : p.reopened || (live ? (detail || (shipped ? 'Work has resumed.' : 'Work is underway.')) :
       g.stuck.length ? 'Work has stopped.' : open.length ? 'Waiting for your decision.' :
       p.status === 'paused' ? 'Paused.' : p.tagline || 'Nobody is working right now.');
-    return { p, open, ...g, linked, live, closed, quiet, eta, finish, summary: String(summary).replace(/([^.!?])$/, '$1.') };
+    return { p, open, ...g, linked, live, closed, quiet, eta, finish, agents, summary: String(summary).replace(/([^.!?])$/, '$1.') };
   }
-  window.OSRC_HUB_VIEW = { ms, number, age, date, stamp, plain, irreversible, order, reason, movement, progress, project };
+  window.OSRC_HUB_VIEW = { ms, number, age, date, stale, warning, stamp, plain, irreversible, order, reason, movement, progress, project };
 })();
