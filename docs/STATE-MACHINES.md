@@ -1254,8 +1254,10 @@ path. Claims and the keep list remain in force.
 
 The switch belongs to one state home. A new claims directory starts in
 `own`. An existing directory without a switch stays off because older versions
-removed the switch to disable cleanup. Only interactive confirmation enables
-all claims. Preview never advances the cursor or resumes an intent.
+removed the switch to disable cleanup. Type `disk sweep own` to enable only
+Outsourcerer's output or narrow a previously broad scope. Both `own` and
+`on` require the matching phrase in a foreground terminal outside a lane,
+agent or plan. Preview never advances the cursor or resumes an intent.
 Off stops admission immediately. A crash before intent leaves nothing to recover.
 After intent, the next enabled pass checks both names under the claim lock.
 The detached worker budgets 25 seconds and 3 slots. It stops after the
@@ -1266,9 +1268,10 @@ After 24 hours of busy skips, a worker with idle CPU and disk priority may
 check one build folder. Unknown load always stops removal. At normal free
 space a manifest worktree also needs a terminal lane record at least seven
 days old and the pressure policy's merged and clean proof. This path keeps
-the branch and uses Git's existing worktree removal and log.
+the branch and uses Git's existing worktree removal and log. Without a job
+or loop record, preview points to `cleanup` for manual review.
 
-<!-- machine: sweep; files: lib/disk_pass.py lib/disk_sweep.py lib/disk_lanes.py; start: own; final: off removed kept interrupted -->
+<!-- machine: sweep; files: lib/disk_pass.py lib/disk_sweep.py lib/disk_lanes.py; start: own; final: removed kept interrupted -->
 
 | From | Event | To | Code |
 |---|---|---|---|
@@ -1282,7 +1285,9 @@ the branch and uses Git's existing worktree removal and log.
 | own | Seven-day worktree passes the same merged-lane proof | removed | `reclaim` |
 | on | Seven-day worktree passes the same merged-lane proof | removed | `reclaim` |
 | off | Missing or damaged switch, off, renewal, crash or busy machine | off | `switch` |
-| off | Person enables this home | on | `configure` |
+| off | Person confirms `disk sweep own` | own | `configure` |
+| off | Person confirms `disk sweep on` for all claims | on | `configure` |
+| on | Person confirms `disk sweep own` to narrow cleanup | own | `configure` |
 | on | Off or invalid switch | off | `switch` |
 | on | Busy, another pass, renewal or crash before selection, retry next beat | on | `run_pass` |
 | on | No intent and original gone (report once, retain journal) or active job, session or date, skip without a slot | on | `run_pass` |
@@ -1321,7 +1326,9 @@ started after the list was read is frozen too. A reused leader number never gets
 `outsourcerer disk status` lists stopped processes with fewer than two agreeing copies.
 Zero means investigate manually. A job tree helps find stopped work but cannot authorize
 a signal. `outsourcerer disk resume` uses either intact copy and banks the interval once.
-Disk cleanup remains off by default.
+The listing has an eight-second limit. The heartbeat can restart a needed
+monitor independently, even when the listing times out. The [disk sweep](#disk-sweep)
+has its own switch.
 
 <!-- machine: disk_pause; files: lib/disk_policy.sh lib/disk_claims.sh lib/disk_bank.sh lib/disk_identity.sh lib/disk_stopped.py; start: running; final: running; derived: running uncertain -->
 

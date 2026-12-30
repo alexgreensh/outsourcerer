@@ -40,13 +40,13 @@ _osrc_sweep() {
   local _OL_SELF="" _OL_SELF_KIND=""
   case "$#:${1:-}" in
     0:|1:off) ;;
-    1:on)
+    1:on|1:own)
       if [ ! -t 0 ] || [ ! -t 1 ] || [ "${OUTSOURCERER_DEPTH:-0}" != 0 ] ||
          [ -n "${_PA_KEEPER:-}${OSRC_JOB_DIR:-}${OSRC_TASK_REF:-}" ] || _osrc_lane_self; then
-        echo "disk sweep on requires a person's terminal outside a lane or plan." >&2
+        echo "disk sweep $1 requires a person's terminal outside a lane or plan." >&2
         return 2
       fi ;;
-    *) echo "usage: disk sweep [on|off]" >&2; return 2 ;;
+    *) echo "usage: disk sweep [own|on|off]" >&2; return 2 ;;
   esac
   python3 -I "$_OSRC_FACTORY_DIR/lib/disk_pass.py" "$OSRC_HOME" "$@"
 }
@@ -60,8 +60,7 @@ _osrc_disk_dispatch() {
     status)
       [ "$#" -eq 0 ] || shift
       if [ "$#" -eq 0 ]; then
-        _osrc_disk_cmd status || return
-        _osrc_disk_part 'disk inventory and growth' 2 _osrc_inventory status
+        _osrc_disk_cmd status
       elif [ "$#" -eq 1 ] && [ "$1" = --json ] && declare -F _timeout >/dev/null; then
         local result
         if result="$(_timeout 8 _osrc_inventory status --json)"; then printf '%s\n' "$result"
@@ -78,9 +77,12 @@ disk watch ROOT     Include this project folder in future scans.
 disk unwatch ROOT   Stop watching this exact path, even if it is gone.
 disk scan           List build output and worktrees. Nothing is removed.
 disk sweep          Preview the next pass, including reasons and known sizes.
-disk sweep on|off   Expand cleanup from own output to all claims, or stop the sweep.
+disk sweep own      Enable or narrow cleanup to Outsourcerer's own output.
+disk sweep on       Expand cleanup to all eligible claims.
+disk sweep off      Stop the sweep. Existing claim directories without a switch stay off.
+                    Confirm own or on by typing the full phrase in your terminal outside a lane or plan.
 disk adopt PATH --until COND   Claim a watched folder with an end condition.
-disk status         Show free space, measured gains, decisions and growth.
+disk status         Show free space, measured gains, decisions and growth. Name unfinished checks after about 8 seconds.
 disk resume         Resume paused lanes.
 Add --json to watch, unwatch, scan, adopt or status for machine-readable output.
 EOF

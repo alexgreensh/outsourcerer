@@ -126,14 +126,27 @@ class Cases(unittest.TestCase):
              patch.object(sys.stdout, "isatty", return_value=True), \
              patch.object(os, "tcgetpgrp", return_value=os.getpgrp()), \
              patch.dict(os.environ, {"HOME": str(Path.home()), "OSRC_HOME": str(SCRATCH / "osrc")},
-                        clear=True), patch("builtins.input", return_value="disk sweep on"):
+                        clear=True), patch("builtins.input") as answer:
             sweep.configure(self.home, "off")
-            for key in ("OSRC_JOB_DIR", "OSRC_TASK_REF", "OSRC_PLAN_ID", "CODEX_THREAD_ID"):
-                with patch.dict(os.environ, {key: "agent"}), self.assertRaises(ValueError):
-                    sweep.configure(self.home, "on")
-            self.assertEqual(sweep.switch(self.root), "off")
-            sweep.configure(self.home, "on")
-            self.assertEqual(sweep.switch(self.root), "on")
+            for action in ("own", "on"):
+                for key in ("OUTSOURCERER_DEPTH", "OSRC_JOB_DIR", "OSRC_TASK_REF", "OSRC_PLAN_ID", "CODEX_THREAD_ID"):
+                    with patch.dict(os.environ, {key: "1"}), self.assertRaisesRegex(ValueError, "terminal"):
+                        sweep.main(self.home, action)
+                with patch.object(sys.stdin, "isatty", return_value=False), self.assertRaisesRegex(ValueError, "terminal"):
+                    sweep.main(self.home, action)
+            answer.assert_not_called()
+            for previous, action in (("off", "own"), ("own", "on"), ("on", "own")):
+                answer.return_value = "disk sweep on" if action == "own" else "disk sweep own"
+                with self.assertRaisesRegex(ValueError, "cancelled"):
+                    sweep.main(self.home, action)
+                self.assertEqual(sweep.switch(self.root), previous)
+                answer.return_value = "disk sweep " + action
+                sweep.main(self.home, action)
+                self.assertEqual(sweep.switch(self.root), action)
+            hand = self.folder()
+            self.assertIn("typed disk sweep on", self.tick(True))
+            self.tick()
+            self.assertTrue(hand.is_dir())
 
     def test_scope_change_during_recovery(self):
         path = self.folder()
@@ -768,6 +781,17 @@ class OwnCases(unittest.TestCase):
         self.assertIn("removed", self.tick())
         self.assertFalse(private.exists())
         self.assertEqual(json.loads(self.log.read_text())["path"], str(output))
+
+    def test_missing_job_record(self):
+        wt = self.lane()
+        self.job.rename(self.home / "archived")
+        preview = self.tick(True)
+        self.assertIn("job record is gone", preview)
+        self.assertIn("never removed automatically", preview)
+        self.assertIn("outsourcerer cleanup", preview)
+        self.assertNotIn("No such file", preview)
+        self.tick()
+        self.assertTrue(wt.is_dir())
 
     def test_worktree_requires_age_merge_and_clean(self):
         wt = self.lane()

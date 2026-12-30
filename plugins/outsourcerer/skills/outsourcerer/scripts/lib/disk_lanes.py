@@ -18,7 +18,11 @@ def old_enough(home, owner):
     claims.condition("job:" + owner)
     job = home / "jobs" / owner
     end = job / "status" if discovery.metadata(job) else home / "loops" / owner / "state"
-    info = end.lstat()
+    try:
+        info = end.lstat()
+    except FileNotFoundError:
+        raise ValueError("job record is gone, so this worktree is never removed automatically. "
+                         "Run outsourcerer cleanup to review it.") from None
     return stat.S_ISREG(info.st_mode) and 0 < info.st_mtime <= time.time() - 7 * 86400
 
 

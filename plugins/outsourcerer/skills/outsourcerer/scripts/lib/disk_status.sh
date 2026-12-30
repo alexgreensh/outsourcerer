@@ -33,25 +33,46 @@ _osrc_disk_top() {
 }
 
 _osrc_disk_pauses() {
-  _osrc_disk_records | sed 's/^/paused: /'
+  _osrc_disk_records | sed 's/^/paused: /' || return 1
   _osrc_disk_audit
-  _osrc_disk_heartbeat || :
 }
 
-_osrc_disk_part() {
-  local label="$1" seconds="$2" output
-  shift 2
-  # Discard partial output. A truncated list could look like a complete one.
-  if output="$(_timeout "$seconds" "$@")"; then
-    [ -z "$output" ] || printf '%s\n' "$output"
-  else
-    printf 'Incomplete disk status: %s unavailable or timed out.\n' "$label"
-  fi
+_osrc_disk_close_fds() {
+  # A caller may duplicate its output pipe, and Bash also saves redirected
+  # descriptors. Neither a monitor nor a slow grandchild may keep them open.
+  local fd=3
+  while [ "$fd" -lt 32 ]; do eval "exec $fd>&-"; fd=$((fd+1)); done
 }
 
-_osrc_disk_status() {
-  _osrc_disk_part 'free space, swap and floors' 2 _osrc_disk_summary
-  _osrc_disk_part 'paused lanes and monitor' 1 _osrc_disk_pauses
-  _osrc_disk_part 'top under OSRC_HOME' 1 _osrc_disk_top
-  _osrc_disk_part 'reclaimable folders' 2 _osrc_disk_reclaim_report
+_osrc_disk_start() {
+  labels[$n]="$1"
+  shift
+  ( _osrc_disk_close_fds; _timeout 8 "$@" || exit 1 ) </dev/null >"$dir/part.$n" 2>/dev/null &
+  pids[$n]=$!
+  n=$((n+1))
 }
+
+_osrc_disk_status() (
+  local dir i n=0
+  local -a pids labels
+  [ -d "$OSRC_HOME" ] || _mkdir_private "$OSRC_HOME" || return 1
+  # Keep monitor startup outside every watchdog's process tree.
+  ( _osrc_disk_close_fds; _osrc_disk_heartbeat || : ) </dev/null >/dev/null 2>&1 &
+
+  dir="$(mktemp -d "$OSRC_HOME/.status.XXXXXX")" || return 1
+  trap 'rm -f "$dir"/part.*; rmdir "$dir"' EXIT
+  _osrc_disk_start 'free space, swap and floors' _osrc_disk_summary
+  _osrc_disk_start 'paused lanes and monitor' _osrc_disk_pauses
+  _osrc_disk_start 'top under OSRC_HOME' _osrc_disk_top
+  _osrc_disk_start 'reclaimable folders' _osrc_disk_reclaim_report
+  _osrc_disk_start 'disk inventory and growth' _osrc_inventory status
+  _osrc_disk_start 'disk sweep setting' python3 -I "$_OSRC_FACTORY_DIR/lib/disk_pass.py" "$OSRC_HOME" _status
+  # _timeout returns captured text even on expiry. Publish only complete results.
+  for i in "${!pids[@]}"; do
+    if wait "${pids[$i]}"; then
+      cat "$dir/part.$i"
+    else
+      printf 'Incomplete disk status: %s unavailable or timed out.\n' "${labels[$i]}"
+    fi
+  done
+)

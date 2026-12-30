@@ -25,6 +25,7 @@ import disk_sweep as claims
 BUDGET = 25
 LIMIT = 3
 INTENT_LIMIT = 256 << 20
+OFF_HINT = "Disk sweep is off. Run disk sweep own to turn on cleanup of Outsourcerer's own output."
 
 
 def sync_dir(root):
@@ -72,7 +73,7 @@ def switch(root):
 def configure(home, action):
     root = claims.private(home / "disk-claims")
     file = root / "sweep.on"
-    if action == "on":
+    if action in ("own", "on"):
         if (not sys.stdin.isatty() or not sys.stdout.isatty()
                 or os.tcgetpgrp(0) != os.getpgrp() or os.getenv("OUTSOURCERER_DEPTH", "0") != "0"
                 or any(os.getenv(key) for key in ("OSRC_JOB_DIR", "OSRC_TASK_REF", "OSRC_PLAN_ID",
@@ -80,11 +81,18 @@ def configure(home, action):
             raise ValueError("enable from a foreground terminal outside a job, agent or plan")
         tree.primitive()
         print("Enable automatic removal for", ascii(str(home)))
-        print("Heartbeats can permanently remove claimed, marked build output after the claim "
-              "ends and one quiet hour, including output outside watched roots.")
-        if input("Type disk sweep on to confirm: ") != "disk sweep on":
+        if action == "own":
+            confirmation = "disk sweep own"
+            print("Only Outsourcerer's own eligible output can be permanently removed. "
+                  "Hand claims, adopted folders and watched output stay in place.")
+        else:
+            confirmation = "disk sweep on"
+            print("Heartbeats can permanently remove claimed, marked build output after the claim "
+                  "ends and one quiet hour, including output outside watched roots.")
+        print("Both scopes include clean, merged worktrees of lanes ended at least seven days ago.")
+        if input(f"Type {confirmation} to confirm: ") != confirmation:
             raise ValueError("cancelled, switch unchanged")
-        save(file, b"disk sweep on\n")
+        save(file, (confirmation + "\n").encode("ascii"))
     elif action == "off":
         save(file, b"disk sweep off\n")
     if switch(root) != action:
@@ -556,8 +564,11 @@ def run_pass(home, preview=False):
 
 def main(home, action):
     root = home / "disk-claims"
-    if action in ("on", "off"):
+    if action in ("own", "on", "off"):
         configure(home, action)
+    elif action == "_status":
+        if switch(root) == "off":
+            print(OFF_HINT)
     elif action == "_tick":
         if switch(root) != "off":
             try:
@@ -566,8 +577,9 @@ def main(home, action):
                 pass  # Busy admission still requires proven idle priority.
             run_pass(home)
     elif action == "preview":
-        print("Dry run. Disk sweep is", switch(root), "for", ascii(str(home)))
-        if switch(root) != "on":
+        scope = switch(root)
+        print("Dry run.", OFF_HINT if scope == "off" else f"Disk sweep is {scope} for {ascii(str(home))}")
+        if scope != "on":
             print("Previewing own output only. Other claims require typed disk sweep on.")
         if root.is_symlink():
             raise ValueError("linked state directory")
@@ -576,13 +588,13 @@ def main(home, action):
         for report in run_pass(home, preview=True) or ["No claims to inspect this pass."]:
             print(report)
     else:
-        raise ValueError("expected disk sweep [on|off]")
+        raise ValueError("expected disk sweep [own|on|off]")
 
 
 if __name__ == "__main__":
     try:
         if len(sys.argv) not in (2, 3):
-            raise ValueError("expected disk sweep [on|off]")
+            raise ValueError("expected disk sweep [own|on|off]")
         main(Path(sys.argv[1]).resolve(), sys.argv[2] if len(sys.argv) == 3 else "preview")
     except (EOFError, AttributeError, *space.ERRORS) as error:
         print("disk sweep:", error, file=sys.stderr)

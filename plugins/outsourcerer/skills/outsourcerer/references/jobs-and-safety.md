@@ -340,8 +340,10 @@ and waits 5 minutes between attempts. `size_kb` and `size_age_s` describe the
 last successful measurement of this folder identity. Missing values are null.
 APFS clones, hard links and snapshots can make the gain smaller than the size.
 
-`disk status` budgets about 10 seconds and names unfinished checks. It
-discards incomplete lists. `disk status --json`
+`disk status` runs checks together with up to **8 seconds each** and
+finishes in about **10 seconds**. It prints free space first, names unfinished
+checks and discards incomplete lists. The pressure monitor can start even if
+the paused-lane listing times out. `disk status --json`
 returns the inventory summary alone. Free space comes from `df -kP` on
 `$OSRC_HOME`. Waiting counts unclaimed and review rows in the last scan.
 Fastest growth compares two measurements of the same folder, normalized per day.
@@ -365,13 +367,20 @@ Run `outsourcerer disk sweep` to preview the current scope, or `own` while
 off. It shows the previous pass, reasons and known sizes. It never moves
 folders, resumes a removal or advances the cursor.
 
-To opt in, run `outsourcerer disk sweep on` in your own foreground terminal
-and type `disk sweep on` at the prompt. This authorizes permanent removal of
-eligible build output across **all claims in this state home**, including
-claims outside watched roots. Use `outsourcerer disk sweep off` to stop
-before the next folder. Off survives updates. A missing switch in an existing
-claims directory also means off because older releases removed it to stop
-the sweep. An unreadable or damaged switch stops removal.
+**Existing homes with a claims directory and no switch stay off.** Older
+releases deleted the switch to record that choice. Both `disk sweep` and
+`disk status` tell you when cleanup is off. An unreadable or damaged switch
+also stops removal.
+
+Choose a scope in your own foreground terminal outside a job, agent or plan.
+
+- Run `outsourcerer disk sweep own` and type `disk sweep own` to enable
+  cleanup of Outsourcerer's own output or narrow a previous `on` choice.
+- Run `outsourcerer disk sweep on` and type `disk sweep on` to authorize
+  permanent removal of eligible output across **all claims in this state
+  home**, including claims outside watched roots.
+- Run `outsourcerer disk sweep off` to stop before the next folder. Off
+  survives updates.
 
 Supervise and plan heartbeats start a low-priority worker without waiting.
 One pass per state home checks up to **3 folders in 25 seconds**. Missing
@@ -479,7 +488,9 @@ nothing new) that blocks new pauses until space recovers or falls under the crit
 **Normal free space.** The sweep can remove a manifest worktree **7 days**
 after the terminal job status or completed loop state was written. It uses
 the same merged-lane proof and final file checks as pressure reclaim. Dirty,
-untracked or ignored files keep the worktree. The branch stays. Sweep off
+untracked or ignored files keep the worktree. If the job or loop record is
+gone, the sweep never removes the worktree automatically. Run
+`outsourcerer cleanup` to review it. The branch stays. Sweep off
 stops this rule. The separate disk pressure policy still applies.
 
 **Pressure reclaim** runs only while free space is under the pause floor (once per pressure

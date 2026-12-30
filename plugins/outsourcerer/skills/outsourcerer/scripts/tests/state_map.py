@@ -78,7 +78,8 @@ WRITES = {
     "room_question": r"(?:questionState:\s*|question\(key, name, )'" + WORD + "'",
     "room_agent": r"\bagentState\s*(?:=(?!=)|:)\s*'" + WORD + "'",
     "consent": r'\bOSRC_CLOUD_CONSENT=' + WORD + r'\b',
-    "sweep": r'\bstate = "' + WORD + r'"|(?:save\(file, |stream.write\()b"disk sweep (own|on|off)\\n"',
+    "sweep": (r'\bstate = "' + WORD + r'"|confirmation = "disk sweep ' + WORD + r'"'
+              r'|(?:save\(file, |stream\.write\()b"disk sweep ' + WORD + r'\\n"'),
     "inventory": r'row\["group"\] = "' + WORD + r'"',
     "folder": r'\b\w+\["state"\]\s*=\s*"' + WORD + r'"',
     "waitfor": r'record\["state"\] = "' + WORD + r'"',

@@ -4,9 +4,9 @@ All notable changes to the Outsourcerer plugin are documented here.
 
 ## 0.23.0
 
-- **Disk cleanup defaults to Outsourcerer's own build output.** Preview decisions with `disk sweep`. An explicit `disk sweep off` stays off. Other claims still require typed confirmation with `disk sweep on`.
-- **Finished lanes** can give back clean, merged worktrees after seven days at normal free space.
-- **Disk status** names any checks that run out of time.
+- **New claim directories start in `own`.** Existing homes with a claims directory and no switch stay off. Confirm `disk sweep own` to enable cleanup of Outsourcerer's own output or narrow an earlier opt-in. Expanding to all claims still requires typing `disk sweep on`. Explicit `disk sweep off` survives upgrades.
+- **Finished lanes** can give back clean, merged worktrees after seven days at normal free space. If the job record is gone, `disk sweep` keeps the worktree and points to `cleanup`.
+- **Disk status** runs checks together, prints free space first and names unfinished checks within about 10 seconds. A listing timeout leaves the pressure monitor running.
 
 ## 0.22.1
 

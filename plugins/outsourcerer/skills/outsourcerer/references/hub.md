@@ -500,8 +500,9 @@ For build folder lifetimes, see [Give a folder an end date](jobs-and-safety.md#g
 `disk claim`, `disk check` and `disk release` leave the contents and this manifest alone.
 The separate [disk sweep](jobs-and-safety.md#preview-and-enable-the-disk-sweep)
 starts in `own` for new claim directories. Preview it with `outsourcerer disk sweep`.
-It checks automatic job output and allocated build folders. Hand claims
-require typed opt-in. At normal free space a finished worktree needs seven
+Existing claim directories without a switch stay off. Confirm `disk sweep own`
+to enable or return to automatic job output and allocated build folders.
+Hand claims require typed `disk sweep on`. At normal free space a finished worktree needs seven
 days and the same merged-lane proof as pressure reclaim. Its branch stays.
 
 Use [disk scan](jobs-and-safety.md#see-disk-use-without-removing-anything) to
