@@ -313,37 +313,34 @@ Answer delivery and the saved shipping override have independent lifecycles.
 
 ## Card life
 
-A card belongs to a session. Its report never outlives that session.
-
 <!-- machine: card_life; files: lib/hub_life.py; start: live; final: left -->
 
 | From | Event | To | Code |
 |---|---|---|---|
-| live | Session goes on for a day without a new report: old plan hidden, current name used | live | `settle` |
-| live | Every session behind it ended or crashed, and no job runs | closed | `life` |
+| live | A day without a report hides the old plan and uses the current name | live | `settle` |
+| live | All sessions ended and no jobs run, including behind boards | closed | `life` |
 | closed | Session resumes or a job starts | live | `life` |
-| closed | A day passes: listed with the shipped ones | left | `life` |
-| left | A permission prompt still waits for a person: the card stays until it is cleared | closed | `settle` |
+| closed | A day passes since the last sign of life | left | `life` |
+| left | A human approval still waits on a track or hidden job | closed | `settle` |
 | left | Session resumes | live | `life` |
-| left | A week passes: off the page, saved card kept | left | `settle` |
+| left | A week since activity, shipping or Move back hides the saved card | left | `settle` |
 
-A session that starts after its project shipped is new work and gets its own card (`split`), also while a job of
-either one runs. Shipping settles the prompts that were open then (`held`).
+After shipment, new sessions get separate cards with their own workers (`split`). Shipping settles earlier prompts even during new work. Move back cancels that cutoff (`shipped_at`).
 
 ## Question life
 
-What a saved question still means. Nothing is deleted. When two sessions ask the same question, a copy that
-still waits is the one shown (`fold` in `lib/hub_cards.py`).
+The queue keeps the waiting copy when sessions repeat a question (`fold` in `lib/hub_cards.py`).
 
-<!-- machine: question_life; files: lib/hub_life.py; start: current; final: ended; derived: current -->
+<!-- machine: question_life; files: lib/hub_life.py; start: current; final: ended -->
 
 | From | Event | To | Code |
 |---|---|---|---|
-| current | The person wrote in its chat after it was asked, and an hour passed, also when its session has ended | talked | `question_left` |
-| talked | The person writes again: the first words after the question decide | talked | `question_left` |
-| current | Its session has been gone for a day | ended | `question_left` |
+| current | An hour since the first typed reply after asking, confirming or waking | talked | `question_left` |
+| talked | Later messages leave that hour unchanged | talked | `question_left` |
+| current | Missing session history alone | current | `question_left` |
+| current | Session gone, last known activity at least a day ago | ended | `question_left` |
 | talked | The session asks or confirms it again | current | `question_left` |
-| talked | Its session has been gone for a day | ended | `question_left` |
+| talked | Session gone, last known activity at least a day ago | ended | `question_left` |
 | ended | The session resumes | current | `question_left` |
 
 ## Mission Control questions

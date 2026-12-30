@@ -1,13 +1,17 @@
 """A card never outlives its session: each way a session can end, move on or come back."""
 import json
 import os
+import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib"))
 import hub_life as life
+from hub_cards import Cards
+from hub_facts import facts
 
 NOW, HOUR, DAY = 1_800_000_000, 3600, 86400
 
@@ -104,6 +108,75 @@ class Life(unittest.TestCase):
     def test_an_unknown_session_changes_nothing(self):
         p = card(orchestrators=[])
         self.assertEqual(life.settle(p, NOW), p)
+
+    def test_no_clock_cannot_end_a_question(self):
+        p = card(last=0, reportedAt=None, lanes=[], asked=NOW - 60)
+        self.assertEqual(life.life(p, NOW), "")
+        with tempfile.TemporaryDirectory() as home:
+            deck = Cards(home).deck({"projects": [p]})
+            self.assertEqual(facts(deck, NOW)["projects"][0]["counts"]["decide"], 1)
+
+    def test_reminder_uses_first_reply_after_waking_across_exports(self):
+        now = int(time.time())
+        with tempfile.TemporaryDirectory() as home:
+            cards = Cards(home)
+            cards.folder.mkdir(parents=True)
+            cards.path("cards", "s1").write_text(json.dumps({"reminders": {
+                "D1": {"thread": "go?", "until": iso(now - 3 * HOUR)}}}), encoding="utf-8")
+            os.mkdir(os.path.join(home, "project"))
+            path = os.path.join(home, "project", "s1.jsonl")
+            def export(asked):
+                doc = dict(generated_at=now, projects=[card("idle", now, asked=asked)])
+                cmd = [sys.executable, "-IB", os.path.join(os.path.dirname(life.__file__), "hub_facts.py"), home]
+                env = dict(os.environ, OSRC_CLAUDE_PROJECTS_DIR=home, OSRC_CLAUDE_SESSIONS_DIR=home)
+                return json.loads(subprocess.check_output(cmd, input=json.dumps(doc).encode(), env=env))
+
+            for when in (now - 4 * HOUR, now - 2 * HOUR, now - 10):
+                with open(path, "a", encoding="utf-8") as f:
+                    print(json.dumps(dict(type="user", timestamp=iso(when), message=dict(content="reply"))), file=f)
+                doc = export(now - 5 * HOUR)
+                for name, shown in (("deck", cards.deck(doc)), ("export", doc)):
+                    with self.subTest(view=name, reply=when):
+                        row = shown["projects"][0]["decisions"][0]
+                        self.assertEqual(row.get("leftAt"), None if when == now - 4 * HOUR else now - 2 * HOUR)
+            fresh = export(now - HOUR)
+            self.assertEqual(fresh["projects"][0]["counts"]["decide"], 1)
+
+    def test_chat_beyond_eight_megabytes_keeps_the_first_reply(self):
+        with tempfile.TemporaryDirectory() as home:
+            os.mkdir(os.path.join(home, "project"))
+            with open(os.path.join(home, "project", "s1.jsonl"), "w", encoding="utf-8") as f:
+                for when in (NOW - 2 * HOUR, NOW - 10):
+                    print(json.dumps(dict(type="user", timestamp=iso(when), message=dict(content="yes"))), file=f)
+                    if when != NOW - 10:
+                        for _ in range(9):
+                            print(json.dumps(dict(type="assistant", text="x" * life.CHUNK)), file=f)
+            p = card("idle", NOW)
+            life.observe({"projects": [p]}, home, home)
+            self.assertEqual(self.left(p), "talked")
+
+    def test_shipped_report_clears_old_prompts_even_when_status_changed(self):
+        prompt = dict(attention="approval", ask="owner", activeAt=NOW - 12 * DAY)
+        p = card(last=NOW - 10 * DAY, reported={"status": "shipped"}, shippedAt=iso(NOW - 9 * DAY),
+                 jobsWaiting=[prompt])
+        self.assertIsNone(life.settle(p, NOW))
+        self.assertEqual(life.settle(dict(p, restoredAt=iso(NOW - DAY)), NOW)["life"], "closed")
+
+    def test_running_work_does_not_reopen_pre_shipment_approvals(self):
+        p = card(liveLanes=1, reported={"status": "shipped"}, shippedAt=iso(NOW - DAY), decisions=[],
+                 jobsWaiting=[dict(attention="approval", ask="owner", activeAt=NOW - DAY + delta)
+                              for delta in (-1, 0, 1)])
+        shown = facts({"projects": [p]}, NOW)["projects"][0]
+        self.assertEqual(shown["counts"]["decide"], 1)
+        self.assertEqual([r["ask"] for r in shown["jobsWaiting"]], ["lead", "lead", "owner"])
+        restored = dict(shown, restoredAt=iso(NOW - 30))
+        self.assertEqual(facts({"projects": [restored]}, NOW)["projects"][0]["counts"]["decide"], 3)
+
+    def test_millisecond_prompt_is_kept_and_counted_after_shipment(self):
+        p = card(last=NOW - 10 * DAY, reported={"status": "shipped"}, shippedAt=iso(NOW - 9 * DAY),
+                 jobsWaiting=[dict(attention="approval", ask="owner", activeAt=(NOW - 8 * DAY) * 1000)])
+        shown = facts({"projects": [p]}, NOW)["projects"][0]
+        self.assertEqual((shown["life"], shown["counts"]["decide"]), ("closed", 1))
 
     def test_loose_runs_leave_after_a_day(self):
         run = {"id": "j", "state": "question", "attention": "question", "activeAt": NOW - 2 * DAY}

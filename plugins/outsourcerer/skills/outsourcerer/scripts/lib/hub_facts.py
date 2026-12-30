@@ -8,14 +8,8 @@ from collections import Counter, defaultdict
 
 if __name__ == "__main__":
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from hub_cards import Cards, epoch, norm, question, state
-from hub_life import held, observe, settle
-
-
-def seconds(value):
-    if isinstance(value, (float, int)) and 0 < value < 10**11:
-        return int(value)
-    return int(epoch(value)) if isinstance(value, str) else 0
+from hub_cards import Cards
+from hub_life import activity, held, last_asked, norm, observe, question, seconds, settle, shipped_at, state, workers
 
 
 def plain(value):
@@ -190,13 +184,17 @@ def track(source, repo, alert, reported, marked, shipped):
     reason = row.get("attention") or row.get("state") or "waiting"
     stopped = seconds(alert.get("since")) if reason == "stalled" else 0
     # A stopped session can still write a heartbeat, so its stop time wins over its last sign of life.
-    since = (stopped or seconds(row.get("activeAt")) or seconds(alert.get("since"))
-             or seconds(row.get("since")) or seconds(row.get("startedAt")) or reported)
+    since = stopped or activity(row) or reported
     if reason == "stalled" and marked and seconds(alert.get("since") or since) <= marked:
         reason = "waiting"
         row.update(attention=reason, attentionState=reason)
     settled = reason == "approval" and shipped and since <= shipped   # shipping answered what was open then
-    owner = held(dict(row, activeAt=since), shipped)
+    owner = held(row, shipped, reported)
+    # A cached export can be restored before the next screen read.
+    if settled and held(row):
+        row["heldAtShip"] = True
+    else:
+        row.pop("heldAtShip", None)
     if owner:
         row["attentionState"] = "needs-you"
     elif reason in STUCK or reason == "approval":
@@ -255,24 +253,22 @@ def project_facts(source, cards, now, extra):
     eta = p.get("eta") or (p.get("reported") or {}).get("eta")
     if reported and isinstance(eta, str) and eta:
         p.update(etaSaid=reported, etaPast=now >= reported + estimate_seconds(eta))
-    shipped = seconds(p.get("shippedAt")) or reported
-    marked = shipped if p.get("shippedBy") == "user" and p.get("status") == "shipped" else 0
+    shipped = shipped_at(p)
+    marked = shipped if p.get("shippedBy") == "user" else 0
     alerts = {a["lane"]: a for a in p.get("alerts") or [] if a.get("kind") == "stalled" and a.get("lane")}
     if marked:
         p["alerts"] = [a for a in p.get("alerts") or []
                        if a.get("kind") != "stalled" or seconds(a.get("since")) > marked]
     for key in ("lanes", "jobsWaiting", "proofStops"):
         if key in p:
-            rows = [track(r, repo, alerts.get(r.get("id"), {}), reported, marked,
-                          shipped if p.get("status") == "shipped" else 0)
+            rows = [track(r, repo, alerts.get(r.get("id"), {}), reported, marked, shipped)
                     for r in p[key] or [] if isinstance(r, dict)]
             if key == "jobsWaiting":
                 rows = [r for r in rows if r.get("attention") != "waiting"]
             p[key] = rows
     p["decisions"] = decisions(p, cards)
     working = sum(o.get("state") == "working" for o in p.get("orchestrators") or []) + extra
-    running = sum(r.get("state") == "working" and r.get("attention") == "working" and not r.get("ended")
-                  for r in p.get("lanes", []))
+    running = workers(p)
     if p.get("boardTracks") or not p.get("lanes"):
         running = max(running, p.get("sessionsNow") or 0)
     if p.get("liveLanes") and not running and not any(r.get("state") for r in p.get("lanes", [])):
@@ -281,10 +277,10 @@ def project_facts(source, cards, now, extra):
     p["active"] = bool(working or p.get("liveLanes"))
     asks, stuck = counts(p, working)
     p.pop("reopened", None)
-    if p.get("status") == "shipped" or (p.get("reported") or {}).get("status") == "shipped":
+    if shipped or (p.get("status") == "shipped" and not p.get("restoredAt")):
         if p["active"]:
             p["reopened"] = "Work has started again."
-        elif any(seconds(r.get("askedAt") or r.get("confirmedAt") or r.get("since")) > shipped for r in asks):
+        elif any((last_asked(r) or seconds(r.get("since"))) > shipped for r in asks):
             p["reopened"] = "A new question needs your answer."
         elif not marked and any(seconds(r.get("since")) > shipped for r in stuck):
             p["reopened"] = "A task has stopped since this shipped."
@@ -341,8 +337,10 @@ def refusal(error):
 
 if __name__ == "__main__":
     data = json.load(sys.stdin.buffer)
+    cards = Cards(sys.argv[1])
     if "projects" in data:
+        data = cards.deck(data, export_at=data["generated_at"])
         home = os.path.expanduser("~/.claude/")
         observe(data, os.environ.get("OSRC_CLAUDE_SESSIONS_DIR") or home + "sessions",
                 os.environ.get("OSRC_CLAUDE_PROJECTS_DIR") or home + "projects")
-    print(json.dumps(facts(data, data["generated_at"], Cards(sys.argv[1])), separators=(",", ":")))
+    print(json.dumps(facts(data, data["generated_at"], cards), separators=(",", ":")))

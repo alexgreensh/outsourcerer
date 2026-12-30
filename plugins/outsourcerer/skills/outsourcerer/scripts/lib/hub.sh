@@ -808,7 +808,7 @@ _osrc_hub_export_run() {
     _osrc_hub_slug_ok "$slug" || continue
     local pj; pj="$(_osrc_hub_build_project "$slug" "$now" "$upd")"   # a failed build is listed, never dropped (lib/hub-safe.sh)
     jq -e 'type == "object"' >/dev/null 2>&1 <<<"$pj" || pj="$(_osrc_hub_stub_project "$slug" "$now" "$upd" "this project could not be read in this export; its lanes are not shown")"
-    # Full listing: working orchestrator sessions only. --project still answers for any slug.
+    type _osrc_hub_with_orch >/dev/null 2>&1 && pj="$(_osrc_hub_with_orch "$pj" "$slug" "$now")"
     [ -n "$proj" ] || _osrc_hub_visible "$slug" "$pj" || continue
     # Every step below keeps the project as it was when its jq fails: one bad file never drops a card.
     if [ -z "$(jq -r '.name // ""' "$OSRC_HOME/hub/projects/$slug.json" 2>/dev/null)" ]; then
@@ -816,13 +816,17 @@ _osrc_hub_export_run() {
     fi
     type _osrc_hub_prof >/dev/null 2>&1 && _osrc_hub_prof "proj.$slug.detail"
     ! type _osrc_hub_history >/dev/null 2>&1 || pj="$({ printf '%s\n' "$pj"; _osrc_hub_history "$slug" "$pj" 2>/dev/null || echo null; } | jq -cs '.[0] + {history:.[1]}' 2>/dev/null || printf '%s' "$pj")"   # project history
-    type _osrc_hub_with_orch >/dev/null 2>&1 && pj="$(_osrc_hub_with_orch "$pj" "$slug" "$now")"   # orchestrator liveness
     [ -f "$OSRC_HOME/hub/status/$slug.json" ] && pj="$(jq -c '. + {_hasStatus:true}' <<<"$pj" 2>/dev/null || printf '%s' "$pj")"
     type _osrc_hub_prof >/dev/null 2>&1 && _osrc_hub_prof "proj.$slug.end"
     [ -n "$pj" ] && { plines="$plines$pj
 "; [ "$slug" = "$proj" ] && found=1; }
   done
-  [ -z "$plines" ] || projects="$(printf '%s' "$plines" | jq -cs .)"
+  # Grouping keeps orchestrators, but replaces the board jobs with display tracks.
+  [ -z "$plines" ] || projects="$(printf '%s' "$plines" | jq -cs "$_OSRC_HUB_DERIVE_JQ"'
+    map(if ._jobs and .orchestrators[0] then
+      [.alerts[]? | select(.kind != "unreviewed" and .kind != "unpicked") | .lane // empty] as $st
+      | .orchestrators[0].boardWorkers = ([._jobs[] | select(dnow and lattn($st) == "working")] | length)
+    else . end)')"
   # One card per project, then live evidence vs reports (lib/hub-truth.sh).
   [ -n "$proj" ] || ! type _osrc_hub_group >/dev/null 2>&1 || projects="$(_osrc_hub_group "$projects")"
   if type _osrc_hub_truth >/dev/null 2>&1; then
@@ -856,18 +860,15 @@ _osrc_hub_export_run() {
     *) echo "hub export: could not assemble the export" >&2; return 1 ;; esac
 }
 
-# _osrc_hub_visible <slug> <project-json>: is this a working orchestrator session? Shown when ANY:
-# a live owned lane (a tmux session, a running or waiting job, a live remote lane) or an open decision; a
-# shipped card, for OSRC_HUB_SHIPPED_DAYS (7) in the Shipped list; any card for OSRC_HUB_STALE_HOURS (24); or an ACTIVE orchestrator: one that used
-# Outsourcerer (lib/hub-report.sh seen/ dir, an owners/ dir or its own card) and beat, reported or wrote its
-# transcript in the last OSRC_HUB_ACTIVE_MIN (30) minutes, between lanes included. A Claude session that
-# never touched Outsourcerer has none of these and never shows. Data stays on disk either way.
+# Keep possible waits through grouping. Only then can hub_life check the owner and shipment.
 _osrc_hub_visible() {
   local slug="$1" pj="$2" m="${OSRC_HUB_ACTIVE_MIN:-30}" days="${OSRC_HUB_SHIPPED_DAYS:-7}" t f lanes=0
   case "$m" in ''|*[!0-9]*) m=30 ;; esac
   case "$days" in ''|*[!0-9]*) days=7 ;; esac
-  jq -e '(.liveLanes // 0) > 0 or ([.lanes[]? | select((.ended // false) | not) | select(.session != null or ((.state // "") | IN("working", "queued", "approval", "question", "limit")))] | length > 0)
-         or ([.decisions[]? | select((.status // "wait") | IN("done", "note") | not)] | length > 0)' >/dev/null 2>&1 <<<"$pj" && return 0
+  jq -e --arg days "$days" '(.liveLanes // 0) > 0 or any((.lanes[]?, ._jobs[]?);
+           (.ended != true) and (.session != null or (.state | IN("working","queued","approval","question","limit"))))
+         or any(.decisions[]?; (.status // "wait") | IN("done", "note") | not)
+         or ((.restoredAt | fromdateiso8601? // 0) > ((.exported_at // now) - ($days|tonumber) * 86400))' >/dev/null 2>&1 <<<"$pj" && return 0
   if jq -e '.status == "shipped"' >/dev/null 2>&1 <<<"$pj"; then
     for f in "$OSRC_HOME/hub/projects/$slug.json" "$OSRC_HOME/hub/status/$slug.json"; do
       [ -f "$f" ] && [ -n "$(find "$f" -mmin "-$((days * 1440))" 2>/dev/null)" ] && return 0
@@ -879,7 +880,7 @@ _osrc_hub_visible() {
   [ -f "$OSRC_HOME/hub/projects/$slug.json" ] && [ -n "$(find "$OSRC_HOME/hub/projects/$slug.json" -mmin "-$((sh * 60))" 2>/dev/null)" ] && return 0
   # An ended session's card stays under Shipped and ended for the same week as a shipped one.
   [ -f "$OSRC_HOME/hub/projects/$slug.json" ] && [ -n "$(find "$OSRC_HOME/hub/projects/$slug.json" -mmin "-$((days * 1440))" 2>/dev/null)" ] \
-    && type _osrc_hub_orch_state >/dev/null 2>&1 && [ "$(_osrc_hub_orch_state "$slug" "$(date +%s)" | jq -r .state)" = gone ] && return 0
+    && jq -e '.orchestrators[0].state == "gone"' >/dev/null 2>&1 <<<"$pj" && return 0
   if type _osrc_hub_active >/dev/null 2>&1; then _osrc_hub_active "$slug" && return 0; return 1; fi
   for t in "$OSRC_HOME/owners/$slug"/*; do
     [ -f "$t" ] || continue

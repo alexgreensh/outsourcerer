@@ -17,7 +17,7 @@ import uuid
 
 if __name__ == "__main__":
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from hub_life import questions
+from hub_life import norm, question, questions, state
 
 RECENT = 300
 FILLER = set("a an the this that these those is are be do does did can could should shall would will may i we you me us "
@@ -25,7 +25,6 @@ FILLER = set("a an the this that these those is are be do does did can could sho
 FALLBACK = 86400
 SLUG = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}")
 ANSWER_ID = re.compile(SLUG.pattern + "--" + SLUG.pattern)
-CLOSED = "done decided answered closed resolved approved settled declined dropped".split()
 
 
 def valid(value):
@@ -43,10 +42,6 @@ def epoch(value):
         return dt.datetime.fromisoformat(str(value).replace("Z", "+00:00")).timestamp()
     except (OSError, ValueError, OverflowError):
         return 0
-
-
-def norm(value):
-    return " ".join(str(value).casefold().split())
 
 
 def similarity(a, b):
@@ -71,25 +66,6 @@ def board_rows(board):
     # Missing or null decisions are common on boards that only publish tracks.
     items = board.get("decisions") if isinstance(board, dict) else None
     return items if isinstance(items, list) else []
-
-
-def question(row):
-    return next((str(row[k]) for k in ("q", "question", "title", "name", "short", "what", "text", "decision")
-                 if isinstance(row.get(k), (str, int)) and str(row[k]).strip()), "")
-
-
-def state(row):
-    status = norm(row.get("status", ""))
-    if status in ("note", "rule", "info"):
-        return "note"
-    answer = any(isinstance(row.get(k), str) and norm(row[k]) and not re.fullmatch(
-        r"pending|tbd|waiting|none|open|n/?a|[?.-]+", norm(row[k])) for k in ("a", "answer"))
-    if status in CLOSED or (not status and answer):
-        return "done"
-    if (not status and not row.get("q") and not row.get("question") and not row.get("options")
-            and not row.get("rec") and not question(row).rstrip().endswith("?")):
-        return "note"
-    return "wait"
 
 
 def snapshot(row):
@@ -493,9 +469,10 @@ class Cards:
         except (ValueError, OSError, subprocess.SubprocessError) as exc:
             return None, str(exc)[:5000]
 
-    def deck(self, doc):
-        """Project a fresh queue over the raw export, including a cached one."""
-        now, reminders, projects = time.time(), {}, []
+    def deck(self, doc, export_at=None):
+        """Apply reminders before reading transcripts. Only fold copies for the live queue."""
+        now = time.time() if export_at is None else export_at
+        reminders, projects = {}, []
         for project in doc.get("projects", []):
             if not project.get("decisions"):
                 projects.append(project)
@@ -509,7 +486,7 @@ class Cards:
                     row.pop("owner")
                 owner = row.get("owner") or project["id"]
                 key = row.get("id")
-                if row.get("mainWait"):
+                if row.get("mainWait") and export_at is None:
                     # A cached export can outlive a prompt cleared by a hook.
                     try:
                         current = self.questions(owner).get(key, {})
@@ -532,13 +509,15 @@ class Cards:
                         until = epoch(rec.get("until"))
                         if until > now:
                             row["snooze"] = {"until": rec["until"], "event": bool(rec.get("event"))}
-                        elif until > epoch(row.get("confirmedAt") or row.get("askedAt")):
+                        elif until > max(epoch(row.get("confirmedAt")), epoch(row.get("askedAt"))):
                             row["confirmedAt"] = rec["until"]
-                    answer = self.answered(owner, row)
+                    answer = self.answered(owner, row) if export_at is None else None
                     if answer:
                         row.update(status="done", doneAt=answer.get("at"), answer=answer.get("choice") or answer.get("note"))
                 cards.append(row)
-            projects.append(dict(project, decisions=fold(questions(dict(project, decisions=cards), now))))
+            if export_at is None:
+                cards = fold(questions(dict(project, decisions=cards), now))
+            projects.append(dict(project, decisions=cards))
         return dict(doc, projects=projects)
 
 
