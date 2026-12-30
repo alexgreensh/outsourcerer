@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # lib/attention.sh -- one attention state per lane, the same words everywhere:
-#   needs-you       a person has to act: an approval or question is open, a limit was hit, a review
-#                   came back unreadable
+#   needs-you       a readable approval with an action (fleet keeps its own blocked process signal)
 #   stuck           it cannot move on its own: stalled after a nudge, stopped after its failed proof
 #                   rounds, failed, or a lane of ours whose state nobody can read (a process
 #                   `fleet` only observes from outside reads working: seen alive, nothing more known)
@@ -20,9 +19,14 @@
 _OSRC_ATTN_JQ='
 def attn_proof_ok: (.proof | type) == "object" and .proof.ok == true and ((.proof.method // "") | IN("none", "review") | not);
 def attn_verified: ((.status // "") | tostring | ascii_downcase | test("^\\s*(round [0-9]+ )?((checked and merged|merged|landed|shipped|released|live|approved)(?=\\s*$|[,.;:!]| [(\u2013\u2014-])|(checked and merged|merged|landed|shipped|released)(?= (to|in) | (#|v)[0-9]))")) or (.verdict // "") == "MERGE" or attn_proof_ok;
+def attn_ask:
+  if .attention == "approval" and (.ended != true) and ((.session // .action // "") != "")
+     and ((.prompt // .note // "") | tostring | test("\\S") and
+          (test("^(interactive session|auto-detached run|waiting($|;)|permission-blocked)"; "i") | not))
+  then "owner" else "lead" end;
 def attn_hub: (.attention // "working") as $a
-  | if ($a | IN("approval", "question", "limit", "review")) then "needs-you"
-    elif ($a | IN("proof", "stalled", "failed")) then "stuck"
+  | if attn_ask == "owner" then "needs-you"
+    elif ($a | IN("approval", "question", "limit", "review", "proof", "stalled", "failed")) then "stuck"
     elif $a == "waiting" then "waiting"
     elif ($a | IN("ready", "finished")) then (if attn_verified then "done-verified" else "done-unchecked" end)
     else "working" end;

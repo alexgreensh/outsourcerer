@@ -173,10 +173,12 @@ _osrc_hub_memo_end() {
 # its state (working|queued|approval|question|idle|limit|failed|done|unknown), when it started and when it
 # last moved (epochs, 0 = unknown). The card turns these into "waiting for approval, 12 min".
 _osrc_hub_lane_state() {
-  local id="$1" st='' row c=0 a=0 out
+  local id="$1" st='' row c=0 a=0 out prompt=""
   if row="$(_osrc_hub_tmux_row "$id")" && [ -n "$row" ]; then
     c="${row%% *}"; a="${row##* }"
     out="$(_sv_target_screen "$id" 2>/dev/null)"; st="${out%%$'\n'*}"
+    # Only the question itself. The screen reader can append a command or path after it.
+    case "$out" in approval$'\n'*'?'*) prompt="${out#*$'\n'}"; prompt="${prompt%%\?*}?" ;; esac
     case "$st" in composer) st=idle ;; menu-unsent) st=approval ;; approval|question|working|idle|limit|failed|done) ;; *)
       case "$(_owned_live_state "$id" 2>/dev/null)" in live|working|running) st=working ;; waiting) st=approval ;; idle) st=idle ;; done) st=done ;; *) st=unknown ;; esac ;; esac
   elif [ -d "$OSRC_JOBS/$id" ]; then
@@ -200,6 +202,7 @@ _osrc_hub_lane_state() {
   [ "$dsf" = done ] && st=done
   case "$c" in ''|*[!0-9]*) c=0 ;; esac; case "$a" in ''|*[!0-9]*) a=0 ;; esac
   printf '%s %s %s' "${st:-unknown}" "$c" "$a"
+  [ "$st" != approval ] || [ -z "$prompt" ] || printf '\n%s' "$prompt"
 }
 
 # _osrc_hub_lane_live_fields <lane-json> [id] -> the lane with state/startedAt/activeAt added.
@@ -210,7 +213,10 @@ _osrc_hub_lane_live_fields() {
   # The screen came from the cache, a minute or more old (lib/hub-fast.sh _osrc_hub_scr_get): say so.
   [ -n "${_OSRC_HUB_MEMO:-}" ] && [ -f "$_OSRC_HUB_MEMO/scrage/$id" ] && IFS= read -r age < "$_OSRC_HUB_MEMO/scrage/$id"
   case "$age" in ''|*[!0-9]*) age=0 ;; esac
-  jq -c --arg s "${ls%% *}" --arg r "${ls#* }" --argjson age "$age" '. + {state:$s} + (($r | split(" ") | map(tonumber? // 0)) as $t
+  local prompt=""
+  case "$ls" in *$'\n'*) prompt="${ls#*$'\n'}"; ls="${ls%%$'\n'*}" ;; esac
+  jq -c --arg s "${ls%% *}" --arg r "${ls#* }" --arg prompt "$prompt" --argjson age "$age" '. + {state:$s}
+    + (if $prompt != "" then {prompt:$prompt} else {} end) + (($r | split(" ") | map(tonumber? // 0)) as $t
     | (if $t[0] > 0 then {startedAt:$t[0]} else {} end) + (if ($t[1] // 0) > 0 then {activeAt:$t[1]} else {} end))
     | if $age > 0 then . + {stateAgeMin:$age, note:(((.note // "") | if . == "" then "" else . + "; " end) + "state from \($age) min ago")} else . end' <<<"$lane" 2>/dev/null || printf '%s' "$lane"
 }
@@ -219,7 +225,7 @@ _osrc_hub_lane_live_fields() {
 # $OSRC_HOME/hub/cache/<slug>.json holds the last doc of a project with nothing that can move on its own:
 # no live lane, no tmux session, no remote lane, every lane terminal. It is reused while no input under
 # the project is newer than the cache file and it is under an hour old. Anything live is rebuilt.
-_OSRC_HUB_CACHE_V=11   # r11: ended jobs that need a verdict stay in _jobs; r10: a boarded project keeps its jobs that can wait on a person (_jobs); r9: sessionsNow counts only sessions at work, one reading of every status word; r7: board percent keeps the report (pctSource); r6 docs carry a zeroed pct
+_OSRC_HUB_CACHE_V=12   # Keep board task text and movement times for the export.
 
 _osrc_hub_cache_paths() { # <slug> -> every file or dir whose change invalidates the project
   local slug="$1" t id rf

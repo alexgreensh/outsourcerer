@@ -12,19 +12,19 @@
 
 # _osrc_hub_gh_slug <url|owner/name> -> "owner/name" (lowercase) for a GitHub remote, else "".
 _osrc_hub_gh_slug() {
-  local u="${1:-}"
-  case "$u" in
-    *github.com[:/]*) u="${u##*github.com[:/]}" ;;
-    *://*|*@*|'') return 0 ;;
-  esac
-  u="${u%.git}"; u="${u%/}"
-  case "$u" in */*/*|/*|*' '*) return 0 ;; */*) printf '%s' "$u" | tr 'A-Z' 'a-z' ;; esac
+  local u="${1:-}" host='^((https?|ssh|git)://)?([^/@[:space:]]+@)?(www\.)?github\.com[:/]' slug='^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+$'
+  if [[ "$u" =~ $host ]]; then u="${u:${#BASH_REMATCH[0]}}"
+  elif [ "${2:-}" = remote ]; then return 0; fi
+  u="${u%/}"; u="${u%.git}"
+  case "$u" in */.|*/..) return 0 ;; esac
+  [[ "$u" =~ $slug ]] || return 0
+  printf '%s' "$u" | tr 'A-Z' 'a-z'
 }
 
 # _osrc_hub_dir_repo <dir> -> the dir's GitHub origin as owner/name, else "".
 _osrc_hub_dir_repo() {
   [ -n "${1:-}" ] && [ -d "$1" ] || return 0
-  _osrc_hub_gh_slug "$(git -C "$1" config --get remote.origin.url 2>/dev/null)"
+  _osrc_hub_gh_slug "$(git -C "$1" config --get remote.origin.url 2>/dev/null)" remote
 }
 
 # _osrc_hub_iso_epoch <iso> -> epoch seconds ("" when unparseable). Drops fractional seconds first.
@@ -228,6 +228,10 @@ _osrc_hub_history_build() {
     fi
     [ -n "$repo" ] && break
   done
+  if [ -z "$repo" ] && [ -n "${_OSRC_HUB_CC_ROWS:-}" ]; then
+    d="$(awk -F'|' -v sid="$sid" '$1 == sid && $8 == 1 {print $2; exit}' <<<"$_OSRC_HUB_CC_ROWS")"
+    [ -z "$d" ] || repo="$(_osrc_hub_dir_repo "$d")"
+  fi
   tf="$(_osrc_hub_orch_transcript "$sid")"
   if [ -n "$tf" ]; then
     since="$(_osrc_hub_iso_epoch "$(head -c 262144 "$tf" 2>/dev/null | grep -m1 -o '"timestamp": *"[^"]*"' | sed -E 's/.*"([^"]*)"$/\1/')")"

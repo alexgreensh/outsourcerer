@@ -12,5 +12,6 @@ cmd_hub_limits() {
   if type _osrc_hub_limits_cached >/dev/null 2>&1; then limits="$(_osrc_hub_limits_cached)"; else limits="$(_osrc_hub_limits 2>/dev/null)"; fi
   jq -e 'type == "array"' >/dev/null 2>&1 <<<"$limits" || limits='[]'
   type _osrc_hub_limits_fresh >/dev/null 2>&1 && limits="$(_osrc_hub_limits_fresh <<<"$limits")"
-  jq -cn --argjson now "$(date +%s)" --argjson ls "$limits" '{generated_at: $now, limits: $ls}'
+  jq -cn --argjson now "$(date +%s)" --argjson ls "$limits" '{generated_at: $now, limits: $ls}' \
+    | python3 -I -B "$(dirname "${BASH_SOURCE[0]}")/hub_facts.py" "$OSRC_HOME"
 }

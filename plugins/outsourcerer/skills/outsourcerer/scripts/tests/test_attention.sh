@@ -27,7 +27,7 @@ proof() { # <lane> <ok> <method> [stopped]
 
 echo "=== hub: attentionState per lane ==="
 in='{"lanes":[
- {"id":"a","state":"approval"},{"id":"q","state":"question"},{"id":"l","state":"limit"},
+ {"id":"a","state":"approval","session":"a","note":"Allow the build?"},{"id":"q","state":"question"},{"id":"l","state":"limit"},
  {"id":"v","status":"Building","reviewNeedsYou":{"item":"i1"}},
  {"id":"w","state":"working","status":"Building"},
  {"id":"s","status":"Building"},{"id":"p","status":"Building","proof":{"stopped":true}},{"id":"f","status":"Failed"},
@@ -38,7 +38,7 @@ in='{"lanes":[
  {"id":"m","status":"Merged"},{"id":"ap","status":"Approved"},{"id":"c","status":"Canceled"}],
  "alerts":[{"kind":"stalled","lane":"s","text":"x"}]}'
 out="$(lib _osrc_hub_truth "$in" "$(date +%s)")"
-want='{"a":"needs-you","q":"needs-you","l":"needs-you","v":"needs-you","w":"working","s":"stuck","p":"stuck","f":"stuck",
+want='{"a":"needs-you","q":"stuck","l":"stuck","v":"stuck","w":"working","s":"stuck","p":"stuck","f":"stuck",
  "r":"done-unchecked","rp":"done-verified","d":"done-unchecked","dn":"done-unchecked","dr":"done-unchecked","df":"done-unchecked",
  "wt":"waiting","pk":"waiting","td":"waiting","bl":"waiting",
  "m":"done-verified","ap":"done-verified","c":"done-unchecked"}'
