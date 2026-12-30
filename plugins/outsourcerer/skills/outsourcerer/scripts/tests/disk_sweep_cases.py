@@ -49,7 +49,17 @@ class Cases(unittest.TestCase):
         self.log = self.home / "cleanup.log"
         self.switch = self.root / "sweep.on"
         self.enable()
+        # These fixtures model standalone folders. TMPDIR may itself be
+        # inside a checkout. Keep Git fixtures inside scratch visible.
+        metadata = discovery.metadata
+
+        def fixture_metadata(path):
+            if path.name == ".git" and SCRATCH not in path.parents:
+                return None
+            return metadata(path)
+
         for manager in (
+            patch.object(discovery, "metadata", fixture_metadata),
             patch.dict(os.environ, OSRC_MAC_LOAD_MAX_PC="2", OSRC_FACTORY_LOAD_MAX="2"),
             patch.object(os, "getloadavg", return_value=(0, 0, 0)),
             patch.object(os, "cpu_count", return_value=2),
@@ -125,12 +135,23 @@ class Cases(unittest.TestCase):
             sweep.configure(self.home, "on")
             self.assertEqual(sweep.switch(self.root), "on")
 
+    def test_scope_change_during_recovery(self):
+        path = self.folder()
+        self.crash(patch.object(sweep, "finish", lambda *args: stop()))
+        private, = self.base.glob(".osrc-sweep-*")
+        sweep.save(self.switch, b"disk sweep own\n")
+        self.assertIn("typed disk sweep on", self.tick(True))
+        self.tick()
+        self.assertTrue((private / "data").exists())
+        self.enable()
+        self.assertIn("removed", self.tick())
+        self.assertEqual(self.receipts()[0]["path"], str(path))
+
     def test_preview_and_log(self):
         path = self.folder("with spaces")
         record = claims.current(self.home, path, "check")
         space.save(self.root / "sizes.json", {str(path): dict(identity=claims.folder(path),
                                                              ts=int(time.time()), kb=42)})
-        self.switch.unlink()
         preview = self.tick(True)
         self.assertIn("would remove", preview)
         self.assertIn("42.0 KiB", preview)
@@ -578,6 +599,222 @@ class Cases(unittest.TestCase):
         with patch.object(scan, "no_open_files", replace_log):
             self.assertIn("cleanup.log changed", self.tick())
         self.assertTrue((path / "data").exists())
+
+
+class OwnCases(unittest.TestCase):
+    def setUp(self):
+        check_home(SCRATCH)
+        self.home = Path(os.environ["OSRC_HOME"]) / self._testMethodName
+        self.base = Path.home() / self._testMethodName
+        self.base.mkdir()
+        self.root = claims.private(self.home / "disk-claims")
+        self.switch = self.root / "sweep.on"
+        self.log = self.home / "cleanup.log"
+        self.assertEqual(sweep.switch(self.root), "own")
+        tools = self.home / "bin"
+        tools.mkdir()
+        for name, code in (("lsof", "exit 1"), ("gh", "exit 1"),
+                           ("df", "echo 'Filesystem blocks used available capacity mounted'\n"
+                                  "echo 'mock 100000000 30000000 70000000 30% /'")):
+            (tools / name).write_text("#!/bin/sh\n" + code + "\n")
+            (tools / name).chmod(0o700)
+        for manager in (
+            patch.dict(os.environ, PATH=str(tools) + os.pathsep + os.environ["PATH"],
+                       OSRC_MAC_LOAD_MAX_PC="100000", OSRC_FACTORY_LOAD_MAX="0",
+                       OSRC_HEARTBEAT_DISABLED="1", GIT_CONFIG_NOSYSTEM="1",
+                       GIT_CONFIG_GLOBAL=os.devnull, OSRC_HOME=str(self.home)),
+            patch.object(os, "getloadavg", return_value=(0, 0, 0)),
+        ):
+            manager.start()
+            self.addCleanup(manager.stop)
+        for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE"):
+            os.environ.pop(key, None)
+        self.job = self.home / "jobs" / "lane"
+        self.job.mkdir(parents=True)
+        self.status = self.job / "status"
+        self.status.write_text("done\n")
+
+    def tick(self, preview=False):
+        self.assertEqual(self.home.resolve(strict=True).parent, SCRATCH / "osrc")
+        return "\n".join(sweep.run_pass(self.home, preview))
+
+    crash = Cases.crash
+
+    def git(self, repo, *args):
+        return RUN(["git", "-C", str(repo), "-c", "user.name=Fixture", "-c",
+                    "user.email=fixture@example.invalid", *args], check=True,
+                   stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+    def lane(self):
+        self.git(self.base, "init", "-q")
+        (self.base / ".gitignore").write_text("target/\ncache/\n")
+        self.git(self.base, "add", ".gitignore")
+        self.git(self.base, "commit", "-qm", "base")
+        wt = self.base / ".outsourcerer/worktrees/lane"
+        self.git(self.base, "worktree", "add", "-qb", "outsourcerer/lane", str(wt))
+        (self.job / "worktree.json").write_text(json.dumps(dict(path=str(wt), branch="outsourcerer/lane")))
+        (self.home / "created.jsonl").write_text(json.dumps(dict(
+            path=str(wt), kind="worktree", repo=str(self.base), session="lane", ts=time.time())) + "\n")
+        return wt
+
+    def mark(self, path):
+        path.mkdir(parents=True, exist_ok=True)
+        (path / "CACHEDIR.TAG").write_bytes(discovery.SIGNATURE)
+        age(path)
+        return path
+
+    def allocated(self):
+        path = self.mark(claims.build_dir(self.home, "date:2099-01-01"))
+        claims.current(self.home, path, "release")
+        return path
+
+    def test_checkout_running_owner_and_failed_write(self):
+        wt = self.lane()
+        original = self.mark(self.base / "target")
+        output = self.mark(wt / "target")
+        (wt / "linked").symlink_to(original)
+        with self.assertRaises(ValueError):
+            sweep.own.claim_output(self.home, "lane", self.base)
+        self.status.write_text("running\n")
+        with self.assertRaises(ValueError):
+            sweep.own.claim_output(self.home, "lane", wt)
+        self.status.write_text("done\n")
+        with patch.object(claims, "append", side_effect=OSError("full")), self.assertRaises(OSError):
+            sweep.own.claim_output(self.home, "lane", wt)
+        self.tick()
+        self.assertTrue(original.exists() and output.exists())
+        self.assertFalse((self.root / claims.journal_name(original)).exists())
+        self.assertFalse((self.root / claims.journal_name(wt / "linked")).exists())
+
+    def test_automatic_job_and_hand_claim(self):
+        wt = self.lane()
+        output = self.mark(wt / "nested/target")
+        manual = self.mark(wt / "cache")
+        claims.claim(self.home, manual, "job output: CACHEDIR.TAG", "date:2099-01-01")
+        claims.current(self.home, manual, "release")
+        sweep.own.claim_output(self.home, "lane", wt)
+        record = claims.current(self.home, output, "check")
+        self.assertEqual((record["automatic"], record["until"], record["state"]), (True, "job:lane", "ended"))
+        self.status.write_text("running\n")
+        self.assertIn("job running", self.tick(True))
+        self.tick()
+        self.assertTrue(output.is_dir())
+        self.status.write_text("done\n")
+        preview = self.tick(True)
+        self.assertIn("would remove", preview)
+        self.assertIn("typed disk sweep on", preview)
+        self.assertTrue(output.is_dir())
+        self.assertIn("removed", self.tick())
+        self.assertFalse(output.exists())
+        self.assertTrue(manual.exists())
+        self.assertEqual(json.loads(self.log.read_text())["path"], str(output))
+
+    def test_open_recent_tracked_and_keep(self):
+        wt = self.lane()
+        output = self.mark(wt / "target")
+        sweep.own.claim_output(self.home, "lane", wt)
+        (output / "new").touch()
+        self.assertIn("last hour", self.tick())
+        age(output)
+        with patch.object(scan, "no_open_files", side_effect=ValueError("files open")):
+            self.assertIn("files open", self.tick())
+        self.git(wt, "add", "-f", "target/CACHEDIR.TAG")
+        self.assertIn("Git tracks", self.tick())
+        keep = Path.home() / ".claude/state/leftovers-keep.txt"
+        keep.parent.mkdir(parents=True, exist_ok=True)
+        keep.write_text(str(output) + "\n")
+        self.assertIn("leftovers-keep", self.tick())
+        self.assertTrue(output.exists())
+
+    def test_off_upgrade_and_damaged_switch(self):
+        path = self.allocated()
+        sweep.configure(self.home, "off")
+        self.assertEqual(self.switch.read_bytes(), b"disk sweep off\n")
+        for payload in (None, b"broken", b"disk sweep own\n"):
+            if payload is None:
+                self.switch.unlink()  # old off
+            else:
+                sweep.save(self.switch, payload)
+                if payload.startswith(b"disk"):
+                    self.switch.chmod(0)
+            claims.private(self.root)
+            self.assertEqual(self.tick(), "")
+            self.assertTrue(path.is_dir())
+
+    def test_busy_allowance_and_unknown_load(self):
+        paths = [self.allocated(), self.allocated()]
+        with patch.object(os, "getloadavg", return_value=(1e10, 0, 0)), \
+                patch.object(sweep, "idle_priority") as priority:
+            self.assertIn("busy", self.tick())
+            timer = self.root / "busy.json"
+            self.assertIn("since", space.load(timer))
+            space.save(timer, dict(since=time.time() - 86401))
+            with patch.object(os, "getloadavg", return_value=(float("nan"), 0, 0)):
+                self.assertIn("unknown", self.tick())
+            priority.assert_not_called()
+            self.assertTrue(all(p.exists() for p in paths))
+            self.assertIn("removed", self.tick())
+            self.assertIn("busy", self.tick())
+            priority.assert_called_once()
+            self.assertEqual(sum(p.exists() for p in paths), 1)
+
+    def test_own_recovery_after_rename(self):
+        output = self.allocated()
+        self.crash(patch.object(sweep, "finish", lambda *args: stop()))
+        self.assertFalse(output.exists())
+        private, = output.parent.glob(".osrc-sweep-*")
+        self.assertIn("would resume", self.tick(True))
+        self.assertTrue(private.is_dir())
+        self.assertIn("removed", self.tick())
+        self.assertFalse(private.exists())
+        self.assertEqual(json.loads(self.log.read_text())["path"], str(output))
+
+    def test_worktree_requires_age_merge_and_clean(self):
+        wt = self.lane()
+        age(wt)
+        self.assertIn("seven days", self.tick(True))
+        old = time.time() - 8 * 86400
+        os.utime(self.status, (old, old))
+        self.assertIn("no remote", self.tick())
+        self.git(self.base, "update-ref", "refs/remotes/origin/main", "HEAD")
+        for name in ("untracked", "cache/data", ".gitignore"):
+            file = wt / name
+            file.parent.mkdir(exist_ok=True)
+            file.write_text("keep this\n")
+            age(wt)
+            self.assertIn("kept", self.tick())
+            self.assertEqual(file.read_text(), "keep this\n")
+            if name == ".gitignore":
+                self.git(wt, "restore", name)
+            else:
+                file.unlink()
+        age(wt)
+        self.assertIn("would remove", self.tick(True))
+        self.assertTrue(wt.is_dir())
+        self.assertIn("removed", self.tick())
+        self.assertFalse(wt.exists())
+        self.git(self.base, "rev-parse", "--verify", "refs/heads/outsourcerer/lane")
+        self.assertIn("removed-worktree", self.log.read_text())
+
+    def test_lane_watch_and_late_off(self):
+        wt = self.lane()
+        age(wt)
+        old = time.time() - 9 * 86400
+        os.utime(self.status, (old, old))
+        self.git(self.base, "update-ref", "refs/remotes/origin/main", "HEAD")
+        discovery.watch(self.home, self.base)
+        self.assertIn("watched output", self.tick())
+        discovery.watch(self.home, self.base, unwatch=True)
+        # Turn off while the shell is proving owner and file safety.
+        lsof = self.home / "bin/lsof"
+        lsof.write_text('#!/bin/sh\nprintf "disk sweep off\\n" > "$OSRC_HOME/disk-claims/sweep.on"\nexit 1\n')
+        self.assertIn("kept", self.tick())
+        self.assertEqual(sweep.switch(self.root), "off")
+        self.assertTrue(wt.exists())
+        lsof.write_text("#!/bin/sh\nexit 1\n")
+        sweep.save(self.switch, b"disk sweep own\n")
+        self.assertIn("removed", self.tick())
+        self.assertFalse(wt.exists())
 
 
 if __name__ == "__main__":

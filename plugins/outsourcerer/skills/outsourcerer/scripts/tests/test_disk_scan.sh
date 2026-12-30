@@ -93,6 +93,19 @@ def old(path):
         os.utime(p, (100, 100))
 
 old(cache)
+if os.name == "posix":
+    import disk_pass as sweep
+    unclaimed = mark(root / "preview-only")
+    old(unclaimed)
+    assert sweep.switch(state) == "own"
+    preview = "\n".join(sweep.run_pass(home, preview=True))
+    assert str(cache) in preview and "typed disk sweep on" in preview, preview
+    assert str(unclaimed) in preview and "no claim" in preview, preview
+    with patch.object(os, "getloadavg", return_value=(0, 0, 0)):
+        sweep.run_pass(home)
+    assert cache.exists() and unclaimed.exists()
+    unclaimed.rename(Path.home() / "outside-preview")
+    print("PASS: own preview names adopted and unclaimed output and keeps both")
 for name in ("held here", "busy", "uncertain", "new", "linked", "large", "nested", "private"):
     path = mark(root / name)
     end(path)
