@@ -87,6 +87,7 @@ _owned_live_states() {
     local us=$'\037' done_r=" "; local -a files=()
     for id in $remotes; do files[${#files[@]}]="$OSRC_HOME/remote/$id.json"; done
     while IFS= read -r line; do
+      line="${line%$'\r'}"   # Windows jq ends each line with CRLF
       fn="${line%%"$us"*}"; id="${fn##*/}"; id="${id%.json}"
       case "$remotes " in *" $id "*) ;; *) continue ;; esac
       _osrc_remote_rec_set "${line#*"$us"}"
