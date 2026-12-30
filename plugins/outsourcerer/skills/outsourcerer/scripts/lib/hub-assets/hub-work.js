@@ -33,9 +33,12 @@
   }
 
 
-  function refs(box, repo, raw, pr, el) {
+  function refs(box, repo, raw, pr, el, seen) {
     const known = /^[\w.-]+\/[\w.-]+$/.test(repo || '');
-    for (const n of new Set(String(raw || '').match(/\d+/g) || [])) {
+    for (const match of String(raw || '').matchAll(/(?:^|[\s,#]|\/(?:issues|pull)\/)(\d+)\b/g)) {
+      const n = match[1], key = [repo, pr, n].join('/');
+      if (seen.has(key)) continue;
+      seen.add(key);
       const a = el(known ? 'a' : 'span', 'ref', (pr ? 'PR #' : 'Issue #') + n);
       if (known) {
         a.href = 'https://github.com/' + repo + (pr ? '/pull/' : '/issues/') + n;
@@ -46,8 +49,9 @@
     }
   }
   function builder(l) {
-    if (l.builder || l.provider) return l.builder || l.provider;
+    if (l.builder || l.provider || l.harness) return l.builder || l.provider || l.harness;
     const model = String(l.model || '');
+    if (/devin/i.test(model)) return 'Devin';
     if (/gpt|codex/i.test(model)) return 'Codex';
     if (/opus|sonnet|haiku|claude/i.test(model)) return 'Claude';
     return model.split(/[\s/]/)[0] || 'Builder unknown';
@@ -76,19 +80,24 @@
       const status = group === 'stuck' ? [V.reason(l), V.age(V.movement(l))].filter(Boolean).join(' · ') :
         l.status || (group === 'finished' ? 'Finished' : group === 'waiting' ? 'Not started' : 'In progress');
       const label = el('span');
-      label.append(el('strong', '', name), el('span', 'meta', [...new Set(pieces.map(builder)), status,
+      const builders = [...new Set(pieces.map(builder))].filter(b => group !== 'stuck' || b !== 'Builder unknown');
+      label.append(el('strong', '', name), el('span', 'meta', [...builders, status,
         group === 'progress' && Number.isFinite(l.pct) ? l.pct + '%' : ''].filter(Boolean).join(' · ')));
       b.append(ic('chevron-right'), label);
       bar.append(b);
+      const seenRefs = new Set(), details = new Set();
       for (const part of pieces) {
         const repo = part.repo || p.repo || p.history?.repo;
-        refs(bar, repo, part.issues, false, el);
-        refs(bar, repo, part.prs, true, el);
+        refs(bar, repo, part.issues, false, el, seenRefs);
+        refs(bar, repo, part.prs, true, el, seenRefs);
         const lines = [part.model, part.branch && 'Branch: ' + part.branch, part.reviewer && 'Reviewed by ' + part.reviewer,
           window.OSRC_HUB_PROOF?.stamp(part), part.proof?.why, ...(part.proof?.lines || []).slice(-4), part.reviewNeedsYou?.why,
           part.theme && p.themes?.find(t => t.k === part.theme)?.t, part.note];
         for (const w of part.team?.workers || []) lines.push([w.name, w.model, w.state].filter(Boolean).join(' · '));
-        for (const line of lines.filter(Boolean)) more.append(el('p', '', line));
+        for (const line of lines.filter(Boolean)) {
+          if (!details.has(line)) more.append(el('p', '', line));
+          details.add(line);
+        }
         if (part.session && /^[a-zA-Z0-9_.:-]+$/.test(part.session)) {
           const copy = el('button', '', 'Copy Terminal command');
           copy.addEventListener('click', async () => {

@@ -131,7 +131,7 @@
       title.addEventListener('click', () => reveal(!f.open));
       reveal(!!f.open);
       c.append(title, meta, opts, body);
-      const info = [d.weight, ...(Array.isArray(d.affects) ? d.affects : []), d.when && 'Needed ' + d.when].filter(Boolean);
+      const info = [d.weight && d.weight + ' priority', ...(Array.isArray(d.affects) ? d.affects : []), d.when && 'Needed ' + d.when].filter(Boolean);
       if (info.length) body.append(el('p', 'meta', info.join(' · ')));
       if (d.why) body.append(el('p', 'dwhy', d.why));
       const pick = String(d.rec || '').replace(/^\s*(my|our|the) (pick|recommendation)( is|:)\s*/i, '').trim();

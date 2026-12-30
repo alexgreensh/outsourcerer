@@ -56,7 +56,7 @@
       b.addEventListener('click', () => { st.base = null; st.baseAt = 0; save(); ctx.render(); });
       h.append(el('h2', null, 'Since you left'), b);
       const ul = el('ul'); xs.slice(0, MAX).forEach((x) => {
-        const li = el('li'), k = nameInto(el('button', 'pt-name'), x.p.name, el); k.type = 'button'; k.id = 'away-' + x.rank + '-' + x.p.id; k.addEventListener('click', () => ctx.go(x.p.id));
+        const li = el('li'), k = nameInto(el('button', 'pt-name'), window.OSRC_HUB_VIEW.plain(x.p.name), el); k.type = 'button'; k.id = 'away-' + x.rank + '-' + x.p.id; k.addEventListener('click', () => ctx.go(x.p.id));
         li.append(k, el('span', null, x.text)); ul.append(li);
       });
       sec.append(h, ul);

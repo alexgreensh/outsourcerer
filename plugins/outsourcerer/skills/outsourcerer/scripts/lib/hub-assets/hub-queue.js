@@ -9,9 +9,7 @@
   window.OSRC_HUB_FOLD = {
     get(k, def) { if (k in mem) return mem[k]; try { const v = localStorage.getItem(k); return v == null ? !!def : v === '1'; } catch (e) { return !!def; } },
     set(k, v) { mem[k] = !!v; try { localStorage.setItem(k, v ? '1' : '0'); } catch (e) {} },
-    // The one fold of the page. Its whole header row is the button, and the header stays at the top of the window
-    // while its content scrolls, so a long fold closes from anywhere; closing brings the header back into view.
-    // (the header has an id so keyboard focus survives the redraw)
+    // Stable header IDs keep keyboard focus across updates.
     make(id, key, label, body, def, el, ic) {
       const det = el('details', 'mc-fold'), s = el('summary'), ch = ic('chevron-right'), F = window.OSRC_HUB_FOLD;
       det.id = id; s.id = id + '-head'; det.open = F.get(key, def); ch.setAttribute('class', 'chev'); s.append(ch, el('span', null, label)); det.append(s, body);
@@ -23,6 +21,7 @@
 
   window.OSRC_HUB_QUEUE = function (ctx) {
     const { el, ic, answerOf, decCard } = ctx, V = window.OSRC_HUB_VIEW;
+    const editable = (a, d) => a && !a.deliveredAt && !a.readAt && !d.closedBy && !d.mainWait && ctx.canWrite !== false;
     function fold(key, label, body) {
       return window.OSRC_HUB_FOLD.make(key, key, label, body, false, el, ic);
     }
@@ -30,7 +29,7 @@
       const questions = views.flatMap(({ p, open }) => open.map(d => ({ p, d }))).sort(V.order);
       const sent = views.flatMap(({ p }) => (p.decisions || []).filter(d => {
         const a = answerOf(p, d);
-        return a && !a.deliveredAt && !a.readAt && !d.closedBy && ctx.canWrite !== false;
+        return editable(a, d);
       }).map(d => ({ p, d })));
       if (questions.length || sent.length) {
         const sec = el('section', 'queue');
@@ -52,7 +51,7 @@
       const seen = new Set(), list = el('div');
       for (const d of p.decisions || []) {
         const a = answerOf(p, d);
-        if (!d.q || (d.status !== 'done' && !a) || (a && !a.deliveredAt && !a.readAt && !d.closedBy && ctx.canWrite !== false)) continue;
+        if (!d.q || (d.status !== 'done' && !a) || editable(a, d)) continue;
         const text = [a?.choice, a?.note].filter(Boolean).join(' · ') || d.answer || d.a;
         const key = JSON.stringify([d.q, text]);
         if (seen.has(key)) continue;

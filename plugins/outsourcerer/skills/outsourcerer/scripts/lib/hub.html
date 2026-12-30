@@ -100,8 +100,10 @@
     // A manual refresh or plans check may wait for the export it started.
     const ac = new AbortController(), t = setTimeout(() => ac.abort(), path.startsWith('/api/refresh') ? 645000 : 15000); opts.signal = ac.signal;
     return fetch(path, opts).then((r) => {
-      if (!r.ok) return r.json().catch(() => ({})).then(body => {
-        const err = new Error(body.error || body.message || 'HTTP ' + r.status);
+      if (!r.ok) return r.text().then(text => {
+        let reason = text;
+        try { const body = JSON.parse(text); reason = body.error || body.message; } catch {}
+        const err = new Error(reason || 'HTTP ' + r.status);
         err.status = r.status;
         throw err;
       });
@@ -310,8 +312,8 @@
       if (PW.summary(l).low) { list.append(row); warnings.push(l.name); }
       else rest.append(row);
     });
-    $('lfold').textContent = phone.matches && warnings.length ? 'Plans · ' + warnings.join(', ') : 'Your plans';
-    if (rest.childElementCount) list.append(FO.make('all-plans', 'all-plans', 'Other plans (' + rest.childElementCount + ')', rest, false, el, ic));
+    $('lfold').textContent = phone.matches && warnings.length ? 'Plans · ' + warnings.length + ' low or used up' : 'Your plans';
+    if (rest.childElementCount) list.append(FO.make('all-plans', 'all-plans', (warnings.length ? 'Other plans' : 'All plans') + ' (' + rest.childElementCount + ')', rest, false, el, ic));
     if (!limits.length) list.append(el('p', '', 'No limits reported yet.'));
     paint();
   }

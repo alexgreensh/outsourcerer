@@ -98,8 +98,11 @@
     const said = ms(p.etaSaid) || heard(p);
     const last = said && (p.etaPast || p.eta && window.OSRC_HUB_CLEAN.timelike(p.eta)) ? ' Last estimate was ' + date(said) + '.' : '';
     const finish = eta ? 'Estimated finish ' + eta + '.' : 'No current end time.' + last;
-    const detail = p.next || p.tagline || linked[0]?.title || g.progress.find(l => l.state === 'working')?.short;
-    const summary = closed ? 'Shipped.' : p.reopened || (live ? (detail || 'Work is underway.') :
+    // A shipped project's old release plan predates the new activity.
+    const recent = !shipped && !p.cardStale && Date.now() - heard(p) < day;
+    const detail = [linked[0]?.title, g.progress.find(l => l.state === 'working')?.short,
+      recent && p.next, recent && p.tagline].find(s => s && s !== p.name);
+    const summary = closed ? 'Shipped.' : p.reopened || (live ? (detail || (shipped ? 'Work has resumed.' : 'Work is underway.')) :
       g.stuck.length ? 'Work has stopped.' : open.length ? 'Waiting for your decision.' :
       p.status === 'paused' ? 'Paused.' : p.tagline || 'Nobody is working right now.');
     return { p, open, ...g, linked, live, closed, quiet, eta, finish, summary: String(summary).replace(/([^.!?])$/, '$1.') };

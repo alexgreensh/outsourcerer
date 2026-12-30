@@ -131,7 +131,7 @@ return TIMELIKE.test(et) ? 'Ships ' + et : '';
         else utoast('Not saved, try again.');
         return;
       }
-      if (on) utoast('Moved ' + p.name + ' to Shipped', () => setShipped(p, false));
+      if (on) utoast('Marked ' + p.name + ' done', () => setShipped(p, false));
       else utoast(p.name + ' is back in Projects');
     }
 
@@ -143,7 +143,7 @@ return TIMELIKE.test(et) ? 'Ships ' + et : '';
       return k;
     }
 
-    // ---- Refresh on stale stamps (>45 min) ----------------------------------------------------
+    // Refresh remains available between reports.
     // Artifact mode asks the orchestrator through doc refresh/<kind--id>; its 5-minute check re-reads that
     // project or the limits. Pending asks are remembered for 10 min so re-renders keep the state.
     // Local mode re-exports right away (POST /api/refresh) and re-pulls, so nothing stays pending.
@@ -256,7 +256,10 @@ return TIMELIKE.test(et) ? 'Ships ' + et : '';
         const sec = section('Working now', 'working', live);
         for (const s of other) {
           const row = el('div', 'prow');
-          row.append(el('strong', '', s.name || s.model || 'Session'), el('span', '', s.title || 'Work is underway.'));
+          const name = s.name || s.model || 'Session';
+          const detail = s.title && s.title !== name ? s.title :
+            V.ms(s.activeAt) ? 'Last active ' + V.age(s.activeAt) + '.' : 'Work is underway.';
+          row.append(el('strong', '', name), el('span', '', detail));
           sec.append(row);
         }
       }
