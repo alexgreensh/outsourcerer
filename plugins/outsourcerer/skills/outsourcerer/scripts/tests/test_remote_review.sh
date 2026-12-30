@@ -59,6 +59,7 @@ REALGIT="$(command -v git)"
 cat > "$TMP/bin/git" <<SH
 #!/usr/bin/env bash
 case "\$1" in ls-remote) echo ls-remote >> "$TMP/lsremote.count" ;; esac
+case "\$*" in *https://github.com/octo/*) exit 1 ;; esac
 exec "$REALGIT" "\$@"
 SH
 chmod +x "$TMP/bin/git"
@@ -86,7 +87,10 @@ events() { osrc_remote_events 2>&1; }
 # ---- 1. register + registry ---------------------------------------------------------------------
 cmd_lane add a --branch cloud/a --repo "$REMOTE" >/dev/null
 cmd_lane add a-1234567.rc --branch cloud/b --repo "$REMOTE" >/dev/null
+touch "$OSRC_HOME/remote/a-1234567.rc.42-1234" "$OSRC_HOME/remote/a-1234567.rc.extra.42-1234"
 cmd_lane remove a >/dev/null
+check "removal cleans legacy numeric result temporaries" test ! -e "$OSRC_HOME/remote/a-1234567.rc.42-1234"
+check "removal leaves unrelated numeric suffixes alone" test -f "$OSRC_HOME/remote/a-1234567.rc.extra.42-1234"
 check "removal preserves a lane named like a result" test -f "$OSRC_HOME/remote/a-1234567.rc.json"
 [ ! -f "$OSRC_HOME/remote/a-1234567.rc.json" ] || cmd_lane remove a-1234567.rc >/dev/null
 # A collector owns the lane through enqueue. Refuse both mutations during that window.
@@ -253,27 +257,29 @@ grep -q '^EVENT stalled fin2 ' <<<"$ev" && ok "a RESULT without a READY in the t
 
 # ---- 10. done-when check (runs in the background; events never wait for it) -------------------------------
 waitrc() { local i; for i in $(seq 1 60); do [ -s "$1" ] && return 0; sleep 0.2; done; return 1; }
+result_file() { printf '%s/remote/checks/%s/%s.rc' "$OSRC_HOME" "$1" "$(jq -r .check.run "$OSRC_HOME/remote/$1.json")"; }
 cmd_lane add cloud4 --branch cloud/v4 --repo "$REMOTE" --done-when 'check:test -f OK' >/dev/null
 h4="$(push cloud/v4 "READY: first try")"; tick 1; ev="$(events)"
 [ "$(osrc_remote_state cloud4)" = live ] || [ "$(osrc_remote_state cloud4)" = failed ]
 ck="$(jq -r '.check.state' "$OSRC_HOME/remote/cloud4.json")"
 { [ "$ck" = running ] || [ "$ck" = done ]; } && ok "READY with --done-when: check is started in the background (state $ck)" || bad "check not started: $ck"
-waitrc "$OSRC_HOME/remote/cloud4-${h4:0:7}.rc"; tick 1; ev="$(events)"
+waitrc "$(result_file cloud4)"; tick 1; ev="$(events)"
 grep -q '^EVENT failed cloud4 .*done-when check failed' <<<"$ev" && ok "failing --done-when check: EVENT failed" || bad "no check-failed event: $ev"
 [ ! -f "$OSRC_HOME/review/items/cloud4-${h4:0:7}.json" ] && ok "failed check: no review item, no review spent" || bad "review enqueued despite failed check"
 [ "$(osrc_remote_state cloud4)" = failed ] && ok "lane state failed" || bad "state after failed check: $(osrc_remote_state cloud4)"
-[ ! -d "$OSRC_HOME/remote/wt/cloud4-${h4:0:7}" ] && ok "the throwaway worktree is removed after the check" || bad "worktree left behind"
-h4b="$(push cloud/v4 "READY: with OK" OK)"; tick 1; events >/dev/null; waitrc "$OSRC_HOME/remote/cloud4-${h4b:0:7}.rc"; tick 1; events >/dev/null
+tree="$(result_file cloud4)"
+[ ! -d "${tree%.rc}" ] && ok "the throwaway worktree is removed after the check" || bad "worktree left behind"
+h4b="$(push cloud/v4 "READY: with OK" OK)"; tick 1; events >/dev/null; waitrc "$(result_file cloud4)"; tick 1; events >/dev/null
 [ -f "$OSRC_HOME/review/items/cloud4-${h4b:0:7}.json" ] && [ "$(osrc_remote_state cloud4)" = ready ] && ok "passing check on the new READY sha: enqueued" || bad "passing check not enqueued"
 
 # a slow check must not hold up osrc_remote_events (the contract says it never blocks)
 cmd_lane add slowck --branch cloud/slowck --repo "$REMOTE" --done-when 'check:sleep 6; true' >/dev/null
 hs="$(push cloud/slowck "READY: slow one")"; tick 1
 t0=$SECONDS; ev="$(events)"; dt=$(( SECONDS - t0 ))
-[ ! -s "$OSRC_HOME/remote/slowck-${hs:0:7}.rc" ] && ok "events returned (${dt}s) while the 6s check was still running in the background" || bad "events waited ${dt}s for the check"
+[ ! -s "$(result_file slowck)" ] && ok "events returned (${dt}s) while the 6s check was still running in the background" || bad "events waited ${dt}s for the check"
 [ "$(osrc_remote_state slowck)" = live ] && [ "$(jq -r '.check.state' "$OSRC_HOME/remote/slowck.json")" = running ] && [ ! -f "$OSRC_HOME/review/items/slowck-${hs:0:7}.json" ] \
   && ok "while the check runs: state live, check.state running, nothing enqueued yet" || bad "running-check state wrong: $(osrc_remote_state slowck)"
-waitrc "$OSRC_HOME/remote/slowck-${hs:0:7}.rc"; tick 1; events >/dev/null
+waitrc "$(result_file slowck)"; tick 1; events >/dev/null
 [ -f "$OSRC_HOME/review/items/slowck-${hs:0:7}.json" ] && [ "$(osrc_remote_state slowck)" = ready ] && ok "the finished check is collected on the next poll and enqueues" || bad "check result not collected"
 # a runner that dies without writing a result is reported, not waited on forever
 cmd_lane add deadrun --branch cloud/deadrun --repo "$REMOTE" --done-when 'check:true' >/dev/null
@@ -364,8 +370,8 @@ jq -cn --arg h "$dhead" '{prs:[{number:1,mergedAt:"then",headRefName:"cloud/del"
   {number:2,mergedAt:"then",headRefName:"cloud/del",headRefOid:$h,baseRefName:"release"},
   {number:3,mergedAt:"then",headRefName:"cloud/del",headRefOid:("a"*40),baseRefName:"main"}]}' > "$prcache"
 [ "$(pr_state)" = $'STATE failed\nApproved' ] && ok "old PR, missing SHA and wrong base prove no merge" || bad "unrelated PR: $(pr_state)"
-jq -cn --arg h "$dhead" '[{number:4,mergedAt:"now",headRefName:"cloud/del",headRefOid:$h,baseRefName:"main"}]' > "$GH_OUT"
-rm -f "$GH_ERR"; _osrc_hub_gh_fetch o/r "$prcache"
+jq -cn --arg h "$dhead" '[{number:4,mergedAt:"now",headRefName:"cloud/del",headRefOid:$h,baseRefName:"main"}]' > "$TMP/prs"
+GH_OUT="$TMP/prs" _osrc_hub_gh_fetch o/r "$prcache"
 grep 'pr list -R o/r' "$GH_LOG" | grep headRefOid | grep -q baseRefName && [ "$(pr_state)" = $'STATE done\nMerged' ] &&
   ok "cache fetch and lane readers agree on exact merged PR" || bad "squash merge fields missing: $(pr_state)"
 ( _osrc_review_item_merged() { return 0; }; [ "$(osrc_remote_state del)" = done ] ) && ok "deleted after its head reached the base: done" || bad "a merged head reads failed"
@@ -384,9 +390,17 @@ ll="$(cmd_lane ls)"; grep -q 'cloud1' <<<"$ll" && ok "lane ls lists lanes" || ba
 # ---- 18. finding 1: lane rm then lane add must not lose a READY head -----------------------------------------------
 cmd_lane add dd --branch cloud/dd --repo "$REMOTE" >/dev/null; hdd="$(push cloud/dd "READY: first")"; tick 1; events >/dev/null
 [ -f "$OSRC_HOME/review/items/dd-${hdd:0:7}.json" ] || bad "setup: dd not enqueued"
+prior="$(cat "$OSRC_HOME/proof/dd/proof.json")"
 cmd_lane rm dd >/dev/null
 [ ! -d "$OSRC_HOME/remote/.ev/dd" ] && [ ! -f "$OSRC_HOME/review/items/dd-${hdd:0:7}.json" ] && ok "lane rm clears the lane's event stamps and its review items" || bad "lane rm left stamps/items"
 cmd_lane add dd --branch cloud/dd --repo "$REMOTE" >/dev/null; tick 1; ev="$(events)"
+current="$(cat "$OSRC_HOME/proof/dd/proof.json")"
+reg="$(jq -r .registration "$OSRC_HOME/remote/dd.json")"
+[ -n "$reg" ] && [ "$reg" != null ] && [ "$(jq -r .registration <<<"$current")" = "$reg" ] &&
+  ! _osrc_proof_current dd "$prior" && ok "same-second replacement rejects the previous proof identity" || bad "proof identity reused"
+_osrc_proof_locked dd _osrc_proof_settle dd fail "$prior" >/dev/null; rc=$?
+[ "$rc" = 125 ] && [ "$(cat "$OSRC_HOME/proof/dd/proof.json")" = "$current" ] &&
+  [ "$(_osrc_proof_rounds dd | jq -r .fails)" = 0 ] && ok "late proof cannot change replacement proof or rounds" || bad "late proof accepted"
 grep -q "^EVENT done dd .*READY ${hdd:0:7}" <<<"$ev" && [ -f "$OSRC_HOME/review/items/dd-${hdd:0:7}.json" ] && ok "lane re-added under the same id: READY announced again and queued" || bad "re-added lane lost its READY head: $ev"
 cmd_review drop "dd-${hdd:0:7}" >/dev/null; tick 1000; ev="$(events)"
 grep -q "^EVENT unreviewed dd .*no review item" <<<"$ev" && grep -q "^NEXT osrc review requeue dd-${hdd:0:7}" <<<"$ev" && ok "backstop: a READY lane with no live item raises EVENT unreviewed with the fix as NEXT" || bad "backstop missing: $ev"
@@ -452,17 +466,21 @@ cmd_review requeue "$inf" --force >/dev/null 2>&1 && [ "$(jq -r .state "$OSRC_HO
 # ---- 24b. a lane removed while its check runs ---------------------------------------------------------------------------
 cmd_lane add busy --branch cloud/busy --repo "$REMOTE" >/dev/null
 bcache="$TMP/busy.git"; git clone -q --bare "$REMOTE" "$bcache" 2>/dev/null; bhead="$(git --git-dir="$bcache" for-each-ref --count=1 --format="%(objectname)" refs/heads)"
-blog="$OSRC_HOME/remote/busy-${bhead:0:7}.check.log" brc="$OSRC_HOME/remote/busy-${bhead:0:7}.rc"
-_osrc_lane_check_run busy "$bcache" "$bhead" "echo \$\$ > '$TMP/busy.pid'; exec sleep 60" "$blog" "$brc" & brun=$!
+breg="$(jq -r .registration "$OSRC_HOME/remote/busy.json")"; mkdir -p "$OSRC_HOME/remote/checks/busy"
+_osrc_jq_set "$OSRC_HOME/remote/busy.json" --arg run "$breg-test" '.check={state:"running",run:$run}'
+brc="$(result_file busy)"; blog="${brc%.rc}.check.log"
+_osrc_lane_check_run busy "$bcache" "$bhead" "echo \$\$ > '$TMP/busy.pid'; exec sleep 60" "$blog" "$brc" "$breg-test" "$breg" & brun=$!
 for _ in $(seq 100); do [ -s "$TMP/busy.pid" ] && break; sleep 0.1; done
 cmd_lane rm busy >/dev/null; bt=$SECONDS; wait "$brun"
 [ -s "$TMP/busy.pid" ] && [ $((SECONDS - bt)) -lt 30 ] && ! kill -0 "$(cat "$TMP/busy.pid")" 2>/dev/null && [ ! -e "$brc" ] && [ ! -e "$blog" ] && [ ! -e "$(_osrc_proof_file busy)" ] && [ ! -e "$(_osrc_proof_rounds_file busy)" ] \
   && ok "removing a lane stops its running check and leaves no result behind" || bad "check outlived its lane: $((SECONDS - bt))s, pid $(cat "$TMP/busy.pid" 2>&1), $(ls -d "$OSRC_HOME"/remote/busy* "$OSRC_HOME"/proof/busy/* 2>&1 | tr "\n" " ")"
 
 # ---- 24c. an old check never answers for the lane that replaced it --------------------------------------------------
+blog="$OSRC_HOME/remote/busy-${bhead:0:7}.check.log" brc="$OSRC_HOME/remote/busy-${bhead:0:7}.rc"
 bf="$OSRC_HOME/remote/busy.json"; swap() { jq -n --arg h "$bhead" '{head:$h,check:{head:$h,state:"running",rc:null,ts:1,log:"",pid:'"$$"',run:"new-1"}}' > "$bf"; }
 jq -n --arg h "$bhead" '{head:$h,check:{head:$h,state:"running",run:"old-1"}}' > "$bf"
-( _osrc_run_timeout() { swap; }; osrc_proof_remote_run() { swap; }; _osrc_lane_check_run busy "$bcache" "$bhead" true "$blog" "$brc" old-1 )
+mkdir -p "$OSRC_HOME/remote/checks/busy"
+( _osrc_run_timeout() { swap; }; osrc_proof_remote_run() { swap; }; _osrc_lane_check_run busy "$bcache" "$bhead" true "$blog" "$brc" old-1 "" )
 [ ! -e "$brc" ] && ok "a check whose lane was replaced leaves no result" || bad "stale result published: $(cat "$brc")"
 printf '0 old-1' > "$brc"; _osrc_lane_check_collect busy "$bf" 2
 [ "$(jq -r .check.state "$bf")" = running ] && [ ! -e "$OSRC_HOME/review/items/busy-${bhead:0:7}.json" ] && ok "a result from another run is not taken" || bad "stale result collected: $(jq -c .check "$bf")"
@@ -484,9 +502,11 @@ cmd_lane add busy --branch cloud/busy --repo "$REMOTE" >/dev/null
 capture_launch newrun
 oldlog="$(sed -n 1p "$TMP/oldrun")"; oldrc="$(sed -n 2p "$TMP/oldrun")"; oldrun="$(sed -n 3p "$TMP/oldrun")"
 newlog="$(sed -n 1p "$TMP/newrun")"; newrc="$(sed -n 2p "$TMP/newrun")"; newrun="$(sed -n 3p "$TMP/newrun")"
+mkdir -p "${newrc%.rc}"; touch "${newrc%.rc}/owned"; echo current > "$newlog"
 ( osrc_proof_remote_run() { echo "$2" > "$TMP/stale-setup"; }
-  _osrc_lane_check_run busy "$bcache" "$bhead" true "$oldlog" "$oldrc" "$oldrun" )
-[ ! -e "$TMP/stale-setup" ] && [ "$oldlog" != "$newlog" ] && ok "stale runner cannot set up or truncate replacement log" || bad "stale setup or shared log"
+  _osrc_lane_check_run busy "$bcache" "$bhead" true "$oldlog" "$oldrc" "$oldrun" "${oldrun%%-*}" )
+[ ! -e "$TMP/stale-setup" ] && [ "$oldlog" != "$newlog" ] && [ -f "${newrc%.rc}/owned" ] && [ "$(cat "$newlog")" = current ] &&
+  ok "stale runner leaves replacement checkout and log intact" || bad "stale setup or shared log"
 mkdir -p "${newrc%/*}" "${oldrc%/*}"
 printf '0 %s' "$newrun" > "$newrc"; printf '1 %s' "$oldrun" > "$oldrc"
 _osrc_lane_check_collect busy "$bf" 43

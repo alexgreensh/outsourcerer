@@ -186,7 +186,13 @@ it="$OSRC_HOME/review/items/cl1-${h:0:7}.json"
 ( cd "$WORK" && git checkout -q main && mkdir -p .outsourcerer && printf '#!/bin/sh\necho "7 passed, 0 failed"\n' > .outsourcerer/verify && chmod +x .outsourcerer/verify && git add -A && git commit -q -m verify && git push -q origin main )
 cmd_lane add cl2 --branch cloud/two --repo "$REMOTE" >/dev/null
 h="$(pushr cloud/two "READY: two")"; cmd_lane poll cl2 >/dev/null
-for i in $(seq 1 50); do [ -s "$OSRC_HOME/remote/cl2-${h:0:7}.rc" ] && break; sleep 0.2; done
+wait_result() {
+  local run i
+  run="$(jq -r .check.run "$OSRC_HOME/remote/$1.json")"
+  for i in $(seq 1 60); do [ -s "$OSRC_HOME/remote/checks/$1/$run.rc" ] && return 0; sleep 0.2; done
+  bad "no result for $1 run $run"
+}
+wait_result cl2
 cmd_lane poll cl2 >/dev/null
 [ "$(jq -r '.method + "|" + .stamp' "$OSRC_HOME/proof/cl2/proof.json" 2>/dev/null)" = "verify-run|proved: 7 pass, 0 fail" ] && ok "verify on base: READY runs it on the READY sha (proved: 7 pass)" || bad "cl2: $(cat "$OSRC_HOME/proof/cl2/proof.json" 2>&1)"
 [ -f "$OSRC_HOME/review/items/cl2-${h:0:7}.json" ] && ok "a proved READY is queued" || bad "cl2 not queued"
@@ -195,17 +201,14 @@ git -C "$REMOTE" branch stricter main
   git commit -qam stricter && git push -q origin stricter && git checkout -q main )
 cmd_lane rm cl2 >/dev/null
 cmd_lane add cl2 --branch cloud/two --repo "$REMOTE" --base stricter >/dev/null
-for i in $(seq 1 60); do
-  cmd_lane poll cl2 >/dev/null
-  [ "$(jq -r .check.state "$OSRC_HOME/remote/cl2.json")" = running ] || break
-  sleep 0.2
-done
+wait_result cl2
+cmd_lane poll cl2 >/dev/null
 [ "$(osrc_remote_state cl2)" = failed ] && [ ! -e "$OSRC_HOME/review/items/cl2-${h:0:7}.json" ] &&
   jq -e --arg base "$(git -C "$REMOTE" rev-parse stricter)" '.base_sha==$base and .ok==false' "$OSRC_HOME/proof/cl2/proof.json" >/dev/null &&
   ok "re-registering the same READY head runs the new base check" || bad "replacement reused the previous proof"
 cmd_lane add cl3 --branch cloud/three --repo "$REMOTE" --done-when 'check:echo "1 passed, 1 failed"; exit 1' >/dev/null
 h="$(pushr cloud/three "READY")"; cmd_lane poll cl3 >/dev/null
-for i in $(seq 1 50); do [ -s "$OSRC_HOME/remote/cl3-${h:0:7}.rc" ] && break; sleep 0.2; done
+wait_result cl3
 ev="$(cmd_lane events 2>/dev/null)"
 grep -q '^EVENT failed cl3 .*proof round 1 of 3' <<<"$ev" && grep -q '^NEXT osrc proof sendback cl3$' <<<"$ev" && ok "failing proof on READY: EVENT failed with the round, NEXT relays the sendback" || bad "cl3 events: $ev"
 [ ! -f "$OSRC_HOME/review/items/cl3-${h:0:7}.json" ] && ok "no review spent on it" || bad "cl3 queued"

@@ -24,10 +24,15 @@ lane ls | show <id> | poll [id] | rm <id> | events
   killed after `OSRC_NET_TIMEOUT` (20 s), so a hung connection cannot stall `osrc_remote_events`.
 - `lane add` registers the lane in the shared owner registry (`_owner_record`), so the stop-guard can
   see it. `osrc_remote_state <id>` prints `live|ready|done|failed|gone` from cache, no network.
+  Adding, removing and polling a lane share one lock. A busy add or remove can be retried.
+  Reusing the name starts a new registration, even on the same commit. Its checks, base pin,
+  proof and failed rounds start fresh.
 - **Done contract**: `--done-when check:"<cmd>"` runs on the READY sha in a throwaway worktree
   (`OSRC_CHECK_TIMEOUT`, 900s) **in the background**: events never wait for it. While it runs the lane
   reads `live` (`lane show` has `check.state=running`); the next poll collects the result. Pass
   enqueues; fail, or a runner that died without a result, means `EVENT failed` and no review is spent.
+  Use `lane show` to find `check.log`. The checkout, log and result each include `check.run` under
+  `remote/checks/<id>/`. A retired check cannot replace the current result.
   **The command executes code pushed by the remote lane, on this machine, with your own rights and no
   sandbox.** Only set it on lanes whose branch you would run locally.
 - **Failure is loud**: a poll that fails emits `EVENT poll-failed <id> <reason>` with a NEXT naming the
@@ -277,6 +282,8 @@ proof base <lane> [--dir DIR] [REF|SHA]      show or pin the lane's base sha
   READY sha (`--done-when`, and/or `.outsourcerer/verify` from base). With no check at all the READY is
   queued with an honest `method: none` proof (stamped unverified), never stranded. A failing proof
   spends no review and NEXT is `proof sendback <lane>`.
+- A canceled `proof run` returns 125 and prints no proof in either text or JSON mode.
+  `proof show` can still display the previous completed run.
 - `.DONE` hand-ins (`supervise --watch`): a lane that has run proof (or every lane after
   `proof require on`) needs a passing proof for its current head; otherwise the hand-in is sent back
   (`session send` to a live managed session, else NEXT `proof sendback <lane>`), no user ping.
