@@ -143,6 +143,9 @@ fi
 # bash 3.2: the export's bare `local _OSRC_HUB_CC_ROWS` leaves it set and empty; that is not a cache.
 _OSRC_HUB_CC_ROWS="" lib _osrc_hub_cc_rows | rows_ok && ok "an empty, set _OSRC_HUB_CC_ROWS (bash 3.2 local) is not taken as the cache" || no "bash 3.2 cache: empty rows"
 [ "$(_OSRC_HUB_CC_ROWS="x|y" _OSRC_HUB_CC_ROWS_SET=1 lib _osrc_hub_cc_rows)" = 'x|y' ] && ok "the export's computed rows are reused" || no "cache not reused"
+# Claude Code ends these files without a newline: every session still has its row.
+for n in 1 2; do f="$OSRC_CLAUDE_SESSIONS_DIR/$n.json"; printf '%s' "$(cat "$f")" > "$f"; done
+lib _osrc_hub_cc_rows | rows_ok && ok "session files without a last newline are all read" || no "rows without a last newline: $(lib _osrc_hub_cc_rows 2>&1)"
 # A crashed-then-resumed session leaves its old file behind: the live row wins.
 ( exit 0 ) & dead=$!; wait "$dead"
 printf '{"pid":%s,"sessionId":"s-res","cwd":"/nowhere","status":"busy","statusUpdatedAt":%s}\n' "$dead" "${NOW}000" > "$OSRC_CLAUDE_SESSIONS_DIR/0.json"

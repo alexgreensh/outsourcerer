@@ -96,6 +96,13 @@ want "$FX/cx-composer-empty-history.txt" codex 'composer|*no turn yet*' "recogni
 nolim "$FX/cx-idle.ansi" codex "codex low-weekly-limit warning"
 nolim "$FX/dv-idle.ansi" devin "devin '0% remaining (resets in 43m)' status"
 nolim "$FX/dv-limit-then-continue.ansi" devin "devin refusal, then '❭ continue please' and a good reply"
+# A message of two or three rows: its first row is near the footer, and is not all of it.
+txt '• Done.' '› first row of the message' '  second row' '  gpt-6.2-astra high · Context 80% left'
+_osrc_screen_analyze_text codex < "$TMP/s.txt"; [ "$OSRC_SCR_COMPOSER" = "first row of the message second row" ] && ok "codex: a two-row unsent message is read whole" || no "codex two rows: $OSRC_SCR_COMPOSER"
+txt '• Done.' '› first row of the message' '  second row' '  third row' '  gpt-6.2-astra high · Context 80% left'
+_osrc_screen_analyze_text codex < "$TMP/s.txt"; [ "$OSRC_SCR_COMPOSER" = "first row of the message second row third row" ] && ok "codex: a three-row unsent message is read whole" || no "codex three rows: $OSRC_SCR_COMPOSER"
+txt '• Done.' '› one row' '  gpt-6.2-astra high · Context 80% left'
+_osrc_screen_analyze_text codex < "$TMP/s.txt"; [ "$OSRC_SCR_COMPOSER" = "one row" ] && ok "codex: a one-row message stays one row" || no "codex one row: $OSRC_SCR_COMPOSER"
 # A refusal must be the newest row of the turn: wrapped reply lines and an older retried error
 # never park a finished lane on `limit` (supervise would never check its done contract).
 txt '❯ make the client back off' '⏺ Done. The client now handles throttling:' '  Rate limit exceeded errors now back off for 30s.' "${CC_FOOT[@]}"

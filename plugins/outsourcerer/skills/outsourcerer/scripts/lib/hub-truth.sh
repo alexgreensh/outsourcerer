@@ -120,7 +120,10 @@ _osrc_hub_cc_rows() {
   # instead: a one-line file parses on its line; a file with a line that does not parse alone (pretty-
   # printed, or broken) is dropped from that pass and read whole on its own, where only a broken one
   # yields nothing. Lines carry their file name (\002) until then.
-  raw="$(jq -rR "select(test(\"\\\\S\")) | input_filename as \$fn | (try (fromjson | $flt | \$fn + \"\\u0002\" + .) catch (\"\\u0001\" + \$fn))" "${fs[@]}" 2>/dev/null)"
+  # awk names the file on every line and ends a file's last line: Claude Code writes these files without a
+  # newline, and jq -R alone joined them all into one line that did not parse.
+  raw="$(awk '/[^[:space:]]/ { print FILENAME "\002" $0 }' "${fs[@]}" 2>/dev/null \
+    | jq -rR "index(\"\\u0002\") as \$i | .[:\$i] as \$fn | .[\$i + 1:] | (try (fromjson | $flt | \$fn + \"\\u0002\" + .) catch (\"\\u0001\" + \$fn))" 2>/dev/null)"
   case "$raw" in *$'\001'*)
     local bad
     bad="$(printf '%s\n' "$raw" | grep $'^\001' | cut -c2- | sort -u)"
