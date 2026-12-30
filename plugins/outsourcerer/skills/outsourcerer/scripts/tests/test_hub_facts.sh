@@ -82,6 +82,8 @@ print("PASS: estimate boundaries and usable plan windows")
 marked = dict(p, shippedBy="user", shippedAt=80)
 assert not view(marked)["alerts"] and view(marked)["counts"]["stuck"] == 4
 assert "reopened" not in view(marked)
+late = view(dict(alerts=[dict(kind="stalled", lane="w", since=30)], jobsWaiting=[dict(id="w", attention="stalled", activeAt=90)]))
+assert late["jobsWaiting"][0]["since"] == 30, "a heartbeat after the stop must not move the stop time"
 assert "reopened" not in view(dict(marked, jobsWaiting=[dict(attention="limit", activeAt=81)]))
 assert view(dict(marked, liveLanes=1))["active"]
 assert view(dict(marked, orchestrators=[dict(state="working")]))["reopened"]

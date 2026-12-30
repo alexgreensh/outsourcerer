@@ -168,7 +168,9 @@ def track(source, repo, alert, reported, marked):
     if "note" in row:
         row["note"] = plain(row["note"])
     reason = row.get("attention") or row.get("state") or "waiting"
-    since = (seconds(row.get("activeAt")) or seconds(alert.get("since"))
+    stopped = seconds(alert.get("since")) if reason == "stalled" else 0
+    # A stopped session can still write a heartbeat, so its stop time wins over its last sign of life.
+    since = (stopped or seconds(row.get("activeAt")) or seconds(alert.get("since"))
              or seconds(row.get("since")) or seconds(row.get("startedAt")) or reported)
     if reason == "stalled" and marked and seconds(alert.get("since") or since) <= marked:
         reason = "waiting"

@@ -85,11 +85,11 @@
         group === 'progress' && Number.isFinite(l.pct) ? l.pct + '%' : ''].filter(Boolean).join(' · ')));
       b.append(ic('chevron-right'), label);
       bar.append(b);
-      const seenRefs = new Set(), details = new Set();
+      const links = el('div', 'actions'), seenRefs = new Set(), details = new Set();
       for (const part of pieces) {
         const repo = part.repo || p.repo || p.history?.repo;
-        refs(bar, repo, part.issues, false, el, seenRefs);
-        refs(bar, repo, part.prs, true, el, seenRefs);
+        refs(links, repo, part.issues, false, el, seenRefs);
+        refs(links, repo, part.prs, true, el, seenRefs);
         const lines = [part.model, part.branch && 'Branch: ' + part.branch, part.reviewer && 'Reviewed by ' + part.reviewer,
           window.OSRC_HUB_PROOF?.stamp(part), part.proof?.why, ...(part.proof?.lines || []).slice(-4), part.reviewNeedsYou?.why,
           part.theme && p.themes?.find(t => t.k === part.theme)?.t, part.note];
@@ -108,6 +108,8 @@
           more.append(copy);
         }
       }
+      // A few links sit beside the task. A long list opens with its details.
+      if (links.childElementCount > 3) more.prepend(links); else bar.append(...links.children);
       if (!more.childElementCount) more.append(el('p', '', 'No further details yet.'));
       li.append(bar, more);
       return li;
