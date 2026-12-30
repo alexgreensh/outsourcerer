@@ -480,11 +480,13 @@ _cloudrun_launch() {
       [ -n "$model" ] && cmd=(devin --cloud --model "$model" -p --prompt-file "$packfile") ;;
     codex)
       case "$(_cloudrun_codex_form)" in
-        exec) cmd=(codex exec --cloud --json)
-              [ -z "$cxenv" ] || cmd+=(--env "$cxenv")
-              [ -z "$model" ] || cmd+=(-m "$model")
-              cmd+=("$packtext") ;;
-        legacy) cmd=(codex cloud exec --env "$cxenv" --branch "$base" "$packtext") ;;
+        exec)
+          cmd=(codex exec --cloud --json)
+          [ -z "$cxenv" ] || cmd+=(--env "$cxenv")
+          [ -z "$model" ] || cmd+=(-m "$model")
+          cmd+=("$packtext") ;;
+        legacy)
+          cmd=(codex cloud exec --env "$cxenv" --branch "$base" "$packtext") ;;
         *) return 1 ;;
       esac ;;
   esac
