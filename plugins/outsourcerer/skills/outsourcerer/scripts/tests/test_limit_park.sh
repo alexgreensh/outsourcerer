@@ -121,7 +121,8 @@ echo "=== 4. paid-lane consent ==="
 rm -f "$FB/claude"; printf '#!/usr/bin/env bash\necho ok\n' > "$FB/codex"; chmod +x "$FB/codex"; hash -r
 reset_state; : > "$TMP/spy.log"; SV_D=""; SV_NX=""; reg s-cc cc claude-opus-5-5 "$WT"
 unset OSRC_FAILOVER_CASH_OK OSRC_SPEND_OK
-_osrc_limit_session s-cc cc "$(cat "$FX/cc-limit-5hour.ansi")" owner-1; sleep 1
+# Exercise the consent gate even when the fixture's 3pm reset is minutes away.
+OSRC_LIMIT_HOP_MIN=1 _osrc_limit_session s-cc cc "$(cat "$FX/cc-limit-5hour.ansi")" owner-1; sleep 1
 case "$SV_D" in *"no other ready lane has headroom"*"cx would take it but need spend consent"*) ok "only an unproven-billing lane left: nothing picked, consent named" ;; *) no "consent SV_D: $SV_D" ;; esac
 [ -s "$TMP/spy.log" ] && no "launched onto a paid lane without consent" || ok "auto mode launched nothing without consent"
 down cc && ok "the Claude Code lane is parked (key cc)" || no "cc not parked"

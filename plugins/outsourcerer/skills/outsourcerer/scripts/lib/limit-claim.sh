@@ -18,6 +18,7 @@ _osrc_limit_locked() (
 
 _osrc_limit_save() {
   local tmp="$c/.claim.$$.$RANDOM"
+  [ -n "$1" ] || return 1
   ( umask 077; printf '%s\n' "$1" > "$tmp" ) && mv -f "$tmp" "$c/claim"
 }
 
@@ -49,7 +50,8 @@ _osrc_limit_gone() {
 _osrc_limit_abandoned() {
   local pid start
   [ -n "$1" ] || return 1
-  IFS='|' read -r pid start <<<"$(jq -er 'select(.step=="hop" or .step=="pending") | [.pid,.start] | join("|")' 2>/dev/null <<<"$1")"
+  IFS='|' read -r pid start <<<"$(jq -er 'select((.step=="hop" or .step=="pending") and
+    (has("replacement")|not)) | [.pid,.start] | join("|")' 2>/dev/null <<<"$1")"
   _osrc_limit_gone "$pid" "$start"
 }
 
@@ -151,7 +153,7 @@ _osrc_limit_manual() {
 }
 
 _osrc_limit_report() {
-  local step pid start replacement next
+  local step pid start replacement next event log
   [ ! -e "$c/reported" ] || return 1
   IFS='|' read -r step pid start replacement <<<"$(jq -r '
     [.step,.pid,.start,.replacement.id] | join("|")' <<<"$data")"
@@ -160,8 +162,14 @@ _osrc_limit_report() {
     started) _osrc_limit_session_gone replacement || return 1 ;;
     *) return 1 ;;
   esac
+  # If the notifier died after appending, the event itself is the receipt.
+  event="handoff-$sid-$replacement"
+  log="$(_sv_lanes)/events.jsonl"
+  if grep -Fq "\"id\":\"$event\"" "$log" "$log.1" 2>/dev/null; then
+    _osrc_atomic_mkdir "$c/reported"; return
+  fi
   next="$(_session_shell_command "$SCRIPT_PATH" session recover "$sid")"
-  _sv_append approval "$sid" "Handoff from $sid to $replacement has no confirmed running replacement. Claim held. Check both sessions." "$next" supervisor "${2:-}" &&
+  _sv_append approval "$sid" "Handoff from $sid to $replacement has no confirmed running replacement. Claim held. Check both sessions." "$next" supervisor "${2:-}" "$event" &&
     _osrc_atomic_mkdir "$c/reported"
 }
 
@@ -171,6 +179,7 @@ _osrc_limit_sweep() {
   local c id
   for c in "$(_sv_lanes)"/state/*.limithop.d; do
     [ -s "$c/claim" ] && [ ! -e "$c/reported" ] || continue
+    grep -q '"step":"start' "$c/claim" || continue
     id="${c##*/}"; _osrc_limit_warn "${id%.limithop.d}" || :
   done
 }

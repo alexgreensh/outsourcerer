@@ -397,6 +397,8 @@ _ws_limits() {
     # Re-read billing and the screen right before the keys go in: a post-limit overage or
     # pay-as-you-go prompt must never receive them, and a metered lane is the user's call (rv F18).
     why="$(_ws_continue_ok "$t")"; rc=$?
+    # A manual continue offered for approval must exclude a later hop too.
+    case "$rc" in 0|3) _osrc_limit_locked "$t" _osrc_limit_continue "$claimant" || { rm -f "$f.sending"; continue; } ;; esac
     if [ "$rc" = 3 ]; then
       printf '%s\n' "$ep" > "$f.done"; rm -f "$f.try" "$f.sending"
       _sv_append approval "$t" "limit reset, not continued automatically: $why" "OUTSOURCERER_TMUX=$t $SCRIPT_PATH session send continue" watcher \
@@ -406,7 +408,6 @@ _ws_limits() {
       rm -f "$f.sending"; _ws_log "continue to $t held: $why (attempt $(_ws_backoff "$f.try")), re-reading with backoff"; continue
     fi
     [ ! -e "$(_ws_root)/stopping" ] || return 1
-    _osrc_limit_locked "$t" _osrc_limit_continue "$claimant" || { rm -f "$f.sending"; continue; }
     OUTSOURCERER_TMUX="$t" OSRC_STREAM=1 "$SCRIPT_PATH" session send "continue" >/dev/null 2>&1 </dev/null; rc=$?
     # rc 0 verified, rc 2 submitted but unverified (never resend: that would be a second continue).
     case "$rc" in 0|2) ;; *) rm -f "$f.sending"; _ws_log "continue to $t after its limit reset failed (rc $rc; attempt $(_ws_backoff "$f.try")), retrying with backoff"; continue ;; esac

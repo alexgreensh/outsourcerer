@@ -25,7 +25,8 @@ bad="$(raw "$S"/lib/*.sh "$S/outsourcerer.sh" | grep -vE 'mkdir "\$scratch/hooks
 
 set --; . "$S/outsourcerer.sh" >/dev/null 2>&1; trap 'rm -rf "$T"' EXIT
 mkdir() { osrc_test_mkdir_p "$@"; }   # reports success for an existing directory
-( _osrc_limit_claim s1 hop ) >/dev/null; r1=$?; ( _osrc_limit_claim s1 watcher ) >/dev/null; r2=$?
+# Keep the first owner alive. A dead owner before launch is reclaimable.
+_osrc_limit_claim s1 hop >/dev/null; r1=$?; ( _osrc_limit_claim s1 watcher ) >/dev/null; r2=$?
 [ "$r1$r2" = 01 ] && ok "a stopped session has one owner (hop or watcher), never both" || no "limit claim: hop=$r1 watcher=$r2"
 ( _sv_lock_try "$T/l1" 60; echo $? > "$T/r1"; sleep 2 ) & p=$!
 i=0; until [ -s "$T/r1" ] || [ "$i" -ge 50 ]; do sleep 0.1; i=$((i+1)); done

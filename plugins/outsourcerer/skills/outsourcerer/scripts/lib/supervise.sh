@@ -278,6 +278,9 @@ _sv_unknown_persistent() { # <session-id>
 
 _sv_observe() { # <id> <now> [src] [owner]
   local id="$1" now="$2" src="${3:-supervise}" owner="${4:-}" st code h out ev stall cap sig rf
+  if [ "$src" = supervise ] && [ -s "$OSRC_HOME/lanes/state/$id.limithop.d/claim" ]; then
+    _osrc_limit_warn "$id" "" "$owner" || :
+  fi
   SV_K=""; SV_D=""; SV_H=0; SV_OUT=0; SV_DROP=0; SV_PEND=0; SV_NX=""; SV_WT=""; SV_STOPPED=0; SV_RM=""; SV_HA=""; SV_STALL_START=""
   case "$id" in
     watch.waitfor.*) _sv_observe_waitfor "$id" "$src" "$owner"; return ;;
