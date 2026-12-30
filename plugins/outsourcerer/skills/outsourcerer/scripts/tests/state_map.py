@@ -105,7 +105,7 @@ WRITES = {
     "lane": r"printf (live|ready|done|failed|gone)\b",
 }
 # Only these functions count, where the same words mean something else in the rest of the file.
-INSIDE = {"card_life": {"life"}, "question_life": {"question_left"},
+INSIDE = {"card_life": {"life", "settle"}, "question_life": {"question_left"},
           "loop": {"cmd_loop", "cmd_loop_escalate", "_loop_claim", "_loop_ladder_launch", "_loop_ladder_open"},
           "hub_answer": {"answer_state"}, "project_report": {"cmd_hub_report"}}
 # What a person sees as waiting or working. Each needs an answer to "and when its session ends?".

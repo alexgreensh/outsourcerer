@@ -323,12 +323,13 @@ A card belongs to a session. Its report never outlives that session.
 | live | Every session behind it ended or crashed, and no job runs | closed | `life` |
 | closed | Session resumes or a job starts | live | `life` |
 | closed | A day passes: listed with the shipped ones | left | `life` |
-| left | A permission prompt still waits for a person: the card stays until it is cleared | closed | `settle` |
+| left | A person still needs to clear a permission prompt opened since the last shipment | closed | `settle` |
 | left | Session resumes | live | `life` |
 | left | A week passes: off the page, saved card kept | left | `settle` |
 
 A session that starts after its project shipped is new work and gets its own card (`split`), also while a job of
-either one runs. Shipping settles the prompts that were open then (`held`).
+either one runs. Shipping settles the prompts that were open then (`held`). The reported shipment still
+counts while other work is building. Move back cancels that cutoff until the next shipment (`shipped_at`).
 
 ## Question life
 
@@ -340,10 +341,11 @@ still waits is the one shown (`fold` in `lib/hub_cards.py`).
 | From | Event | To | Code |
 |---|---|---|---|
 | current | The person wrote in its chat after it was asked, and an hour passed, also when its session has ended | talked | `question_left` |
-| talked | The person writes again: the first words after the question decide | talked | `question_left` |
-| current | Its session has been gone for a day | ended | `question_left` |
+| talked | Later chat leaves the first reply after the latest ask or reminder unchanged | talked | `question_left` |
+| current | No known time for the last sign of life | current | `question_left` |
+| current | Its session is gone and the last known sign of life was at least a day ago | ended | `question_left` |
 | talked | The session asks or confirms it again | current | `question_left` |
-| talked | Its session has been gone for a day | ended | `question_left` |
+| talked | Its session is gone and the last known sign of life was at least a day ago | ended | `question_left` |
 | ended | The session resumes | current | `question_left` |
 
 ## Mission Control questions
