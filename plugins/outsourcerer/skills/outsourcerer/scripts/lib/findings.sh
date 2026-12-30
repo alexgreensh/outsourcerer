@@ -74,16 +74,15 @@ _finding_codex_dir() {
 }
 
 _finding_counts() {
-  local counts
-  if [ -n "$1" ] && counts="$(_finding_tool counts "$OSRC_HOME" "$1" 2>/dev/null)"; then
-    printf '%s' "$counts"
-  else printf '{"posted":0,"read":0}'; fi
+  # No group is a true zero. A group that cannot be counted is unknown (null), never zero.
+  [ -n "$1" ] || { printf '{"posted":0,"read":0}'; return 0; }
+  _finding_tool counts "$OSRC_HOME" "$1" 2>/dev/null || printf '{"posted":null,"read":null}'
 }
 
 _finding_summary() {
   local result
   result="$(_finding_counts "$1")"
-  if have jq; then jq -r '"Findings: \(.posted) posted, \(.read) read."' <<<"$result"
+  if have jq; then jq -r 'if .posted == null then "Findings: count unavailable." else "Findings: \(.posted) posted, \(.read) read." end' <<<"$result"
   else echo "Findings: $result"; fi
 }
 

@@ -100,6 +100,8 @@ assert "projectId" not in other and p["alerts"]
 gone = dict(p, orchestrators=[{"id": "p", "state": "gone", "lastAt": 99}])
 later = facts(dict(projects=[gone], also=[other]), 99 + 2 * 86400)
 assert later["projects"][0]["life"] == "left" and not later["projects"][0]["active"] and "projectId" not in later["also"][0]
+held = lambda at: view(dict(marked, decisions=[], jobsWaiting=[dict(id="h", attention="approval", ask="owner", activeAt=at)]))
+assert [(held(at)["counts"]["decide"], held(at)["jobsWaiting"][0]["ask"]) for at in (79, 81)] == [(0, "lead"), (1, "owner")]
 print("PASS: ship time, owner override, unique matches and unchanged source snapshot")
 
 home = Path(os.environ["OSRC_HOME"])
@@ -127,6 +129,17 @@ assert code == 200 and not result["project"]["alerts"] and "reopened" not in res
 assert hub.projects_payload()[0]["projects"][0]["counts"]["stuck"] == 4
 assert hub.write_status("p", {"status":"restore"})[0] == 200
 assert hub.projects_payload()[0]["projects"][0]["alerts"]
+now = int(__import__("time").time())
+aged = dict(id="aged", name="Aged", status="shipped", shippedAt=now - 2 * 86400, decisions=[], lanes=[],
+            orchestrators=[dict(id="aged", state="gone", lastAt=now - 8 * 86400)])
+hub._projects_snapshot = lambda: (dict(projects=[aged]), "")
+code, result = hub.write_status("aged", {"status": "restore"})
+assert code == 200 and result["project"]["status"] == "building", result
+assert hub.projects_payload()[0]["projects"], "a card moved back stays on the page"
+hub.view = lambda data, real=hub.view, calls=[]: calls.append(1) or (real(data) if len(calls) == 1 else dict(projects=[]))
+assert hub.write_status("aged", {"status": "restore"}) [0] == 200, "a saved click is never reported as failed"
+del hub.view
+hub._projects_snapshot = lambda: (snapshot, "")
 print("PASS: save, reload, deduplicate, reject stale replies, mark done and undo")
 
 path.write_text("[]", encoding="utf-8")

@@ -498,6 +498,8 @@ class Hub:
             slug = project.get("id")
             if isinstance(slug, str) and SLUG_RE.fullmatch(slug):
                 rec = self._read_project_file("status", slug)
+                if rec.get("restoredBy") == "user":
+                    project = dict(project, restoredAt=rec.get("restoredAt"))
                 if rec.get("shippedBy") == "user":
                     project = dict(project, **{k: rec[k] for k in
                                    ("shippedAt", "shippedBy", "prevStatus") if k in rec})
@@ -631,7 +633,8 @@ class Hub:
             self._safe_write("status", slug + ".json", rec)
         except OSError as e:
             return 409, {"error": str(e)[:300]}
-        proj = next(p for p in self.view(payload)["projects"] if p.get("id") == slug)
+        # Saved either way. A card can leave the page in this very recount.
+        proj = next((p for p in self.view(payload)["projects"] if p.get("id") == slug), None)
         return 200, {"ok": True, "override": rec, "project": proj}
 
     def _read_card(self, slug):

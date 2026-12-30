@@ -62,6 +62,11 @@ class Life(unittest.TestCase):
         self.assertIsNone(life.settle(card(last=NOW - 8 * DAY), NOW))
         self.assertIsNotNone(life.settle(card(last=NOW - 8 * DAY, exportError="unreadable"), NOW))
 
+    def test_moving_a_card_back_keeps_it_for_a_week(self):
+        old = card(last=NOW - 8 * DAY)
+        self.assertIsNotNone(life.settle(dict(old, restoredAt=iso(NOW - DAY)), NOW))
+        self.assertIsNone(life.settle(dict(old, restoredAt=iso(NOW - 8 * DAY)), NOW))
+
     def test_a_report_is_a_sign_of_life(self):
         p = life.settle(card(last=0, reportedAt=iso(NOW - HOUR)), NOW)
         self.assertEqual((p["life"], p["decisions"][0].get("left")), ("closed", None))

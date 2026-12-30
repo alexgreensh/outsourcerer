@@ -177,7 +177,7 @@ def readable(row, task):
     return short
 
 
-def track(source, repo, alert, reported, marked):
+def track(source, repo, alert, reported, marked, shipped):
     row = dict(source)
     repository(row, repo)
     task = row.pop("_task", None) or row.get("task")
@@ -195,12 +195,13 @@ def track(source, repo, alert, reported, marked):
     if reason == "stalled" and marked and seconds(alert.get("since") or since) <= marked:
         reason = "waiting"
         row.update(attention=reason, attentionState=reason)
-    owner = reason == "approval" and row.get("ask") == "owner" and not row.get("ended")
+    settled = reason == "approval" and shipped and since <= shipped   # shipping answered what was open then
+    owner = reason == "approval" and row.get("ask") == "owner" and not row.get("ended") and not settled
     if owner:
         row["attentionState"] = "needs-you"
     elif reason in STUCK or reason == "approval":
         row["attentionState"] = "stuck"
-    if row.get("left"):
+    if row.get("left") or settled:
         row.pop("attentionState", None)
     note = sentence(row.get("prompt") or row.get("note"))
     if re.fullmatch(r"(?:interactive session|auto-detached run|[\w-]+)(?:;.*)?", note, re.I):
@@ -262,7 +263,8 @@ def project_facts(source, cards, now, extra):
                        if a.get("kind") != "stalled" or seconds(a.get("since")) > marked]
     for key in ("lanes", "jobsWaiting", "proofStops"):
         if key in p:
-            rows = [track(r, repo, alerts.get(r.get("id"), {}), reported, marked)
+            rows = [track(r, repo, alerts.get(r.get("id"), {}), reported, marked,
+                          shipped if p.get("status") == "shipped" else 0)
                     for r in p[key] or [] if isinstance(r, dict)]
             if key == "jobsWaiting":
                 rows = [r for r in rows if r.get("attention") != "waiting"]

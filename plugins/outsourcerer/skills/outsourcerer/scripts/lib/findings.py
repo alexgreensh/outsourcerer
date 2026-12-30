@@ -157,6 +157,9 @@ def records(path):
 def append(path, row):
     data = (json.dumps(row, ensure_ascii=False) + "\n").encode()
     with log_file(path, True) as stream:
+        with log_file(path) as saved:
+            if saved.seek(0, os.SEEK_END) and saved.seek(-1, os.SEEK_END) >= 0 and saved.read(1) != b"\n":
+                data = b"\n" + data   # an interrupted post left half a line: never join it
         if stream.write(data) != len(data):
             raise OSError("Incomplete findings record.")
 
@@ -189,11 +192,12 @@ def mailbox(op, root, group, *args):
         append(posts, {"from": args[0], "text": args[1]})
     elif op == "read":
         items = view(records(posts), args[0])
-        if items:
-            append(reads, {"finding": "read", "from": args[0], "count": len(items)})
         print(NOTICE)
         for item in items:
             print(json.dumps(item, ensure_ascii=False))
+        sys.stdout.flush()   # a reader that hung up received nothing, so nothing is counted
+        if items:
+            append(reads, {"finding": "read", "from": args[0], "count": len(items)})
 
 
 def valid_post(row):

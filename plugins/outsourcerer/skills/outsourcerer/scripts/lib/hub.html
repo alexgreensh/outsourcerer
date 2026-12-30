@@ -675,7 +675,7 @@ a.pill svg { width: 13px; height: 13px; }
   }
   const stuckIn = (p) => { const AT = window.OSRC_HUB_ATTN; return AT && AT.stuck ? AT.stuck(p) : 0; };
   const isOver = (p) => (window.OSRC_HUB_CLEAN ? window.OSRC_HUB_CLEAN.over(p) : p.status === 'shipped');
-  const asksOf = (p) => { const AT = window.OSRC_HUB_ATTN; return openNow(p).length + (p.status !== 'shipped' && AT && AT.needs ? AT.needs(p) : 0); };   // what a person can answer: the one number behind every yellow badge
+  const asksOf = (p) => { const AT = window.OSRC_HUB_ATTN; return openNow(p).length + (AT && AT.needs ? AT.needs(p) : 0); };   // what a person can answer: the one number behind every yellow badge
   const openNow = (p) => { const C = window.OSRC_HUB_CLEAN; return openDecs(p).filter((d) => !(C && C.decOld && C.decOld(p, d))); };   // the same count everywhere
 
   const pctOk = (x) => typeof (x && x.pct) === 'number' && isFinite(x.pct);

@@ -108,6 +108,15 @@ async function run(browser, width, colorScheme) {
   await page.goto('http://hub.test/?t=fixture');
   await home(3);
 
+  // An approval asked after shipping counts once, the same in the headline, the sidebar and the tab. One from before does not.
+  const held = (id, attention, ask) => ({ id, short: 'Publish it', attention, ask, state: 'approval' });
+  data.projects.find((p) => p.id === 'pond').lanes = [held('new', 'approval', 'owner'), held('then', 'approval', 'lead')];
+  await page.reload();
+  await page.waitForFunction(() => /^4 /.test(document.querySelector('h1')?.innerText || ''));
+  assert.equal(await page.locator('#hcount').textContent(), '4', 'sidebar');
+  assert.match(await page.title(), /^\(4\)/, 'tab');
+  data.projects.find((p) => p.id === 'pond').lanes = [];
+
   // The ended project's own page: what is left is history, nothing is stuck or waiting.
   await page.goto('http://hub.test/?t=fixture#shed');
   await page.waitForFunction(() => /Shed project/.test(document.querySelector('.main')?.innerText || ''));

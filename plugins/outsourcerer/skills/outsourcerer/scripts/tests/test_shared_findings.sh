@@ -125,6 +125,33 @@ counts() {
 break_counts() { _finding_counts() { echo '{"posted":0,"read":0}'; }; }
 probe "two readers, three posts and four visible deliveries" counts break_counts
 
+torn() {
+  local on box out
+  on="$(cmd_fanout --verb edit -- alpha beta)" || return 1
+  box="$OSRC_HOME/msgs/findings/$on"
+  send 'one' 'f:1' || return 1
+  printf '{"from":"%s","te' "$on-0" >> "$box/posts.jsonl"   # a post cut off halfway
+  send 'two' 'f:2' && out="$(read_as "$on-1")" && [[ "$out" = *'"one"'*'"two"'* ]] || return 1
+  # Nobody received this one, so it is not counted as read.
+  python3 -I - "$_FINDING_PY" "$OSRC_HOME" "$on" "$on-1" <<'PY' || return 1
+import os, subprocess, sys
+r, w = os.pipe(); os.close(r)
+sys.exit(subprocess.run([sys.executable, "-I", "-B", sys.argv[1], "read", *sys.argv[2:]], stdout=w, stderr=subprocess.DEVNULL).returncode == 0)
+PY
+  _finding_counts "$on" | jq -e '. == {posted:2,read:2}' >/dev/null
+}
+break_torn() { _finding_tool() { [ "$1" = save ] && return 0; python3 -I -B -X utf8 "$_FINDING_PY" "$@"; }; }
+probe "a post after an interrupted one is kept, an unread delivery is not counted" torn break_torn
+
+unknown() {
+  [ "$(_finding_counts "")" = '{"posted":0,"read":0}' ] &&
+    ( _finding_tool() { return 1; }
+      _finding_counts "$on" | jq -e '. == {posted:null,read:null}' >/dev/null &&
+        [ "$(_finding_summary "$on")" = "Findings: count unavailable." ] )
+}
+break_unknown() { _finding_counts() { echo '{"posted":0,"read":0}'; }; }
+probe "a count that fails is unknown, never zero" unknown break_unknown
+
 grant() {
   local _job_child=1 OSRC_JOB_DIR="$OSRC_JOBS/$on-0" sflag
   sflag=(--sandbox workspace-write); _finding_codex_dir

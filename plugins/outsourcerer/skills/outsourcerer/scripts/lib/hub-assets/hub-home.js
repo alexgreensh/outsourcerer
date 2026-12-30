@@ -341,7 +341,7 @@ return TIMELIKE.test(et) ? 'Ships ' + et : '';
       const ph = el('header', 'ph home');
       const AT = window.OSRC_HUB_ATTN, sum = (k, xs) => (AT && AT[k] ? xs.reduce((a, p) => a + AT[k](p), 0) : 0);
       const others = (ctx.sessions || []).filter((s) => s.state === 'working' && s.harness !== 't3' && !projects.some((p) => p.id === s.projectId));
-      const nAsk = all.length + sum('needs', live), nStuck = sum('stuck', live), nWork = working.length + others.length;
+      const nAsk = all.length + sum('needs', projects), nStuck = sum('stuck', live), nWork = working.length + others.length;
       const err = ctx.pullErr, oldKey = /HTTP 40[13]/.test(err || '');   // a key from an older hub is not "hub down"
       const say = (n, one, many) => n + ' ' + (n === 1 ? one : many);
       const h1 = el('h1');

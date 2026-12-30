@@ -459,7 +459,8 @@ _osrc_hub_status_override() {
            and ($card.status // null) == ($o.cardStatus // null)
            and ($card.shippedAt // null) == ($o.cardShippedAt // null) then
         .status = $prev
-      else . end' <<<"$2" 2>/dev/null || printf '%s' "$2"
+      else . end
+    | if ($o | type) == "object" and $o.restoredBy == "user" then .restoredAt = $o.restoredAt else . end' <<<"$2" 2>/dev/null || printf '%s' "$2"
 }
 
 # _osrc_hub_mt <path...> -> newest mtime (epoch) of the paths that exist, 0 when none. Stat only.

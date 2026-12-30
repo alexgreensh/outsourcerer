@@ -178,7 +178,7 @@ def settle(source, now):
     last = last_sign(p)
     if state != "live":
         p["endedAt"] = last
-        if state == "left" and not p.get("exportError") and now - max(last, seconds(p.get("shippedAt"))) >= KEEP:
+        if state == "left" and not p.get("exportError") and now - max(last, *(seconds(p.get(k)) for k in ("shippedAt", "restoredAt"))) >= KEEP:
             return None    # its saved card stays on disk and comes back when the session does
     by_id = {o.get("id"): o for o in orchs}
     rows = []

@@ -85,7 +85,7 @@
       const r = el('article', 'prow' + (n ? ' live' : '')); r.id = 'tile-' + p.id;
       const main = el('div', 'pr-main'), nm = h.nameInto(el('button', 'pt-name'), p.name, el); nm.type = 'button'; nm.id = 'ptn-' + p.id;
       nm.addEventListener('click', (e) => { e.stopPropagation(); ctx.go(p.id); });
-      const AT = window.OSRC_HUB_ATTN, ns = shipped || gone || !AT || !AT.stuck ? 0 : AT.stuck(p), na = shipped || !AT || !AT.needs ? 0 : AT.needs(p);
+      const AT = window.OSRC_HUB_ATTN, ns = shipped || gone || !AT || !AT.stuck ? 0 : AT.stuck(p), na = !AT || !AT.needs ? 0 : AT.needs(p);
       const head = el('div', 'pr-head'), id = el('div', 'pr-id'); head.append(id); id.append(el('span', 'dot ' + (ds + na ? 'waiting' : n ? 'ok' : ns ? 'out' : shipped ? 'shipped' : p.status || 'building')), nm);   // same dot as the sidebar
       if (ds) head.append(el('span', 'pr-q', ds + (ds === 1 ? ' question' : ' questions')));
       if (na) head.append(el('span', 'pr-q', na + (na === 1 ? ' approval' : ' approvals')));
