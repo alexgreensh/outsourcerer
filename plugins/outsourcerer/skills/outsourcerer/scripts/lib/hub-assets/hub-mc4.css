@@ -92,6 +92,7 @@ section { margin-block: 48px; gap: 16px; }
 .opt { background: var(--hi); border: 1px solid transparent; color: #1f1f1c; }
 .opt[aria-pressed=true] { border-color: #1f1f1c; box-shadow: inset 0 0 0 2px #1f1f1c; }
 .dismiss, .write { font-size: 14px; padding-inline: 8px; }
+.other { display: flex; flex: 1 0 auto; max-width: 100%; flex-wrap: wrap; gap: 8px; }
 .dismiss { margin-inline-start: auto; }
 .ans { margin-top: 16px; }
 textarea { width: 100%; min-height: 96px; resize: vertical; }
@@ -133,6 +134,7 @@ textarea { width: 100%; min-height: 96px; resize: vertical; }
   .rail-mid { flex: none; order: 1; min-height: 0; }
   .main { width: min(760px, 100% - 32px); margin: 24px auto; }
   .dec { padding: 16px; }
-  .dismiss { margin-inline-start: 0; }
+  .other { flex-basis: 100%; }
+  .other button { padding-inline: 0; margin-inline: 0 16px; }
   .home .lede { font-size: 16px; }
 }

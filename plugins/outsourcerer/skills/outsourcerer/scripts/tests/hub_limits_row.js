@@ -18,7 +18,7 @@ const text = (n) => (n.children.length ? String(n.textContent || '') + n.childre
 const count = (n, c) => (String(n.className || '').split(' ').includes(c) ? 1 : 0) + n.children.reduce((a, x) => a + count(x, c), 0);
 const ids = { llist: node('div'), lstamp: node('span') };
 const ctx = {
-  limits: JSON.parse(fs.readFileSync(0, 'utf8')), plansChecked: 0, db: null, H: null, window: {},
+  limits: JSON.parse(fs.readFileSync(0, 'utf8')), db: null, H: null, window: {},
   $: (id) => ids[id] || null,
   el: (tag, cls, t) => { const e = node(tag); if (cls) e.className = cls; if (t != null) e.textContent = t; return e; },
   document: { createElement: node, createTextNode: (t) => ({ textContent: t, children: [] }) },

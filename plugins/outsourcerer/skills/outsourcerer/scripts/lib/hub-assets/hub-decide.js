@@ -159,7 +159,9 @@
       cancel.addEventListener('click', () => confirmDismiss(false));
       confirmBox.append(el('span', '', 'Send “No longer needed” as your answer?'), yes, cancel);
       confirmDismiss(!!f.confirm);
-      opts.append(write, dismiss, confirmBox);
+      const other = el('div', 'other');
+      other.append(write, dismiss);
+      opts.append(other, confirmBox);
       const ta = document.createElement('textarea'); ta.id = 'note-' + o; ta.placeholder = 'Anything to add, or your own answer'; ta.setAttribute('aria-label', 'Note'); ta.setAttribute('dir', 'auto');
       ta.dataset.k = key; ta.value = f.note; if (f.h) ta.style.height = f.h; if (f.top) requestAnimationFrame(() => { ta.scrollTop = f.top; });
       const go2 = el('button', 'go', 'Send answer'); go2.id = 'send-' + o;

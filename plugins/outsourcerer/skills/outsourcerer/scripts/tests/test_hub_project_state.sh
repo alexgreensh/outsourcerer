@@ -54,5 +54,5 @@ PY
   [ "$(_osrc_hub_job_state lane)" = failed ]
 )
 # The page-side checks run here so CI covers them.
-node "$_T_DIR/hub_refresh_dom.js" >/dev/null
+out="$(node "$_T_DIR/hub_refresh_dom.js" 2>&1)" || { printf '%s\n' "$out"; echo 'FAIL: page refresh checks'; exit 1; }
 echo "hub project state and job liveness: 4 passed, 0 failed"

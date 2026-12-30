@@ -38,5 +38,5 @@ hub.export_lock.acquire.assert_called_once_with(timeout=16)
 hub._export.assert_called_once_with(13, True, True)
 UNIT
 # The page-side checks run here so CI covers them.
-node --test "$_T_DIR/test_hub_plan_checks.js" >/dev/null
+out="$(node --test "$_T_DIR/test_hub_plan_checks.js" 2>&1)" || { printf '%s\n' "$out"; echo 'FAIL: page-side plan checks'; exit 1; }
 echo 'RESULT: 2 passed, 0 failed'
