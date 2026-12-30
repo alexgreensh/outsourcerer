@@ -89,3 +89,48 @@ _session_create_pane() {
   esac
   tmux "${args[@]}"
 }
+
+# Creates the pane, and on failure says which of the two causes it was: the name is taken, or tmux refused.
+_session_create_pane_or_explain() {
+  local err="$OSRC_HOME/sessions/.pane-error.$$" why
+  _mkdir_private "$OSRC_HOME/sessions" || return 1
+  _session_create_pane 2>"$err" && { rm -f "$err"; return 0; }
+  why="$(head -c 300 "$err" 2>/dev/null)"; rm -f "$err"
+  if tmux has-session -t "$SESSION_NAME" 2>/dev/null; then
+    echo "Session '$SESSION_NAME' was created concurrently (name derives from \$PWD + Claude session; a parallel 'session start' in this same context won the race). Reattach with 'tmux attach -t $SESSION_NAME', or set OUTSOURCERER_TMUX=<name> to run a second isolated session here." >&2
+  else
+    echo "ERROR: session start: tmux could not create '$SESSION_NAME': ${why:-no reason given}. Nothing was started." >&2
+  fi
+  return 1
+}
+
+# The delegate engine below the tmux pane shell. pane_pid is that shell, so it outlives the engine; the engine is its
+# non-shell child, or the outsourcerer.sh wrapper of an auto-detached run. A shell that is still reading its startup
+# files has children too, so on a terminal only the leader of the foreground process group counts.
+_session_engine_pid() { # <pane> <harness-pid>
+  local pane="$1" harness_pid="$2" pid ppid pgid tpgid command
+  case "$harness_pid" in ''|*[!0-9]*) return 1 ;; esac
+  while read -r pid ppid pgid tpgid command; do
+    case "$pid:$ppid:$pgid" in *[!0-9:]*|:*|*::*|*:) continue ;; esac
+    [ "$ppid" = "$harness_pid" ] || continue
+    case "$tpgid" in ''|0|-*|*[!0-9]*) ;; *) [ "$pid" = "$tpgid" ] || continue ;; esac
+    _session_command_is_shell "$command" && ! _session_command_is_osrc_wrapper "$command" && continue
+    printf '%s\n' "$pid"
+    return 0
+  done < <(ps -axo pid=,ppid=,pgid=,tpgid=,command= 2>/dev/null)
+  return 1
+}
+
+# zsh gives its startup commands the foreground too, so the recorded engine can be one that has just ended. While the
+# pane still runs something, record what runs there now and look again, before a healthy session is torn down.
+_session_endpoint_settle() { # <session> <provider> <model> <effort> <generation>
+  local sess="$1" tries=0 shell_pid
+  until _managed_endpoint_live "$sess" "$sess"; do
+    tries=$((tries + 1)); [ "$tries" -le "${OSRC_SESSION_SETTLE_TRIES:-10}" ] || return 1
+    shell_pid="$(tmux display-message -p -t "$sess" '#{pane_pid}' 2>/dev/null)" && [ -n "$shell_pid" ] || return 1
+    _session_pane_descendant "$shell_pid" || [ "$tries" -le 3 ] || return 1
+    sleep 1
+    _session_engine_pid "$sess" "$shell_pid" >/dev/null || continue
+    SESSION_NAME="$sess" _session_registry_append start "$2" "$3" "$4" started launch "" "$5" || return 1
+  done
+}

@@ -8063,22 +8063,7 @@ _session_command_is_osrc_wrapper() { # <command>
   esac
 }
 
-# Find the delegate engine below the tmux pane shell. tmux's pane_pid identifies that shell, so it
-# stays live after a foreground engine exits. The launch commands here exec the provider directly
-# from that shell, making its first non-shell child the engine identity we need for reaping.
-# An auto-detached run's engine is the outsourcerer.sh wrapper, which counts too.
-_session_engine_pid() { # <pane> <harness-pid>
-  local pane="$1" harness_pid="$2" pid ppid command
-  case "$harness_pid" in ''|*[!0-9]*) return 1 ;; esac
-  while IFS=' ' read -r pid ppid command; do
-    case "$pid:$ppid" in ''|*[!0-9:]*|*:|:*) continue ;; esac
-    [ "$ppid" = "$harness_pid" ] || continue
-    _session_command_is_shell "$command" && ! _session_command_is_osrc_wrapper "$command" && continue
-    printf '%s\n' "$pid"
-    return 0
-  done < <(ps -axo pid=,ppid=,command= 2>/dev/null)
-  return 1
-}
+# _session_engine_pid lives in lib/leanlaunch.sh.
 
 # Any live descendant of the pane shell. send-keys launches run as children of that shell —
 # export/clear prefixes, shims that resolve node, auth preflights — so while ANY descendant is
@@ -15312,8 +15297,7 @@ _session_launch_liveness_check() {
   case "$secs" in 0) return 0 ;; ''|*[!0-9]*) secs=6 ;; esac
   have tmux || return 0
   tmux has-session -t "$sess" 2>/dev/null || return 0   # nothing to verify; let the caller's own checks speak
-  # Default 0: with the grace window on, the registry recorded the wrong engine and every start failed the endpoint check. Re-enable once that is fixed.
-  local grace="${OSRC_SESSION_LIVENESS_GRACE_SECS:-0}"
+  local grace="${OSRC_SESSION_LIVENESS_GRACE_SECS:-25}"
   case "$grace" in ''|*[!0-9]*) grace=25 ;; esac
   local cmd="" i=0 ppid="" budget=$((secs + grace))
   # Give the engine a moment to take over the pane (send-keys just typed the command; the shell
@@ -15399,7 +15383,7 @@ _session_launch_finalize() { # <session-id> <provider> <model> <effort> <launch>
     printf 'outsourcerer: interactive launch failed, heartbeat supervision could not be armed\n' >&2
     return 1
   fi
-  if ! _managed_endpoint_live "$sess" "$sess"; then
+  if ! _session_endpoint_settle "$sess" "$provider" "$model" "$effort" "$generation"; then
     _session_launch_cleanup "$sess" endpoint-failed
     printf 'outsourcerer: interactive launch failed, the persisted endpoint identity did not match the pane\n' >&2
     return 1
@@ -16153,10 +16137,7 @@ session() {
       fi
       local pane_command; pane_command="$(_keycard_pane "$PROVIDER" "$MODEL" "$launch")" || die "keycard: session refused"
       # Create the pane atomically before sending anything to its shell.
-      if ! _session_create_pane 2>/dev/null; then
-        echo "Session '$SESSION_NAME' was created concurrently (name derives from \$PWD + Claude session; a parallel 'session start' in this same context won the race). Reattach with 'tmux attach -t $SESSION_NAME', or set OUTSOURCERER_TMUX=<name> to run a second isolated session here." >&2
-        return 4
-      fi
+      _session_create_pane_or_explain || return 4
       if [ -z "${_main_launch_name:-}" ] && ! tmux send-keys -t "$SESSION_NAME" "export PATH=\"\$HOME/.local/bin:\$PATH\"; clear; $(_cloud_pane_env) $pane_command" Enter; then
         _session_launch_cleanup "$SESSION_NAME" send-failed
         die "session start: tmux send-keys failed; the interactive command was not submitted."

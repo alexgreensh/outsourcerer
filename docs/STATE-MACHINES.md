@@ -934,12 +934,14 @@ The last event for a session in `sessions/registry.jsonl` carries its process id
 Writes use the ledger lock. Reaping rechecks identity and generation under that lock.
 Advisory effort records do not prove a new engine started.
 
-<!-- machine: registry; files: outsourcerer.sh; start: absent; final: ended; derived: absent -->
+<!-- machine: registry; files: outsourcerer.sh lib/leanlaunch.sh; start: absent; final: ended; derived: absent -->
 
 | From | Event | To | Code |
 |---|---|---|---|
 | absent | Launch or resume records a start | started | `_session_registry_append` |
 | absent | Registry failure or launch timeout, tear down and retry | absent | `_session_launch_cleanup` |
+| started | Recorded engine has ended while the pane runs a program, record that program | started | `_session_endpoint_settle` |
+| started | Pane runs nothing after the retries, tear down | ended | `_session_launch_cleanup` |
 | started | Effort recorded without relaunch | advisory | `_session_registry_append` |
 | started | Effort relaunch | running | `_session_registry_append` |
 | advisory | Relaunch takes effect | running | `_session_registry_append` |
