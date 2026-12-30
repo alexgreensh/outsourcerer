@@ -123,7 +123,7 @@ _osrc_owner_state() {
     fi
     # Fallback without L2: derive the same verdict from the lane json fields.
     if [ "$(jq -r '.branch_deleted // false' "$OSRC_HOME/remote/$id.json" 2>/dev/null)" = "true" ]; then printf 'failed'; return 0; fi
-    if [ "$(jq -r '.head_ready // false' "$OSRC_HOME/remote/$id.json" 2>/dev/null)" = "true" ]; then printf 'done'; return 0; fi
+    if [ "$(_osrc_jq_text -r '.head_ready // false' "$OSRC_HOME/remote/$id.json" 2>/dev/null)" = "true" ]; then printf 'done'; return 0; fi
     printf 'live'; return 0
   fi
   if type osrc_done_state >/dev/null 2>&1; then
