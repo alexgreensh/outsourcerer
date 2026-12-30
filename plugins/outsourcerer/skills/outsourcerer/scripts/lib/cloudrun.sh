@@ -486,7 +486,8 @@ _cloudrun_launch() {
           cmd=(codex exec --cloud)
           [ -n "$cxenv" ] && cmd+=(--env "$cxenv")
           cmd+=("$packtext") ;;
-        legacy) cmd=(codex cloud exec --env "$cxenv" --branch "$base" "$packtext") ;;
+        legacy)
+          cmd=(codex cloud exec --env "$cxenv" --branch "$base" "$packtext") ;;
         *) echo "codex has neither 'exec --cloud' nor 'cloud exec': cannot launch" >&2; return 1 ;;
       esac ;;
   esac
