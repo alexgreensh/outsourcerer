@@ -102,6 +102,7 @@ _session_start_task() { # <task words>
   done
   case "$st" in
     composer|idle) out="$(OUTSOURCERER_TMUX="$SESSION_NAME" bash "$SCRIPT_PATH" session send "$text" 2>&1)" && { printf 'Task %s\n' "${out##*$'\n'}"; return 0; } ;;
+    approval|question) out="a start-up question is open. Look with: session read, answer with: session answer, then send the task" ;;
     *) out="the screen shows: ${st:-nothing yet}" ;;
   esac
   _session_unsent_text "$text"; printf 'Reason: %s\n' "$out" >&2

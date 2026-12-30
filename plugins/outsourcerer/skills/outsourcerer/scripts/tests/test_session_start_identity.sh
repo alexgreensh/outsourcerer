@@ -78,7 +78,7 @@ rm -f "$TMP/sent"; out="$(start_task "unknown working composer" 'Read "the" brie
 [ "$rc" = 0 ] && [ "$(cat "$TMP/sent")" = 's1|session|send|Read "the" brief|' ] && grep -q '^Task sent (verified' <<<"$out" \
   && ok "a task given to session start is sent when the prompt box is ready" || no "start task: rc=$rc [$out] [$(cat "$TMP/sent" 2>/dev/null)]"
 rm -f "$TMP/sent"; out="$(start_task approval 'Read the brief')"; rc=$?
-[ "$rc" = 1 ] && [ ! -e "$TMP/sent" ] && grep -q 'NOT SENT.*Read the brief' <<<"$out" && grep -q 'OUTSOURCERER_TMUX=s1 .*session send' <<<"$out" \
+[ "$rc" = 1 ] && [ ! -e "$TMP/sent" ] && grep -q 'start-up question is open' <<<"$out" && grep -q 'NOT SENT.*Read the brief' <<<"$out" && grep -q 'OUTSOURCERER_TMUX=s1 .*session send' <<<"$out" \
   && ok "a start-up question keeps the task out, and the command says so" || no "start task at a question: rc=$rc [$out]"
 out="$(start_task unknown 'Read the brief')"; rc=$?; [ "$rc" = 1 ] && [ ! -e "$TMP/sent" ] && ok "a session that never gets ready is reported" || no "never ready: rc=$rc [$out]"
 touch "$TMP/refuse"; out="$(start_task composer 'Read the brief')"; rc=$?
