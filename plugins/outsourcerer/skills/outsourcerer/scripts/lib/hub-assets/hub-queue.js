@@ -31,6 +31,9 @@
         const a = answerOf(p, d);
         return editable(a, d);
       }).map(d => ({ p, d })));
+      // An answer just given stays in its place so it can be changed. Older ones wait in a fold.
+      const fresh = sent.filter(({ p, d }) => Date.now() - V.ms(answerOf(p, d).at) < 120000);
+      const waiting = sent.filter(x => !fresh.includes(x));
       if (questions.length || sent.length) {
         const sec = el('section', 'queue');
         sec.append(el('h2', '', home ? 'Your decisions' : 'Decide'));
@@ -40,8 +43,9 @@
           return box;
         };
         const cap = home ? 3 : questions.length;
-        sec.append(list(questions.slice(0, cap).concat(sent).sort(V.order)));
+        sec.append(list(questions.slice(0, cap).concat(fresh).sort(V.order)));
         if (questions.length > cap) sec.append(fold('more-questions', 'Show ' + (questions.length - cap) + ' more', list(questions.slice(cap))));
+        if (waiting.length) sec.append(fold('waiting-answers', V.number(waiting.length, 'answer') + ' waiting for a session to read ' + (waiting.length === 1 ? 'it' : 'them'), list(waiting)));
         main.append(sec);
       }
       const reminders = ctx.reminders(views.map(v => v.p));

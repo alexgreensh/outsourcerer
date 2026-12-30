@@ -199,8 +199,7 @@ return TIMELIKE.test(et) ? 'Ships ' + et : '';
         } else {
           b.append(name, el('span', '', v.summary));
           if (kind === 'working' && v.eta) b.append(el('span', 'meta', 'Estimated finish ' + v.eta));
-          if (kind === 'tile') b.append(el('span', 'meta', [
-            Number.isFinite(p.pct) && (!v.closed || p.pct === 100) ? p.pct + '%' : '', V.stamp(p)].filter(Boolean).join(' · ')));
+          if (kind === 'tile') b.append(el('span', 'meta', [V.progress(v), V.stamp(p)].filter(Boolean).join(' · ')));
         }
         list.append(b);
       }

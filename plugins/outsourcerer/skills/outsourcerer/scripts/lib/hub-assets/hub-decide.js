@@ -107,7 +107,7 @@
           f.choice = sent.choice || ''; f.note = sent.note || '';
           f.changing = f.open = true; ctx.flush(true);
         });
-        c.append(el('span', '', 'Sent: ' + [sent.choice, sent.note].filter(Boolean).join(' · ')), change);
+        c.append(el('strong', '', d.q), el('span', '', 'Sent: ' + [sent.choice, sent.note].filter(Boolean).join(' · ')), change);
         return c;
       }
       const title = el('button', 'q', d.q);

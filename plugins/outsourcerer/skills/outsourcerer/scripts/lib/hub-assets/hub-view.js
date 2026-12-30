@@ -65,7 +65,7 @@
       }
       const stage = window.OSRC_HUB_STAGE(l);
       if (l.proof?.stopped || l.reviewNeedsYou) g.stuck.push({ ...l, attention: l.proof?.stopped ? 'proof' : 'review' });
-      else if (reasons[l.attention] || reasons[l.state] || stage === 'failed' || /^blocked\b/i.test(l.status) && stage !== 'done' || l.ask === 'lead' && !l.ended && stage !== 'done') g.stuck.push(l);
+      else if (reasons[l.attention] || reasons[l.state] || stage === 'failed' || /^blocked\b/i.test(l.status) && stage !== 'done') g.stuck.push(l);
       else if (stage === 'done' || l.ended || l.state === 'done') g.finished.push(l);
       else if (stage === 'wait' || /^not moving yet/i.test(l.status)) g.waiting.push(l);
       else g.progress.push(l);
@@ -80,6 +80,7 @@
     }
     return { ...g, total: p.counts?.total ?? list.length, done: p.counts?.finished ?? g.finished.length };
   }
+  const progress = v => v.closed ? '' : v.total ? v.done + ' of ' + v.total + ' finished' : Number.isFinite(v.p.pct) ? v.p.pct + '%' : '';
   function project(p, open, sessions) {
     const g = grouped(p), linked = sessions.filter(s => s.projectId === p.id);
     const live = !!(linked.length || p.active || p.sessionsNow || p.counts?.working ||
@@ -107,5 +108,5 @@
       p.status === 'paused' ? 'Paused.' : p.tagline || 'Nobody is working right now.');
     return { p, open, ...g, linked, live, closed, quiet, eta, finish, summary: String(summary).replace(/([^.!?])$/, '$1.') };
   }
-  window.OSRC_HUB_VIEW = { ms, number, age, date, stamp, plain, irreversible, order, reason, movement, project };
+  window.OSRC_HUB_VIEW = { ms, number, age, date, stamp, plain, irreversible, order, reason, movement, progress, project };
 })();

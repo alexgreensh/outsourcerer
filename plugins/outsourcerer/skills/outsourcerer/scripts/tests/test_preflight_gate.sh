@@ -23,7 +23,7 @@ cp "$PREFLIGHT" scripts/preflight.sh
 echo 'pass' > scripts/check_file_size.py
 echo 'pass' > "$T/test_shell_scratch.py"
 echo 'pass' > "$T/keycard_sites.py"
-LINTS="test_no_pipe_grep_q test_sandbox_guard test_no_real_browser test_python_utf8 test_no_dead_pid_scan test_tests_set_home test_safe_claims test_state_map test_tool_boundaries"
+LINTS="test_no_pipe_grep_q test_sandbox_guard test_no_real_browser test_python_utf8 test_no_dead_pid_scan test_tests_set_home test_safe_claims test_state_map test_tool_boundaries test_launch_sites test_tmux_kill_safety"
 for l in $LINTS; do suite "$l" 'exit 0'; done
 printf '_ALL_SUITES="%s \\\n  test_silent test_known test_line test_quiet test_new test_steady"\n_PYTHON_SUITES="test_shell_scratch test_py"\n_ALL_SUITES="$_ALL_SUITES $_PYTHON_SUITES"\n' "$LINTS" > "$T/conformance.sh"
 echo 'x = 1' > "$S/lib/thing.py"

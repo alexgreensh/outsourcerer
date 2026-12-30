@@ -3,6 +3,8 @@
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const fs = require('node:fs');
+const os = require('node:os');
+const { execFileSync } = require('node:child_process');
 const lib = path.join(__dirname, '../lib');
 const day = 86400000;
 const ago = n => new Date(Date.now() - n * day).toISOString();
@@ -12,17 +14,22 @@ const project = {
   eta: 'about 2h', repo: 'sample/garden', counts: { decide: 99, finished: 1, total: 12 },
   decisions: [question('a', 1), question('b', 3), question('c', 2), { ...question('d', 30), risk: 'irreversible' },
     { ...question('e', 5), options: [], rec: 'Wait' }, { ...question('f', 2), mainWait: true },
-    { ...question('g', 1), ask: 'lead' }, { ...question('h', 2), q: ' ' }, { ...question('i', 1), status: 'note' },
+    { ...question('h', 2), q: ' ' }, { ...question('i', 1), status: 'note' },
     ...['j','k'].map(id => ({ ...question(id, 2), q: 'Past?', status: 'done', answer: 'Spring', answeredAt: ago(1) }))],
   jobsWaiting: [{ id: 'z', attention: 'approval', ask: 'owner', short: 'Check dates' },
     { id: 'y', attention: 'question', ask: 'lead', short: 'Review', why: 'The orchestrator stopped the lane.' }],
-  lanes: [...Array.from({ length: 10 }, (_, i) => ({ id: 't' + i, short: 'Plant ' + i, status: 'Building', builder: 'Gardener',
+  lanes: [...Array.from({ length: 10 }, (_, i) => ({ id: 't' + i, short: 'Plant ' + i, status: 'Building', attention: 'working', builder: 'Gardener',
     model: 'Spring model', branch: 'season', issues: '#10 #11', prs: '#12', note: 'A delegate checks the board and gate.' })),
-    { id: 'q', short: 'Plan', status: 'Not moving yet' }, { id: 'r', short: 'Prepare', status: 'done' }],
+    { id: 'q', short: 'Plan', status: 'Not moving yet', attention: 'waiting' }, { id: 'r', short: 'Prepare', status: 'done', attention: 'finished' }],
   history: { items: [{ kind: 'pr', number: 9, title: 'Last season', url: 'https://github.com/sample/garden/pull/9' }] }
 };
-const payload = { projects: [project], limits: [{ name: 'Test plan', id: 'test', cap: 'weekly<=80', used: 58, state: 'low' }],
+const raw = { generated_at: Date.now() / 1000, projects: [project], limits: [{ name: 'Test plan', id: 'test', cap: 'weekly<=80', used: 58, state: 'low' }],
   also: [{ state: 'working', projectId: 'garden', name: 'Gardener' }, { state: 'working', name: 'Independent session' }] };
+// The page reads what the engine really writes: a fixture shaped by hand once hid a mismatch between the two.
+const home = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-page-'));
+const payload = JSON.parse(execFileSync('python3', ['-I', '-B', path.join(lib, 'hub_facts.py'), home], { input: JSON.stringify(raw) }));
+fs.rmSync(home, { recursive: true, force: true });
+payload.projects[0].decisions.push({ ...question('g', 1), ask: 'lead' });
 
 async function audit(page) {
   const result = await page.evaluate(() => {
@@ -70,8 +77,8 @@ async function run(browser, width, colorScheme) {
       const data = req.postDataJSON();
       posts.push(data);
       if (refuse) return route.fulfill({ status: 400, json: { error: 'Question withdrawn' } });
-      answers[data.id] = data;
-      return route.fulfill({ json: { answer: data } });
+      answers[data.id] = { ...data, at: new Date().toISOString() };
+      return route.fulfill({ json: { answer: answers[data.id] } });
     }
     return route.fulfill({ status: 404, body: '' });
   });
@@ -114,7 +121,7 @@ async function run(browser, width, colorScheme) {
   refuse = false;
   await page.click('#send-garden-d');
   await visible('.sent');
-  assert.match(await text('.sent'), /Sent: Spring/);
+  assert.match(await text('.sent'), /Pick d\?\s+Sent: Spring/);
   await audit(page);
   await page.click('.sent button');
   assert.equal(await page.inputValue('#note-garden-d'), 'Keep this');
@@ -122,6 +129,11 @@ async function run(browser, width, colorScheme) {
   await page.click('#send-garden-d');
   await visible('.sent');
   assert.equal(posts.at(-1).choice, 'Fall');
+  answers['garden--d'].at = ago(1);
+  await page.reload();
+  await visible('.queue');
+  assert.equal(await page.locator('.sent:visible').count(), 0, 'an older answer waits in its fold');
+  assert.match(await text('#waiting-answers-head'), /1 answer waiting/);
   answers['garden--d'].deliveredAt = ago(0);
   await page.reload();
   await visible('.queue');
@@ -135,6 +147,7 @@ async function run(browser, width, colorScheme) {
   const scroll = await page.evaluate(() => scrollY);
   await page.click('#tile-garden');
   await visible('.progress');
+  assert.doesNotMatch(await text('.stuck'), /Plant|Prepare/, 'work in progress is never listed as stuck');
   assert.equal(await page.locator('.progress .task:visible').count(), 8);
   assert.match(await text('header'), /1 of 12 finished.*No current end time.*Last estimate was/);
   assert.equal(await page.locator('.progress li:first-child').first().locator('a').count(), 3);
@@ -182,7 +195,7 @@ async function run(browser, width, colorScheme) {
   try { driver = require('playwright-core'); }
   catch (e) {
     if (e.code !== 'MODULE_NOT_FOUND') throw e;
-    console.log('SKIP browser checks require playwright-core and a local Chromium executable');
+    console.log('SKIP: browser checks require playwright-core and a local Chromium executable');
     return;
   }
   const browser = await driver.chromium.launch({ executablePath: process.env.CHROMIUM_PATH, args: ['--use-mock-keychain'] });

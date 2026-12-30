@@ -82,10 +82,10 @@ section { margin-block: 48px; gap: 16px; }
 .lbf { display: block; height: 100%; background: var(--ink); }
 .lb-out .lbf, .lb-low .lbf { background: var(--danger); }
 .dec { background: var(--card); border: 1px solid var(--edge); padding: 16px 24px; border-radius: 16px; }
-.q { padding: 0; font-size: 18px; font-weight: 700; }
+.sent strong { flex-basis: 100%; }
+.q { padding: 10px 0; font-size: 18px; font-weight: 700; }
 .text-link, .dismiss, .write { padding: 0; width: auto; text-decoration: underline; text-underline-offset: .2em; }
 .dec .meta { column-gap: 16px; }
-.dec .q + .meta { margin-top: 8px; }
 .task .meta, .prow span { font-weight: 400; }
 .task .meta { margin-top: 8px; }
 .opts { margin-top: 8px; }
