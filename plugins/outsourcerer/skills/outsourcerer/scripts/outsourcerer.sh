@@ -30,7 +30,7 @@
 #   edit    [-m MODEL] "<task>"    One-shot delegation that may modify the workspace (accept-edits)
 #   yolo    [-m MODEL] "<task>"    One-shot, auto-approve ALL tools (dangerous), use sparingly
 #   bg      [verb] [flags] "<task>"  Same verbs as a supervised background job; prints its id.
-#   fanout  [flags] <source>       Parallel jobs [--share-findings]. One question: --differ[=KIND] [--n N] [--seed-file FILE] [--dry-run] -- "question"
+#   fanout  [flags] <source>       Parallel jobs [--share-findings|--no-share-findings]. One question: --differ[=KIND] [--n N] [--seed-file FILE] [--dry-run] -- "question"
 #                                  source: --agents DIR [--sub K=V] [--preamble FILE] | --tasks FILE |
 #                                  -- "t1" "t2" ...  · knobs: -m --effort --tier --with --verb --max.
 #                                  Then: fanout status|wait|collect|list <gid>. See parallel-and-fanout.md.
@@ -11542,7 +11542,7 @@ _fanout_status() {
   [ "${2:-}" = "--json" ] && json=1
   [ -n "$gid" ] || die "fanout status needs a group id"
   local gd; gd="$(_fanout_dir "$gid")"; [ -d "$gd" ] || die "no fanout group: $gid"
-  # `fanout status <gid> --json` -> the crew envelope an orchestrator parses (schema v1).
+  [ "$json" = 1 ] || _finding_summary "$gid"
   if [ "$json" = "1" ]; then
     have jq || die "fanout status --json needs jq"
     # summary.done counts terminal success INCLUDING unverified (`done?`); the exact per-job status
@@ -11558,8 +11558,8 @@ _fanout_status() {
       [ $first -eq 1 ] || jobs="$jobs,"; first=0
       jobs="$jobs$oj"
     done < "$gd/members.tsv"
-    printf '{"schema_version":"1","fanout_id":"%s","summary":{"total":%d,"running":%d,"done":%d,"blocked":%d,"failed":%d},"jobs":[%s]}\n' \
-      "$gid" "$tot" "$run" "$done_" "$blk" "$fail" "$jobs"
+    printf '{"schema_version":"1","fanout_id":"%s","summary":{"total":%d,"running":%d,"done":%d,"blocked":%d,"failed":%d},"jobs":[%s],"findings":%s}\n' \
+      "$gid" "$tot" "$run" "$done_" "$blk" "$fail" "$jobs" "$(_finding_counts "$gid")"
     return
   fi
   printf '%-24s %-9s %-7s %-22s %s\n' JOB STATE AGE LABEL "LAST PROGRESS"
@@ -11677,13 +11677,13 @@ cmd_fanout() {
     list)    shift; _fanout_list "$@"; return ;;
   esac
   local verb=run maxpar="${OSRC_FANOUT_MAX:-6}" preamble="" tasksfile="" agentsdir="" label_prefix="task"
-  local maxpar_explicit=0 PROVIDER_EXPLICIT="${PROVIDER_EXPLICIT:-0}" share=0 _finding_group=""
+  local maxpar_explicit=0 PROVIDER_EXPLICIT="${PROVIDER_EXPLICIT:-0}" share=auto _finding_group="" decision reason gid gd
   local g_model="" g_effort="" g_tier="" g_prov="" taskstr="" route_spec=""   # global knobs OVERRIDE per-agent frontmatter
   local -a subs=() fwd=() inline=()
   local differ="" copies="" seed="" same=0 preview=0 batch="" _dc_body="" _dc_group=""; local -a cards=()
   while [ $# -gt 0 ]; do
     case "$1" in
-      --share-findings) share=1; shift ;;
+      --share-findings) share=on; shift ;; --no-share-findings) share=off; shift ;;
       --differ) differ=auto; shift ;; --differ=?*) differ="${1#*=}"; shift ;;
       --same) same=1; shift ;; --dry-run) preview=1; shift ;;
       --n) [ -n "${2:-}" ] || die "--n needs 1 to 8"; copies="$2"; shift 2 ;;
@@ -11712,7 +11712,6 @@ cmd_fanout() {
       *) die "fanout: unknown flag '$1' (sources: --agents DIR | --tasks FILE | -- \"t1\" \"t2\"; knobs: -m --effort --tier --provider --with --verb --max --preamble --sub --task \"<t>\" --route 'pat=model,...' --worktree; routing precedence: -m > --route > agent frontmatter > default; --worktree isolates each job in its own git worktree, remove with 'cleanup <id|gid> [--force]')" ;;
     esac
   done
-  [ "$share" = 0 ] || _finding_check_mode
   _is_verb "$verb" || die "fanout --verb must be one of: $_OSRC_VERBS (got '$verb')"
   _difference_inline || return 1
   # Devin lost members to SIGPIPE above two concurrent jobs. Explicit caps still win.
@@ -11725,7 +11724,6 @@ cmd_fanout() {
       ;;
     esac
   fi
-  # Warn on mutating verbs without --worktree.
   case "$verb" in edit|research|yolo)
     [ "${OSRC_WORKTREE:-0}" != "1" ] && echo "[outsourcerer] WARNING: fanout with --verb $verb without --worktree — parallel mutating jobs share \$PWD and may collide. Use --worktree for isolation." >&2
   ;; esac
@@ -11775,7 +11773,7 @@ $body"
     die "fanout needs a source: --agents DIR | --tasks FILE | -- \"task1\" \"task2\" ..."
   fi
   [ "${#labels[@]}" -gt 0 ] || die "fanout: no tasks found in the given source."
-  [ "$share" = 0 ] || _finding_briefs
+  gid="fanout-$(_new_job_id)"; gd="$(_fanout_dir "$gid")"; _finding_fanout
   if [ -n "$differ" ]; then
     [ -z "$g_prov" ] || PROVIDER_EXPLICIT=1
     _difference_fanout || return 1
@@ -11802,7 +11800,6 @@ $body"
     done
   fi
 
-  local gid gd; gid="fanout-$(_new_job_id)"; gd="$(_fanout_dir "$gid")"; _finding_setup
   if [ -n "$batch" ]; then _dc_group="$gid"; (umask 077; printf '%s\n' "$batch" > "$gd/difference.json") || return 1; fi
   type _osrc_created_record >/dev/null 2>&1 && _osrc_created_record "$gd" fanout "$gid" "$PWD" || true
   printf 'provider=%s verb=%s max=%s model=%s effort=%s tier=%s with=[%s] count=%s cwd=%s\n' \
@@ -11825,7 +11822,6 @@ $body"
     PROVIDER="$_cloud_prov" _bg_cloud_preack "${_pk[@]}"
   fi
 
-  # Arm once in the parent so a failure is visible. Each launch retries.
   _heartbeat_arm_verify || true
 
   # DISPATCHABILITY PREFLIGHT for engine lanes (droid/cursor/hermes/warp/cline): these lanes
@@ -12228,7 +12224,7 @@ delegate_cxnative() {
   _with_preamble_render "bundle"   # in-process: an unhonorable --with grant dies HERE, not in a capture subshell
   local ttier wrapped; ttier="$(resolve_tier "$id" "${TTIER:-}")"; wrapped="$(_build_prompt "$id" "$task" "${TTIER:-}" "bundle")"
   _tier_banner "codex-native" "$id" "$ttier" "$posture | $(_lane_cost_disclosure cx)"
-  _team_codex_dir || return 1
+  _team_codex_dir || return 1; _finding_codex_dir
   # Override stale code_mode_host settings in both directions.
   local _cmh_flag; _cmh_flag="$(_codex_code_mode_host_flag)"
   local cmh=(-c "features.code_mode_host=$_cmh_flag")
@@ -13562,7 +13558,7 @@ _local_agentic_codex() {
   local _iso=(); [ "${OSRC_CODEX_USER_CONFIG:-0}" = "1" ] || _iso=(--ignore-user-config)
   _codex_win_sandbox_args; [ "${#_iso[@]}" -eq 0 ] || _iso+=(${_CODEX_WIN_ARGS[@]+"${_CODEX_WIN_ARGS[@]}"})
   _tier_banner "local-agentic/codex ($base)" "$model" "$ttier" "$posture | AGENTIC tool use | PRIVATE: on YOUR hardware, $(_lane_cost_disclosure local), nothing leaves your machine"
-  local rc=0
+  local rc=0; _finding_codex_dir
   OSRC_LOCAL_KEY="${OSRC_LOCAL_KEY:-local}" \
   _keycard_exec local codex exec --skip-git-repo-check ${_iso[@]+"${_iso[@]}"} ${cmh[@]+"${cmh[@]}"} ${eff[@]+"${eff[@]}"} "${sflag[@]}" ${sfx[@]+"${sfx[@]}"} \
     -c model_provider=oslocal -c 'model_providers.oslocal.name="Local"' \
@@ -13866,7 +13862,7 @@ delegate_codex() {
     *) die "bad tier: $tier" ;;
   esac
   local sfx=(); [ "${OSRC_STREAM:-0}" = "1" ] && sfx=(--json --output-last-message "${OSRC_JOB_DIR:-$OSRC_HOME}/last.txt")
-  _team_codex_dir || return 1
+  _team_codex_dir || return 1; _finding_codex_dir
   # Override stale code_mode_host settings in both directions.
   local cmh=(); cmh=(-c "features.code_mode_host=$(_codex_code_mode_host_flag)")
   local eff=(); if [ -n "$EFFORT" ]; then eff=(-c "model_reasoning_effort=$EFFORT"); printf '>>> [effort] reasoning=%s (native: -c model_reasoning_effort)\n' "$EFFORT" >&2; fi
@@ -15042,7 +15038,7 @@ route_delegate() {
     esac
   }
 
-  if [ "${_job_child:-0}" = 1 ]; then _team_enter; fi
+  if [ "${_job_child:-0}" = 1 ]; then _team_enter; _finding_enter; fi
   # Only a plan limit can retry a mutating tier. Start fresh with a handoff note
   # so the next harness sees partial edits. Transport fallback stays read-only.
   if ! _fallback_enabled || [ "$tier" != "auto" ] \
@@ -17648,6 +17644,7 @@ main() {
   local _mhost_claim=""
   unset _team_registered _team_old _team_limit
   if [ -n "${OSRC_TEAM_REQUEST:-}" ] && _team_client_command "$@"; then shift; _team_command "$@"; return; fi
+  if [ "${1:-}:${2:-}" = lane:finding ]; then shift; cmd_lane "$@"; return; fi
   if [ "${1:-}" = heavy ]; then shift; cmd_heavy "$@"; return; fi
   [ -n "${OSRC_MARK:-}" ] || OSRC_MARK="$(_new_mark)"
   export OSRC_MARK

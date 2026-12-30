@@ -1,5 +1,7 @@
 """Validate a single fact and project a bounded view of its lane mailbox."""
 import json
+import os
+import stat
 import re
 import sys
 import unicodedata
@@ -22,6 +24,37 @@ def roles(data):
     return not any(re.search(role, p, re.I | re.M) or
                    re.search(r"\b(?:independent (?:review|candidate)|best[- ]of[- ](?:n|\d+)|second opinion)\b",
                              p, re.I) for p in prompts)
+
+
+def independent(task):
+    flow = task.get("flow") or {}
+    return (any(task.get(k) for k in ("independent", "judge", "require_verdict",
+                                      "difference_card", "review_target", "reviewed_head"))
+            or flow.get("name") == "best-of-n"
+            or any(re.search(rf"(?:^|[-_. ]){ROLE}(?:$|[-_. ])", label or "", re.I)
+                   for label in (task.get("role"), flow.get("stage"), flow.get("name")))
+            or not roles(f"{task.get('title', '')}\0{task.get('prompt') or task['id']}\0"))
+
+
+def peers(tasks, tid):
+    """Only ready or running siblings can overlap this launch."""
+    current = next(t for t in tasks if t["id"] == tid)
+    if independent(current):
+        print("independent")
+        return
+    prompt = (current.get("prompt") or current["title"]).strip()
+    for task in tasks:
+        if task["id"] == tid or task["derived"] not in ("ready", "running"):
+            continue
+        if task.get("share") == "off" or independent(task):
+            continue
+        if (task.get("prompt") or task["title"]).strip() == prompt:
+            print("independent")
+            return
+        verb = task.get("verb") or ("edit" if task.get("shape") == "ship" else "run")
+        fields = [verb, task.get("provider"), task.get("model"), task.get("job")]
+        if all(not re.search(r"[\x00-\x1f]", value or "") for value in fields):
+            print("\x1f".join(value or "" for value in fields))
 
 
 def post(fact, source):
@@ -63,14 +96,108 @@ def view(records, reader):
     return [item for item in kept if item["author"] != reader]
 
 
+def checked_dir(root, group, create=False):
+    if not re.fullmatch(r"(fanout|plan)-[A-Za-z0-9._-]{1,120}", group):
+        raise ValueError("Invalid findings group.")
+    path = Path(root)
+    for name in ("msgs", "findings", group):
+        path /= name
+        if path.is_symlink():
+            raise ValueError("Refusing a linked findings mailbox.")
+        if create and os.name != "nt" and not path.parent.stat().st_mode & 0o200:
+            raise ValueError("Findings folder is unwritable.")
+        if create:
+            path.mkdir(mode=0o700, exist_ok=True)
+        if not path.is_dir():
+            raise ValueError("Findings mailbox missing.")
+        if os.name != "nt" and name == group:
+            if path.stat().st_mode & 0o077 or not path.stat().st_mode & 0o200:
+                raise ValueError("Findings need a private writable mailbox.")
+    return path
+
+
+def log_file(path, write=False):
+    if path.is_symlink() or (path.exists() and not path.is_file()):
+        raise ValueError("Refusing a linked or invalid findings file.")
+    flags = os.O_APPEND | os.O_CREAT | os.O_WRONLY if write else os.O_RDONLY
+    fd = os.open(path, flags | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0), 0o600)
+    info = os.fstat(fd)
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        os.close(fd)
+        raise ValueError("Refusing a linked findings file.")
+    if write and os.name != "nt":
+        if not info.st_mode & 0o200:
+            os.close(fd)
+            raise ValueError("Findings file is unwritable.")
+        if info.st_mode & 0o077:
+            os.fchmod(fd, 0o600)
+    return os.fdopen(fd, "ab" if write else "rb", buffering=0)
+
+
 def records(path):
-    if path.exists():
-        with path.open("rb") as stream:
-            for line in stream:
-                try:
-                    yield json.loads(line)
-                except ValueError:
-                    continue  # A simultaneous append can leave a partial last line.
+    try:
+        stream = log_file(path)
+    except FileNotFoundError:
+        return
+    with stream:
+        for line in stream:
+            try:
+                row = json.loads(line)
+                if isinstance(row, dict):
+                    yield row
+            except ValueError:
+                continue  # A simultaneous append can leave a partial last line.
+
+
+def append(path, row):
+    data = (json.dumps(row, ensure_ascii=False) + "\n").encode()
+    with log_file(path, True) as stream:
+        if stream.write(data) != len(data):
+            raise OSError("Incomplete findings record.")
+
+
+def mailbox(op, root, group, *args):
+    # Legacy fanouts used a single file. Never grant its shared parent to a sandbox.
+    parent = Path(root) / "msgs" / "findings"
+    legacy = (group.startswith("fanout-") and not (parent / group).exists()
+              and not (Path(root) / "fanout" / group / "finding-v2").exists())
+    if legacy and op not in ("prepare", "directory"):
+        if not re.fullmatch(r"fanout-[A-Za-z0-9._-]+", group) or any(
+                p.is_symlink() for p in (parent.parent, parent, parent / group)):
+            raise ValueError("Invalid findings mailbox.")
+        posts, reads = parent / (group + ".jsonl"), parent / (group + ".reads")
+    else:
+        path = checked_dir(root, group, op == "prepare")
+        posts, reads = path / "posts.jsonl", path / "reads.jsonl"
+        if op in ("prepare", "directory"):
+            for file in (posts, reads):
+                with log_file(file, True):
+                    pass
+            print(path.absolute())
+            return
+    if op == "counts":
+        posted = sum(1 for row in records(posts) if valid_post(row))
+        read = sum(r["count"] for r in records(reads) if r.get("finding") == "read"
+                   and type(r.get("count")) is int and 0 < r["count"] <= 100)
+        print(json.dumps(dict(posted=posted, read=read)))
+    elif op == "save":
+        append(posts, {"from": args[0], "text": args[1]})
+    elif op == "read":
+        items = view(records(posts), args[0])
+        if items:
+            append(reads, {"finding": "read", "from": args[0], "count": len(items)})
+        print(NOTICE)
+        for item in items:
+            print(json.dumps(item, ensure_ascii=False))
+
+
+def valid_post(row):
+    try:
+        data = json.loads(row["text"])
+        return (data.get("finding") == "posted" and post(data["fact"], data["source"])
+                and re.fullmatch(r"[A-Za-z0-9._-]{1,128}", row["from"]))
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return False
 
 
 def main(op, *args):
@@ -78,15 +205,17 @@ def main(op, *args):
         return 0 if roles(sys.stdin.buffer.read().decode("utf-8")) else 1
     if op == "post":
         print(json.dumps(post(*args), ensure_ascii=False))
-    elif op == "read":
-        print(NOTICE)
-        for item in view(records(Path(args[0])), args[1]):
-            print(json.dumps(item, ensure_ascii=False))
+    elif op == "peers":
+        peers(json.load(sys.stdin), args[0])
+    elif op == "eligible":
+        return int(bool(independent(json.load(sys.stdin))))
+    else:
+        mailbox(op, *args)
     return 0
 
 
 if __name__ == "__main__":
     try:
         sys.exit(main(*sys.argv[1:]))
-    except (ValueError, OSError) as error:
+    except (ValueError, OSError, StopIteration, KeyError, TypeError, AttributeError) as error:
         sys.exit(str(error))
