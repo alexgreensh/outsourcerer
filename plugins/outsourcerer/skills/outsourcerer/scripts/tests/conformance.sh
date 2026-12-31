@@ -494,14 +494,14 @@ if [ -n "${OSRC_TEST_BASH:-}" ]; then
     echo "test TMPDIR: $TMPDIR -> $_conf_tmp_real"
   fi
 fi
-# Under /tmp on purpose: macOS refuses socket paths over 104 bytes and its TMPDIR takes 57 of them.
-_conf_tmux_dir="$(mktemp -d "$(cd /tmp && pwd -P)/osrc-ct.XXXXXX")" || { echo "FAIL: mktemp for the tmux sandbox"; exit 1; }
-[ -d "$_conf_tmux_dir" ] || { echo "FAIL: tmux sandbox missing"; exit 1; }
 # A PATH shim routes EVERY tmux call a suite makes — its own and the engine's — onto a private
 # named socket inside that suite's TMUX_TMPDIR, so kill-server can never reach the developer's
 # real server even if TMUX leaks into a suite. Suites that fake tmux still win: they prepend
 # their own fake-bin to PATH inside the suite.
 _conf_shim_dir="$(mktemp -d "${TMPDIR%/}/osrc-conf-shim.XXXXXX")" || { echo "FAIL: mktemp for the tmux shim"; exit 1; }
+# Under /tmp on purpose: macOS refuses socket paths over 104 bytes and its TMPDIR takes 57 of them.
+_conf_tmux_dir="$(mktemp -d /tmp/osrc-ct.XXXXXX)" || { rm -rf "$_conf_shim_dir"; echo "FAIL: mktemp for the tmux sandbox"; exit 1; }
+[ -d "$_conf_tmux_dir" ] || { echo "FAIL: tmux sandbox missing"; exit 1; }
 _conf_tmux_real="$(command -v tmux 2>/dev/null || true)"
 if [ -n "$_conf_tmux_real" ]; then
   printf '#!/bin/sh\nexec "%s" -L osrc-test-%s "$@"\n' "$_conf_tmux_real" "$$" > "$_conf_shim_dir/tmux"
