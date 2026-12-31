@@ -390,9 +390,8 @@ EOF
 # (`tail * -f*`), because the glob needs the literal space either way. A `^` flag is
 # first-word only (`ps eaux`: BSD env cluster; `ps -o etime` must not ask); a `~` flag
 # is later-word only. ps -E is pinned to positions a piped `grep -E` cannot reach, in
-# case Claude matches the whole line rather than each pipe segment. Known gap:
-# a flag fused into a cluster (`tail -qf`, `fd -Hx`) is not caught; it never was for
-# most of these, and the substring form cost real lanes a human stop for nothing.
+# case Claude matches the whole line rather than each pipe segment. The Bash hook
+# checks clusters like `tail -qf` and `fd -Hx` so globs need not match flag text in values.
 _osrc_perm_ask_rules() {
   # No rule starts with a bare `*`: that shape matched flag text inside quotes too
   # (`sed 's/--out//'`). Each flag is tied to the allowed commands that take it.
@@ -461,12 +460,15 @@ _osrc_perm_colon_families() {
     'pnpm run test' 'pnpm run lint' 'pnpm run build' 'pnpm run typecheck' 'pnpm run check'
 }
 
+# Resolve while sourcing, before a session changes its working directory.
+_OSRC_PERM_ASK_HOOK="$(cd -P -- "$(dirname -- "$BASH_SOURCE")" && pwd)/perm_ask_hook.py"
+
 # _osrc_perm_claude_args -> --allowedTools rules + --settings ask-list for `claude` safe mode.
 # Rule syntax per code.claude.com/docs/en/permissions: `Bash(<prefix>)` exact,
 # `Bash(<prefix> *)` prefix+args; `Edit(./**)`/`Write(./**)` scope file edits to the
 # session workdir (cwd). Read/Grep/Glob are always-safe tool names.
 _osrc_perm_claude_args() {
-  local p s a asks=''
+  local p s a asks='' hooks=''
   printf '%s\n' '--allowedTools' 'Read' 'Grep' 'Glob' 'Edit(./**)' 'Write(./**)'
   while IFS= read -r p; do
     [ -n "$p" ] || continue
@@ -483,7 +485,20 @@ _osrc_perm_claude_args() {
     asks="$asks\"$a\","
   done < <(_osrc_perm_ask_patterns)
   asks="${asks%,}"
-  printf '{"permissions":{"ask":[%s]}}\n' "$asks"
+  if [ -f "$_OSRC_PERM_ASK_HOOK" ] && [ -r "$_OSRC_PERM_ASK_HOOK" ] && command -v python3 >/dev/null 2>&1; then
+    hooks="$(python3 -I -c '
+import json, shlex, sys
+cmd = "python3 -I " + shlex.quote(sys.argv[1])
+rule = {"matcher": "Bash", "hooks": [{"type": "command", "command": cmd}]}
+print(json.dumps({"PreToolUse": [rule]}))
+' "$_OSRC_PERM_ASK_HOOK" 2>/dev/null)" || hooks=''
+  fi
+  if [ -n "$hooks" ]; then
+    printf '{"permissions":{"ask":[%s]},"hooks":%s}\n' "$asks" "$hooks"
+  else
+    printf '%s\n' 'safe mode: python3 or perm_ask_hook.py unavailable, fused flags are not covered' >&2
+    printf '{"permissions":{"ask":[%s]}}\n' "$asks"
+  fi
 }
 
 # _osrc_perm_gemini_args <workdir> -> --approval-mode auto_edit only: gemini-cli's edit
