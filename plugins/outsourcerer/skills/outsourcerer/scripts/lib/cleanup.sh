@@ -153,7 +153,7 @@ _osrc_job_collected() {
 # macOS lsof returns 1 even when it lists files, so the exit code is useless: the
 # listing itself is the signal (empty stdout = nothing open, any row = busy).
 # Directories use `lsof +D`; plain files `lsof --` (lsof +D on a file only warns).
-# Warnings also block removal. "Clear" needs proof that lsof ran to the end: the
+# -w drops the notes about unrelated mounts that lsof prints on many Linux machines. Errors block removal. "Clear" needs proof that lsof ran to the end: the
 # wrapped command prints a sentinel line with lsof's rc after it, and the capture must
 # end with it. _timeout's own rc cannot tell (it returns 1 when it cannot even make its
 # capture file, e.g. a full or unwritable OSRC_HOME), so no sentinel = cannot verify.
@@ -161,7 +161,7 @@ _osrc_lsof_busy() {
   have lsof 2>/dev/null || return 2
   local out flag=--
   [ -d "$1" ] && flag=+D
-  out="$(_timeout "${OSRC_CLEANUP_LSOF_TIMEOUT:-25}" bash -c 'lsof "$1" "$2" 2>&1; echo "__osrc_lsof_rc=$?"' _ "$flag" "$1")" || return 2
+  out="$(_timeout "${OSRC_CLEANUP_LSOF_TIMEOUT:-25}" bash -c 'lsof -w "$1" "$2" 2>&1; echo "__osrc_lsof_rc=$?"' _ "$flag" "$1")" || return 2
   case "${out##*$'\n'}" in __osrc_lsof_rc=0|__osrc_lsof_rc=1) : ;; *) return 2 ;; esac
   case "$out" in *$'\n'*) return 0 ;; esac   # any row before the sentinel = busy
   return 1
@@ -824,7 +824,7 @@ _cmd_cleanup_target() {
   fi
   if [ "$force" != 1 ]; then
     token="$(_osrc_cleanup_guard pin "$path")" || return 1
-    _osrc_files_clear "$path" || { echo "cleanup: open files or check failed for $path" >&2; return 1; }
+    _osrc_files_clear "$path" optional || { echo "cleanup: open files or check failed for $path" >&2; return 1; }
   fi
   _osrc_cleanup_target_refuses || return 1
   [ "$force" = 1 ] || [ -n "$tip" ] || return 1
@@ -952,7 +952,7 @@ cmd_gc() {
     if [ "$mtime" -lt "$cutoff" ]; then
       local owner="${d##*/}"
       if ! token="$(_osrc_cleanup_guard pin "$d")" || ! _osrc_job_collected "$owner" ||
-         ! _osrc_files_clear "$d" || _osrc_wt_receipt_live "$d"; then
+         ! _osrc_files_clear "$d" optional || _osrc_wt_receipt_live "$d"; then
         skipped=$((skipped+1)); continue
       fi
       if ! warning="$(_osrc_folder preserve-job "$owner" ${skip_trim:+--skip-trim} 2>&1)"; then

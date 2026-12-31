@@ -1,6 +1,30 @@
 # Shared checks for manifest cleanup, gc and disk pressure.
 _osrc_cleanup_guard() {
+  if [ "${OSRC_PLATFORM:-}" = windows ]; then _osrc_cleanup_guard_windows "$@"; return; fi
   python3 -I "$_OSRC_FACTORY_DIR/lib/cleanup_guard.py" "$OSRC_HOME" "$@"
+}
+
+# Git Bash has no directory handles or flock for the Python checks. Nothing is removed automatically there
+# except old job records: links and .DO-NOT-DELETE are still refused.
+_osrc_cleanup_guard_windows() { # <action> <path> [...]
+  local d
+  case "$1" in
+    lock) return 0 ;;
+    record) jq -cn --arg p "$2" --arg k "$3" --arg s "$4" --arg r "$5" --argjson t "$(date +%s)" \
+      '{path:$p,kind:$k,session:$s,repo:$r,ts:$t}' >> "$OSRC_HOME/created.jsonl" 2>/dev/null; return ;;
+    mtime) d="$(find "$2" -exec stat -c %Y {} + 2>/dev/null | sort -n | tail -n 1)"; [ -n "$d" ] && printf '%s\n' "$d"; return ;;
+  esac
+  d="${2%/}"; [ ! -L "$d" ] || return 1
+  while [ -n "$d" ]; do
+    [ ! -e "$d/.DO-NOT-DELETE" ] || { echo "protected by .DO-NOT-DELETE" >&2; return 1; }
+    case "$d" in */*) d="${d%/*}" ;; *) break ;; esac
+  done
+  case "$1" in
+    pin) [ -e "$2" ] && printf 'windows\n' ;;
+    remove|gc) case "${2%/}" in "$OSRC_HOME"/?*) rm -rf "${2%/}" 2>/dev/null; [ ! -e "${2%/}" ] ;; *) return 1 ;; esac ;;
+    holds|worktree) return 0 ;;
+    *) return 1 ;;
+  esac
 }
 
 _osrc_cleanup_locked() (
@@ -19,10 +43,12 @@ _osrc_cleanup_locked() (
 
 _osrc_path_newest_mtime() { _osrc_cleanup_guard mtime "$1" 2>/dev/null; }
 
-_osrc_files_clear() {
+# "optional": a machine without lsof cannot answer. A lane the user named and a job record whose job has
+# ended may still go then. Everything else needs the proof.
+_osrc_files_clear() { # <path> [optional]
   local rc=0
   _osrc_lsof_busy "$1" || rc=$?
-  [ "$rc" = 1 ]
+  [ "$rc" = 1 ] || { [ "${2:-}" = optional ] && [ "$rc" = 2 ] && ! have lsof; }
 }
 
 _osrc_drop_branch() {

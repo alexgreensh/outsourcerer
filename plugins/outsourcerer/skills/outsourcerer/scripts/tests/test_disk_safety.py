@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -130,9 +131,9 @@ class DiskSafety(unittest.TestCase):
         (group / "members.tsv").write_text("lane\tmember\n")
         (group / "manifest.txt").write_text("provider=x count=1 cwd=here\n")
         self.status.write_text("running\n")
-        self.assertEqual(self.shell("_owned_live_state group"), "live")
+        self.assertEqual(self.shell("_osrc_owner_state group"), "live")
         self.status.write_text("done\n")
-        self.assertEqual(self.shell("_owned_live_state group"), "done")
+        self.assertEqual(self.shell("_osrc_owner_state group"), "done")
 
     def test_resumable_lane(self):
         self.lane()
@@ -195,6 +196,50 @@ class DiskSafety(unittest.TestCase):
         for name in ("alias", "open", "uncollected"):
             with self.subTest(name=name):
                 self.assertTrue((self.job.parent / name).is_dir())
+
+    def old_job(self, name):
+        folder = self.job.parent / name
+        folder.mkdir()
+        (folder / "status").write_text("done")
+        for p in (folder / "status", folder):
+            os.utime(p, (100, 100))
+        return folder
+
+    def test_gc_without_lsof(self):
+        old = self.old_job("old")
+        self.shell('_osrc_lsof_busy() { return 2; }; cmd_gc')
+        self.assertTrue(old.exists())    # lsof is there and could not answer
+        self.shell('have() { [ "$1" != lsof ]; }; _osrc_lsof_busy() { return 2; }; cmd_gc')
+        self.assertFalse(old.exists())
+
+    def test_git_bash(self):
+        old, held = self.old_job("old"), self.old_job("held")
+        (held / ".DO-NOT-DELETE").touch()
+        link = self.job.parent / "alias"
+        link.symlink_to(held)
+        self.shell('OSRC_PLATFORM=windows; have() { [ "$1" != lsof ]; }; _osrc_lsof_busy() { return 2; }; cmd_gc')
+        self.assertFalse(old.exists())
+        self.assertTrue(held.is_dir() and link.is_symlink())
+        self.shell('OSRC_PLATFORM=windows; _osrc_created_record "$1" job lane', str(held))
+        self.assertEqual(json.loads((self.home / "created.jsonl").read_text())["path"], str(held))
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.shell('OSRC_PLATFORM=windows; _osrc_cleanup_guard remove "$1" windows', str(self.repo))
+        self.assertTrue(self.repo.exists())
+
+    def test_stopped_loop_is_not_running(self):
+        loop = self.home / "loops/stopped"
+        loop.mkdir(parents=True)
+        (loop / "state").write_text("max_turns")
+        self.assertEqual(self.shell("_osrc_owner_state stopped"), "live")    # cleanup keeps its files
+        self.assertEqual(self.shell("_owned_live_state stopped"), "gone")    # the hub and stop hook see no work
+
+    @unittest.skipUnless(shutil.which("lsof"), "needs lsof")
+    def test_real_lsof(self):
+        body = (LIB / "cleanup.sh").read_text().split("_osrc_lsof_busy() {", 1)[1].split("\n}\n", 1)[0]
+        check = "_osrc_lsof_busy() {" + body + '\n}\n_osrc_files_clear "$1" && echo clear || echo busy'
+        self.assertEqual(self.shell(check, str(self.job)), "clear")
+        with self.status.open():
+            self.assertEqual(self.shell(check, str(self.job)), "busy")
 
     def test_swap(self):
         self.lane()
