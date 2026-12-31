@@ -11127,19 +11127,8 @@ cmd_classify() {
   fi
 }
 
-# _explain_redact : stdin -> stdout with credential/token patterns redacted. Logs can carry
-# credentials or task data, so the explain evidence excerpt NEVER prints raw log lines. There is
-# no shared redaction helper in this script, so this is the minimum key/token scrub. Portable
-# (no GNU-only sed flags): case-insensitivity on the keyword is handled via per-letter brackets.
 _explain_redact() {
-  sed -E \
-    -e 's/sk-[A-Za-z0-9_-]{8,}/[REDACTED-KEY]/g' \
-    -e 's/Bearer [A-Za-z0-9._~+\/=-]{8,}/[REDACTED-BEARER]/g' \
-    -e 's/xox[bp]-[A-Za-z0-9-]{8,}/[REDACTED-SLACK]/g' \
-    -e 's/gh[pousr]_[A-Za-z0-9]{8,}/[REDACTED-GITHUB]/g' \
-    -e 's/AKIA[0-9A-Z]{16}/[REDACTED-AWS]/g' \
-    -e 's#([a-zA-Z][a-zA-Z0-9+.-]*://)[^/:@[:space:]]+:[^/@[:space:]]+@#\1[REDACTED-AUTH]@#g' \
-    -e 's/([Aa][Pp][Ii][-_]?[Kk][Ee][Yy]|[Tt][Oo][Kk][Ee][Nn]|[Ss][Ee][Cc][Rr][Ee][Tt]|[Pp][Aa][Ss][Ss]([Ww][Oo][Rr][Dd]|[Ww][Dd])?|[Aa][Uu][Tt][Hh][Oo][Rr][Ii][Zz][Aa][Tt][Ii][Oo][Nn])([[:space:]]*[=:][[:space:]]*"?)([^[:space:]"]{4,})/\1\3[REDACTED]/g'
+  python3 -I "$_OSRC_FACTORY_DIR/lib/secret_rules.py"
 }
 
 # _explain_evidence <log> -> print a SANITIZED excerpt (line numbers + redacted text) of the
@@ -11422,7 +11411,7 @@ cmd_result() {
   # out.log and wastes IO. rc reflects the capture's status so a vanished file still surfaces nonzero.
   if [ -s "$jd/last.txt" ]; then shown="$(cat "$jd/last.txt")" || rc=$?
   else shown="$(tail -n 40 "$jd/out.log" 2>/dev/null)" || rc=$?; fi
-  printf '%s' "$shown"
+  printf '%s' "$shown" || rc=$?
   # An empty-output failure intentionally has no delegate payload to print. Surface its recorded
   # reason here rather than making `result` look like a successful empty response.
   if [ "$(cat "$jd/reason" 2>/dev/null || true)" = "empty-output" ]; then
@@ -17713,11 +17702,11 @@ main() {
     yolo)        route_delegate "dangerous" "$cmd" "$@" ;;
     bg)          _osrc_hub_daily_hint; cmd_bg "$@" ;;                            # background: detach a supervised job, print id
     plan) _factory_global_flags "$@"; set -- ${_FGF_ARGS[@]+"${_FGF_ARGS[@]}"}; cmd_plan "$@" ;;                          # factory: durable plan graph (plan new|ls|show|use|rm|run)
-    task) _factory_global_flags "$@"; set -- ${_FGF_ARGS[@]+"${_FGF_ARGS[@]}"}; cmd_task "$@" ;;                          # factory: tasks in a plan (add|ls|show|ready|start|hold|release|done|fail|cancel|retry)
+    task) _factory_global_flags "$@"; set -- ${_FGF_ARGS[@]+"${_FGF_ARGS[@]}"}; _sv_result_command task cmd_task "$@" ;;                          # factory: tasks in a plan (add|ls|show|ready|start|hold|release|done|fail|cancel|retry)
     fanout)      cmd_fanout "$@" ;;                        # parallel N-way multi-subagent (+ status|wait|collect|list)
     fleet)       [ "${1:-}" != name ] || _cloud_ack_commit_flag; cmd_fleet "$@" ;;                         # unified managed + independent Claude Code fleet
     crew)        cmd_crew "$@" ;;                          # transactional write-swarm: fanout --worktree edit -> grade -> revert-or-promote
-    land) _factory_global_flags "$@"; set -- ${_FGF_ARGS[@]+"${_FGF_ARGS[@]}"}; cmd_land "$@" ;;                          # merge gate: done contract -> serialized no-ff merge -> re-check -> ff target (factory-land.sh)
+    land) _factory_global_flags "$@"; set -- ${_FGF_ARGS[@]+"${_FGF_ARGS[@]}"}; _sv_result_command land cmd_land "$@" ;;                          # merge gate: done contract -> serialized no-ff merge -> re-check -> ff target (factory-land.sh)
     loop)        _cloud_ack_commit_flag; cmd_loop "$@" ;;                          # bounded delegate->check->retry loops (loop verify | loop escalate); recipes in references/loops.md
     flow) _factory_global_flags "$@"; set -- ${_FGF_ARGS[@]+"${_FGF_ARGS[@]}"}; cmd_flow "$@" ;;                          # factory flows: ls | show <name> | run <name> --var k=v (factory-flow.sh)
     status)      cmd_status "$@" ;;                        # job table / one job's state
@@ -17733,12 +17722,12 @@ main() {
     stop-guard)  cmd_stop_guard "$@" ;;                  # Claude Code Stop hook: block a turn end while owned runs have no waiter (#48)
     adopt)       cmd_adopt "$@" ;;                        # session handover: move another session's owned targets here (adopt --list | adopt <old-sid>)
     handover)    cmd_handover "$@" ;;                     # write the markdown brief a fresh session picks this fleet up with [--out FILE]
-    boost) cmd_boost "$@" ;; notify) cmd_notify "$@" ;; lane) cmd_lane "$@" ;; review) cmd_review "$@" ;; guards) cmd_guards "$@" ;; proof) cmd_proof "$@" ;;   # remote lanes, reviewer queue, diff guards, proof files (lib/remote.sh, review.sh, guards.sh, proof.sh)
+    boost) cmd_boost "$@" ;; notify) cmd_notify "$@" ;; lane) cmd_lane "$@" ;; review) _sv_result_command review cmd_review "$@" ;; guards) cmd_guards "$@" ;; proof) cmd_proof "$@" ;;   # remote lanes, reviewer queue, diff guards, proof files (lib/remote.sh, review.sh, guards.sh, proof.sh)
     team)        osrc_team "$@" ;; lease) osrc_lease "$@" ;; resume) _t3_resume_or_cashcap "$@" ;;   # team score (tests passed - token-cost penalty); file leases (lib/lease.sh)
     wait)        cmd_wait "$@" ;;                          # BLOCK until a job is terminal; honest exit code (0 done|done?, 3 blocked|permission-blocked, 1 other failure, 124 --for elapsed while live)
-    result)      cmd_result "$@" ;;                        # print a job's final message (last.txt)
+    result)      _sv_result_command result cmd_result "$@" ;;                        # print a job's final message (last.txt)
     logs)        cmd_logs "$@" ;;                          # tail a job's raw log (forensics only)
-    cancel)      if _machine_exists "${1:-}"; then _machine_show cancel "$1"; else cmd_cancel "$@"; fi ;;
+    cancel)      _sv_result_command cancel _sv_cancel "$@" ;;
     cleanup)     cmd_cleanup "$@" ;;                       # manifest dry run; <id> [--force] removes a worktree; --apply/--ack
     disk)        _osrc_disk_dispatch "$@" ;;
     gc)          cmd_gc "$@" ;;                            # remove old completed job dirs (gc --older-than DAYS)

@@ -11,6 +11,8 @@ WORD = r"([a-z][a-z_-]*\??)"
 JSON_STATE = r'(?<!check)\.state *= *\\?"' + WORD + r'\\?"'
 # How each machine writes its state in the code.
 WRITES = {
+    "result": (r'state="(pending)"|\["state"\] = "(read)"|(?P<handled>del records\[key\])'),
+    "task_clock": r'(?P<waiting>"ready_since": min\()|(?P<inactive>if reason == "ready" else None)',
     "survival": r'\["state"\] = "' + WORD + '"',
     "fleet_main": r'_main_state ' + WORD + r'|(?P<expired>keep = retained_mains\(mains\))',
     "fleet_message": r'_main_receipt ' + WORD + r'|(?P<expired>os\.unlink\(path\))',
@@ -109,7 +111,7 @@ INSIDE = {"card_life": {"life", "settle"}, "question_life": {"question_left"},
           "loop": {"cmd_loop", "cmd_loop_escalate", "_loop_claim", "_loop_ladder_launch", "_loop_ladder_open"},
           "hub_answer": {"answer_state"}, "project_report": {"cmd_hub_report"}}
 # What a person sees as waiting or working. Each needs an answer to "and when its session ends?".
-SHOWN = {"project_report", "card", "hub_audience", "card_life", "question_life", "orch_view", "main_wait",
+SHOWN = {"result", "project_report", "card", "hub_audience", "card_life", "question_life", "orch_view", "main_wait",
          "fleet_main", "registry", "job", "task", "review", "lane", "hub_answer",
          "remote_check", "t3", "connection"}
 # Lines that write some machine's state; a file with one must be on the map.

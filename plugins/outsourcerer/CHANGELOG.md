@@ -9,6 +9,10 @@ All notable changes to the Outsourcerer plugin are documented here.
 - **A worker that cannot start for lack of process slots, memory or file descriptors keeps its try.** Confirmed refusals wait 30 seconds, then 60 seconds. The third puts the task on hold.
 - **A request that exceeds the model’s context gets a larger approved fallback or a clear stop.** Paid models still need consent. A full conversation can restart on the same model.
 - **The next free slot goes to the task that unblocks the most unfinished work.** Older tasks win ties and take priority after 30 minutes. `task ready` explains the order.
+- **Supervise shows every finished revision in a batch.** If printing fails, the batch stays available for the next waiter.
+- **Finished results stay visible until handled.** A short reminder returns when you re-arm. Use `supervise --ack <id>` or read the result and then review, retry, land or cancel it. A result you read stops reminding after two hours, an unread one after a week.
+- **Each ready task gets its own waiting time.** Work on another task and repeated failed launches no longer delay the warning.
+- **Diagnostic excerpts and shared findings use the same credential rules.** Both catch passwords given as a separate command argument.
 
 - **A Claude session starts with `--perm safe` again.** Its permission list is longer than tmux accepts in one command, so the session never opened. A long launch command now goes through a private file that removes itself. (#101)
 - **Relaunching a Claude session brings it back.** The old process was stopped and the new one could not start. The new command is now prepared first, and if that fails the running session stays open. (#101)

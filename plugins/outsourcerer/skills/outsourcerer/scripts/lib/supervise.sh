@@ -3,11 +3,12 @@
 #
 #   outsourcerer.sh supervise [--session SID | --all] [--loop] [--watch DIR|FILE ...] [id ...]
 #   outsourcerer.sh supervise --unwatch DIR|FILE
+#   outsourcerer.sh supervise [--session SID] --ack ID   (one pending revision or unique target)
 #   outsourcerer.sh waitfor KEY [options] -- CMD   (register a condition before arming supervise)
 #   outsourcerer.sh supervise --stop [--session SID]   (end running waiters; never pgrep -f them)
 #
 # Blocks until something the current Claude Code session owns ($OSRC_HOME/owners/<sid>/, or the
-# explicit ids) needs the orchestrator, then prints, per CONTRACT.md, one pair per target:
+# explicit ids) needs the orchestrator, then prints a pair for each distinct result:
 #   EVENT <kind> <target-id> <unix-ts> <one-line detail>
 #   NEXT <exact shell command to run> (answer text is a comment, never permission)
 # and exits 0. Kinds, highest priority first: approval question failed poll-failed limit done idle
@@ -312,7 +313,8 @@ _sv_observe() { # <id> <now> [src] [owner]
     SV_H="$h"
     if [ -s "$OSRC_JOBS/$id/t3.json" ] && ! _osrc_job_ended "$st" && _t3_attention "$OSRC_JOBS/$id"; then _sv_state_write "$id"; return 0; fi
     case "$st" in
-      done|'done?') SV_K=done; SV_D="job finished ($st)"; SV_DROP=1 ;;
+      done|'done?') SV_K=done; SV_D="job finished ($st)"; SV_DROP=1
+        [ ! -s "$OSRC_JOBS/$id/last.txt" ] || SV_H="$(cksum < "$OSRC_JOBS/$id/last.txt" | awk '{print $1 "." $2}')" ;;
       blocked|permission-blocked) SV_K=approval; SV_D="headless job ended $st: it hit a permission wall"; SV_DROP=1
         [ "$st" != blocked ] || SV_D="job stopped with a question: $(head -c 200 "$OSRC_JOBS/$id/reason" 2>/dev/null | tr '\n' ' ')"
         case "$(head -c 15 "$OSRC_JOBS/$id/reason" 2>/dev/null)" in cash-cap-parked) SV_K=limit; SV_D="job parked at its cash cap: $(head -c 160 "$OSRC_JOBS/$id/reason" | tr '\n' ' ')" ;; esac ;;
@@ -484,6 +486,7 @@ _sv_emit() { # <id> <now> <src> [owner]
   key="$SV_K:$SV_H"
   _sv_state_read "$id"
   if [ "$SVS_LK" = "$key" ]; then
+    [ "$SV_K" != done ] || return 0   # the pending list owns reminders for this revision
     first="$(_sv_first_seen "$id" "$key" "$SVS_LT")"
     _sv_remind_due "$remind" "$first" "$SVS_LT" "$now" "$SV_H" || return 0
     detail="still unresolved, waiting $(( (now - first) / 60 ))m: $SV_D"
@@ -530,7 +533,7 @@ _sv_remote_poll() { # <src>
         key="$kind:$(printf '%s\n%s' "$detail" "$head" | cksum | awk '{print $1}')"
         _sv_target_lock "remote.$tgt" || { kind=""; continue; }   # another supervise is logging it
         _sv_state_read "remote.$tgt"
-        if [ "$SVS_LK" != "$key" ] || _sv_remind_due "$(_sv_remind_secs "$kind")" "$(_sv_first_seen "remote.$tgt" "$key" "$SVS_LT")" "$SVS_LT" "$now"; then
+        if [ "$SVS_LK" != "$key" ] || { [ "$kind" != done ] && _sv_remind_due "$(_sv_remind_secs "$kind")" "$(_sv_first_seen "remote.$tgt" "$key" "$SVS_LT")" "$SVS_LT" "$now"; }; then
           [ "$SVS_LK" = "$key" ] || _sv_first_seen "remote.$tgt" "$key" "$now" >/dev/null
           owner=""
           case "$tgt" in */*|.|..) ;; *)
@@ -559,7 +562,8 @@ _sv_read_range() { # <file> <from> <to|-> <targets-json> <owner>
   [ -f "$1" ] || return 0
   { if [ "$3" = - ]; then tail -c +"$(( $2 + 1 ))" "$1"; else tail -c +"$(( $2 + 1 ))" "$1" | head -c "$(( $3 - $2 ))"; fi; } 2>/dev/null \
   | jq -r --argjson set "$4" --arg all "${_sv_all:-0}" --arg owner "$5" --argjson since "$(( $(_sv_now) - 86400 ))" '
-    select(type=="object" and .src != "hub-delivered" and .ts >= $since and ($all == "1" or ($owner != "" and .owner == $owner) or (.target as $t | $set | index($t))))
+    select(type=="object" and .src != "hub-delivered" and .ts >= $since and ($all == "1" or ($owner != "" and .owner == $owner)
+      or ((.kind != "done" or (.owner // "") == "" or $owner == "") and (.target as $t | $set | index($t)))))
     | ({approval:1,"approval-not-landed":1,"composer-blocked":1,question:2,failed:3,"poll-failed":3,limit:4,"disk-paused":4,done:5,idle:6,stalled:7,unreviewed:8,drift:9,"watcher-lost":10,approved:11}[.kind] // 12) as $p
     | def f: (. // "" | tostring | gsub("[\t\n\r]";" ")) | if . == "" then "-" else . end;
       [($p|tostring), (.ts|tostring), (.kind|f), (.target|f), (.detail|f), (.next|f),
@@ -705,6 +709,7 @@ _sv_stop_waiters() { # <dir>
 }
 
 cmd_supervise() {
+  local ack=""
   local _sv_stop=0 _sv_all=0 scope="" sid="" ids="" once=0 loop=0 rearm rc watches="" unwatch="" w wid auto="" kind _SV_SIDE_KEY=""
   # A signal before the worker starts must still print the failure line, never exit silently.
   trap '_sv_fail "killed by a signal before it armed" "$SCRIPT_PATH supervise"; exit 2' TERM INT HUP
@@ -713,6 +718,8 @@ cmd_supervise() {
       --session) sid="$(_owner_sid "${2:-}")"; shift 2 ;;
       --session=*) sid="$(_owner_sid "${1#--session=}")"; shift ;;
       --all) _sv_all=1; shift ;;
+      --ack) [ -n "${2:-}" ] && [ -z "$ack" ] || { echo "supervise --ack needs one id" >&2; return 2; }
+        ack="$2"; shift 2 ;;
       --once) once=1; shift ;;
       --loop) { [ -p /dev/stdout ] || [ -t 1 ]; } && loop=1; shift ;;   # into a file nobody reads: plain supervise, whose exit wakes the agent
       --auto|--auto=*)
@@ -739,6 +746,11 @@ $w" ;;
     [ -n "$sid" ] || sid="$(_owner_sid)"
     scope="${sid:+ --session $sid}"
     _SV_SIDE_KEY="$(_sv_side_key "$sid")" && printf '[outsourcerer] supervise: %s is another session; watching it on the side, its own waiter is left alone\n' "$sid" >&2
+  fi
+  if [ -n "$ack" ]; then
+    [ -n "$sid$ids" ] || [ "$_sv_all" = 1 ] || { echo "supervise --ack needs a session or target" >&2; return 2; }
+    _sv_pending_update "$OSRC_HOME/supervise/$(_sv_waiter_key "$sid" "${ids# }")" ack "$ack"
+    return $?
   fi
   if [ "$_sv_stop" = 1 ]; then
     if [ "$_sv_all" = 1 ]; then _sv_stop_waiters "$OSRC_HOME/supervise/@all"; return 0; fi
@@ -805,8 +817,7 @@ _sv_main() { # <sid> <once> [ids...]
   local sid="$1" once="$2"; shift 2
   local explicit="$*" seen="" pend=0 key dir cursor size targets tj now poll settle first="" maxs t0 id out=0 new nl idle_list stopped_list="" asking ansbad=""
   local scope="${scope:-${sid:+ --session $sid}}" fowner gen cgen older="" real f armed ledger drc newer head rc
-  key="${_SV_SIDE_KEY:-${sid:-ids-$(printf '%s' "$explicit" | cksum | awk '{print $1}')}}"
-  [ "${_sv_all:-0}" = 0 ] || key="@all"
+  key="$(_sv_waiter_key "$sid" "$explicit")"
   dir="$OSRC_HOME/supervise/$key"; mkdir -p "$dir" "$(_sv_lanes)" || exit 1
   ledger="$dir/delivered"   # per orchestrator key: sid-less explicit-id runs get their own
   armed="$dir/armed.$$"; _SV_HELD=""; _SV_MAIN_DIR="$dir"
@@ -825,6 +836,9 @@ _sv_main() { # <sid> <once> [ids...]
   read -r cursor cgen 2>/dev/null < "$dir/cursor"; cursor="$(_sv_num "${cursor:-}" 0)"
   gen="$(_sv_num "$(cat "$(_sv_lanes)/events.gen" 2>/dev/null)" 0)"; cgen="$(_sv_num "${cgen:-}" "$gen")"
   t0="$(_sv_now)"
+  if [ -s "$dir/pending.json" ]; then
+    _sv_pending "$dir" show "$t0" "$SCRIPT_PATH" "$scope" "$explicit" || exit 4
+  fi
   while :; do
     now="$(_sv_now)"
     if newer="$(_sv_superseded "$dir")"; then _sv_superseded_exit "$newer"; fi
@@ -865,7 +879,7 @@ _sv_main() { # <sid> <once> [ids...]
     else targets="$(ls -1 "$OSRC_HOME/owners/$sid" 2>/dev/null | tr '\n' ' ')"; fi
     out="$asking"; pend=0; idle_list=""; stopped_list=""
     for id in $targets; do
-      _sv_observe_emit "$id" "$now" supervise "$sid"
+      _sv_observe_emit "$id" "$now" supervise "$sid" || { SV_DROP=0; SV_OUT=1; SV_PEND=1; }
       [ "$SV_OUT" = 1 ] && out=1
       [ "$SV_PEND" = 1 ] && pend=1
       [ "$SV_K" = idle ] && idle_list="$idle_list $id"
@@ -898,7 +912,7 @@ _sv_main() { # <sid> <once> [ids...]
       [ -n "$first" ] || first="$now"
       # Settle only while some target could still produce an event (working / not yet confirmed).
       if [ $(( now - first )) -ge "$settle" ] || [ "$pend" = 0 ]; then
-        # One pair per target; a row a concurrent supervise printed meanwhile is not printed again.
+        # Recheck receipts under the lock before emitting any part of this batch.
         _SV_DIR="$dir" _sv_deliver "$ledger" "$new" batch; drc=$?
         case "$drc" in
           0) _sv_approval_summary "$new"; printf '%s %s\n' "$size" "$gen" > "$dir/cursor"
@@ -907,6 +921,7 @@ _sv_main() { # <sid> <once> [ids...]
              exit 0 ;;
           1) first=""; older=""; cursor="$size"; printf '%s %s\n' "$size" "$gen" > "$dir/cursor" ;;   # all delivered elsewhere
           3) _sv_superseded_exit "$(_sv_superseded "$dir")" ;;
+          4) exit 4 ;;   # output or receipt failed, leave the cursor for the next waiter
           *) : ;;   # ledger busy (rc 2): keep the cursor and the batch, deliver on the next poll
         esac
       fi
@@ -915,9 +930,10 @@ _sv_main() { # <sid> <once> [ids...]
       head="$(printf 'EVENT done all %s no owned live work (%s target(s) settled%s%s)\nNEXT %s fleet ls' "$now" "$nl" "${idle_list:+; idle:$idle_list}" "${stopped_list:+; stopped:$stopped_list}" "$SCRIPT_PATH")"
       drc=1; [ -z "$new" ] || { _SV_DIR="$dir" _SV_HEAD="$head" _sv_deliver "$ledger" "$new" all; drc=$?; }
       case "$drc" in
-        0|1) [ "$drc" = 0 ] || printf '%s\n' "$head"   # rc 0 printed the head with the rows
+        0|1) [ "$drc" = 0 ] || printf '%s\n' "$head" || exit 4
              _sv_approval_summary "$new"; printf '%s %s\n' "$size" "$gen" > "$dir/cursor"; exit 0 ;;
         3) _sv_superseded_exit "$(_sv_superseded "$dir")" ;;
+        4) exit 4 ;;
       esac   # rc 2, ledger busy: nothing printed, cursor kept; try again on the next poll
     fi
     if [ "$once" = 1 ] && [ -z "$first" ]; then exit 1; fi
