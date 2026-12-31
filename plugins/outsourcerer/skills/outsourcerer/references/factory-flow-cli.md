@@ -2,7 +2,7 @@
 
 Source: `scripts/factory-flow.sh`. Tests: `scripts/tests/test_factory_flow.sh` and `test_factory_flow_l5.sh`.
 
-## `plan start <plan> <tasks-file|-> [--goal "..."] [--max-parallel N] [--run] [--share-findings|--no-share-findings] [--differ[=KIND]] [--dry-run]`
+## `plan start <plan> <tasks-file|-> [--goal "..."] [--max-parallel N] [--cash-cap N] [--run] [--share-findings|--no-share-findings] [--differ[=KIND]] [--dry-run]`
 
 The one entry from a list of tasks to a running plan. One task per line; blank lines and `#` lines are skipped:
 
@@ -10,6 +10,32 @@ The one entry from a list of tasks to a running plan. One task per line; blank l
 <key> | <what to do> [| after=k1,k2] [| files=a/b.sh,docs/] [| shape=ship|scout] [| verb=...] [| model=...]
       [| provider=...] [| judge=true|false] [| independent=true|false] [| share=on|off] [| check="cmd"] [| retries=N] [| hold=question [| default=answer | until=+2h] [| risk=paid]]
 ```
+
+To check a split, put an optional item list before the tasks.
+
+```
+items: main page, "cart, mobile", checkout
+home | Check navigation | covers=main page
+buy | Test payment flows | covers="cart, mobile", checkout
+```
+
+`items: @scope.csv` reads one or more comma-separated items per line relative
+to the task list, or the working directory for stdin. Quote names containing
+commas. Surrounding spaces are trimmed. Missing and unknown items stop even
+a dry run. Repeated assignments name both workers and allow the plan to run.
+`plan status` counts each item once and marks it finished when any assigned
+task is done. Workers see their assignments in their briefs.
+
+`plan start shop tasks.txt --cash-cap 5` saves a $5 total launch limit.
+The plan reserves the remaining cash for one worker at a time, even when
+`--max-parallel` is higher. A running worker can spend past the limit and
+will finish normally. All launches, including manual starts and retries,
+use the same balance. Rerunning without a cap keeps the saved limit.
+
+At or above the limit the scheduler holds ready work and returns 3 once
+running work settles. Raise the total with `plan start shop tasks.txt --cash-cap 8`.
+If a price is missing or estimated, check the affected jobs' receipts in
+`$OSRC_HOME/ledger.jsonl` and run `plan run shop` once actual prices are available.
 
 - Eligible workers can [share checked facts](parallel-and-fanout.md#share-findings-across-different-tasks).
   Use `plan share <plan> on|off|auto` to change the saved choice. `share=off` excludes one task.

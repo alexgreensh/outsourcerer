@@ -27,8 +27,6 @@
 
 # ---------------------------------------------------------------- basics
 
-# Native Windows jq emits CRLF. Preserve jq's exit status as well as normalized text.
-# Plan sharing lives in lib/; load it here when this file is used without outsourcerer.sh.
 if ! declare -F _finding_plan_status >/dev/null 2>&1; then
   _ft_lib="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib"
   . "$_ft_lib/findings.sh"; . "$_ft_lib/finding-policy.sh"; . "$_ft_lib/finding-plan.sh"; unset _ft_lib
@@ -65,7 +63,7 @@ _task_id_ok() {
 
 _plan_dir() { printf '%s/%s' "$(_plans_root)" "$1"; }
 
-for _ft_l in plan-current provider-alias attempts rules factory-dispatch review-revisions; do [ ! -r "$(dirname "${BASH_SOURCE[0]}")/lib/$_ft_l.sh" ] || . "$(dirname "${BASH_SOURCE[0]}")/lib/$_ft_l.sh"; done; unset _ft_l   # _plan_current (per owner), _osrc_provider_alias
+for _ft_l in plan-records plan-current provider-alias attempts rules factory-dispatch review-revisions; do [ ! -r "$(dirname "${BASH_SOURCE[0]}")/lib/$_ft_l.sh" ] || . "$(dirname "${BASH_SOURCE[0]}")/lib/$_ft_l.sh"; done; unset _ft_l   # _plan_current (per owner), _osrc_provider_alias
 
 # _plan_resolve [plan] -> the plan name to use: the argument, else the current plan. Dies with a
 # next step when neither names an existing plan.
@@ -386,6 +384,7 @@ _task_new() {
   done
   [ -z "$bad" ] || { echo "outsourcerer: '${bad# }' is not a task id (they look like t1, t2, ...)." >&2; return 1; }
   _plan_lock "$plan" || return 1
+  _plan_save_options "$plan" || { _plan_unlock "$plan"; return 1; }
   for f in "$(_plan_dir "$plan")"/tasks/t*.json "$(_plan_dir "$plan")"/tasks/t*; do
     [ -e "$f" ] || continue
     n="${f##*/}"; n="${n%.json}"; n="${n#t}"
@@ -442,10 +441,7 @@ _task_output_path() {
   return 1
 }
 
-# _task_brief <plan> <tid> -> write tasks/<tid>/brief.md and print its path. This is the ONLY context
-# a worker gets beyond the repo, so it carries: the plan goal, the task, the spec, the done rules,
-# every direct dependency's result (bounded, with the path to the full text), and the captain's
-# decisions. Complete but bounded, so a brief never balloons whatever the inputs hold: spec inline up
+# _task_brief <plan> <tid> writes the worker's bounded context. Spec inline up
 # to 64KB (else linked), the prompt 32KB, the goal 2KB, each dependency's summary 2KB and output 4KB,
 # each captain answer 4KB, and at most OSRC_BRIEF_MAX_DEPS (12) dependency sections; the rest are
 # listed by id with where their reports live. Every cut says where the full text is.
@@ -481,6 +477,7 @@ _task_brief() {
     fi
     printf 'Task type: %s\n\n' "$( [ "$shape" = ship ] && echo 'ship (you change code and commit it)' || echo 'scout (you investigate and write up; you change nothing)')"
     printf '## Your task\n\n%s\n\n' "$prompt"
+    _plan_brief_items
     if [ -n "$spec" ]; then
       printf '## Spec\n\n'
       if [ -f "$spec" ]; then
@@ -559,11 +556,7 @@ _task_brief() {
   printf '%s\n' "$brief"
 }
 
-# ---------------------------------------------------------------- dispatch
-
-# _task_bg_launch <workdir> <cmd_bg args...> -> job id on stdout. The one seam between the factory
-# and the existing bg machinery; tests override it so no real delegate runs. The caller has already
-# exported OSRC_WORKTREE / OSRC_WORKTREE_BASE / OSRC_TASK_REF in this subshell.
+# Launch seam for factory tests. The caller exports the worktree and task reference.
 _task_bg_launch() {
   local wd="$1"; shift
   cd "$wd" 2>/dev/null || { echo "outsourcerer: cannot enter $wd" >&2; return 1; }
@@ -644,6 +637,7 @@ _task_claim_locked() {
     _factory_self_pid "$(_plan_dir "$plan")"
     claimer="$_FACTORY_SELF_PID $(_pid_start_identity "$_FACTORY_SELF_PID" 2>/dev/null)"
   fi
+  _plan_can_claim "$plan" || return 1
   local review='{}'
   if _ft_jq -e '.require_verdict == true' <<<"$t" >/dev/null; then
     review="$(_review_revisions "$plan" "$tid" claim)" || { _review_hold_claim "$plan" "$tid" "$review"; return 1; }
@@ -835,6 +829,7 @@ cmd_plan() {
   _factory_need_jq
   local sub="${1:-ls}"; [ $# -gt 0 ] && shift
   case "$sub" in
+    start) _plan_start_checked "$@" ;;
     new)  _plan_cli_new "$@" ;;
     ls|list) _plan_cli_ls "$@" ;;
     show|status) _plan_cli_show "$@" ;;
@@ -894,8 +889,8 @@ _plan_cli_new() {
   # plan (no plan.json) never blocks the name or confuses plan ls.
   _mkdir_claim "$pd/tasks" || _plan_new_abort "$pd" "could not create $pd/tasks"
   now="$(_factory_now)"
-  _factory_write_json "$pd/plan.json" "$(_ft_jq -cn --arg share "$share" --arg gid "plan-$(_new_job_id)" --arg n "$name" --arg g "$goal" --arg r "$repo" --arg b "$base" --arg now "$now" \
-    '{schema:1,share:$share,finding_group:$gid,name:$n,goal:$g,repo:$r,base_branch:$b,created:$now,updated:$now}')" || _plan_new_abort "$pd" "could not save $pd/plan.json"
+  _factory_write_json "$pd/plan.json" "$(_ft_jq -cn --arg share "$share" --argjson opts "${_plan_options:-null}" --arg gid "plan-$(_new_job_id)" --arg n "$name" --arg g "$goal" --arg r "$repo" --arg b "$base" --arg now "$now" \
+    '{schema:1,share:$share,finding_group:$gid,name:$n,goal:$g,repo:$r,base_branch:$b,created:$now,updated:$now} + $opts')" || _plan_new_abort "$pd" "could not save $pd/plan.json"
   ( : > "$pd/events.jsonl" ) 2>/dev/null || _plan_new_abort "$pd" "could not create $pd/events.jsonl"
   _task_event_full "$name" "" plan-created "" "" "$goal" || true
   local cnote=""; if [ "$use" = 1 ]; then cnote="$(_plan_set_current "$name" new)" || _plan_new_abort "$pd" "could not make '$name' the current plan ($(_plans_root)/current)"; fi
@@ -965,7 +960,7 @@ _plan_cli_show() {
   local pj view
   pj="$(_ft_jq -c . "$(_plan_dir "$plan")/plan.json" 2>/dev/null)" || pj="{\"name\":\"$plan\",\"goal\":\"(plan.json is damaged)\"}"
   view="$(_task_view "$plan")"
-  _finding_plan_status || return 1
+  _plan_status_records || return 1
   [ "$json" != 1 ] || return 0
   _rules_view "$view" "$plan" | _ft_jq -rs --argjson p "$pj" '
     def line(s): "  - \(.id) [\(s)] \(.title)";
@@ -1014,6 +1009,7 @@ cmd_task() {
   _factory_need_jq
   local sub="${1:-ls}"; [ $# -gt 0 ] && shift
   case "$sub" in
+    search) _task_search "$@"; return $? ;;
     add|new)  _task_cli_add "$@" ;;
     ls|list)  _task_cli_ls "$@" ;;
     show)     _task_cli_show "$@" ;;
@@ -1027,12 +1023,13 @@ cmd_task() {
     retry)    _task_cli_retry "$@" ;;
     brief)    _task_cli_brief "$@" ;;
     -h|--help|help) _task_cli_help ;;
-    *) die "unknown task command '$sub'. Try: task add|ls|show|ready|start|hold|release|done|fail|cancel|retry" ;;
+    *) die "unknown task command '$sub'. Try: task search|add|ls|show|ready|start|hold|release|done|fail|cancel|retry" ;;
   esac && _pa_poke "$sub"   # a started plan picks the change up (lib/plan-auto.sh)
 }
 
 _task_cli_help() {
   cat <<'EOF'
+outsourcerer task search "words" [--all] [--json]
 outsourcerer task add "<title>" [--prompt "..." | --prompt-file f] [--shape ship|scout] [--deps t1,t2]
         [--spec file] [--check "cmd"] [--verb run|research|edit|yolo] [-m model] [--provider p]
         [--deliver local|branch|pr] [--retries N] [--hold "question"] [--files a/b.c,c/d/]

@@ -226,6 +226,9 @@ def check(doc, scripts):
         files = [scripts / f for f in head[2].split()]
         code = written(name, files)
         if name == "task":
+            if not any(src == dst == "todo" and owner.strip("`") == "_plan_can_claim"
+                       for src, _, dst, owner in table):
+                problems.append("task: a cash hold must preserve unclaimed work")
             refunds = {dst for src, _, dst, owner in table
                        if src == "running" and owner.strip("`") == "_task_refund_launch"}
             if refunds != {"todo", "held"}:
