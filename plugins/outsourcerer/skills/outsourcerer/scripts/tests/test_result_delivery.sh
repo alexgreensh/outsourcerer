@@ -142,6 +142,11 @@ check "overflow names remaining count" grep -q '^PENDING 2 more' <<< "$summary"
 summary=$(OSRC_NOW=$((now+90000)) wake unit)
 check "older results grouped" test "$(grep -c '^PENDING ' <<< "$summary")" = 1
 check "older results retained" grep -q '^PENDING 5 older' <<< "$summary"
+summary=$(OSRC_NOW=$((now+8*86400)) wake unit)
+check "an unread result stops after a week" test -z "$(grep '^PENDING ' <<< "$summary")"
+OSRC_NOW=$now _sv_pending "$OSRC_HOME/supervise/unit" read "$(_sv_pending "$OSRC_HOME/supervise/unit" latest job5)"
+check "a result just read still reminds" grep -q '^PENDING job5 finished (read)' <<< "$(OSRC_NOW=$((now+3600)) wake unit)"
+check "a read result stops after two hours" test -z "$(OSRC_NOW=$((now+7200)) wake unit | grep 'job5 ')"
 unset CLAUDE_CODE_SESSION_ID
 
 # Use the real entry point with a terminal job and isolated state. No worker,

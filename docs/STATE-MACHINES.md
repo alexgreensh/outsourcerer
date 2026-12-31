@@ -427,8 +427,10 @@ and older results. There is no expiry for an unhandled result.
 | pending | Interrupted or re-armed, show a short reminder | pending | `reminders` |
 | pending | Result read succeeds | read | `change` |
 | pending | Acknowledge one revision | handled | `change` |
+| pending | Nobody read it for a week | handled | `live` |
 | read | Re-armed or follow-on action fails | read | `reminders` |
 | read | Acknowledge or successfully review, retry, land or cancel | handled | `change` |
+| read | Two hours pass | handled | `live` |
 
 ## Task wait times
 

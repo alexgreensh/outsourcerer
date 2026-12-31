@@ -4,7 +4,22 @@ import json
 import os
 import shlex
 import sys
+import time
 from pathlib import Path
+
+READ_KEEP = 2 * 3600       # a result somebody read needs no more than a nudge
+UNREAD_KEEP = 7 * 86400
+
+
+def clock():
+    return int(os.environ.get("OSRC_NOW") or time.time())
+
+
+def live(records, now):
+    """Drop what no longer needs a reminder, so the list can never grow without end."""
+    return {k: r for k, r in records.items()
+            if now - (r["read_at"] if r["state"] == "read" else r["ts"])
+            < (READ_KEEP if r["state"] == "read" else UNREAD_KEEP)}
 
 
 def remember(records, rows):
@@ -43,6 +58,7 @@ def change(records, operation, key):
     elif key in records:
         if operation == "read":
             records[key]["state"] = "read"
+            records[key]["read_at"] = clock()
         elif operation == "handled" and records[key]["state"] == "read":
             del records[key]
 
@@ -74,12 +90,13 @@ def main(path, operation, *args):
     except FileNotFoundError:
         records = {}
     if operation == "show":
-        reminders(records, int(args[0]), *args[1:])
+        reminders(live(records, int(args[0])), int(args[0]), *args[1:])
         return
     if operation == "latest":
         print(latest(records, args[0]))
         return
     if operation == "remember":
+        records = live(records, clock())
         remember(records, sys.stdin)
     else:
         change(records, operation, args[0])

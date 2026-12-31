@@ -5,7 +5,7 @@ All notable changes to the Outsourcerer plugin are documented here.
 ## Unreleased
 
 - **Supervise shows every finished revision in a batch.** If printing fails, the batch stays available for the next waiter.
-- **Finished results stay visible until handled.** A short reminder returns when you re-arm. Use `supervise --ack <id>` or read the result and then review, retry, land or cancel it.
+- **Finished results stay visible until handled.** A short reminder returns when you re-arm. Use `supervise --ack <id>` or read the result and then review, retry, land or cancel it. A result you read stops reminding after two hours, an unread one after a week.
 - **Each ready task gets its own waiting time.** Work on another task and repeated failed launches no longer delay the warning.
 - **Diagnostic excerpts and shared findings use the same credential rules.** Both catch passwords given as a separate command argument.
 
