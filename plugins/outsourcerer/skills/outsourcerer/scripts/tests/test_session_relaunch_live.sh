@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 # Starts and relaunches sessions through the real command on a private tmux server, with a stand-in
 # engine that records how it was started. Command strings that look right can still fail in tmux or env.
+. "$(dirname "$0")/lib_scratch.sh" || exit 1
 set -u
 unset CDPATH
 HERE="$(cd "$(dirname "$0")" && pwd -P)"; OSRC="$HERE/../outsourcerer.sh"
 TMUX_BIN="$(command -v tmux)" || { echo "SKIP: tmux not installed"; exit 0; }
 command -v jq >/dev/null || { echo "SKIP: jq not installed"; exit 0; }
 SOCK="osrc-test-relaunch-$$"; CASES="plain effort safe"
-TMP="$(mktemp -d "${TMPDIR:-/tmp}/osrc-relive.XXXXXX")"; TMP="$(cd "$TMP" && pwd -P)"
+TMP="$(mktemp -d "${TMPDIR%/}/osrc-relive.XXXXXX")" || exit 1
+export HOME="$TMP"
 cleanup() {
   local c
   for c in $CASES; do env -u TMUX "$TMUX_BIN" -L "$SOCK-$c" kill-server 2>/dev/null; done

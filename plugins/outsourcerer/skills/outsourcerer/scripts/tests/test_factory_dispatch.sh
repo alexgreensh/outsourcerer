@@ -3,7 +3,7 @@
 . "$(dirname "$0")/lib_scratch.sh" || exit 1
 cd "$(dirname "$0")/.." || exit 1
 export OSRC_JOBS_FORCE=1
-scratch="$(mktemp -d "$TMPDIR/dispatch.XXXXXXXX")" || exit 1
+scratch="$(mktemp -d "${TMPDIR%/}/dispatch.XXXXXXXX")" || exit 1
 trap 'rm -rf "$scratch"' EXIT
 export OSRC_HOME="$scratch"
 export HOME="$OSRC_HOME" OSRC_HEARTBEAT_DISABLED=1
