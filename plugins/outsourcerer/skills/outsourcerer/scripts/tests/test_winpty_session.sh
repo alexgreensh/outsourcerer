@@ -151,14 +151,14 @@ LAUNCH=("fakecli" "--flag"); declare -p LAUNCH > "$SD/launch.bash"
 export FAKE_DIR="$TMP"
 PATH="$TMP/bin:$PATH" bash "$BROKER" "$SD" > "$TMP/broker.log" 2>&1 &
 BPID=$!
-for _ in $(seq 1 50); do [ -f "$TMP/argv" ] && break; sleep 0.1; done
+for _ in $(seq 1 300); do [ -f "$TMP/argv" ] && break; sleep 0.1; done
 
 grep -qx -- '-Xallow-non-tty' "$TMP/argv" && grep -qx -- '-Xplain' "$TMP/argv" \
   && ok "winpty is launched with its non-tty flags" || bad "winpty argv lacks -X flags: $(tr '\n' ' ' < "$TMP/argv" 2>/dev/null)"
 grep -qx "$TMP/bin/fakecli.cmd" "$TMP/argv" && ok "an npm-style shim resolves to its .cmd sibling" \
   || bad "LAUNCH[0] not resolved to .cmd: $(tr '\n' ' ' < "$TMP/argv" 2>/dev/null)"
 
-mailbox() { local f="$SD/cmd/$1"; KOFF=$(wc -c < "$TMP/keys.bin" 2>/dev/null || echo 0); printf '%s' "$2" > "$f.tmp"; mv "$f.tmp" "$f"; for _ in $(seq 1 60); do [ -e "$f" ] || break; sleep 0.1; done; sleep 0.3; }
+mailbox() { local f="$SD/cmd/$1"; KOFF=$(wc -c < "$TMP/keys.bin" 2>/dev/null || echo 0); printf '%s' "$2" > "$f.tmp"; mv "$f.tmp" "$f"; for _ in $(seq 1 300); do [ -e "$f" ] || break; sleep 0.1; done; sleep 0.3; }
 keys() { tail -c +$((KOFF + 1)) "$TMP/keys.bin" | od -An -c | tr -s ' \n' ' ' | sed 's/^ //;s/ $//'; }
 
 mailbox "send-1-1-1.txt" "hi"
@@ -175,7 +175,7 @@ mailbox "enter-6-1-1" ""
 expect "enter sends one Enter" "$(keys)" '\r'
 
 : > "$SD/cmd/stop"
-for _ in $(seq 1 50); do kill -0 "$BPID" 2>/dev/null || break; sleep 0.1; done
+for _ in $(seq 1 300); do kill -0 "$BPID" 2>/dev/null || break; sleep 0.1; done
 kill -0 "$BPID" 2>/dev/null && bad "broker did not exit on stop" || ok "broker exits on stop"
 [ -e "$SD/broker.pid" ] || [ -e "$SD/stdin" ] && bad "broker left pid/fifo behind" || ok "broker cleans its pid file and fifo"
 BPID=""

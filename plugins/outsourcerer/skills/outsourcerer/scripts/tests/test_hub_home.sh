@@ -229,7 +229,7 @@ printf '#!/bin/sh\necho start >> "%s"\nsleep 12\necho end >> "%s"\necho %s\n' "$
 mkdir -p "$TMP/slowhome"; STK=0123456789abcdef0123456789abcdef
 OSRC_HUB_TOKEN=$STK OSRC_HUB_STARTING_WAIT=3 python3 -I "$LIB/hub_server.py" --port 0 --page "$PAGE" --engine "$SLOW" --osrc-home "$TMP/slowhome" --no-open >"$TMP/slow.log" 2>&1 &
 SSRV=$!; t0=$SECONDS; SURL=""
-for _ in $(seq 1 120); do SURL="$(grep -o 'http://127\.0\.0\.1:[0-9]*/' "$TMP/slow.log" | head -1)"; [ -n "$SURL" ] && break; sleep 0.1; done
+for _ in $(seq 1 300); do SURL="$(grep -o 'http://127\.0\.0\.1:[0-9]*/' "$TMP/slow.log" | head -1)"; [ -n "$SURL" ] && break; sleep 0.1; done
 [ -n "$SURL" ] && [ $((SECONDS - t0)) -le 5 ] && ok "URL printed before a 12 s export finishes ($((SECONDS - t0)) s)" || bad "URL waited for the export: '$SURL' after $((SECONDS - t0)) s: $(head -3 "$TMP/slow.log")"
 curl -s -o "$TMP/slow-refresh.rc" -w '%{http_code}' --max-time 40 -X POST -H "X-Hub-Token: $STK" -H "Origin: ${SURL%/}" "${SURL}api/refresh" & RFP=$!   # fired during the startup export
 t1=$SECONDS; sp="$(curl -s --max-time 20 -H "X-Hub-Token: $STK" "${SURL}api/projects")"

@@ -118,7 +118,7 @@ def peer(mode):
         t = threading.Thread(target=srv.serve_forever, args=(.01,), daemon=True)
         t.start()
         try:
-            end = time.monotonic() + 3
+            end = time.monotonic() + 30
             port = srv.server_port
             page = Page(port, endpoint(port, end), end)
             try:

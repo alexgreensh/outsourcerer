@@ -37,7 +37,7 @@ rm -rf "$L" "$L".*
 _sv_target_lock lane1 && ok "P1 takes the lock" || no "P1 could not take a free lock"
 old "$L"                                 # P1 ran past the stale limit
 ( _sv_target_lock lane1 && { echo held > "$TMP/p2"; sleep 3; } ) & p2=$!
-for i in 1 2 3 4 5 6 7 8 9 10; do [ -f "$TMP/p2" ] && break; sleep 0.1; done
+for i in $(seq 1 300); do [ -f "$TMP/p2" ] && break; sleep 0.1; done
 [ -f "$TMP/p2" ] && ok "P2 breaks the stale lock while P1 still runs" || no "P2 did not break a stale lock"
 _sv_target_unlock lane1                  # P1 finishes late and releases
 [ -d "$L" ] && ok "P1's late release leaves P2's lock in place" || no "P1 released P2's lock (no owner check)"

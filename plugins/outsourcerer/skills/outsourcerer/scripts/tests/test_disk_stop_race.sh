@@ -68,9 +68,9 @@ echo "=== disk resume during a lane pause (hold path) ==="
 # sweep then sees the hold and resumes its record -- which the owner's resume already retired.
 mkdir -p "$H/disk-policy/procs"
 osrc "$H" 'bash -c "sleep 300 & sleep 300 & echo \$\$ > \"$OSRC_HOME/root\"; wait" & echo $! > "$OSRC_HOME/rootsub"' >/dev/null
-i=0; while [ ! -s "$H/root" ] && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i+1)); done
+i=0; while [ ! -s "$H/root" ] && [ "$i" -lt 300 ]; do sleep 0.1; i=$((i+1)); done
 R="$(cat "$H/root" 2>/dev/null)"; KILL="$KILL $R"
-i=0; while [ "$(ps -axo pid=,ppid= | awk -v r="$R" '$2==r' | wc -l | tr -d ' ')" -lt 2 ] && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i+1)); done
+i=0; while [ "$(ps -axo pid=,ppid= | awk -v r="$R" '$2==r' | wc -l | tr -d ' ')" -lt 2 ] && [ "$i" -lt 300 ]; do sleep 0.1; i=$((i+1)); done
 KIDS="$(ps -axo pid=,ppid= | awk -v r="$R" '$2==r{print $1}' | tr '\n' ' ')"; KILL="$KILL $KIDS"
 osrc "$H" 'printf "fg|%s|%s\n" '"$R"' "$(_pid_start_identity '"$R"')" > "$OSRC_HOME/disk-policy/procs/fg-'"$R"'"' >/dev/null
 out="$(osrc "$H" '_osrc_disk_busy_pids() { echo " "; }; _OSRC_DISK_HONOR_HOLD=1

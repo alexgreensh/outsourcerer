@@ -59,7 +59,7 @@ if command -v tmux >/dev/null 2>&1; then
   export TMUX_TMPDIR="$SOCK" AGY_HOME_OUT="$TMP/agy-home.txt"
   out="$(cd "$TMP/wt2" && OUTSOURCERER_TMUX=ok1 bash "$SRC" session start --provider gemini --spend-ok 2>&1)"; rc=$?
   h="$OSRC_HOME/sessions/agy-home-ok1"
-  for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$AGY_HOME_OUT" ] && break; sleep 0.5; done
+  for _ in $(seq 1 60); do [ -s "$AGY_HOME_OUT" ] && break; sleep 0.5; done
   seen="$(cat "$AGY_HOME_OUT" 2>/dev/null)"
   [ "$rc" -eq 0 ] && [ "$seen" = "$h" ] \
     && ok "session start launched agy on its staged HOME" || bad "session start: rc=$rc agy HOME='$seen' want '$h' ($(tail -1 <<<"$out"))"

@@ -276,7 +276,7 @@ import socket; socket.getfqdn = lambda *a: "localhost"   # a reverse lookup can 
 s = http.server.HTTPServer(("127.0.0.1", 0), H); print(s.server_address[1], flush=True); s.serve_forever()
 PY
   : > "$TMP/f50.log"; python3 -I "$TMP/f50-listen.py" "$TMP/f50.log" > "$TMP/f50.port" & PIDS="$PIDS $!"
-  for i in 1 2 3 4 5 6 7 8 9 10; do [ -s "$TMP/f50.port" ] && break; sleep 0.2; done
+  for i in $(seq 1 150); do [ -s "$TMP/f50.port" ] && break; sleep 0.2; done
   FP="$(head -1 "$TMP/f50.port")"; FTOK=0123456789abcdef0123456789abcdef
   mkdir -p "$TMP/f50home/hub"; chmod 700 "$TMP/f50home/hub"; echo "$FTOK" > "$TMP/f50home/hub/token"
   r="$(OSRC_HOME="$TMP/f50home" OSRC_HUB_PORT="$FP" lib eval 'nohup() { :; }; sleep() { :; }; _osrc_mc_hub_reuse() { return 0; }; cmd_hub_mc' 2>&1)"

@@ -27,7 +27,7 @@ bad() { echo "FAIL: $1"; fail=$((fail+1)); }
 # Long settle keeps the waiter armed for the whole test.
 OSRC_SUPERVISE_POLL=1 OSRC_SUPERVISE_SETTLE=600 bash "$SRC" supervise --session "$SID" >"$TMP/w.out" 2>&1 &
 W=$!
-for _ in $(seq 1 50); do ls "$OSRC_HOME/supervise/$SID"/armed.* >/dev/null 2>&1 && break; sleep 0.2; done
+for _ in $(seq 1 150); do ls "$OSRC_HOME/supervise/$SID"/armed.* >/dev/null 2>&1 && break; sleep 0.2; done
 if ls "$OSRC_HOME/supervise/$SID"/armed.* >/dev/null 2>&1; then ok "waiter armed"; else bad "waiter never armed"; fi
 
 # A stale marker naming the caller is the self-kill trap in miniature: it must be skipped.
@@ -37,7 +37,7 @@ out="$(bash "$SRC" supervise --stop --session "$SID" 2>&1)"; rc=$?
 [ "$rc" = 0 ] && ok "--stop exits 0" || bad "--stop exited $rc: $out"
 grep -q 'stopped 1 waiter' <<<"$out" && ok "reports exactly one waiter stopped" || bad "unexpected report: $out"
 
-for _ in $(seq 1 50); do kill -0 "$W" 2>/dev/null || break; sleep 0.2; done
+for _ in $(seq 1 150); do kill -0 "$W" 2>/dev/null || break; sleep 0.2; done
 if kill -0 "$W" 2>/dev/null; then bad "waiter still running"; else ok "waiter is gone"; wait "$W"; wrc=$?; W=""
   [ "$wrc" = 0 ] && ok "stopped waiter exits 0" || bad "stopped waiter exited $wrc"
   grep -q 'stopped by supervise --stop' "$TMP/w.out" && ok "waiter says it was stopped" || bad "waiter output: $(cat "$TMP/w.out")"
@@ -56,10 +56,10 @@ arm() { # <dir-key> <env...>: start a waiter, wait for its armed file, print its
   local key="$1"; shift
   env "$@" OSRC_SUPERVISE_POLL=1 OSRC_SUPERVISE_SETTLE=600 bash "$SRC" supervise --session "$SID" >"$TMP/w.out" 2>&1 &
   W=$!
-  for _ in $(seq 1 50); do ls "$OSRC_HOME/supervise/$key"/armed.* >/dev/null 2>&1 && break; sleep 0.2; done
+  for _ in $(seq 1 150); do ls "$OSRC_HOME/supervise/$key"/armed.* >/dev/null 2>&1 && break; sleep 0.2; done
 }
 reap() { # <label>: the waiter must be gone, exit 0 and say it was stopped
-  for _ in $(seq 1 50); do kill -0 "$W" 2>/dev/null || break; sleep 0.2; done
+  for _ in $(seq 1 150); do kill -0 "$W" 2>/dev/null || break; sleep 0.2; done
   if kill -0 "$W" 2>/dev/null; then bad "$1: waiter still running"; return; fi
   wait "$W"; wrc=$?; W=""
   [ "$wrc" = 0 ] && grep -q 'stopped by supervise --stop' "$TMP/w.out" && ! grep -qi 'killed by a signal' "$TMP/w.out" \

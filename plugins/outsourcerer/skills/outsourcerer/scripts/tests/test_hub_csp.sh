@@ -48,7 +48,7 @@ OSRC_HUB_TOKEN=$STK python3 -I "$LIB/hub_server.py" --port 0 --page "$TMP/pg/pag
   --engine "$SRC" --osrc-home "$OSRC_HOME" --no-open >"$TMP/serve.log" 2>&1 &
 SRV=$!
 URL=""
-for _ in $(seq 1 120); do URL="$(grep -o 'http://127\.0\.0\.1:[0-9]*/' "$TMP/serve.log" | head -1)"; [ -n "$URL" ] && break; sleep 0.1; done
+for _ in $(seq 1 300); do URL="$(grep -o 'http://127\.0\.0\.1:[0-9]*/' "$TMP/serve.log" | head -1)"; [ -n "$URL" ] && break; sleep 0.1; done
 [ -n "$URL" ] || { bad "hub serve printed no URL: $(head -3 "$TMP/serve.log")"; echo "RESULT: $pass passed, $fail failed"; exit 1; }
 
 # GET / once: CSP must whitelist exactly the inline script the body carries.

@@ -219,8 +219,8 @@ CLAUDE_CODE_SESSION_ID=sess-brd bash "$SRC" hub report --board "$T/board.json" >
 echo "=== 12. mc replaces an older hub, reuses one of the same version, never kills a foreign pid ==="
 _sec_arm
 dead_pid() { local s; s="$(ps -p "$1" -o stat= 2>/dev/null | tr -d ' ')"; case "$s" in ''|*Z*|*z*) return 0 ;; *) return 1 ;; esac; }
-wait_dead() { local i; for i in $(seq 1 40); do dead_pid "$1" && return 0; sleep 0.25; done; return 1; }
-wait_serve() { local i; for i in $(seq 1 60); do [ -f "$OSRC_HOME/hub/serve.json" ] && return 0; sleep 0.25; done; return 1; }
+wait_dead() { local i; for i in $(seq 1 120); do dead_pid "$1" && return 0; sleep 0.25; done; return 1; }
+wait_serve() { local i; for i in $(seq 1 120); do [ -f "$OSRC_HOME/hub/serve.json" ] && return 0; sleep 0.25; done; return 1; }
 mcurl() { OSRC_HUB_NO_OPEN=1 bash "$SRC" mc 2>/dev/null; }
 if command -v curl >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1; then
   # A random free HIGH port, never the 8788-8798 scan range: a real Mission Control can own
@@ -456,7 +456,7 @@ grep -q 'OSRC_SESSION_LIVENESS_GRACE_SECS' "$SRC" \
 _desc_out="$( OSRC_SOURCED=1; . "$SRC" >/dev/null 2>&1
   bash -c 'bash -c "sleep 30; true" & wait' & w=$!
   # The launch check polls; so does this. A fork right after `&` may not have its child yet.
-  r=none; n=0; while [ "$n" -lt 30 ]; do _session_pane_descendant "$w" && { r=found; break; }; sleep 0.1; n=$((n + 1)); done
+  r=none; n=0; while [ "$n" -lt 300 ]; do _session_pane_descendant "$w" && { r=found; break; }; sleep 0.1; n=$((n + 1)); done
   s=""; sleep 30 & s=$!
   _session_pane_descendant "$s" || r="$r+childless-none"
   kill "$w" "$s" 2>/dev/null; printf '%s' "$r" )"

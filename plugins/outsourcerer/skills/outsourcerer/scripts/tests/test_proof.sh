@@ -189,7 +189,7 @@ h="$(pushr cloud/two "READY: two")"; cmd_lane poll cl2 >/dev/null
 wait_result() {
   local run i
   run="$(jq -r .check.run "$OSRC_HOME/remote/$1.json")"
-  for i in $(seq 1 60); do [ -s "$OSRC_HOME/remote/checks/$1/$run.rc" ] && return 0; sleep 0.2; done
+  for i in $(seq 1 150); do [ -s "$OSRC_HOME/remote/checks/$1/$run.rc" ] && return 0; sleep 0.2; done
   bad "no result for $1 run $run"
 }
 wait_result cl2

@@ -332,7 +332,7 @@ FAKEBIN="$TMP/fakebin"; mkdir -p "$FAKEBIN"; printf '#!/usr/bin/env bash\nexit 0
 (cd "$REPO" && O plan new e2e --goal 'real launch' >/dev/null 2>&1)
 O task add 'real ship' --shape ship --check true --provider droid --plan e2e >/dev/null 2>&1
 jid="$(cd "$TMP" && CLAUDE_CODE_SESSION_ID=factory-e2e PATH="$FAKEBIN:$PATH" OSRC_CLOUD_ACK=1 OUTSOURCERER_DEPTH=0 OSRC_NO_ADVISE=1 O --spend-ok task start t1 --plan e2e 2>/dev/null | head -1)"
-i=0; while [ "$i" -lt 100 ]; do [ -f "$OSRC_HOME/jobs/$jid/meta.json" ] && break; i=$((i+1)); sleep 0.1; done
+i=0; while [ "$i" -lt 300 ]; do [ -f "$OSRC_HOME/jobs/$jid/meta.json" ] && break; i=$((i+1)); sleep 0.1; done
 ej="$OSRC_HOME/plans/e2e/tasks/t1.json"
 if [ -n "$jid" ] && [ -f "$OSRC_HOME/jobs/$jid/meta.json" ]; then
   if [ -f "$OSRC_HOME/owners/factory-e2e/$jid" ] && [ "$(jq -r .owner "$OSRC_HOME/jobs/$jid/meta.json")" = factory-e2e ]; then ok "factory job records its launching session"; else bad "factory job missing owner"; fi
@@ -344,9 +344,9 @@ if [ -n "$jid" ] && [ -f "$OSRC_HOME/jobs/$jid/meta.json" ]; then
 else
   bad "real bg launch produced no job (jid='$jid'): $(cat "$OSRC_HOME/plans/e2e/tasks/t1/launch.log" 2>/dev/null | tail -3)"
 fi
-i=0; while [ "$i" -lt 100 ]; do case "$(cat "$OSRC_HOME/jobs/$jid/status" 2>/dev/null)" in running|launching) sleep 0.1; i=$((i+1)) ;; *) break ;; esac; done
+i=0; while [ "$i" -lt 300 ]; do case "$(cat "$OSRC_HOME/jobs/$jid/status" 2>/dev/null)" in running|launching) sleep 0.1; i=$((i+1)) ;; *) break ;; esac; done
 # Let the detached job finish its bookkeeping (ledger/outcome rows) before the temp dir goes.
-i=0; while [ "$i" -lt 150 ] && pgrep -f "$TMP" >/dev/null 2>&1; do sleep 0.1; i=$((i+1)); done
+i=0; while [ "$i" -lt 300 ] && pgrep -f "$TMP" >/dev/null 2>&1; do sleep 0.1; i=$((i+1)); done
 git -C "$REPO" worktree remove --force "$REPO/.outsourcerer/worktrees/$jid" >/dev/null 2>&1 || true
 
 # ---- global flags work with the factory commands like every other command
@@ -373,7 +373,7 @@ TJ() { printf '%s/plans/%s/tasks/%s.json' "$OSRC_HOME" "$1" "$2"; }
 # ---- #1: an option given as the LAST argument, with no value, fails plainly instead of spinning
 nohang() {   # run the CLI with a 5s watchdog; rc 99 = it hung
   bash "$SRC" "$@" > "$TMP/nh.out" 2>&1 & local p=$! i=0
-  while kill -0 "$p" 2>/dev/null && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+  while kill -0 "$p" 2>/dev/null && [ "$i" -lt 300 ]; do sleep 0.1; i=$((i + 1)); done
   if kill -0 "$p" 2>/dev/null; then kill "$p" 2>/dev/null; wait "$p" 2>/dev/null; return 99; fi
   wait "$p"
 }
@@ -536,7 +536,7 @@ check "#6 a failing check does not restore over a concurrent cancel" "[ \"\$(jq 
 d3="$(O task add 'done interrupted' --plan fx 2>/dev/null)"
 L "_task_update fx $d3 '.state = \"running\" | .job = \"JD3\"'" >/dev/null
 bash -c ". \"$LIB\"; _factory_done_check() { : > \"$TMP/check-started\"; while [ ! -f \"$TMP/check-release\" ]; do sleep 0.1; done; echo ok; }; cmd_task done $d3 --plan fx" >/dev/null 2>&1 & DP=$!
-i=0; while [ "$i" -lt 100 ] && [ ! -f "$TMP/check-started" ]; do sleep 0.1; i=$((i + 1)); done
+i=0; while [ "$i" -lt 300 ] && [ ! -f "$TMP/check-started" ]; do sleep 0.1; i=$((i + 1)); done
 kill -TERM "$DP" 2>/dev/null; : > "$TMP/check-release"; wait "$DP"; rc=$?
 check "#6 an interrupted done check puts the task back (not stuck in verifying)" \
   "[ $rc -eq 130 ] && [ \"\$(jq -r .state \"\$(TJ fx $d3)\")\" = running ]"

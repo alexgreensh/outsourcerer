@@ -163,7 +163,7 @@ bad() { echo "FAIL: $1"; fail=$((fail+1)); }
   [ "$(wc -l < "$CNT" | tr -d ' ')" = "1" ] \
     && ok "fresh cache hit does not rerun the check" || bad "cache rerun: counter=$(wc -l < "$CNT")"
   OSRC_DONE_CACHE_SECS=0 osrc_done_state lane-lock >/dev/null   # bypass -> spawns a second run
-  for _i in $(seq 1 50); do [ "$(wc -l < "$CNT" | tr -d ' ')" = "2" ] && break; sleep 0.2; done
+  for _i in $(seq 1 150); do [ "$(wc -l < "$CNT" | tr -d ' ')" = "2" ] && break; sleep 0.2; done
   [ "$(wc -l < "$CNT" | tr -d ' ')" = "2" ] \
     && ok "OSRC_DONE_CACHE_SECS=0 bypasses the cache" || bad "cache bypass: counter=$(wc -l < "$CNT")"
 

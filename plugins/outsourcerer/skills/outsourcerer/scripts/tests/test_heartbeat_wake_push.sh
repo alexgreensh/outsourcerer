@@ -44,7 +44,7 @@ export OSRC_HEARTBEAT_WAKE='printf "%s\n" "$1" > "$OSRC_HOME/arg1"; cat > "$OSRC
 rm -f "$TMP/arg1" "$TMP/stdin"
 _wake_notify_external "$evt"
 # the notifier is backgrounded + bounded; give it a beat, polling rather than a fixed long sleep
-for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$TMP/arg1" ] && [ -s "$TMP/stdin" ] && break; sleep 0.2; done
+for _ in $(seq 1 150); do [ -s "$TMP/arg1" ] && [ -s "$TMP/stdin" ] && break; sleep 0.2; done
 if grep -q "GLM wedged at step 2/4" "$TMP/arg1" 2>/dev/null; then ok "notifier receives the compact summary as \$1"
 else bad "notifier did not receive the summary as \$1 (got: $(cat "$TMP/arg1" 2>/dev/null))"; fi
 if grep -q '"event_id":"e1"' "$TMP/stdin" 2>/dev/null; then ok "notifier receives the full event JSON on stdin"

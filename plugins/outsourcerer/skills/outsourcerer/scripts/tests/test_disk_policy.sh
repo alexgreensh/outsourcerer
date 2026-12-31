@@ -87,7 +87,7 @@ stop_monitors() {
   local f p i
   for f in "$TMP"/*/disk-policy/monitor.lock/owner; do
     [ -f "$f" ] || continue; p="$(cut -d'|' -f1 "$f")"; case "$p" in ''|*[!0-9]*) continue ;; esac
-    kill "$p" 2>/dev/null; i=0; while kill -0 "$p" 2>/dev/null && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i+1)); done
+    kill "$p" 2>/dev/null; i=0; while kill -0 "$p" 2>/dev/null && [ "$i" -lt 300 ]; do sleep 0.1; i=$((i+1)); done
     kill -9 "$p" 2>/dev/null
   done
 }

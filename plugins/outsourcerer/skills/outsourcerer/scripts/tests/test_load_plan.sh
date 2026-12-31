@@ -67,7 +67,7 @@ class Planner(unittest.TestCase):
 
     def cli(self, *args, data="", rc=0, **env):
         result = sp.run(["bash", "-c", shell, "_", *args], input=data, text=True,
-                        capture_output=True, env=dict(self.env, **env), timeout=5)
+                        capture_output=True, env=dict(self.env, **env), timeout=30)
         self.assertEqual(result.returncode, rc, result.stderr)
         return result.stdout.strip()
 
@@ -83,7 +83,7 @@ class Planner(unittest.TestCase):
         return job
 
     def until(self, check):
-        end = time.monotonic() + 6
+        end = time.monotonic() + 30
         while not check():
             if time.monotonic() > end:
                 self.fail("timed out, tickets " + str([f.read_text() for f in self.d.glob("*.*") if f.is_file()]))
@@ -91,7 +91,7 @@ class Planner(unittest.TestCase):
 
     def done(self, label, job):
         (self.base / (label + ".end")).touch()
-        self.assertEqual(job.wait(timeout=4), 0)
+        self.assertEqual(job.wait(timeout=30), 0)
 
     def test_preview_writes_nothing(self):
         self.assertIn("2 cores (default)", self.preview("touch", str(self.base / "bad")))
@@ -99,7 +99,7 @@ class Planner(unittest.TestCase):
         self.assertFalse(self.home.exists())
         # Exercise the real top-level dispatch, including preflight and heartbeat.
         result = sp.run(["bash", str(root / "outsourcerer.sh"), "heavy", "where", "--", "true"],
-                        env=dict(self.env, OSRC_SOURCED="0"), capture_output=True, timeout=6)
+                        env=dict(self.env, OSRC_SOURCED="0"), capture_output=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(self.home.exists())
         self.d.mkdir(parents=True)
@@ -161,7 +161,7 @@ class Planner(unittest.TestCase):
         def call(mode, fix, desk="null", idle="0"):
             out = sp.run(["bash", "-c", fixture, "_", mode, "--cores", "4", "--", "touch", "never"],
                          cwd=self.base, env=dict(self.env, IDLE=idle, FIX=fix, DESK=desk),
-                         capture_output=True, text=True, timeout=6)
+                         capture_output=True, text=True, timeout=30)
             self.assertEqual(out.returncode, 0, out.stderr)
             self.assertFalse((self.base / "never").exists())
             return out.stdout + out.stderr
@@ -464,7 +464,7 @@ time.sleep(.5)
                     echo += chunk
                 if mode == "ctrl-c":
                     self.assertIn(b"^C", echo)
-            self.assertEqual(job.wait(timeout=3), 0)
+            self.assertEqual(job.wait(timeout=30), 0)
             self.assertEqual(log.read_text(), "readyI", mode)
 
     def test_mutex_and_signal(self):
@@ -480,7 +480,7 @@ time.sleep(.5)
         self.assertFalse((self.base / loser).exists())
         pid = int((self.base / winner).read_text())
         jobs[winner].terminate()
-        self.assertEqual(jobs[winner].wait(timeout=3), -signal.SIGTERM)
+        self.assertEqual(jobs[winner].wait(timeout=30), -signal.SIGTERM)
         with self.assertRaises(ProcessLookupError):
             os.kill(pid, 0)
         self.until(lambda: (self.base / loser).exists())

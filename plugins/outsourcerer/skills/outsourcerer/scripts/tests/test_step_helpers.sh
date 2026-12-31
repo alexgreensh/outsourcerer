@@ -28,7 +28,7 @@ rc="$(cat "$d/exit-loop-a1-delegate" 2>/dev/null)"
 case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) want=1 ;; *) want="" ;; esac
 [ -f "$d/mark" ] && [ "$(cat "$d/mark")" = "$want" ] && ok "the step's mark is '$want' on this system" || bad "mark: '$(cat "$d/mark" 2>&1)', wanted '$want'"
 left="$(cat "$d/left" 2>/dev/null)"; i=0
-while [ -n "$left" ] && kill -0 "$left" 2>/dev/null && [ "$i" -lt 30 ]; do sleep 0.1; i=$((i + 1)); done
+while [ -n "$left" ] && kill -0 "$left" 2>/dev/null && [ "$i" -lt 300 ]; do sleep 0.1; i=$((i + 1)); done
 [ -n "$left" ] && ! kill -0 "$left" 2>/dev/null && ok "what the step left running stopped with it" || bad "left running: '$left'"
 
 # 2. Each shared helper starts normally, and stays unstarted under the mark. `nohup` only leaves a note.

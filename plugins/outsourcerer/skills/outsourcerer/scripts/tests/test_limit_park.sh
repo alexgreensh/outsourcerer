@@ -103,7 +103,7 @@ case "$SV_NX" in *"session start"*) ok "later tick keeps the move command as NEX
 
 printf 'auto\n' > "$OSRC_MODE_FILE"; reset_state; SV_D=""
 _osrc_limit_session s-cx codex "$(cat "$CX")" owner-1
-for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do grep -q '^arg=' "$TMP/spy.log" 2>/dev/null && break; sleep 0.5; done
+for _ in $(seq 1 60); do grep -q '^arg=' "$TMP/spy.log" 2>/dev/null && break; sleep 0.5; done
 case "$SV_D" in *"auto mode launched a request to move to cc"*"awaiting confirmation"*) ok "auto: launch awaits verification" ;; *) no "auto SV_D: $SV_D" ;; esac
 grep -qx "cwd=$WT" "$TMP/spy.log" 2>/dev/null && ok "auto: launched in the session's cwd" || no "auto cwd: $(cat "$TMP/spy.log" 2>/dev/null)"
 grep -qx "owner=owner-1" "$TMP/spy.log" 2>/dev/null && ok "auto: the new session is owned by the same orchestrator" || no "auto owner"

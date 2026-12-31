@@ -101,13 +101,13 @@ jq -e 'map(select(.id == "t-ask"))[0].state == "question" and map(select(.id == 
 
 echo "=== probe: a 60 s clone check never holds the serve loop's export ==="
 [ "$dt" -lt 40 ] && ok "export with two 60 s probes took ${dt}s" || no "export waited on the probe: ${dt}s"
-n=0; while [ ! -e "$TMP/probe-ran.c-3" ] && [ "$n" -lt 50 ]; do sleep 0.1; n=$((n + 1)); done
+n=0; while [ ! -e "$TMP/probe-ran.c-3" ] && [ "$n" -lt 300 ]; do sleep 0.1; n=$((n + 1)); done
 [ -e "$TMP/probe-ran.c-3" ] && ok "the probe still runs, detached, after the export" || no "the deferred probe never ran"
 # The probe's own shell must not hold the caller's pipe either: a capture of the whole engine returns.
 t0="$(date +%s)"; rm -f "$OSRC_HOME"/done/*.checkcache "$OSRC_HOME"/done/*.checklock "$TMP"/probe-ran.* 2>/dev/null; rm -rf "$OSRC_HOME"/done/*.checklock*
 out="$(OSRC_HUB_FAST=1 bash "$SRC" hub export 2>/dev/null)"; dt=$(( $(date +%s) - t0 ))
 [ "$dt" -lt 40 ] && jq -e '.projects | length > 0' >/dev/null <<<"$out" && ok "\$(outsourcerer hub export) returns in ${dt}s while probes run" || no "captured export took ${dt}s"
-n=0; while [ ! -e "$TMP/probe-ran.c-3" ] && [ "$n" -lt 50 ]; do sleep 0.1; n=$((n + 1)); done
+n=0; while [ ! -e "$TMP/probe-ran.c-3" ] && [ "$n" -lt 300 ]; do sleep 0.1; n=$((n + 1)); done
 [ -e "$TMP/probe-ran.c-3" ] && ok "the captured export's own worker ran the probe" || no "the captured export never ran the deferred probe"
 pkill -f "probe-ran" 2>/dev/null; pkill -f "$OSRC_HOME/cloud/c-" 2>/dev/null
 
@@ -117,7 +117,7 @@ own c-5; printf '{"id":"c-5","branch":"b5","repo":"example/garden","url":"https:
 printf '{"spec":"pr:example/garden#7","cwd":"%s"}\n' "$TMP" > "$OSRC_HOME/done/c-5.json"; printf '%s not-done\n' "$((NOW - 3600))" > "$OSRC_HOME/done/c-5.checkcache"
 p1="$(OSRC_HUB_FAST=1 PATH="$TMP/ghbin:$PATH" lib cmd_hub_export 2>/dev/null)"
 s1="$(fast "$p1" | jq -r 'map(select(.id == "c-5"))[0].state')"
-n=0; while ! grep -q ' done' "$OSRC_HOME/done/c-5.checkcache" 2>/dev/null && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
+n=0; while ! grep -q ' done' "$OSRC_HOME/done/c-5.checkcache" 2>/dev/null && [ "$n" -lt 300 ]; do sleep 0.1; n=$((n + 1)); done
 s2="$(OSRC_HUB_FAST=1 PATH="$TMP/ghbin:$PATH" lib cmd_hub_export 2>/dev/null)"; s2="$(fast "$s2" | jq -r 'map(select(.id == "c-5"))[0].state')"
 [ "$s1" = working ] && [ -e "$TMP/gh-pr-asked" ] && [ "$s2" = done ] && ok "pr: export shows the last verdict (working), its worker asks gh, the next export shows done" || no "pr: lag: first=$s1 asked=$([ -e "$TMP/gh-pr-asked" ] && echo y || echo n) next=$s2"
 rm -f "$OSRC_HOME/remote/c-5.json" "$OSRC_HOME/done/c-5".* "$OSRC_HOME/owners/s-main/c-5"

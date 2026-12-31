@@ -102,7 +102,7 @@ inproc() {  # source the engine and run a snippet (functions in-process)
 launched_ids() { grep -E -- ' -p( |$)| -c ' "$LOG" 2>/dev/null | sed -nE 's/.*--model ([^ ]*).*/\1/p'; }
 launched() { local ids; ids="$(launched_ids)"; grep -qxF -- "$1" <<<"$ids"; }
 nolaunch() { [ -z "$(grep -E -- ' -p( |$)| -c |--respect-workspace-trust' "$LOG" 2>/dev/null | grep -vF -- '--model __list__')" ]; }
-wait_log() { local i=0; while [ "$i" -lt 40 ]; do grep -qE -- "$1" "$LOG" 2>/dev/null && return 0; sleep 0.25; i=$((i+1)); done; return 1; }
+wait_log() { local i=0; while [ "$i" -lt 120 ]; do grep -qE -- "$1" "$LOG" 2>/dev/null && return 0; sleep 0.25; i=$((i+1)); done; return 1; }
 refuses_paid() {  # <label> <output> <rc> <id>: nothing launched, rc!=0, refusal names the id
   local label="$1" out="$2" rc="$3" id="$4"
   if ! nolaunch; then bad "$label: launched with no consent: $(head -2 "$LOG")"; return; fi

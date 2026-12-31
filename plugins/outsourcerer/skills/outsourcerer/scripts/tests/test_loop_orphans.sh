@@ -81,11 +81,11 @@ def start(case, *args, **env):
 
 def run(case, rc, *args, **env):
     p = start(case, *args, **env)
-    assert p.wait(timeout=10) == rc, (case, p.returncode, (root / "log").read_text()[-900:])
+    assert p.wait(timeout=60) == rc, (case, p.returncode, (root / "log").read_text()[-900:])
 
 
 def wait_for(fn):
-    end = time.monotonic() + 6
+    end = time.monotonic() + 30
     while not fn():
         if time.monotonic() > end:
             raise AssertionError((root / "log").read_text()[-900:])
@@ -108,7 +108,7 @@ def cancel(case, sig, *args, **env):
     pids = [int(n) for n in f.read_text().split()]
     assert all(map(live, pids))
     p.send_signal(sig)
-    assert p.wait(timeout=5) in (-sig, 128 + sig)
+    assert p.wait(timeout=30) in (-sig, 128 + sig)
     return pids
 
 

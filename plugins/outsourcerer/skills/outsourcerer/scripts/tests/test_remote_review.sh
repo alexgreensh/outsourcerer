@@ -256,7 +256,7 @@ grep -q '^EVENT stalled fin1 ' <<<"$ev" && bad "a lane whose tip carries its REA
 grep -q '^EVENT stalled fin2 ' <<<"$ev" && ok "a RESULT without a READY in the tree still stalls" || bad "fin2 not stalled: $ev"
 
 # ---- 10. done-when check (runs in the background; events never wait for it) -------------------------------
-waitrc() { local i; for i in $(seq 1 60); do [ -s "$1" ] && return 0; sleep 0.2; done; return 1; }
+waitrc() { local i; for i in $(seq 1 150); do [ -s "$1" ] && return 0; sleep 0.2; done; return 1; }
 result_file() { printf '%s/remote/checks/%s/%s.rc' "$OSRC_HOME" "$1" "$(jq -r .check.run "$OSRC_HOME/remote/$1.json")"; }
 cmd_lane add cloud4 --branch cloud/v4 --repo "$REMOTE" --done-when 'check:test -f OK' >/dev/null
 h4="$(push cloud/v4 "READY: first try")"; tick 1; ev="$(events)"

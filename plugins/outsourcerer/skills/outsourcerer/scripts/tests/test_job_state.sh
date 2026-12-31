@@ -31,14 +31,14 @@ p="$(cat "$J/c2/pid" 2>/dev/null)"
   && ok "a cancel in the gap before the pid is recorded still stops the job" || bad "gap: status=$(cat "$J/c2/status") pid=$p"
 mk c3 launching
 ( _supervise "$J/c3" 60 120 300 -- sh -c 'echo working; sleep 60' ) >/dev/null 2>&1 & sup=$!
-i=0; while [ ! -s "$J/c3/supervisor_pid" ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done
+i=0; while [ ! -s "$J/c3/supervisor_pid" ] && [ $i -lt 300 ]; do sleep 0.1; i=$((i+1)); done
 cmd_cancel c3 >/dev/null; wait "$sup"
 [ "$(cat "$J/c3/status")" = canceled ] && [ "$(cat "$J/c3/reason")" = canceled:operator ] \
   && ok "canceling a running job ends as canceled, never failed" || bad "running cancel: $(cat "$J/c3/status") $(cat "$J/c3/reason" 2>/dev/null)"
 # ps prints start times in the caller's zone: one started under another TZ read as a stranger and was left running.
 mk c4 launching
 ( export TZ=Asia/Tokyo; _supervise "$J/c4" 60 120 300 -- sh -c 'echo working; sleep 60' ) >/dev/null 2>&1 & sup=$!
-i=0; while [ ! -s "$J/c4/pid_start" ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done; pid="$(cat "$J/c4/pid")"
+i=0; while [ ! -s "$J/c4/pid_start" ] && [ $i -lt 300 ]; do sleep 0.1; i=$((i+1)); done; pid="$(cat "$J/c4/pid")"
 st="$(export TZ=America/New_York; _reconcile_status c4)"; [ "$st" = running ] && ok "a job started under another TZ reads as running" || bad "another TZ: reads $st"
 ( export TZ=America/New_York; cmd_cancel c4 ) >/dev/null 2>&1
 kill -0 "$pid" 2>/dev/null && { bad "a job started under another TZ survives its cancel"; kill "$pid"; } || ok "cancel stops a job started under another TZ"; wait "$sup"

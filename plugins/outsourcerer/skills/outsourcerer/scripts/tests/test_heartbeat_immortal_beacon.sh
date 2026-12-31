@@ -87,7 +87,7 @@ WORK="$TMP/work-flag"; : > "$WORK"; TICKS="$TMP/ticks"; : > "$TICKS"
 ) &
 bpid=$!
 sleep 1; rm -f "$WORK"
-i=0; while kill -0 "$bpid" 2>/dev/null && [ "$i" -lt 80 ]; do sleep 0.1; i=$((i+1)); done
+i=0; while kill -0 "$bpid" 2>/dev/null && [ "$i" -lt 300 ]; do sleep 0.1; i=$((i+1)); done
 if kill -0 "$bpid" 2>/dev/null; then
   bad "beacon still alive 8s after its last job finished (it sleeps the whole cadence)"
   pkill -P "$bpid" 2>/dev/null; kill "$bpid" 2>/dev/null

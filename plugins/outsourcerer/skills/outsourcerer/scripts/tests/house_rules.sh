@@ -9,7 +9,7 @@ trap 'rm -rf "$R"' EXIT
 rules="test_shell_scratch test_tests_set_home test_tool_boundaries test_python_utf8 test_sandbox_guard
 test_no_pipe_grep_q test_no_dead_pid_scan test_no_gnu_timeout test_no_subst_ppid test_redirect_order
 test_sed_extract_targets test_case_in_substitution test_portable_mtime test_hermetic_disk_home
-test_state_map test_conformance_shards test_windows_portability test_file_size"
+test_state_map test_conformance_shards test_windows_portability test_patient_waits test_file_size"
 run_rule() { # <suite>
   case "$1" in
     test_file_size) (cd ../../../../.. && python3 scripts/check_file_size.py) ;;

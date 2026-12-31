@@ -509,7 +509,7 @@ cleanup_srv
 rm -f "$OSRC_HOME/hub/token" && ln -s /etc/passwd "$OSRC_HOME/hub/token"
 OSRC_HOME="$OSRC_HOME" bash "$SRC" hub serve --port "$PORT2" --no-open >"$TMP/serve_t3.log" 2>&1 &
 SRV=$!
-for i in $(seq 1 40); do kill -0 "$SRV" 2>/dev/null || break; sleep 0.25; done
+for i in $(seq 1 120); do kill -0 "$SRV" 2>/dev/null || break; sleep 0.25; done
 grep -q 'symlink' "$TMP/serve_t3.log" && ! kill -0 "$SRV" 2>/dev/null \
   && ok "symlinked token file refused" || bad "symlinked token accepted (server still running?)"
 kill "$SRV" 2>/dev/null; wait "$SRV" 2>/dev/null

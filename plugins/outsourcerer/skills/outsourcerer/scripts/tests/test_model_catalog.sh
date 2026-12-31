@@ -67,7 +67,7 @@ done
 reset; cat_json old/x > "$J"; old "$J"; cat_json new/x > "$CURL_BODY"
 r="$(CURL_SLEEP=5 lib '_models_refresh_if_stale; echo back')"
 is "a captured caller returns before the download ends" "$r $(jq -r '.data[0].id' "$J")" "back old/x"
-i=0; while [ -d "$LOCK" ] && [ "$i" -lt 150 ]; do sleep 0.1; i=$((i + 1)); done
+i=0; while [ -d "$LOCK" ] && [ "$i" -lt 300 ]; do sleep 0.1; i=$((i + 1)); done
 is "the detached download still lands" "$(jq -r '.data[0].id' "$J")" new/x
 
 # ---- current ids

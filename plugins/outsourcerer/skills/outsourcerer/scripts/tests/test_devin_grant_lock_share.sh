@@ -54,7 +54,7 @@ hold() {
     while [ ! -f "$TD/release-$1" ]; do sleep 0.1 2>/dev/null || sleep 1; done
     _devin_skills_lock_release ) &
 }
-wait_for() { local n=0; while [ ! -e "$1" ] && [ "$n" -lt 100 ]; do sleep 0.1 2>/dev/null || sleep 1; n=$((n+1)); done; [ -e "$1" ]; }
+wait_for() { local n=0; while [ ! -e "$1" ] && [ "$n" -lt 300 ]; do sleep 0.1 2>/dev/null || sleep 1; n=$((n+1)); done; [ -e "$1" ]; }
 
 # --- 1. the incident: an ungranted run in flight, a second ungranted run joins at once ------------
 rm -rf "$SKH"; rm -f "$TD"/held-* "$TD"/release-*

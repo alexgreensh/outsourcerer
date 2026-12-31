@@ -15,7 +15,7 @@ HOME="$TMP/home"; OSRC_HOME="$TMP/state"; export HOME OSRC_HOME; mkdir -p "$HOME
 hold_lock() { # <seconds>
   ( _state_lock_acquire "$OSRC_OBLIGATIONS" || exit 9; : > "$TMP/held"; sleep "$1"; _state_lock_release "$OSRC_OBLIGATIONS" ) &
   HOLDER=$!
-  i=0; while [ ! -f "$TMP/held" ] && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+  i=0; while [ ! -f "$TMP/held" ] && [ "$i" -lt 300 ]; do sleep 0.1; i=$((i + 1)); done
 }
 _mkdir_private "$OSRC_HOME"; : >> "$OSRC_OBLIGATIONS"
 

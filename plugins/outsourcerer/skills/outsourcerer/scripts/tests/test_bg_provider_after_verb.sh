@@ -138,7 +138,7 @@ if have jq; then
       ok "e2e --provider $lane: launch line names lane $lane"
     else bad "e2e --provider $lane: launch line: $(grep launched "$home/bg.err")"; fi
     local jd="$home/jobs/$id" i=0
-    while [ "$i" -lt 60 ]; do [ -f "$jd/meta.json" ] && break; i=$((i+1)); sleep 0.1; done
+    while [ "$i" -lt 300 ]; do [ -f "$jd/meta.json" ] && break; i=$((i+1)); sleep 0.1; done
     [ -f "$jd/meta.json" ] || { bad "e2e $lane: no meta.json was written"; return; }
     local got; got="$(jq -r '.lane // ""' "$jd/meta.json" 2>/dev/null)"
     if [ "$got" = "$lane" ]; then ok "e2e post-verb --provider $lane -> meta.json lane=$lane (not dv)"

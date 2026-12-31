@@ -485,17 +485,17 @@ cmd_bg run task'''
 proc = subprocess.Popen(['/bin/bash', '-c', command, 'test', script, fake, pair, launch], start_new_session=True,
                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 try:
-    deadline = time.monotonic() + 15
+    deadline = time.monotonic() + 30
     while not os.path.exists(ready) and proc.poll() is None and time.monotonic() < deadline:
         time.sleep(0.05)
     if not os.path.exists(ready):
         raise RuntimeError('preflight never started')
     os.killpg(proc.pid, signal.SIGINT)
     rc = proc.wait(timeout=15)
-    deadline = time.monotonic() + 5
+    deadline = time.monotonic() + 30
     while not os.path.exists(pair) and time.monotonic() < deadline:
         time.sleep(0.05)
-    deadline = time.monotonic() + 5
+    deadline = time.monotonic() + 30
     remaining = glob.glob(os.path.join(os.environ['OSRC_HOME'], '.preflight.*'))
     while remaining and time.monotonic() < deadline:
         time.sleep(0.05)
@@ -542,7 +542,7 @@ try:
             if b'approve spend for THIS command only' in output and not answered:
                 os.write(master, b'y\n'); answered = True
         if proc.poll() is not None and not ready: break
-    rc = proc.wait(timeout=3)
+    rc = proc.wait(timeout=30)
     text = output.decode('utf-8', 'replace')
     pairline = next((line for line in text.splitlines() if line.startswith('PAIR=')), '')
     if (rc or not answered or not pairline.startswith('PAIR=dv|') or

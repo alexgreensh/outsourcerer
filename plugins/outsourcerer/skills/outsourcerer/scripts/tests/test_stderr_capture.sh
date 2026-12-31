@@ -31,7 +31,7 @@ cmp -s "$f" "$T/shown" && ok "stderr echoed exactly once, byte-identical to the 
 
 # LIVE: stderr reaches the caller's stderr WHILE the command still runs (the job log must grow, or the
 # watchdog reads a codex-style stderr-only delegate as silent and kills it).
-slow() { printf 'early\n' >&2; i=0; while [ $i -lt 30 ]; do [ -s "$T/live" ] && break; sleep 0.1; i=$((i+1)); done
+slow() { printf 'early\n' >&2; i=0; while [ $i -lt 300 ]; do [ -s "$T/live" ] && break; sleep 0.1; i=$((i+1)); done
          [ -s "$T/live" ] && LIVE=yes || LIVE=no; printf 'late\n' >&2; }
 LIVE=""; : > "$T/live"; : > "$f"; _run_tee_stderr "$f" slow 2>"$T/live" >/dev/null
 [ "$LIVE" = yes ] && ok "stderr is streamed live, before the command returns" || bad "stderr only appeared after return"

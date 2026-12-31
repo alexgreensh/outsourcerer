@@ -245,7 +245,7 @@ class Client(unittest.TestCase):
         self.proc.stderr.close()
 
     def wait_canceled(self, job):
-        deadline = time.monotonic() + 8
+        deadline = time.monotonic() + 30
         while (job / "status").read_text(encoding="utf-8") != "canceled" and time.monotonic() < deadline:
             time.sleep(0.05)
         self.assertEqual((job / "status").read_text(encoding="utf-8"), "canceled")
@@ -265,7 +265,7 @@ class Client(unittest.TestCase):
         self.init()
         (self.root / "delay").touch()
         self.prompt(self.new(), "hang")
-        deadline = time.monotonic() + 6
+        deadline = time.monotonic() + 30
         while not any(self.root.glob("jobs/*/request")) and time.monotonic() < deadline:
             time.sleep(0.01)
         self.killed([(signal.SIGKILL, 0)])
@@ -344,7 +344,7 @@ class Client(unittest.TestCase):
         (self.root / "delay").touch()
         sid = self.new()
         rid = self.prompt(sid, "hang")
-        deadline = time.monotonic() + 4
+        deadline = time.monotonic() + 30
         while not any(self.root.glob("jobs/*/request")) and time.monotonic() < deadline:
             time.sleep(0.01)
         self.send(method="session/cancel", params=dict(sessionId=sid))

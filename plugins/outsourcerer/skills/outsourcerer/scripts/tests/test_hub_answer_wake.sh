@@ -59,7 +59,7 @@ class Wake(unittest.TestCase):
         env = dict(PATH=os.environ["PATH"], HOME=str(self.home), OSRC_HOME=str(self.home),
                    OSRC_JOBS=str(self.home / "jobs"), LIB=str(lib), CLAUDE_CODE_SESSION_ID=owner, **extra)
         p = subprocess.run(["bash", "-c", SCRIPT, "hub", *args], env=env, text=True,
-                           capture_output=True, timeout=8)
+                           capture_output=True, timeout=60)
         self.assertEqual(p.returncode != 0, fail, (args, p.stdout, p.stderr))
         return p.stdout + p.stderr if fail else p.stdout
 

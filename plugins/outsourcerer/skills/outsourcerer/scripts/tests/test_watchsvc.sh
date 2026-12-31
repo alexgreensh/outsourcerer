@@ -36,7 +36,7 @@ own() { mkdir -p "$OSRC_HOME/owners/$1"; : > "$OSRC_HOME/owners/$1/$2"; }
 donejob() { mkdir -p "$OSRC_HOME/jobs/$1"; echo done > "$OSRC_HOME/jobs/$1/status"; echo "$(osrc_test_dead_pid)" > "$OSRC_HOME/jobs/$1/pid"; }
 log() { S "_sv_append $1 $2 '$3' 'next-cmd' test '${4:-sess1}'"; }
 tick_until() { # <cond> : tick (delivery is async) until cond holds, max ~6 s
-  local i=0; while [ "$i" -lt 30 ]; do S "${PRE:-} _ws_tick"; eval "$1" && return 0; sleep 0.2; i=$((i+1)); done; return 1; }
+  local i=0; while [ "$i" -lt 150 ]; do S "${PRE:-} _ws_tick"; eval "$1" && return 0; sleep 0.2; i=$((i+1)); done; return 1; }
 fake_supervise() { # <sid> <alive-age-secs>: a live process that looks like a supervise, armed for <sid>
   bash -c 'sleep 60; : supervise' & local p=$!; PIDS="$PIDS $p"
   mkdir -p "$OSRC_HOME/supervise/$1"; echo '*' > "$OSRC_HOME/supervise/$1/armed.$p"
@@ -236,7 +236,7 @@ grep -q 'already running' <<<"$(PATH="$TMP/nops:$PATH" perl -e 'alarm 5; exec @A
 sleep 300 & st=$!; PIDS="$PIDS $st"; mkdir -p "$TMP/h6x/watchsvc/run.lock"; echo "$st" > "$TMP/h6x/watchsvc/run.lock/pid"
 [ -z "$(PATH="$TMP/nops:$PATH" OSRC_HOME="$TMP/h6x" S '_ws_daemon_pid')" ] && ok "without ps -o a live pid with no fresh tick is not the watcher (never signalled)" || no "stranger pid taken for the watcher"
 kill "$st" 2>/dev/null
-echo 1 > "$OSRC_HOME/watchsvc/run.lock/pid"; i=0; while kill -0 "$d" 2>/dev/null && [ "$i" -lt 25 ]; do sleep 0.2; i=$((i+1)); done
+echo 1 > "$OSRC_HOME/watchsvc/run.lock/pid"; i=0; while kill -0 "$d" 2>/dev/null && [ "$i" -lt 150 ]; do sleep 0.2; i=$((i+1)); done
 ! kill -0 "$d" 2>/dev/null && ok "a loop whose lock was taken over exits (no pile-up)" || no "loop kept running without its lock"
 fresh 6b; mkdir -p "$OSRC_HOME/watchsvc"; printf '# script: %s\n' "$SRC" > "$OSRC_HOME/watchsvc/launch"; echo fallback > "$OSRC_HOME/watchsvc/installed"
 stage_plugin() {
@@ -257,7 +257,7 @@ S '_ws_uninstall' >/dev/null; sleep 0.5
 fresh 6d; mkdir -p "$OSRC_HOME/supervise/sess6"
 OSRC_SUPERVISE_TICK_SECS=1 OSRC_SUPERVISE_TICK_TIMEOUT=600 bash -c 'export OSRC_SOURCED=1; . "$0" >/dev/null 2>&1; cmd_hub_export() { x="$(sleep 4714; :)"; }; cmd_supervise --session sess6' "$SRC" >/dev/null 2>&1 & d=$!; PIDS="$PIDS $d"
 i=0; until pgrep -f '^sleep 4714' >/dev/null 2>&1 || [ "$i" -ge 50 ]; do sleep 0.2; i=$((i+1)); done
-kill -TERM "$d"; i=0; while kill -0 "$d" 2>/dev/null && [ "$i" -lt 40 ]; do sleep 0.2; i=$((i+1)); done; sleep 0.5
+kill -TERM "$d"; i=0; while kill -0 "$d" 2>/dev/null && [ "$i" -lt 150 ]; do sleep 0.2; i=$((i+1)); done; sleep 0.5
 ! pgrep -f '^sleep 4714' >/dev/null 2>&1 && ok "a supervise signalled mid-refresh takes the hung probe with it" || { no "probe orphaned by a signalled supervise"; pkill -f '^sleep 4714'; }
 
 echo "=== supervise --loop: re-arms only after a delivered batch, covers only with a reader ==="

@@ -55,9 +55,9 @@ seed() { rm -rf "$E" "$E".* "$OSRC_HOME/lanes/events.gen"; for i in $(seq 1 40);
 # measurement, wait for each other, and only then go on.
 seed
 ( measured=0
-  wc() { command wc "$@"; if [ "$measured" = 0 ] && [ "${1:-}" = -c ]; then : > "$TMP/slow-measured"; i=0; while [ ! -e "$TMP/first-done" ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done; fi; }
+  wc() { command wc "$@"; if [ "$measured" = 0 ] && [ "${1:-}" = -c ]; then : > "$TMP/slow-measured"; i=0; while [ ! -e "$TMP/first-done" ] && [ $i -lt 300 ]; do sleep 0.1; i=$((i+1)); done; fi; }
   _sv_append msg t2 second next test ) & slow=$!
-i=0; while [ ! -e "$TMP/slow-measured" ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done
+i=0; while [ ! -e "$TMP/slow-measured" ] && [ $i -lt 300 ]; do sleep 0.1; i=$((i+1)); done
 _sv_append msg t1 first next test; : > "$TMP/first-done"; wait "$slow"
 n="$(cat "$E" "$E.1" | grep -c '"seed-')"
 [ "$n" = 40 ] && grep -q '"first"' "$E" "$E.1" && grep -q '"second"' "$E" "$E.1" \

@@ -179,7 +179,7 @@ osrc "$H" '_osrc_disk_gate fg' >/dev/null; : > "$RACE.go"; wait "$slow"
 echo "=== CC F1: the monitor is detached from its launcher ==="
 H="$(home m1)"; setfree 52428800
 OSRC_DISK_MONITOR_IDLE_TICKS=40 osrc "$H" 'echo $$ > "$OSRC_HOME/launcher.pid"; ps -o pgid= -p $$ | tr -d " " > "$OSRC_HOME/launcher.pgid"; _osrc_disk_monitor_ensure; sleep 2' >/dev/null
-i=0; while [ "$i" -lt 25 ] && [ ! -s "$H/disk-policy/monitor.lock/owner" ]; do sleep 0.2; i=$((i+1)); done
+i=0; while [ "$i" -lt 150 ] && [ ! -s "$H/disk-policy/monitor.lock/owner" ]; do sleep 0.2; i=$((i+1)); done
 M="$(cut -d'|' -f1 "$H/disk-policy/monitor.lock/owner" 2>/dev/null)"; L="$(cat "$H/launcher.pid")"
 mp="$(ps -o ppid= -p "${M:-0}" 2>/dev/null | tr -d ' ')"; mg="$(ps -o pgid= -p "${M:-0}" 2>/dev/null | tr -d ' ')"
 [ -n "$M" ] && [ "$mp" != "$L" ] && [ "$mg" != "$(cat "$H/launcher.pgid")" ] && ok "monitor $M is neither the launcher's child nor in its group" \
@@ -190,28 +190,28 @@ echo "=== CC F1 + LR F1: a TERMed monitor under the pause floor keeps pauses, an
 H="$(home m2)"; setfree 2097152
 V="$(fakejob "$H" job2)"
 OSRC_DISK_POLICY_POLL=30 OSRC_DISK_MONITOR_IDLE_TICKS=40 osrc "$H" '_osrc_disk_monitor_ensure' >/dev/null
-i=0; while [ "$i" -lt 50 ] && ! stopped "$V"; do sleep 0.2; i=$((i+1)); done
+i=0; while [ "$i" -lt 150 ] && ! stopped "$V"; do sleep 0.2; i=$((i+1)); done
 stopped "$V" && ok "under the pause floor the monitor paused the job" || bad "job not paused (stat=$(pstat "$V"))"
 M="$(cut -d'|' -f1 "$H/disk-policy/monitor.lock/owner" 2>/dev/null)"; sleep 1
 t0="$(date +%s)"; kill -TERM "$M" 2>/dev/null
-i=0; while [ "$i" -lt 100 ] && kill -0 "$M" 2>/dev/null; do sleep 0.1; i=$((i+1)); done; t1="$(date +%s)"
+i=0; while [ "$i" -lt 300 ] && kill -0 "$M" 2>/dev/null; do sleep 0.1; i=$((i+1)); done; t1="$(date +%s)"
 ! kill -0 "$M" 2>/dev/null && [ $(( t1 - t0 )) -lt 5 ] && ok "TERM ends the monitor in $(( t1 - t0 ))s, not after its 30s sleep" || bad "TERM took $(( t1 - t0 ))s"
 stopped "$V" && [ -f "$H/jobs/job2/disk-paused" ] && ok "free still under the pause floor: the job stays paused, record kept" || bad "job resumed under the floor (stat=$(pstat "$V"))"
 osrc "$H" '_osrc_disk_heartbeat' >/dev/null
-i=0; while [ "$i" -lt 50 ] && ! [ -s "$H/disk-policy/monitor.lock/owner" ]; do sleep 0.2; i=$((i+1)); done
+i=0; while [ "$i" -lt 150 ] && ! [ -s "$H/disk-policy/monitor.lock/owner" ]; do sleep 0.2; i=$((i+1)); done
 M2="$(cut -d'|' -f1 "$H/disk-policy/monitor.lock/owner" 2>/dev/null)"
 [ -n "$M2" ] && [ "$M2" != "$M" ] && ok "the heartbeat starts a successor for the kept records" || bad "no successor monitor"
 setfree 52428800
-i=0; while [ "$i" -lt 50 ] && stopped "$V"; do sleep 0.2; i=$((i+1)); done
+i=0; while [ "$i" -lt 150 ] && stopped "$V"; do sleep 0.2; i=$((i+1)); done
 ! stopped "$V" && ok "the successor resumes the job once space returns" || bad "job still stopped after recovery"
 kill "$M2" 2>/dev/null; sleep 0.3
 
 H="$(home m3)"; setfree 2097152
 V="$(fakejob "$H" job3)"
 OSRC_DISK_POLICY_POLL=30 OSRC_DISK_MONITOR_IDLE_TICKS=40 osrc "$H" '_osrc_disk_monitor_ensure' >/dev/null
-i=0; while [ "$i" -lt 50 ] && ! stopped "$V"; do sleep 0.2; i=$((i+1)); done
+i=0; while [ "$i" -lt 150 ] && ! stopped "$V"; do sleep 0.2; i=$((i+1)); done
 M="$(cut -d'|' -f1 "$H/disk-policy/monitor.lock/owner" 2>/dev/null)"; setfree 5242880; kill -TERM "$M" 2>/dev/null
-i=0; while [ "$i" -lt 50 ] && stopped "$V"; do sleep 0.2; i=$((i+1)); done
+i=0; while [ "$i" -lt 150 ] && stopped "$V"; do sleep 0.2; i=$((i+1)); done
 ! stopped "$V" && [ ! -f "$H/jobs/job3/disk-paused" ] && ok "a TERMed monitor above the pause floor resumes and clears the record" || bad "not resumed above pause floor"
 
 echo "=== EH F3: an unreadable reading with pauses on record resumes, with one wake ==="

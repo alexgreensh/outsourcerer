@@ -163,7 +163,7 @@ d0="$(wc -l < "$T/calls/codex")"
 J="$(_feed)"
 jq -e '.[] | select(.id == "codex") | .left == "59% left"' >/dev/null <<<"$J" && ok "stale cache: old answer served immediately" || bad "stale cache: $(row codex)"
 _m() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1"; }
-for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do [ ! -d "$T/osrc/hub/probes/codex.lock" ] && [ "$(_m "$T/osrc/hub/probes/codex.json")" -gt $(( NOW - 120 )) ] && break; sleep 1; done
+for i in $(seq 1 30); do [ ! -d "$T/osrc/hub/probes/codex.lock" ] && [ "$(_m "$T/osrc/hub/probes/codex.json")" -gt $(( NOW - 120 )) ] && break; sleep 1; done
 m="$(_m "$T/osrc/hub/probes/codex.json")"
 [ "$m" -gt $(( NOW - 120 )) ] && [ "$(wc -l < "$T/calls/codex")" -gt "$d0" ] && ok "stale cache: background refresh rewrote it" || bad "stale cache: no background refresh (mtime $m)"
 

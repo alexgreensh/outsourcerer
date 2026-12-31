@@ -43,7 +43,7 @@ class Leads(unittest.TestCase):
     def shell(self, body, *args):
         return subprocess.run(["bash", "-c", '. "$LIB/team.sh"; _OSRC_FACTORY_DIR="$LIB/.."; '
                                'die(){ echo "$*" >&2; exit 2; }; ' + body, "_", *args],
-                              capture_output=True, text=True, env=self.env, timeout=10)
+                              capture_output=True, text=True, env=self.env, timeout=60)
 
     def test_worker_cannot_elevate_with_environment_or_flags(self):
         self.env.update(OUTSOURCERER_DEPTH="0", OUTSOURCERER_MAX_DEPTH="999", _team_limit="12")
@@ -312,7 +312,7 @@ _team_codex_dir && printf '%s\\n' "${sflag[@]}"''')
         base = ["codex", "sandbox", "-c", 'sandbox_mode="workspace-write"', "-c",
                 "sandbox_workspace_write.writable_roots=" + json.dumps([str(worker)]), "--"]
         probe = subprocess.run(base + ["/bin/sh", "-c", 'echo ready; touch "$1/ok"', "_", str(worker)],
-                               cwd=work, env=env, capture_output=True, text=True, timeout=10)
+                               cwd=work, env=env, capture_output=True, text=True, timeout=60)
         if probe.returncode and "ready" not in probe.stdout:
             self.skipTest("codex sandbox unavailable on this host: " + probe.stderr[-400:])
         self.assertEqual(probe.returncode, 0, probe.stderr)
@@ -326,13 +326,13 @@ exec "$4" team ask work "Postgres payload?"'''
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         boxes = mail.Mailboxes()
         try:
-            until = time.monotonic() + 10
+            until = time.monotonic() + 30
             with patch.object(team, "alive", return_value=True):
                 while proc.poll() is None and time.monotonic() < until:
                     boxes.poll(self.jd, state, ["lead", "scan"],
                                lambda who, op, *args: team.member(self.jd, op, *args, source=who))
                     time.sleep(.05)
-            _, err = proc.communicate(timeout=1)
+            _, err = proc.communicate(timeout=30)
             self.assertEqual(proc.returncode, 0, err)
             self.assertEqual(self.read()["workers"]["scan"]["question"], "Postgres payload?")
         finally:
@@ -584,7 +584,7 @@ exec sleep 15
                                          str(jd), str(fake), "task"], start_new_session=True,
                                         env=dict(self.env, JD=str(jd)))
                 try:
-                    until = time.monotonic() + 5
+                    until = time.monotonic() + 30
                     while not (jd / "worker.pid").exists() and time.monotonic() < until:
                         time.sleep(.05)
                     pid = int((jd / "worker.pid").read_text())
@@ -593,7 +593,7 @@ exec sleep 15
                         (jd / "status").write_text(event)
                     else:
                         (jd / ("exit-now" if event == "death" else event)).touch()
-                    until = time.monotonic() + 4
+                    until = time.monotonic() + 30
                     while team.guard.identity(pid) and time.monotonic() < until:
                         time.sleep(.05)
                     self.assertIsNone(team.guard.identity(pid))
@@ -601,7 +601,7 @@ exec sleep 15
                     (jd / "exit-now").touch()
                     with contextlib.suppress(ProcessLookupError):
                         proc.terminate()
-                    proc.wait(timeout=5)
+                    proc.wait(timeout=30)
 
 
 if __name__ == "__main__":

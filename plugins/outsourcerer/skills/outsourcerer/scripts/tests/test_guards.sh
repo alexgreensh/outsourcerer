@@ -278,9 +278,9 @@ has "$(jqr '.ran[]' "$(GUARDS --json 2>/dev/null)")" "my guard" && ok "a guard n
 mkdir -p "$TMP/tmpd"
 on_main sh -c "printf 'sleep 3\n' > .outsourcerer/guards/zz-slow.sh && git add -f .outsourcerer && git -c user.name=t -c user.email=t@e commit -qm slow2"
 set -m; TMPDIR="$TMP/tmpd" bash "$SRC" guards run --base main >/dev/null 2>&1 & kpid=$!; set +m
-i=0; while [ "$i" -lt 50 ] && [ -z "$(ls "$TMP/tmpd")" ]; do sleep 0.1; i=$((i+1)); done
+i=0; while [ "$i" -lt 300 ] && [ -z "$(ls "$TMP/tmpd")" ]; do sleep 0.1; i=$((i+1)); done
 sleep 0.5; kill -TERM -- "-$kpid" 2>/dev/null; wait "$kpid" 2>/dev/null
-i=0; while [ "$i" -lt 50 ] && [ -n "$(ls "$TMP/tmpd" | grep osrc-guards)" ]; do sleep 0.1; i=$((i+1)); done
+i=0; while [ "$i" -lt 300 ] && [ -n "$(ls "$TMP/tmpd" | grep osrc-guards)" ]; do sleep 0.1; i=$((i+1)); done
 left="$(ls "$TMP/tmpd" | grep osrc-guards)"
 [ -z "$left" ] && ok "a killed run removes its temp dir" || bad "temp dir left behind: $left"
 

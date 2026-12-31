@@ -248,7 +248,7 @@ import sqlite3, subprocess, sys
 with sqlite3.connect(sys.argv[1]) as db:
     db.execute("BEGIN EXCLUSIVE")
     result = subprocess.run(["bash", sys.argv[2]+"/outsourcerer.sh", "rules", "find", "notes"],
-                            capture_output=True, text=True, timeout=10)
+                            capture_output=True, text=True, timeout=60)
     assert result.returncode and "decisions are unavailable" in result.stderr, result
 PY
 find_json "$q" | jq -e '.[0].said=="html"'

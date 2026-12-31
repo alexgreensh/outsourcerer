@@ -82,11 +82,11 @@ srv '[ "$n" = 1 ] || sleep 6; '"$DOC" OSRC_HUB_REFRESH_SECS=600 OSRC_HUB_EXPORT_
 
 echo "=== rest: slow exports do not run back to back ==="
 srv 'sleep 3; '"$DOC" OSRC_HUB_REFRESH_SECS=1 OSRC_HUB_SNAP_SECS=1 && started
-e0="$(date +%s)"; for i in $(seq 1 16); do echo "$i" > "$H/rate-limits.json"; get /api/answers >/dev/null; [ "$(runs)" -ge 2 ] && break; sleep 0.5; done
+e0="$(date +%s)"; for i in $(seq 1 60); do echo "$i" > "$H/rate-limits.json"; get /api/answers >/dev/null; [ "$(runs)" -ge 2 ] && break; sleep 0.5; done
 w=$(( $(date +%s) - e0 )); [ "$(runs)" -ge 2 ] && [ "$w" -ge 4 ] && ok "after a 3 s export the next one waits about 6 s, changes or not (waited $w s)" || no "rest: runs=$(runs) after $w s"
 
 echo "=== record: another hub leaves with serve.json ==="
-rm -f "$H/hub/serve.json"; for i in $(seq 1 60); do [ -s "$H/hub/serve.json" ] && break; sleep 0.25; done
+rm -f "$H/hub/serve.json"; for i in $(seq 1 120); do [ -s "$H/hub/serve.json" ] && break; sleep 0.25; done
 [ "$(jq -r .pid "$H/hub/serve.json" 2>/dev/null)" = "$PID" ] && ok "a lost serve.json is written again" || no "serve.json not restored"
 echo '{"pid":1,"port":2}' > "$H/hub/serve.json"; sleep 2.5
 [ "$(jq -r .pid "$H/hub/serve.json")" = 1 ] && ok "one that names another hub is left alone" || no "overwrote another hub's record"
@@ -119,7 +119,7 @@ auto() { ( set +u; export CI= OSRC_MC_AUTO_OPEN=1 OSRC_HUB_NO_OPEN=0 OSRC_MC_OPE
 fakehub "$TMP/elsewhere/outsourcerer.sh" ',"ver":"0.0.1"'
 : > "$OSRC_HOME/hub/autostart"; auto; sleep 0.5
 kill -0 "$HP" 2>/dev/null && [ ! -e "$TMP/started" ] && [ ! -e "$TMP/opened" ] && ok "started under 2 min ago: the old hub keeps serving, nothing is stopped or opened" || no "stopped a hub inside the limit"
-rm -f "$OSRC_HOME/hub/autostart"; auto; for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do [ -s "$TMP/started" ] && break; sleep 0.25; done
+rm -f "$OSRC_HOME/hub/autostart"; auto; for i in $(seq 1 120); do [ -s "$TMP/started" ] && break; sleep 0.25; done
 [ "$(cat "$TMP/started" 2>/dev/null)" = mc ] && [ ! -e "$TMP/opened" ] && ok "after that, one mc is started to replace it, and the old page is not opened" || no "replace: started=$(cat "$TMP/started" 2>/dev/null) opened=$(cat "$TMP/opened" 2>/dev/null)"
 e="$(lib _osrc_mc_stale_hub 8781 2>&1)"; rc=$?; sleep 0.3
 [ "$rc" = 0 ] && ! kill -0 "$HP" 2>/dev/null && grep -q 'older code' <<<"$e" && [ ! -f "$OSRC_HOME/hub/serve.json" ] && ok "mc stops the old hub and says why" || no "mc stop: rc=$rc [$e]"

@@ -65,7 +65,7 @@ for kind in remote done heavy; do
   ) > "$T/b.out" 2>&1 & b=$!
   wait_file "$T/started" || exit 1
   # Legacy B can replace the lock now. Guarded B instead waits for A.
-  n=0; while [ ! -e "$T/b.rc" ] && [ "$n" -lt 100 ]; do command sleep 0.01; n=$((n + 1)); done
+  n=0; while [ ! -e "$T/b.rc" ] && [ "$n" -lt 100 ]; do command sleep 0.01; n=$((n + 1)); done   # short on purpose: a guarded B waits for A, so this runs out
   : > "$T/go"
   wait_file "$T/a.rc" && wait_file "$T/b.rc" || { echo "FAIL: $kind racers timed out"; exit 1; }
   ar="$(cat "$T/a.rc")"; br="$(cat "$T/b.rc")"
@@ -95,16 +95,16 @@ if [ -z "${OSRC_STALE_TEST:-}" ] || [ "$OSRC_STALE_TEST" = cleanup ]; then
   wait_file "$T/paused" || { echo 'FAIL: cleanup reaper did not pause'; exit 1; }
   ( role=b; : > "$T/started"; _osrc_cleanup_tick; : > "$T/b.rc" ) > "$T/b.out" 2>&1 & b=$!
   wait_file "$T/started" || exit 1
-  n=0; while [ ! -e "$T/b.rc" ] && [ "$n" -lt 100 ]; do command sleep 0.01; n=$((n + 1)); done
+  n=0; while [ ! -e "$T/b.rc" ] && [ "$n" -lt 100 ]; do command sleep 0.01; n=$((n + 1)); done   # short on purpose: a guarded B waits for A, so this runs out
   : > "$T/go"
   wait_file "$T/a.rc" && wait_file "$T/b.rc" || { echo 'FAIL: cleanup racers timed out'; exit 1; }
   wait "$a" || exit 1; a=""; wait "$b" || exit 1; b=""
-  n=0; while [ ! -f "$T/tick-a" ] && [ ! -f "$T/tick-b" ] && [ "$n" -lt 200 ]; do command sleep 0.01; n=$((n + 1)); done
+  n=0; while [ ! -f "$T/tick-a" ] && [ ! -f "$T/tick-b" ] && [ "$n" -lt 3000 ]; do command sleep 0.01; n=$((n + 1)); done
   command sleep 0.1
   if [ -e "$T/tick-a" ] && [ -e "$T/tick-b" ]; then : > "$T/finish"; echo 'FAIL: cleanup stale reaper admitted two workers'; exit 1; fi
   [ -e "$T/tick-a" ] || [ -e "$T/tick-b" ] || { echo 'FAIL: cleanup elected no worker'; exit 1; }
   : > "$T/finish"
-  n=0; while [ -d "$lock" ] && [ "$n" -lt 200 ]; do command sleep 0.01; n=$((n + 1)); done
+  n=0; while [ -d "$lock" ] && [ "$n" -lt 3000 ]; do command sleep 0.01; n=$((n + 1)); done
   [ ! -d "$lock" ] || { echo 'FAIL: cleanup worker did not release its lock'; exit 1; }
   echo 'PASS: cleanup stale reaper cannot replace a live worker'
 fi

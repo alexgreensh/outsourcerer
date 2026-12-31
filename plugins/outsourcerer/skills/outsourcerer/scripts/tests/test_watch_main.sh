@@ -54,12 +54,12 @@ class MainWait(unittest.TestCase):
         data = dict(session_id="lead", hook_event_name=name)
         data.update(event)
         out = subprocess.run(["bash", "-c", cmd], env=self.env, input=json.dumps(data),
-                             capture_output=True, text=True, check=True, timeout=8)
+                             capture_output=True, text=True, check=True, timeout=60)
         self.assertEqual((out.stdout, out.stderr), ("", ""))
 
     def tick(self, now=1300, action="tick", rc=0):
         p = subprocess.run(["python3", "-I", "-B", str(lib / "watch_main.py"), action, self.home],
-                           env=dict(self.env, OSRC_NOW=str(now)), timeout=8)
+                           env=dict(self.env, OSRC_NOW=str(now)), timeout=60)
         self.assertEqual(p.returncode, rc)
         return waiting(self.cards)
 

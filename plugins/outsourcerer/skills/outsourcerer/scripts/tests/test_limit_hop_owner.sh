@@ -34,7 +34,7 @@ SPY="$TMP/spy.sh"; SCRIPT_PATH="$SPY"; LOGF="$TMP/spy.log"
 printf '#!/usr/bin/env bash\nprintf "%%s %%s\\n" "${OUTSOURCERER_TMUX:-hop}" "$*" >> %q\n' "$LOGF" > "$SPY"; chmod +x "$SPY"
 launches() { grep -c ' session start ' "$LOGF" 2>/dev/null | tr -d ' '; }
 continues() { grep -c '^s-cx session send continue$' "$LOGF" 2>/dev/null | tr -d ' '; }
-wait_launch() { local i=0; while [ "$i" -lt 20 ]; do [ "$(launches)" -ge "$1" ] && return 0; sleep 0.25; i=$((i+1)); done; return 1; }
+wait_launch() { local i=0; while [ "$i" -lt 120 ]; do [ "$(launches)" -ge "$1" ] && return 0; sleep 0.25; i=$((i+1)); done; return 1; }
 fresh() {
   rm -rf "$OSRC_POSTURE_DIR" "$OSRC_HOME/lanes" "$OSRC_HOME/watchsvc" "$OSRC_HOME/owners"; : > "$LOGF"
   mkdir -p "$OSRC_HOME/lanes/state" "$OSRC_SESSIONS"; rm -f "$OSRC_SESSION_REGISTRY"

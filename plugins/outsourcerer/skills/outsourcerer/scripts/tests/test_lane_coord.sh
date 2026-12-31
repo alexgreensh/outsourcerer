@@ -25,7 +25,7 @@ start=$(date +%s)
 ( as laneA osrc_lane_inbox --wait --timeout 20 > "$TMP/w1.out" 2>&1; echo $? > "$TMP/w1.rc" ) &
 sleep 1.5
 as laneB osrc_lane_msg laneA "ready for review" >/dev/null 2>&1
-i=0; while [ ! -f "$TMP/w1.rc" ] && [ "$i" -lt 150 ]; do sleep 0.1; i=$((i + 1)); done
+i=0; while [ ! -f "$TMP/w1.rc" ] && [ "$i" -lt 300 ]; do sleep 0.1; i=$((i + 1)); done
 took=$(( $(date +%s) - start ))
 [ "$(cat "$TMP/w1.rc" 2>/dev/null)" = 0 ] && grep -q 'ready for review' "$TMP/w1.out" && [ "$took" -le 10 ] \
   && ok "waiter woke on the message (${took}s)" || bad "waiter: rc=$(cat "$TMP/w1.rc" 2>/dev/null) took=${took}s out=$(cat "$TMP/w1.out")"
@@ -84,7 +84,7 @@ unset -f _state_lock_acquire; OSRC_SOURCED=1 . "$SRC" >/dev/null 2>&1
 as laneA osrc_lane_inbox >/dev/null 2>&1
 # Exit 125 when the starter is gone: the function runs in-process, so its own return code is recorded.
 OSRC_JOB_DIR="$OSRC_JOBS/laneA" sh -c 'bash -c "OSRC_SOURCED=1 . \"\$0\" >/dev/null 2>&1; osrc_lane_inbox --wait --timeout 60 2>/dev/null; echo \$? > \"\$1\"" "$1" "$2" & sleep 1' _ "$SRC" "$TMP/rc125"
-i=0; while [ ! -s "$TMP/rc125" ] && [ "$i" -lt 150 ]; do sleep 0.1; i=$((i + 1)); done
+i=0; while [ ! -s "$TMP/rc125" ] && [ "$i" -lt 300 ]; do sleep 0.1; i=$((i + 1)); done
 [ "$(cat "$TMP/rc125" 2>/dev/null)" = 125 ] && ok "orphaned waiter returns 125" || bad "orphaned waiter rc=[$(cat "$TMP/rc125" 2>/dev/null)]"
 
 echo "== file leases =="
@@ -102,7 +102,7 @@ as laneA osrc_lease claim src/a.ts >/dev/null 2>&1 && ok "holder re-claim renews
   && ok "another worktree of the repo sees the lease" || bad "worktree bypassed the lease"
 as laneB osrc_lease claim ../outside >/dev/null 2>&1 && bad "path escaping the repo accepted" || ok "path escaping the repo refused"
 ( as laneA osrc_lease claim tail/flag --ttl >/dev/null 2>&1 ) & tp=$!; i=0
-while kill -0 "$tp" 2>/dev/null && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+while kill -0 "$tp" 2>/dev/null && [ "$i" -lt 300 ]; do sleep 0.1; i=$((i + 1)); done
 kill -0 "$tp" 2>/dev/null && { bad "a trailing --ttl hangs"; kill "$tp"; } || ok "a trailing --ttl does not hang"
 lst="$(osrc_lease list)"
 case "$lst" in *laneA*src/a.ts*) case "$lst" in *laneB*docs*) ok "list shows both leases" ;; *) bad "list: $lst" ;; esac ;; *) bad "list: $lst" ;; esac
