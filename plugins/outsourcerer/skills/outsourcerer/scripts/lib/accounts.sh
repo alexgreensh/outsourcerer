@@ -183,6 +183,8 @@ _osrc_account_select() {
   fi
   OSRC_ACCOUNT="$name"; OSRC_ACCOUNT_DIR="$dir"
   [ "$name" != default ] || OSRC_ACCOUNT_DIR=""
+  # The job's receipt is priced on this account. First write wins, so a worker's own launches cannot change it.
+  [ -z "${OSRC_JOB_DIR:-}" ] || [ -e "$OSRC_JOB_DIR/account_dir" ] || printf '%s\n' "$OSRC_ACCOUNT_DIR" 2>/dev/null > "$OSRC_JOB_DIR/account_dir" || true
 }
 
 # Say which it is: a cap that was reached, or a reading that is missing.

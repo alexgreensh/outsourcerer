@@ -10,7 +10,7 @@ Finished work reaches you and stays until you deal with it, an approval covers e
 
 - **Supervise shows every finished result, not only the newest per worker.** If printing fails, the batch waits for the next `supervise`.
 - **A finished result stays on the list until you handle it.** A short reminder returns when you re-arm. Read it and then review, retry, land or cancel it, or use `supervise --ack <id>`. Reminders stop two hours after you read a result, or after a week if nobody does.
-- **Results wait for you.** One that finished days ago, or before you took over a session, still arrives. Two sessions watching one folder each get it.
+- **Results wait for you.** One that finished days ago, or before you took over a session, still arrives. Two sessions watching one folder each get it. A result from a session still open during the upgrade may show once more.
 - **A worker that stops with a question shows the question**, as its own `question` event. The alert used to blame a permission wall.
 - **A read-only worker that only announced itself has failed.** It used to count as finished. A failed job shows the refusal that stopped it.
 - **`task search "words"` finds past work in this repository**, from any of its checkouts, with a masked excerpt and the path to the evidence. `--all` searches every local plan, `--json` is for scripts.
@@ -31,7 +31,7 @@ Finished work reaches you and stays until you deal with it, an approval covers e
 **Approvals and landing**
 
 - **A review covers every build it checked.** If a commit changes or is missing, landing stops and names the build that needs a fresh review. A reviewer started by hand records its commits at once, so a late verdict cannot approve or reject a replacement build. Older reviews with a matching single commit still count, and a finished review stays finished after its branch is merged and removed.
-- **A landing cut short by a crash is undone by the next one.** Your own edits are never touched.
+- **A landing cut short by a crash is undone by the next one.** Your own edits are never touched, and a file of yours in its way stops it with the name.
 - **Landing and crew only move the branch you meant.** A checkout that switches branches at the same commit stops the update. Landing also stops when Git cannot verify the worktrees.
 - **Crew leaves a switched worker checkout alone**, and keeps the worker branch if another checkout uses it or Git cannot tell.
 - **A conflict is only called a conflict when Git lists unmerged files.** Other failures show Git's own message with credentials removed.

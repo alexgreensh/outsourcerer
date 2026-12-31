@@ -77,6 +77,27 @@ GIT
   [[ "$out" = *" rebase main && "*" land t87 --plan p"* ]] && ok "confirmed conflict keeps the plan-specific rebase" || bad "conflict advice ($out)"
 }
 
+# A landing that stopped tracking a file, cut short, must not put the old one over yours.
+lg_undo_keeps_ignored() {
+  local r="$TMP/undo" old new out
+  git init -q -b main "$r" && git -C "$r" config user.email t@example.com && git -C "$r" config user.name t || return 1
+  mkdir "$r/conf"; echo old > "$r/.env"; echo old > "$r/conf/key"; git -C "$r" add . && git -C "$r" commit -qm one || return 1
+  old="$(git -C "$r" rev-parse HEAD)"
+  git -C "$r" rm -rq .env conf; printf '.env\nconf\n' > "$r/.gitignore"
+  git -C "$r" add .gitignore && git -C "$r" commit -qm two || return 1
+  new="$(git -C "$r" rev-parse HEAD)"
+  undo() { python3 -I -c 'import runpy,sys; runpy.run_path(sys.argv[1])["sync_checkout"](*sys.argv[2:5], sys.argv[2], undo=True)' "$(dirname "${BASH_SOURCE[0]}")/../lib/git_target.py" "$r" "$old" "$new" 2>&1; }
+  echo mine > "$r/.env"
+  out="$(undo)" && return 1
+  [[ "$out" == *"your file .env is in the way"* ]] && [ "$(cat "$r/.env")" = mine ] || { echo "$out"; return 1; }
+  rm "$r/.env"; echo mine > "$r/conf"
+  out="$(undo)" && return 1
+  [[ "$out" == *"your file conf is in the way"* ]] && [ "$(cat "$r/conf")" = mine ] || { echo "$out"; return 1; }
+  rm "$r/conf"
+  out="$(undo)" && [ "$(cat "$r/.env" "$r/conf/key" | tr -d '\n')" = oldold ] || { echo "$out"; return 1; }
+  ok "undoing a landing never overwrites an ignored file"
+}
+
 lg_interrupted_sync() {
   local old out merged
   old="$(git -C "$REPO" rev-parse main)" || return 1
@@ -97,6 +118,7 @@ lg_interrupted_sync() {
   [ "$(git -C "$REPO" show :sync.txt)" = edited ] || return 1
   ok "interrupted landing keeps later unstaged and staged edits"
   git -C "$REPO" checkout "$merged" -- sync.txt || return 1
+  lg_undo_keeps_ignored || return 1
   out="$(drv cmd_land t88 2>&1)" || { echo "$out"; return 1; }
   [ "$(tfield t88 .landed)" = true ] && [ "$(git -C "$REPO" show main:sync.txt)" = verified ] &&
     [ -z "$(git -C "$REPO" status --porcelain -uno)" ] || return 1

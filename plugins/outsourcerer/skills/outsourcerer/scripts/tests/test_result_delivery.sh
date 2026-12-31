@@ -73,6 +73,8 @@ seen_by() { _sv_read_range "$OSRC_HOME/lanes/events.jsonl" 0 - "$1" bob; }
 check "a second watcher of the folder gets the hand-in" grep -q "alice's file" <<< "$(seen_by '["same.DONE","watch.1"]')"
 check "the same file name in another folder stays private" test -z "$(seen_by '["same.DONE","watch.2"]')"
 
+check "a watcher that only knows the folder gets it too" grep -q "alice's file" <<< "$(seen_by '["watch.1"]')"
+
 # What a reader is owed comes from the job, whatever happened to the log row.
 mkdir -p "$OSRC_JOBS/late1" "$OSRC_HOME/owners/dave"
 echo done > "$OSRC_JOBS/late1/status"; echo 0 > "$OSRC_JOBS/late1/exit"; echo report > "$OSRC_JOBS/late1/last.txt"; : > "$OSRC_JOBS/late1/out.log"
@@ -81,6 +83,15 @@ got() { grep -c "^EVENT done $1 " <<< "$2"; }
 own dave late1; _sv_observe_emit late1 $((now-200000)) beacon dave
 check "a result nobody collected for two days is delivered" test "$(got late1 "$(wake dave)")" = 1
 check "and delivered once" test "$(got late1 "$(own dave late1; wake dave)")" = 0
+sed -E "s/^[0-9]+/$((now-400000))/" "$OSRC_HOME/supervise/dave/delivered" > "$OSRC_HOME/aged" && mv "$OSRC_HOME/aged" "$OSRC_HOME/supervise/dave/delivered"
+_sv_ledger_add "$OSRC_HOME/supervise/dave/delivered" "$(printf '6\t%s\tidle\tx\t-\t-\tx' "$now")"
+check "a delivered result stays delivered for days" test "$(got late1 "$(own dave late1; wake dave)")" = 0
+own ivy late1; ( _sv_deliver() { exit 9; }; _sv_main ivy 1 ) >/dev/null 2>&1
+check "a waiter killed before delivery still owns the job" test -f "$OSRC_HOME/owners/ivy/late1"
+check "so the next one delivers it" test "$(got late1 "$(wake ivy)")" = 1
+check "and then lets it go" test ! -e "$OSRC_HOME/owners/ivy/late1"
+older=""; _sv_observe late1; _sv_owed_add late1 1; _sv_owed_add late1 2
+check "polling again does not grow the batch" test "$(grep -c . <<< "$older")" = 1
 own erin late1; own frank late1
 check "each owner of a job gets its result" test "$(got late1 "$(wake erin)")$(got late1 "$(wake frank)")" = 11
 check "a named job is reported to whoever asks" test "$(got late1 "$( ( _sv_main grace 1 late1 ) 2>/dev/null)")" = 1
@@ -94,6 +105,9 @@ wake heir >/dev/null
 check "takeover delivers the finished job" test "$(got late1 "$(wake heir)")" = 1
 check "takeover brings the unread results" grep -q read9 "$OSRC_HOME/supervise/heir/pending.json"
 check "and leaves none behind" test "$(cat "$OSRC_HOME/supervise/old/pending.json")" = '{}'
+mkdir -p "$OSRC_HOME/supervise/gone"; cp "$OSRC_HOME/supervise/heir/pending.json" "$OSRC_HOME/supervise/gone/pending.json"
+( die() { echo "$*" >&2; exit 1; }; CLAUDE_CODE_SESSION_ID=heir2 cmd_adopt gone ) >/dev/null 2>&1
+check "unread results move even when the old session owns nothing" grep -q read9 "$OSRC_HOME/supervise/heir2/pending.json"
 # A lane without a result to open is settled by acting on it.
 _sv_pending "$OSRC_HOME/supervise/heir" handled "$(_sv_pending "$OSRC_HOME/supervise/heir" latest lane9)"
 check "reviewing a remote lane clears it" test -z "$(_sv_pending "$OSRC_HOME/supervise/heir" latest lane9)"

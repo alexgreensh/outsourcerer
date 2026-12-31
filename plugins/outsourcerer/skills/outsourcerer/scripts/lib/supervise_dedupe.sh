@@ -178,6 +178,18 @@ _sv_owed_row() { # <id> <now>
   printf '5\t%s\tdone\t%s\t%s\t%s\t%s' "$2" "$1" "$(printf '%s' "$SV_D" | tr '\t\n\r' '   ')" "$(_sv_next done "$1" | tr '\t\n\r' '   ')" "$(_sv_done_id "$1")"
 }
 
+_sv_owed_add() { # <id> <now>: add the row to the caller's batch once, however often it is polled
+  local row; row="$(_sv_owed_row "$1" "$2")"
+  case "$older"$'\n' in *$'\t'"${row##*$'\t'}"$'\n'*) ;; *) older="$older"$'\n'"$row" ;; esac
+}
+_sv_drop_owned() { # <sid> <id>...: finished and delivered, so this session no longer owns them
+  local sid="$1" id; shift
+  for id in "$@"; do
+    rm -f "$OSRC_HOME/owners/$sid/$id" 2>/dev/null
+    ! type osrc_hub_seen_lane >/dev/null 2>&1 || osrc_hub_seen_lane "$sid" "$id"   # listed as finished
+  done
+}
+
 _sv_ledger_filter() { # <ledger> <rows>: drop rows (prio ts kind target detail next id) already delivered
   [ -n "$2" ] || return 0
   if [ -s "$1" ]; then
@@ -185,7 +197,8 @@ _sv_ledger_filter() { # <ledger> <rows>: drop rows (prio ts kind target detail n
   else printf '%s\n' "$2" | awk -F '\t' 'NF && !seen[$7]++'; fi
 }
 
-_sv_ledger_add() { # <ledger> <rows>: record row ids, prune entries older than 24 h
+_sv_ledger_add() { # <ledger> <rows>: record row ids, prune entries older than 24 h.
+# The newest stall of each target and every finished result stay: an open session offers its result on each poll.
   local f="$1" since; [ -n "$2" ] || return 0
   mkdir -p "${f%/*}" 2>/dev/null || return 1
   # Both the watcher and supervise commit here, under the same receipt lock.
@@ -198,6 +211,7 @@ _sv_ledger_add() { # <ledger> <rows>: record row ids, prune entries older than 2
     printf '%s\n' "$2" | awk -F '\t' 'NF { print $2 FS $7 }'
   } | awk -F '\t' -v since="$since" '
     $1 >= since { if (!seen[$2]++) print; next }
+    $2 ~ /^done\// { key = $2; sub(/\/[^\/]*$/, "", key); if ($1 >= latest[key]) { previous[key]=$0; latest[key]=$1 }; next }
     $2 ~ /^stall\// { split($2, parts, "/"); if ($1 > latest[parts[2]]) { previous[parts[2]]=$0; latest[parts[2]]=$1 } }
     END { for (target in previous) print previous[target] }
   ' > "$f.tmp.$$" && mv -f "$f.tmp.$$" "$f"

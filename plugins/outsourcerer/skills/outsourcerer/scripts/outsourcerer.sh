@@ -9017,7 +9017,7 @@ cmd_tab() {
     def bucket:
       (.lane // "") as $l | (.provider // "") as $p | (.verb // "") as $v
       | if ($l == "local") or ($p == "local") then "free"
-        elif .billing == "metered" or .billing == "unknown" then "cash"
+        elif .billing == "metered" or (.billing == "unknown" and $p != "claudex") then "cash"
         elif .billing == "subscription" and cashnum == 0 then "plan"
         elif .billing == "free" and cashnum == 0 then "free"
         elif $l == "dv" then (if (cashnum > 0) then "cash" else "plan" end)
@@ -10570,7 +10570,7 @@ run_job() {
   # authorization check in cmd_bg refuses before minting when depth >= max; this guard is the
   # backstop inside the child.
   local -a _run_provider=()
-  local _job_billing; _job_billing="$(osrc_lane_billing "$lane" "$id2" 2>/dev/null)" || _job_billing=unknown
+  local _job_billing; rm -f "$jd/account_dir"
   local _weekly_start _job_usage=""; _weekly_start="$(_survival_meter "$lane")" || _weekly_start=""
   [ "${PROVIDER_EXPLICIT:-0}" = "1" ] && _run_provider=(--provider "$prov")
   # OSRC_PROVIDER_ARG propagates whether --provider was typed on the USER's command line (the
@@ -10618,7 +10618,8 @@ run_job() {
   [ -f "$jd/last.txt" ] && chmod 600 "$jd/last.txt" 2>/dev/null || true
   # Unmeasured runs still get one ledger entry. Never infer T3 billing from reply text.
   if [ "$lane" = t3 ]; then _t3_receipt "$jd"; else
-    local real_cost; real_cost="$(_resolve_run_cost "$lane" "$_started" "$jd/out.log" "${_job_billing:-unknown}")"
+    _job_billing="$(_osrc_job_billing "$jd" "$lane" "$id2")"
+    local real_cost; real_cost="$(_resolve_run_cost "$lane" "$_started" "$jd/out.log" "$_job_billing")"
     OSRC_LEDGER_FORCE=1 OSRC_JOB_DIR="$jd" record_ledger "$prov" "$id2" "$tier" "$verb" "job:$id" "$real_cost" "$lane" "$_job_billing"
   fi
   # Only checked outcomes teach advise. Job failures alone never grade a model.

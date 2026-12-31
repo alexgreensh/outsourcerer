@@ -564,8 +564,8 @@ _sv_read_range() { # <file> <from> <to|-> <targets-json> <owner>
   { if [ "$3" = - ]; then tail -c +"$(( $2 + 1 ))" "$1"; else tail -c +"$(( $2 + 1 ))" "$1" | head -c "$(( $3 - $2 ))"; fi; } 2>/dev/null \
   | jq -r --argjson set "$4" --arg all "${_sv_all:-0}" --arg owner "$5" --argjson since "$(( $(_sv_now) - 86400 ))" '
     select(type=="object" and .src != "hub-delivered" and ((.id // "" | tostring | split("/")) as $id
-      | ((.target as $t | $set | index($t)) and (if $id[0] == "handin" then ($set | index($id[1]))   # same file name, other folder
-          else .kind != "done" or $id[0] == "done" or (.owner // "") == "" or $owner == "" end)) as $mine
+      | (if $id[0] == "handin" then ($set | index($id[1])) != null   # the folder decides: file names repeat, and a reader may only know the watch
+          else (.target as $t | $set | index($t)) != null and (.kind != "done" or $id[0] == "done" or (.owner // "") == "" or $owner == "") end) as $mine
       | (.ts >= $since or ($mine and .kind == "done" and .ts >= $since - 518400))   # an uncollected result waits a week
         and ($all == "1" or $mine or ($owner != "" and .owner == $owner))))
     | ({approval:1,"approval-not-landed":1,"composer-blocked":1,question:2,failed:3,"poll-failed":3,limit:4,"disk-paused":4,done:5,idle:6,stalled:7,unreviewed:8,drift:9,"watcher-lost":10,approved:11}[.kind] // 12) as $p
@@ -881,20 +881,18 @@ _sv_main() { # <sid> <once> [ids...]
       targets="$(for fowner in "$OSRC_HOME"/owners/*/*; do [ ! -f "$fowner" ] || basename "$fowner"; done | sort -u)"
     elif [ -n "$explicit" ]; then targets="$explicit"
     else targets="$(ls -1 "$OSRC_HOME/owners/$sid" 2>/dev/null | tr '\n' ' ')"; fi
-    out="$asking"; pend=0; idle_list=""; stopped_list=""
+    out="$asking"; pend=0; drops=""; idle_list=""; stopped_list=""
     for id in $targets; do
       _sv_observe_emit "$id" "$now" supervise "$sid" || { SV_DROP=0; SV_OUT=1; SV_PEND=1; }
-      [ "$SV_K" != done ] || [ "${_sv_all:-0}" = 1 ] || older="$older
-$(_sv_owed_row "$id" "$now")"   # owed by the job's own state, whoever logged it and when
+      [ "$SV_K" != done ] || [ "${_sv_all:-0}" = 1 ] || _sv_owed_add "$id" "$now"   # owed by the job's own state, whoever logged it and when
       [ "$SV_OUT" = 1 ] && out=1
       [ "$SV_PEND" = 1 ] && pend=1
       [ "$SV_K" = idle ] && idle_list="$idle_list $id"
       [ "$SV_STOPPED" = 1 ] && stopped_list="$stopped_list $id"   # ended by its owner: settled, not a crash
       [ -n "$SV_WT" ] && seen="$seen $SV_WT"   # hand-in files are their own event targets
       if [ "${_sv_all:-0}" = 0 ] && [ "$SV_DROP" = 1 ] && [ -z "$explicit" ]; then
-        # keep the target in this batch's filter, drop it from the registry
-        rm -f "$OSRC_HOME/owners/$sid/$id" 2>/dev/null
-        type osrc_hub_seen_lane >/dev/null 2>&1 && osrc_hub_seen_lane "$sid" "$id"   # listed as finished
+        # keep the target until its result is delivered, then drop it from the registry
+        drops="$drops $id"
       fi
     done
     _sv_remote_poll supervise
@@ -910,18 +908,20 @@ $(_sv_read_range "$f.1" "$cursor" - "$tj" "$sid")"
     fi
     size="$(wc -c 2>/dev/null < "$f" | tr -d ' ')"; size="$(_sv_num "$size" 0)"
     [ "$cursor" -le "$size" ] || cursor=0
-    if [ -e "$dir/replay" ]; then rm -f "$dir/replay"; cursor=0; fi   # adopted lanes: their events may predate the cursor
+    if [ -e "$dir/replay" ]; then cursor=0; printf '0 %s\n' "$gen" > "$dir/cursor" && rm -f "$dir/replay"; fi   # adopted lanes: their events may predate the cursor
     new="$(printf '%s\n%s' "$older" "$(_sv_read_range "$f" "$cursor" "$size" "$tj" "$sid")" | grep .)"
     new="$(_sv_ledger_filter "$ledger" "$new")"   # rows another supervise for this orchestrator already printed
     ! type _sv_rows_live >/dev/null 2>&1 || new="$(_sv_rows_live "$new")"   # stopped sessions, answered menus
     case ",${OSRC_SUPERVISE_AUTO:-}," in *,done,*) new="$(_sv_auto_filter "$new" "$dir")" ;; esac
     real="$(printf '%s\n' "$new" | awk -F '\t' '$3 != "approved" && $3 != "nudged"' | grep .)"
+    [ -n "$real" ] || _sv_drop_owned "$sid" $drops
     if [ -n "$real" ]; then
       [ -n "$first" ] || first="$now"
       # Settle only while some target could still produce an event (working / not yet confirmed).
       if [ $(( now - first )) -ge "$settle" ] || [ "$pend" = 0 ]; then
         # Recheck receipts under the lock before emitting any part of this batch.
         _SV_DIR="$dir" _sv_deliver "$ledger" "$new" batch; drc=$?
+        case "$drc" in 0|1) _sv_drop_owned "$sid" $drops ;; esac
         case "$drc" in
           0) _sv_approval_summary "$new"; printf '%s %s\n' "$size" "$gen" > "$dir/cursor"
              [ "${OSRC_SUPERVISE_LOOP:-0}" = 0 ] || { touch "$dir/loop.$$"; exit 20; }

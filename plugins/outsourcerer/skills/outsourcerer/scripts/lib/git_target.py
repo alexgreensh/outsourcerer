@@ -51,6 +51,24 @@ def common_dir(root):
     return os.path.join(root, os.fsdecode(path))
 
 
+def refuse_untracked(co, old, new):
+    """read-tree overwrites ignored files, so stop when one stands where it would restore a path."""
+    names = git(co, "diff", "--no-renames", "--name-only", "--diff-filter=A", "-z", new, old)
+    for name in filter(None, names.split(b"\0")):
+        parts = os.fsdecode(name).split("/")
+        for depth in range(1, len(parts) + 1):
+            rel = "/".join(parts[:depth])
+            path = os.path.join(co, rel)
+            if not os.path.lexists(path):
+                break
+            if os.path.isdir(path) and not os.path.islink(path):
+                if depth < len(parts) or not git(co, "ls-files", "--others", "-z", "--", ":(literal)" + rel):
+                    continue
+            elif depth < len(parts) and git(co, "ls-files", "-z", "--", ":(literal)" + rel):
+                break
+            raise ValueError(f"your file {rel} is in the way of undoing an interrupted landing, move it and retry")
+
+
 def sync_checkout(co, old, new, hooks, undo=False):
     # Give Git a private detached HEAD but the real index and files. This keeps
     # merge's ignored-file protection without letting merge choose a branch.
@@ -63,6 +81,7 @@ def sync_checkout(co, old, new, hooks, undo=False):
         if git(co, "write-tree").strip() != git(co, "rev-parse", new + "^{tree}").strip():
             raise ValueError("index changed during landing recovery")
         git(co, "diff", "--quiet", "--no-ext-diff", "--ignore-submodules=none")
+        refuse_untracked(co, old, new)
         git(co, "-c", "core.hooksPath=" + hooks, "read-tree", "-u", "-m", new, old)
         return
     with tempfile.TemporaryDirectory(dir=hooks) as scratch:

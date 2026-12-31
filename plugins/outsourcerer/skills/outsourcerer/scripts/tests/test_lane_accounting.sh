@@ -124,5 +124,22 @@ grep -qE 'cash billed \(measured\)[[:space:]]*:[[:space:]]*\$0.002' <<<"$TAB3" \
   || { echo "FAIL: valid rows lost"; echo "$TAB3"; fail=1; }
 rm -f "$LED3"
 
+# --- F. a job is priced on the account and model its child used ---
+. "$HERE/../lib/accounts.sh"; . "$HERE/../lib/spend.sh"   # the stripped copy sits away from lib/
+JD="$(mktemp -d "${TMPDIR%/}/osrc_jd.XXXXXX")"
+priced() { ( osrc_lane_billing() { printf '%s|%s|%s' "$1" "$2" "${OSRC_ACCOUNT_DIR:-}"; }
+  _devin_resolve_model() { printf 'devin-%s' "$1"; }; OSRC_ACCOUNT_DIR=/caller; _osrc_job_billing "$@" ); }
+echo /acct/work > "$JD/account_dir"
+ck "Claude job uses its child's account" "$(priced "$JD" cc opus)" "cc|opus|/acct/work"
+echo > "$JD/account_dir"
+ck "default account is not the caller's" "$(priced "$JD" cc opus)" "cc|opus|"
+ck "Devin with a model prices what ran"   "$(MODEL_EXPLICIT=1 _OSRC_PIN_MODEL="" priced "$JD" dv glm)" "dv|devin-glm|"
+ck "Devin without one prices its default" "$(MODEL_EXPLICIT=0 _OSRC_PIN_MODEL="" priced "$JD" dv z-ai/glm-5.2)" "dv||"
+ck "a pinned Devin model wins"            "$(MODEL_EXPLICIT=0 _OSRC_PIN_MODEL=paid-1 priced "$JD" dv glm)" "dv|paid-1|"
+( OSRC_ACCOUNT=default OSRC_JOB_DIR="$JD/a"; mkdir "$JD/a"; _osrc_account_has_caps() { return 1; }; _osrc_account_select
+  _osrc_account_dir() { printf '%s' "$JD"; }; OSRC_ACCOUNT=work; _osrc_account_select )
+ck "a worker's own launch keeps the job's account" "$(cat "$JD/a/account_dir")" ""
+rm -rf "$JD"
+
 if [ "$fail" -ne 0 ]; then echo "RESULT: FAIL" >&2; exit 1; fi
 echo "RESULT: PASS (all lane-accounting checks passed)"

@@ -424,6 +424,7 @@ reader's receipts, never from the age or owner of a log row.
 | From | Event | To | Code |
 |---|---|---|---|
 | unseen | Output fails or waiter dies before saving, replay the log | unseen | `_sv_deliver` |
+| unseen | Finished but not printed yet, the waiter keeps owning the lane | unseen | `_sv_drop_owned` |
 | unseen | After printing, save the finished revision before its receipt | pending | `remember` |
 | pending | Receipt fails, retry the batch | pending | `_sv_deliver` |
 | pending | Interrupted or re-armed, show a short reminder | pending | `reminders` |
@@ -962,6 +963,7 @@ only removes a branch after confirming no checkout uses it.
 | pending | Persist verified head and target before changing the branch | land_intent | `_land_run` |
 | land_intent | Fast-forward or prove containment after a crash | landed | `_land_run` |
 | land_intent | Files synced but branch still at the old tip, undo the exact saved merge and repeat the gate | pending | `recover_sync` |
+| land_intent | An untracked or ignored file stands where the undo restores one, refuse and name it | land_intent | `refuse_untracked` |
 | land_intent | Target or attempt changed, refuse and recheck on retry | pending | `_land_assert_current` |
 | land_intent | Named ref, checkout or expected tip cannot be verified during the transaction | pending | `advance` |
 | landed | Resume after crash by verifying receipt ancestry | landed | `_land_run` |
@@ -1240,7 +1242,7 @@ An empty `owners/<session>/<target>` file is enough. Its contents have no meanin
 moves targets individually. A crash can split the list, so inspect `adopt --list` and retry.
 The session's reminder count and warning stay behind.
 
-<!-- machine: owner; files: lib/handover.sh lib/stopguard.sh lib/plan-auto.sh; start: absent; final: absent; derived: absent -->
+<!-- machine: owner; files: lib/handover.sh lib/stopguard.sh lib/plan-auto.sh lib/supervise_dedupe.sh; start: absent; final: absent; derived: absent -->
 
 | From | Event | To | Code |
 |---|---|---|---|
@@ -1248,8 +1250,10 @@ The session's reminder count and warning stay behind.
 | absent | Missing session, failed write or missing old marker | absent | `_owner_record` |
 | owned | Adopt into another session or collapse duplicate | owned | `cmd_adopt` |
 | owned | Another adopter moved it first, check destination before retry | owned | `cmd_adopt` |
+| absent | Adopt a session that owns nothing but left unread results | owned | `cmd_adopt` |
 | owned | Completion logging fails or lock busy, retry later | owned | `cmd_stop_guard` |
 | owned | Terminal result including timeout or cancel logged, or target gone | absent | `cmd_stop_guard` |
+| owned | Its result was printed and saved, or was already delivered | absent | `_sv_drop_owned` |
 | owned | Disable automatic plan | absent | `_pa_disown` |
 
 ## Owned target reading

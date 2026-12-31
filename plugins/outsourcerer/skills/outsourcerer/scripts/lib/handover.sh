@@ -90,7 +90,8 @@ cmd_adopt() {
   case "$old" in .*) die "adopt: '$1' is not a valid session id" ;; esac
   [ "$old" != "$new" ] || die "adopt: '$old' is already the current session"
   odir="$OSRC_HOME/owners/$old"
-  [ -d "$odir" ] || die "adopt: no owners dir for session '$old' ($odir)"
+  # Its last lane may be settled and gone while its results are still unread.
+  [ -d "$odir" ] || { [ -s "$OSRC_HOME/supervise/$old/pending.json" ] && mkdir -p "$odir"; } || die "adopt: no owners dir for session '$old' ($odir)"
   # owners/<sid> must really live under owners/: a planted symlink (or a sanitization slip)
   # must never let adopt move state-home files into an arbitrary directory.
   owners_real="$(cd "$OSRC_HOME/owners" 2>/dev/null && pwd -P)" || die "adopt: cannot resolve $OSRC_HOME/owners"

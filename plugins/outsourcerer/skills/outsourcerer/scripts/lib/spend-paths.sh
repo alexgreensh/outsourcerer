@@ -37,7 +37,7 @@ _osrc_session_relaunch_gated() {
   case "$2" in
     cc|claude)
       _session_account_restore "$1" || {
-        echo "session relaunch: cannot resolve the original account for $1. The pane is still running." >&2
+        echo "session relaunch: cannot resolve the original account for $1. The pane is still running. To move it, stop it and start a new session with --account <name>." >&2
         return 1
       }
       # Keep the relaunching shell's config out of the billing check.

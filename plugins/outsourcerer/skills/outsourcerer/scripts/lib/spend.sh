@@ -959,3 +959,15 @@ _osrc_spend_libs_ok() {
   declare -F $_OSRC_SPEND_GATE_FNS >/dev/null 2>&1
 }
 _OSRC_LIBEND_SPEND=1   # last line: the loader proves this lib loaded whole
+
+# How a finished job was billed: the account its child chose and the model Devin really ran.
+_osrc_job_billing() { # <job dir> <lane> <model>
+  local m="$3" OSRC_ACCOUNT_DIR=""
+  case "$2" in
+    cc) [ ! -f "$1/account_dir" ] || OSRC_ACCOUNT_DIR="$(cat "$1/account_dir")" ;;
+    dv) if [ -n "${_OSRC_PIN_MODEL:-}" ]; then m="$_OSRC_PIN_MODEL"
+        elif [ "${MODEL_EXPLICIT:-0}" = 1 ]; then m="$(_devin_resolve_model "$m")"
+        else m=""; fi ;;
+  esac
+  osrc_lane_billing "$2" "$m" 2>/dev/null || printf 'unknown\n'
+}
