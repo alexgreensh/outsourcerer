@@ -2,8 +2,8 @@
 # Review attempts keep the direct ship commits they were given, including on restart.
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
-. "$HERE/lib_scratch.sh" || exit 1
-root="$(mktemp -d "$TMPDIR/review-revisions.XXXXXX")" || exit 1
+. "$(dirname "${BASH_SOURCE[0]}")/lib_scratch.sh" || exit 1
+root="$(mktemp -d "${TMPDIR%/}/review-revisions.XXXXXX")" || exit 1
 trap 'rm -rf "$root"' EXIT
 export HOME="$root/home" OSRC_HOME="$root/state" OSRC_JOBS_FORCE=1
 mkdir -p "$HOME" "$OSRC_HOME/disk-policy"
@@ -90,6 +90,14 @@ missing() {
 check 'an incomplete map blocks forced landing' missing
 _task_update p "$pair" '.deps=[$a] | .reviewed_head="aaa111" | del(.reviewed_heads)' --arg a "$a" || exit 1
 check 'a matching legacy single-build head still counts' _land_reviews_current p "$a" aaa111 0
+
+landed_legacy() {
+  _task_update p "$pair" '.state="done" | del(.reviewed_heads,.reviewed_head,.review_target)' || return 1
+  _task_update p "$a" '.landed=true' && _ff_reconcile p && is_state "$pair" done || return 1
+  ! _land_reviews_current p "$a" fff666 0 >/dev/null 2>&1 || return 1
+  _task_update p "$a" 'del(.landed)' && _ff_reconcile p && is_state "$pair" todo
+}
+check 'an old review stays finished once its build landed, and approves nothing new' landed_legacy
 
 legacy_manual() {
   local out

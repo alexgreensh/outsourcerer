@@ -806,6 +806,7 @@ State: `$OSRC_HOME/plans/<plan>/tasks/<tid>.json`. Every change goes through `_t
   process is gone or the claim is stale.
 - Reviewers record `reviewed_heads` by direct ship task when claimed. A stale verdict reopens only
   the reviewer and spends no redo round. A legacy `reviewed_head` covers one ship input only.
+  An older review with no recorded commit stays done once its build has landed.
 
 ## Review escalation
 

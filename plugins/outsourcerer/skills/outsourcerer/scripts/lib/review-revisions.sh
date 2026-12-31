@@ -23,6 +23,8 @@ _review_revisions() {
     [ -n "$row" ] || continue
     { IFS= read -r id; IFS= read -r old; IFS= read -r now; } <<<"$(_ft_jq -r '
       .id, (.old,.now | if type == "string" and test("^[^[:space:]]+$") then . else "" end)' <<<"$row")"
+    # Older plans recorded no commit. Work that already landed needs no second review.
+    if [ -z "$old" ] && [ "$mode" = check ] && [ "$id" != "$target" ] && _ft_jq -e '.landed == true' <<<"$row" >/dev/null; then continue; fi
     if [ "$id" = "$target" ] && [ "$old" != "$verified" ]; then now="$verified"; fi
     # A sibling can move in git before another done check updates its task file.
     if [ -n "$now" ] && [ "$old" = "$now" ] && declare -F _land_worker_head >/dev/null; then
