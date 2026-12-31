@@ -23,7 +23,7 @@ def verified_worktree(home, owner, path, found, problems, *, lane=False):
     job = home / "jobs" / owner
     if lane and not discovery.metadata(job):
         job = home / "loops" / owner
-        if space.read_bytes(job / "state", 128).strip() not in (b"success", b"max_turns", b"max_time"):
+        if space.read_bytes(job / "state", 128).strip() != b"success":
             raise ValueError("loop still active or unverified")
     elif not claims.job_end(home, owner)[0]:
         raise ValueError("job still running")
@@ -112,6 +112,13 @@ def check_scope(home, path, record, found, problems, watched):
     owner = record["until"][4:]
     if verified_worktree(home, owner, worktree, found, problems) != record["worktree_identity"]:
         raise ValueError("worktree identity changed")
+    if space.read_bytes(home / "jobs" / owner / "status", 128).strip() != b"done":
+        raise ValueError("automatic output requires a successful job")
+    # An ignored deliverable can be the only copy until the branch lands.
+    repo = worktree.parents[2]
+    _, tip, target = claims.branch_tips(repo, "outsourcerer/" + owner)
+    if not claims.ancestor(repo, tip, target) or claims.git(worktree, "rev-parse", "HEAD") != tip:
+        raise ValueError("automatic output requires a merged branch")
 
 
 if __name__ == "__main__":

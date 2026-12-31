@@ -15,7 +15,8 @@ if python3 -I -c 'import os,sys; sys.exit(os.name != "nt")'; then
   echo "SKIP: descriptor-relative removal unavailable on Windows"
   exit 0
 fi
-grep -q 'Dry run. Disk sweep is own' <<<"$(_osrc_disk_dispatch sweep)"
+grep -q 'Dry run. Disk sweep is off' <<<"$(_osrc_disk_dispatch sweep)"
+[ ! -e "$OSRC_HOME/disk-claims/sweep.on" ]
 if _osrc_disk_dispatch sweep on </dev/null || _osrc_disk_dispatch sweep own </dev/null ||
    _osrc_disk_dispatch sweep _tick; then
   echo "FAIL: accepted unattended opt-in or private tick" >&2
@@ -65,3 +66,4 @@ $hint"
   echo "PASS: ordered disk status in ${elapsed}s, monitor still responding"
 )
 python3 -I "$scripts/tests/disk_sweep_cases.py" "$PWD"
+python3 -I "$scripts/tests/test_disk_safety.py"

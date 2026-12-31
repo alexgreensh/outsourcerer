@@ -221,6 +221,8 @@ def check(doc, scripts):
         states = {start} | final | {row[0] for row in table} | {row[2] for row in table}
         files = [scripts / f for f in head[2].split()]
         code = written(name, files)
+        if name == "sweep" and start != "off":
+            problems.append("sweep: a missing switch must start off")
         owners = functions.copy()
         for path in files:
             if path.suffix in JS_EXT:

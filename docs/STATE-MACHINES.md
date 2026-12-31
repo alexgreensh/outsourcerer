@@ -1349,9 +1349,9 @@ path. Claims and the keep list remain in force.
 
 ## Disk sweep
 
-The switch belongs to one state home. A new claims directory starts in
-`own`. An existing directory without a switch stays off because older versions
-removed the switch to disable cleanup. Type `disk sweep own` to enable only
+The sweep starts **off**. A missing claims directory or switch keeps it off,
+including after upgrades. Existing valid `own` and `on` settings survive.
+Only `configure` writes the switch. Type `disk sweep own` to enable only
 Outsourcerer's output or narrow a previously broad scope. Both `own` and
 `on` require the matching phrase in a foreground terminal outside a lane,
 agent or plan. Preview never advances the cursor or resumes an intent.
@@ -1368,15 +1368,15 @@ days old and the pressure policy's merged and clean proof. This path keeps
 the branch and uses Git's existing worktree removal and log. Without a job
 or loop record, preview points to `cleanup` for manual review.
 
-<!-- machine: sweep; files: lib/disk_pass.py lib/disk_sweep.py lib/disk_lanes.py; start: own; final: removed kept interrupted -->
+<!-- machine: sweep; files: lib/disk_pass.py lib/disk_sweep.py lib/disk_lanes.py; start: off; final: removed kept interrupted -->
 
 | From | Event | To | Code |
 |---|---|---|---|
-| own | Create a new claims directory exclusively | own | `private` |
+| off | Missing claims directory or first claim | off | `switch` |
 | own | Hand claim, adopted or watched output, keep for review | kept | `run_pass` |
 | own | Check automatic job output or allocated build directory | checking | `inspect_one` |
 | own | Resume only an intent inside the current scope | interrupted | `recover` |
-| own | Explicit off, damaged switch or legacy missing switch | off | `switch` |
+| own | Explicit off, damaged or missing switch | off | `switch` |
 | own | Person confirms all claims | on | `configure` |
 | own | Busy or unknown load, wait for a later pass | own | `admit` |
 | own | Seven-day worktree passes the same merged-lane proof | removed | `reclaim` |

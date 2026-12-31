@@ -97,6 +97,8 @@ if os.name == "posix":
     import disk_pass as sweep
     unclaimed = mark(root / "preview-only")
     old(unclaimed)
+    assert sweep.switch(state) == "off"
+    sweep.save(state / "sweep.on", b"disk sweep own\n")
     assert sweep.switch(state) == "own"
     preview = "\n".join(sweep.run_pass(home, preview=True))
     assert str(cache) in preview and "typed disk sweep on" in preview, preview

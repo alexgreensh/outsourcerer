@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import shutil
 import stat
+from subprocess import run
 import sys
 import time
 
@@ -82,20 +83,51 @@ def open_parent(path):
 
 def check_mounts(path):
     # A Linux bind mount can have the same device number as its parent.
+    local = False
     if sys.platform == "linux":
         with open("/proc/self/mountinfo", "rb") as mounts:
             for line in mounts:
                 claims.remaining()
                 fields = line.split()
-                if len(fields) < 6:
+                if len(fields) < 10 or b"-" not in fields[6:-3]:
                     raise ValueError("cannot verify mount points")
                 name = re.sub(rb"\\([0-7]{3})", lambda m: bytes([int(m[1], 8)]), fields[4])
                 mount = Path(os.fsdecode(name))
                 if mount == path or path in mount.parents:
                     raise ValueError("contains a mount point")
+                if mount in path.parents:
+                    fs = fields[fields.index(b"-", 6) + 1]
+                    if fs not in (b"ext2", b"ext3", b"ext4", b"xfs", b"btrfs", b"f2fs",
+                                  b"tmpfs", b"ramfs", b"overlay", b"zfs", b"bcachefs"):
+                        raise ValueError("shared or unknown filesystem")
+                    local = True
+    elif sys.platform == "darwin":
+        result = run(["/sbin/mount"], capture_output=True, timeout=claims.remaining())
+        if result.returncode or result.stderr:
+            raise ValueError("cannot verify volumes")
+        for line in os.fsdecode(result.stdout).splitlines():
+            source, sep, flags = line.rpartition(" (")
+            if not sep or " on " not in source or not flags.endswith(")"):
+                raise ValueError("cannot verify volume")
+            mount = Path(source.split(" on ", 1)[1])
+            if mount == path or path in mount.parents:
+                raise ValueError("contains a mount point")
+            if mount in path.parents:
+                options = flags[:-1].split(", ")
+                if "local" not in options or options[0] not in ("apfs", "hfs", "exfat", "msdos"):
+                    raise ValueError("shared or unknown filesystem")
+                local = True
+    if not local:
+        raise ValueError("no verified local volume")
+
+
+def check_owner(info):
+    if sys.platform == "linux" and info.st_uid != os.getuid():
+        raise ValueError("entry owned by another user")
 
 
 def stamp(info, device, prior=None):
+    check_owner(info)
     if info.st_dev != device:
         raise ValueError("volume boundary")
     if stat.S_ISDIR(info.st_mode):

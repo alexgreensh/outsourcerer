@@ -18,6 +18,44 @@ _osrc_ols_tmux_live() {
   have tmux && tmux has-session -t "=$1" 2>/dev/null
 }
 
+# For cleanup only: a loop, isolated run or fanout can own a worktree without a job or tmux session. "live" here
+# means "do not delete", a stopped loop included, because it can be resumed. Nothing is running for the hub or hook.
+_osrc_foreground_owner() {
+  local id="$1" dir pid member label st count=0 expected
+  dir="$OSRC_HOME/loops/$id"
+  if [ -d "$dir" ]; then
+    if [ ! -L "$dir" ] && [ ! -L "$dir/state" ] && [ "$(cat "$dir/state" 2>/dev/null)" = success ]; then
+      printf done
+    else printf live; fi
+    return 0
+  fi
+  for dir in "$OSRC_HOME/isolated/$id" "$OSRC_HOME/fanout/$id"; do
+    [ -d "$dir" ] || continue
+    pid="$(cat "$dir/pid" 2>/dev/null)"
+    if [ "$dir" = "$OSRC_HOME/isolated/$id" ] && [ ! -e "$dir/pid" ]; then
+      case "$id" in run-*-*) pid="${id##*-}" ;; esac
+    fi
+    case "$pid" in
+      '') [ "$dir" != "$OSRC_HOME/isolated/$id" ] || { printf live; return; } ;;
+      *[!0-9]*|0*) printf live; return ;;
+      *) if kill -0 "$pid" 2>/dev/null; then printf live; return; fi ;;
+    esac
+    if [ "$dir" = "$OSRC_HOME/fanout/$id" ]; then
+      [ -s "$dir/members.tsv" ] && [ ! -L "$dir/members.tsv" ] || { printf live; return; }
+      while IFS=$'\t' read -r member label; do
+        case "$member" in ''|*/*|.|..) printf live; return ;; esac
+        st="$(_reconcile_status "$member" 2>/dev/null)" || { printf live; return; }
+        _osrc_job_ended "$st" || { printf live; return; }
+        count=$((count+1))
+      done < "$dir/members.tsv"
+      expected="$(sed -n 's/.* count=\([0-9][0-9]*\) cwd=.*/\1/p' "$dir/manifest.txt" 2>/dev/null)"
+      [ "$count" -gt 0 ] && [ "$count" = "$expected" ] || { printf live; return; }
+    fi
+    printf done; return
+  done
+  return 1
+}
+
 # _owned_live_state <id> -> live|waiting|idle|done|gone. done/gone mean the owner record can go.
 _owned_live_state() {
   local id="$1" st

@@ -123,6 +123,7 @@ _finding_fanout() {
       gid="fanout-$(_new_job_id)"; gd="$(_fanout_dir "$gid")"
     fi
     mkdir -p "$gd/findings" && : > "$gd/members.tsv" || die "Cannot create the fanout group."
+    printf '%s\n' "$$" > "$gd/pid" || die "Cannot record fanout owner."
     _finding_prepare fanout
   fi
   _finding_announce

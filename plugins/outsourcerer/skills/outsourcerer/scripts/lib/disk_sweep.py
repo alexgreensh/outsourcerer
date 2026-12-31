@@ -40,19 +40,6 @@ def private(root):
         root.mkdir(mode=0o700, parents=True)
     except FileExistsError:
         pass
-    else:
-        # Old versions implemented off by unlinking sweep.on. Only the
-        # creator of a new directory may initialize it, never overwrite off.
-        if root.name == "disk-claims" and os.name == "posix":
-            try:
-                fd = os.open(root / "sweep.on", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-            except FileExistsError:
-                pass
-            else:
-                with os.fdopen(fd, "wb") as stream:
-                    stream.write(b"disk sweep own\n")
-                    stream.flush()
-                    os.fsync(stream.fileno())
     if not stat.S_ISDIR(root.lstat().st_mode):
         raise ValueError("linked state directory")
     return root

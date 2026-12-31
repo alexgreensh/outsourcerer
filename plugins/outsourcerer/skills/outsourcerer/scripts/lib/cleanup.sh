@@ -25,15 +25,10 @@
 # isolated|tmp. session = the outsourcerer target id that created it (job id, tmux
 # session name, fanout gid, loop id) so cleanup can ask "is the owner done or gone".
 _osrc_created_record() {
-  have jq 2>/dev/null || return 0
   local p="$1" k="$2" s="$3" r="${4:-}"
   [ -n "$p" ] || return 0
   case "$p" in *$'\n'*|*$'\r'*) return 0 ;; esac
-  local f="$OSRC_HOME/created.jsonl"
-  _mkdir_private "$OSRC_HOME" >/dev/null 2>&1 || mkdir -p "$OSRC_HOME" 2>/dev/null || return 0
-  [ -z "$(tail -c1 "$f" 2>/dev/null)" ] || echo >> "$f" 2>/dev/null
-  jq -cn --arg p "$p" --arg k "$k" --arg s "$s" --arg r "$r" --argjson t "$(date +%s)" \
-    '{path:$p,kind:$k,session:$s,repo:$r,ts:$t}' >> "$f" 2>/dev/null || true
+  _osrc_cleanup_guard record "$p" "$k" "$s" "$r" || echo "cleanup: could not record $p" >&2
   return 0
 }
 
@@ -43,7 +38,7 @@ _osrc_cl_state() { printf '%s/cleanup/state.json' "$OSRC_HOME"; }
 _osrc_cl_ack() { printf '%s/cleanup/ask-ack' "$OSRC_HOME"; }
 _osrc_cl_log() { printf '%s/cleanup.log' "$OSRC_HOME"; }
 
-# _osrc_wt_remove <repo> <worktree> <who> [caches] -> 0 removed; 2 kept for content; 1 failed.
+# _osrc_wt_remove <repo> <worktree> <who> [caches] [identity] [minimum age] [proven tip]
 # The one way cleanup and reclaim delete a worktree. `git worktree remove` (never --force) still
 # deletes IGNORED files, so the untracked and ignored list is re-read here, just before it. Any
 # entry keeps the worktree. With "caches" (typed `cleanup --apply`), files inside a top-level
@@ -54,20 +49,24 @@ _osrc_cl_log() { printf '%s/cleanup.log' "$OSRC_HOME"; }
 # delete and the mode does not allow; rc 2 when git cannot list them (callers keep the worktree).
 _osrc_wt_kept_files() {
   local st f b
+  if [ "${2:-}" = caches ] && { [ -d "$1/.venv" ] || [ -d "$1/node_modules" ] || [ -d "$1/__pycache__" ]; }; then
+    _osrc_path_newest_mtime "$1" >/dev/null || { printf 'protected or unreadable cache\n'; return; }
+  fi
   st="$(git -C "$1" status --porcelain --ignored --untracked-files=all 2>/dev/null)" || return 2
   while IFS= read -r f; do
     [ -n "$f" ] || continue
     if [ "${2:-}" = caches ]; then
       case "$f" in '!! node_modules/'?*|'!! .venv/'?*|'!! __pycache__/'?*)
         b="$(printf '%s' "${f##*/}" | tr '[:upper:]' '[:lower:]')"   # .ENV is .env on a case-insensitive disk
-        case "$b" in .env|.env.*|*.env|.envrc|.npmrc|.netrc|.pypirc|credentials|id_rsa|id_dsa|id_ed25519|id_ecdsa|*.pem|*.key|*.p12|*.pfx|*.jks) ;; *) continue ;; esac ;;
+        case "$b" in .env|.env.*|*.env|.envrc|.npmrc|.netrc|.pypirc|credentials|secrets.json|*.sqlite*|*.db|id_rsa|id_dsa|id_ed25519|id_ecdsa|*.pem|*.key|*.p12|*.pfx|*.jks) ;; *) continue ;; esac ;;
       esac
     fi
     printf '%s\n' "${f#?? }"
   done <<<"$st"
 }
 _osrc_wt_remove() {
-  local st f log; log="$(_osrc_cl_log)"
+  local st f log token="${5:-}" age="${6:-0}"; log="$(_osrc_cl_log)"
+  [ -n "$token" ] || token="$(_osrc_cleanup_guard pin "$2")" || return 2
   st="$(_osrc_wt_kept_files "$2" "${4:-}")" || return 2
   [ -z "$st" ] || return 2
   # Tracked files marked skip-worktree (S) or assume-unchanged (lowercase tag) hide their edits
@@ -80,9 +79,14 @@ _osrc_wt_remove() {
     [ -e "$2/$f" ] || [ -L "$2/$f" ] || continue
     [ "$(git -C "$2" hash-object -- "$f" 2>/dev/null)" = "$(git -C "$2" rev-parse -q --verify ":$f" 2>/dev/null)" ] || return 2
   done <<<"$st"
+  _osrc_cleanup_guard worktree "$2" "$token" "$age" || return 2
+  if [ -n "${7:-}" ]; then
+    [ "$(git -C "$2" rev-parse -q --verify HEAD 2>/dev/null)" = "$7" ] || return 2
+    git -C "$2" symbolic-ref -q HEAD >/dev/null 2>&1 || return 2
+  fi
   [ "$3" != sweep-preview ] || return 0
   printf '%s\tremoving-worktree\t%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$3" "$2" 2>/dev/null >> "$log" || return 1
-  if git -C "$1" worktree remove "$2" >/dev/null 2>&1; then
+  if [ ! -L "$2" ] && git -C "$1" worktree remove "$2" >/dev/null 2>&1; then
     printf '%s\tremoved-worktree\t%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$3" "$2" 2>/dev/null >> "$log"; return 0
   fi
   printf '%s\tFAILED-worktree\t%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$3" "$2" 2>/dev/null >> "$log"; return 1
@@ -93,28 +97,13 @@ _osrc_free_kb() {
   df -kP "$OSRC_HOME" 2>/dev/null | awk 'NR==2 {print $4}'
 }
 
-# _osrc_path_newest_mtime <path> -> epoch of the newest mtime among the path and its
-# immediate children (status/meta files land beside the dir entries, so depth-1 sees
-# them without walking a whole worktree).
-_osrc_path_newest_mtime() {
-  local p="$1" m c cm newest=0
-  m="$(stat -c %Y "$p" 2>/dev/null || stat -f %m "$p" 2>/dev/null)"
-  case "$m" in ''|*[!0-9]*) m=0 ;; esac
-  newest="$m"
-  for c in "$p"/* "$p"/.[!.]*; do
-    [ -e "$c" ] || [ -L "$c" ] || continue
-    cm="$(stat -c %Y "$c" 2>/dev/null || stat -f %m "$c" 2>/dev/null)"
-    case "$cm" in ''|*[!0-9]*) continue ;; esac
-    [ "$cm" -gt "$newest" ] && newest="$cm"
-  done
-  printf '%s' "$newest"
-}
-
 # _osrc_owner_state <id> -> live|idle|done|gone|ask. done/gone mean the owner record
 # can go. Remote lanes defer to osrc_remote_state when L2's module is loaded; session
 # done-contracts defer to osrc_done_state when L6's module is loaded.
 _osrc_owner_state() {
   local id="$1" st
+  if [ -L "$OSRC_JOBS/$id" ] || [ -L "$OSRC_JOBS/$id/worktree.json" ]; then printf ask; return; fi
+  _osrc_foreground_owner "$id" && return 0
   if [ -f "$OSRC_HOME/remote/$id.json" ]; then
     if type osrc_remote_state >/dev/null 2>&1; then
       st="$(osrc_remote_state "$id" 2>/dev/null)"
@@ -164,8 +153,7 @@ _osrc_job_collected() {
 # macOS lsof returns 1 even when it lists files, so the exit code is useless: the
 # listing itself is the signal (empty stdout = nothing open, any row = busy).
 # Directories use `lsof +D`; plain files `lsof --` (lsof +D on a file only warns).
-# stderr is discarded inside the wrapped call so a WARNING never reads as "busy"
-# through _timeout's merged capture. "Clear" needs proof that lsof ran to the end: the
+# -w drops the notes about unrelated mounts that lsof prints on many Linux machines. Errors block removal. "Clear" needs proof that lsof ran to the end: the
 # wrapped command prints a sentinel line with lsof's rc after it, and the capture must
 # end with it. _timeout's own rc cannot tell (it returns 1 when it cannot even make its
 # capture file, e.g. a full or unwritable OSRC_HOME), so no sentinel = cannot verify.
@@ -173,35 +161,9 @@ _osrc_lsof_busy() {
   have lsof 2>/dev/null || return 2
   local out flag=--
   [ -d "$1" ] && flag=+D
-  out="$(_timeout "${OSRC_CLEANUP_LSOF_TIMEOUT:-25}" bash -c 'lsof "$1" "$2" 2>/dev/null; echo "__osrc_lsof_rc=$?"' _ "$flag" "$1")"
+  out="$(_timeout "${OSRC_CLEANUP_LSOF_TIMEOUT:-25}" bash -c 'lsof -w "$1" "$2" 2>&1; echo "__osrc_lsof_rc=$?"' _ "$flag" "$1")" || return 2
   case "${out##*$'\n'}" in __osrc_lsof_rc=0|__osrc_lsof_rc=1) : ;; *) return 2 ;; esac
   case "$out" in *$'\n'*) return 0 ;; esac   # any row before the sentinel = busy
-  return 1
-}
-
-# _osrc_branch_merged <repo> <branch> [--any-ref] -> 0 when the branch's commits are
-# preserved: a remote-tracking ref holds the tip, or a MERGED PR's head is exactly the tip
-# (the SAFE rule; references/hub.md). --any-ref also accepts another local branch or tag:
-# only the user-typed `cleanup <job-id>` uses it. Deleting the branch must never drop the
-# last ref to commits (issue #84). 1 otherwise (caller ASK); a gh call that hangs past
-# OSRC_CLEANUP_GH_TIMEOUT (15s) proves nothing, so it is 1 too.
-_osrc_branch_merged() {
-  local repo="$1" br="$2" tip refs=refs/remotes
-  # Resolve the FULLY QUALIFIED branch once; every check below uses that commit, never the
-  # short name (a same-named tag would win a short-name lookup while `branch -D` deletes
-  # the branch).
-  tip="$(git -C "$repo" rev-parse --verify -q "refs/heads/$br^{commit}" 2>/dev/null)" || return 1
-  [ -n "$tip" ] || return 1
-  [ "${3:-}" = --any-ref ] && refs="refs/heads refs/remotes refs/tags"
-  # shellcheck disable=SC2086
-  [ -n "$(git -C "$repo" for-each-ref --contains "$tip" --format='%(refname)' $refs 2>/dev/null | grep -vxF "refs/heads/$br" | head -n 1)" ] && return 0
-  # No local ref contains it: a merged PR preserves the work ONLY when the PR's
-  # merged head is this branch's current tip — commits made after the merge are
-  # not preserved by that PR (review finding 2).
-  if have gh 2>/dev/null; then
-    _timeout "${OSRC_CLEANUP_GH_TIMEOUT:-15}" bash -c 'cd "$1" && gh pr list --head "$2" --state merged \
-          --json headRefOid --jq ".[].headRefOid" 2>/dev/null' _ "$repo" "$br" | grep -qx "$tip" && return 0
-  fi
   return 1
 }
 
@@ -228,6 +190,7 @@ _osrc_cleanup_verdict() {
       || { printf 'GONE\tbranch absent\n'; return 0; }
   else
     [ -e "$path" ] || [ -L "$path" ] || { printf 'GONE\tpath absent\n'; return 0; }
+    [ ! -L "$path" ] || { printf 'ASK\tlinked target\n'; return 0; }
   fi
 
   # A manifest line must LOOK like what its kind makes before anything else is
@@ -362,40 +325,18 @@ _osrc_cleanup_verdict() {
       [ -n "$br" ] && [ "$br" != "HEAD" ] || { printf 'ASK\tcannot determine worktree branch\n'; return 0; }
       [ "$(git -C "$pp" symbolic-ref -q HEAD 2>/dev/null)" = "refs/heads/$br" ] \
         || { printf 'ASK\tworktree HEAD is not on branch %s (detached commits would be lost)\n' "$br"; return 0; }
-      _osrc_branch_merged "$repo" "$br" \
+      _osrc_branch_merged "$repo" "$br" "" "${2:-}" \
         || { printf 'ASK\tbranch %s: no remote holds its commits and no merged PR has its tip\n' "$br"; return 0; }
       ;;
     branch)
       _osrc_branch_checked_out "$repo" "$path" \
         && { printf 'ASK\tbranch still checked out in a worktree\n'; return 0; }
-      _osrc_branch_merged "$repo" "$path" \
+      _osrc_branch_merged "$repo" "$path" "" "${2:-}" \
         || { printf 'ASK\tno remote holds its commits and no merged PR has its tip\n'; return 0; }
       ;;
-    fanout)
-      local gd2="$OSRC_HOME/fanout/$sess" jid2 st2 bad=0
-      if [ -f "$gd2/members.tsv" ]; then
-        while IFS="$(printf '\t')" read -r jid2 _lbl; do
-          [ -n "$jid2" ] || continue
-          st2="$(_osrc_owner_state "$jid2")"
-          case "$st2" in done|gone) : ;; *) bad=1 ;; esac
-        done < "$gd2/members.tsv"
-        [ "$bad" = 0 ] || { printf 'ASK\ta fanout member is still live\n'; return 0; }
-      fi
-      ;;
     loop)
-      # Same evidence rule as jobs (review B2): SAFE only on a clean finish
-      # whose result was collected, or past the 3-day TTL. A blocked or
-      # still-running loop's state file is evidence, not trash.
-      local lst
-      lst="$(_loop_state "$OSRC_HOME/loops/$sess")"
-      case "$lst" in
-        success|done)
-          _osrc_job_collected "$sess" \
-            || { printf 'ASK\tloop finished but result not collected\n'; return 0; } ;;
-        *) [ $(( now - newest )) -ge "${OSRC_CLEANUP_JOB_TTL:-259200}" ] \
-             || { printf 'ASK\tloop state %s — evidence kept for 3d\n' "${lst:-unknown}"; return 0; } ;;
-      esac
-      ;;
+      [ "$(cat "$pp/state" 2>/dev/null)" = success ] && _osrc_job_collected "$sess" \
+        || { printf 'ASK\tloop still resumable or result not collected\n'; return 0; } ;;
     autodetach)
       # Same evidence rule as jobs (review B2). The .rc marker holds the pane's
       # exit code; only a 0 exit is a clean finish. A missing marker means the
@@ -412,6 +353,9 @@ _osrc_cleanup_verdict() {
       esac
       ;;
   esac
+  if [ "$kind" = branch ]; then pp="$rp/.outsourcerer/worktrees/$sess"; fi
+  local hold
+  hold="$(_osrc_cleanup_guard holds "$pp" 2>&1)" || { printf 'ASK\t%s\n' "${hold:-cannot verify holds}"; return 0; }
   printf 'SAFE\t\n'
 }
 
@@ -506,14 +450,15 @@ _osrc_cleanup_remote_branches() {
 # is no longer tracked ($OSRC_HOME/remote/<id>.json gone) is scratch nobody will read. Lists those
 # clones; --apply removes them. Nothing else under $OSRC_HOME/cloud is touched.
 _osrc_cleanup_verify_clones() {
-  local d id n=0
+  local d id n=0 token
   for d in "$OSRC_HOME"/cloud/*.verify.git; do
     [ -d "$d" ] && [ ! -L "$d" ] || continue
     id="${d##*/}"; id="${id%.verify.git}"
     [ -n "$id" ] && [ ! -e "$OSRC_HOME/remote/$id.json" ] || continue
     n=$((n + 1))
     if [ "${1:-}" = --apply ]; then
-      rm -rf "$d" 2>/dev/null
+      token="$(_osrc_cleanup_guard pin "$d")" || continue
+      _osrc_files_clear "$d" && _osrc_cleanup_guard remove "$d" "$token" || continue
       [ -e "$d" ] || printf '%s\tremoved-verify-clone\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$d" >> "$(_osrc_cl_log)"
     else
       echo "  SAFE  verify clone of removed lane $id  $d"
@@ -551,11 +496,15 @@ _osrc_cleanup_dryrun() {
 }
 
 _osrc_cleanup_apply() {
+  _osrc_cleanup_locked _osrc_cleanup_apply_locked
+}
+
+_osrc_cleanup_apply_locked() {
   have jq 2>/dev/null || die "cleanup --apply needs jq"
   local mf="$OSRC_HOME/created.jsonl"
   _osrc_cleanup_verify_clones --apply
   [ -f "$mf" ] || { echo "[outsourcerer] cleanup: no manifest yet."; return 0; }
-  local items line item verdict path kind repo sess pp deleted=0 failed=0
+  local items item path kind repo sess deleted=0 failed=0
   # Order matters: a branch is only SAFE once its worktree is gone (checked-out check),
   # so worktrees delete before branches regardless of manifest order.
   items="$(have jq 2>/dev/null && _osrc_cleanup_items --no-size | jq -sc \
@@ -569,24 +518,28 @@ _osrc_cleanup_apply() {
     # may be seconds old (an owner can come back live, a file can open), and an ASK
     # can become SAFE mid-apply (a branch's worktree is removed earlier in this loop).
     # Doubt at delete = skip; only a fresh SAFE verdict deletes.
-    local re_verdict
-    re_verdict="$(_osrc_cleanup_verdict "$(jq -c 'del(.verdict,.why,.size_kb)' <<<"$item")")"
-    [ "${re_verdict%%$'\t'*}" = "SAFE" ] || continue
-    verdict="SAFE"
+    local re_verdict token="" tip=""
     path="$(jq -r '.path' <<<"$item")"; kind="$(jq -r '.kind' <<<"$item")"
     repo="$(jq -r '.repo // ""' <<<"$item")"; sess="$(jq -r '.session // ""' <<<"$item")"
-    pp="$path"
-    [ "$kind" != "branch" ] && pp="$(_osrc_realpath "$path" 2>/dev/null)"
+    if [ "$kind" = branch ]; then
+      tip="$(git -C "$repo" rev-parse -q --verify "refs/heads/$path^{commit}" 2>/dev/null)" || continue
+    else
+      token="$(_osrc_cleanup_guard pin "$path" 2>/dev/null)" || continue
+      if [ "$kind" = worktree ]; then
+        tip="$(git -C "$path" rev-parse -q --verify HEAD 2>/dev/null)" || continue
+      fi
+    fi
+    re_verdict="$(_osrc_cleanup_verdict "$(jq -c 'del(.verdict,.why,.size_kb)' <<<"$item")" "$tip")"
+    [ "${re_verdict%%$'\t'*}" = "SAFE" ] || continue
     case "$kind" in
       worktree)
-        if _osrc_wt_remove "$repo" "$pp" cleanup caches; then
-          git -C "$repo" worktree prune 2>/dev/null || true
+        if _osrc_wt_remove "$repo" "$path" cleanup caches "$token" "${OSRC_CLEANUP_MIN_AGE:-3600}" "$tip"; then
           deleted=$((deleted+1))
         else
           failed=$((failed+1))
         fi ;;
       branch)
-        if git -C "$repo" branch -D "$path" >/dev/null 2>&1; then
+        if _osrc_drop_branch "$repo" "$path" "$tip" "$sess"; then
           printf '%s\tremoved-branch\t%s (%s)\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$path" "$repo" >> "$log"
           deleted=$((deleted+1))
         else
@@ -594,13 +547,11 @@ _osrc_cleanup_apply() {
           failed=$((failed+1))
         fi ;;
       *)
-        if [ -d "$pp" ]; then rm -rf "$pp" 2>/dev/null
-        elif [ -e "$pp" ] || [ -L "$pp" ]; then rm -f "$pp" 2>/dev/null; fi
-        if [ ! -e "$pp" ] && [ ! -L "$pp" ]; then
-          printf '%s\tremoved\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$pp" >> "$log"
+        if _osrc_cleanup_guard remove "$path" "$token" "${OSRC_CLEANUP_MIN_AGE:-3600}"; then
+          printf '%s\tremoved\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$path" >> "$log"
           deleted=$((deleted+1))
         else
-          printf '%s\tFAILED\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$pp" >> "$log"
+          printf '%s\tFAILED\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$path" >> "$log"
           failed=$((failed+1))
         fi ;;
     esac
@@ -793,7 +744,7 @@ _osrc_cleanup_target_refuses() {
   fi
   if [ "$force" != 1 ] && [ "$dirty" != "true" ] && [ "${ahead:-0}" -eq 0 ] && [ -n "$maindir" ] \
      && git -C "$maindir" rev-parse --verify -q "refs/heads/$branch" >/dev/null 2>&1 \
-     && ! _osrc_branch_merged "$maindir" "$branch" --any-ref; then
+     && ! _osrc_branch_merged "$maindir" "$branch" --any-ref "$tip"; then
     echo "[outsourcerer] REFUSING to remove $target: branch '$branch' may be the only ref to its commits (no other branch, remote or tag holds it, and no merged PR)." >&2
     echo "  inspect: git -C \"$path\" log --oneline -3; push or branch it first, or force-remove: outsourcerer cleanup $target --force" >&2
     return 1
@@ -829,7 +780,13 @@ _osrc_cleanup_target_refuses() {
 # SAFE items only; --ack acknowledges the ASK list.
 # =============================================================================
 _cmd_cleanup_target() {
-  local force="$2" target="$1"
+  local force="$2" target="$1" token tip=""
+  case "$target" in ''|.|..|*/*) return 1 ;; esac
+  [ ! -L "$OSRC_JOBS/$target" ] && [ ! -L "$OSRC_HOME/loops/$target" ] &&
+    [ ! -L "$OSRC_HOME/isolated/$target" ] && [ ! -L "$OSRC_HOME/fanout/$target" ] || return 1
+  if [ "$force" != 1 ] && [ "$(_osrc_foreground_owner "$target")" = live ]; then
+    echo "cleanup: $target still active or resumable" >&2; return 1
+  fi
   local gd; gd="$(_fanout_dir "$target")"
   if [ -f "$gd/members.tsv" ]; then       # a fanout gid -> clean each member
     # Each member in its own subshell: one member's die must not skip the rest or the summary.
@@ -846,6 +803,7 @@ _cmd_cleanup_target() {
   [ -f "$wj" ] || wj="$OSRC_HOME/isolated/$target/worktree.json"   # foreground auto-isolated run
   [ -f "$wj" ] || { echo "[outsourcerer] $target has no worktree to clean."; return 0; }
   have jq || die "cleanup needs jq"
+  [ ! -L "$wj" ] || return 1
   local path branch base rp
   path="$(jq -r '.path' "$wj")"; branch="$(jq -r '.branch' "$wj")"; base="$(jq -r '.base_sha // ""' "$wj")"
   # Never trust the serialized path: a lexical glob can be bypassed with
@@ -855,12 +813,21 @@ _cmd_cleanup_target() {
   # component bound to the id being cleaned so one job's receipt cannot point at
   # another job's worktree.
   case "$path" in *'..'*) die "refusing to remove path containing '..': $path" ;; esac
+  [ ! -L "$path" ] && [ "${path%/}" = "$path" ] || return 1
   rp="$(cd "$path" 2>/dev/null && pwd -P)" || die "refusing to remove non-canonical worktree path: $path"
   case "$rp" in */.outsourcerer/worktrees/"$target") path="$rp" ;; *) die "refusing to remove path outside worktree root: $path" ;; esac
   # The parent may itself be a linked worktree (its .git is a FILE): ask git, not `-d .git`.
   local maindir="${path%/.outsourcerer/worktrees/*}"
   git -C "$maindir" rev-parse --git-dir >/dev/null 2>&1 || maindir=""
+  if [ -n "$maindir" ]; then
+    tip="$(git -C "$maindir" rev-parse -q --verify "refs/heads/$branch^{commit}" 2>/dev/null)" || tip=""
+  fi
+  if [ "$force" != 1 ]; then
+    token="$(_osrc_cleanup_guard pin "$path")" || return 1
+    _osrc_files_clear "$path" optional || { echo "cleanup: open files or check failed for $path" >&2; return 1; }
+  fi
   _osrc_cleanup_target_refuses || return 1
+  [ "$force" = 1 ] || [ -n "$tip" ] || return 1
   # Cleanup can race a live supervisor (or recover after one was killed). Stop the delegate's
   # complete tree before removing its worktree so grandchildren cannot survive as poisoned orphans.
   local live_pid; live_pid="$(cat "$OSRC_JOBS/$target/pid" 2>/dev/null)"
@@ -875,7 +842,7 @@ _cmd_cleanup_target() {
     # --force the removal goes through _osrc_wt_remove: ignored or hidden files keep it.
     local wrc=0
     if [ "$force" = 1 ]; then git -C "$maindir" worktree remove --force "$path" 2>/dev/null || wrc=1
-    else _osrc_wt_remove "$maindir" "$path" "cleanup $target" caches; wrc=$?
+    else _osrc_wt_remove "$maindir" "$path" "cleanup $target" caches "$token" 0 "$tip"; wrc=$?
     fi
     if [ "$wrc" = 2 ]; then
       echo "[outsourcerer] REFUSING to remove $target: it holds untracked, ignored or hidden files that removal would delete." >&2
@@ -886,8 +853,9 @@ _cmd_cleanup_target() {
       echo "[outsourcerer] could not remove worktree $path via git; receipt kept so cleanup can be retried." >&2
       return 1
     fi
-    git -C "$maindir" branch -D "$branch" >/dev/null 2>&1 || true
-    git -C "$maindir" worktree prune 2>/dev/null || true
+    if [ -n "$tip" ] && ! _osrc_branch_checked_out "$maindir" "$branch"; then
+      git -C "$maindir" update-ref -d "refs/heads/$branch" "$tip" >/dev/null 2>&1 || true
+    fi
     if git -C "$maindir" rev-parse --verify -q "refs/heads/$branch" >/dev/null 2>&1; then
       echo "[outsourcerer] worktree removed but branch '$branch' could not be deleted; receipt kept." >&2
       return 1
@@ -931,7 +899,7 @@ _osrc_wt_receipt_live() {
   [ -n "$wt" ] && { [ -e "$wt" ] || [ -L "$wt" ]; }
 }
 
-# gc [--older-than DAYS]. Delete completed job dirs whose mtime is older than N days.
+# gc [--older-than DAYS]. Keep jobs until their terminal status is old enough.
 # Only terminal states (done/done?/failed/blocked/timeout/wedged/canceled/permission-blocked)
 # are removed; running/interrupted jobs are left alone.
 cmd_gc() {
@@ -952,14 +920,16 @@ cmd_gc() {
   local removed=0 skipped=0 checked=0 kept=0 d st mtime now cutoff skip_trim= warning
   now=$(date +%s)
   cutoff=$(( now - days * 86400 ))
-  for d in "$OSRC_JOBS"/*/; do
-    [ -d "$d" ] || continue
+  local token
+  [ ! -L "$OSRC_JOBS" ] || return 1
+  for d in "$OSRC_JOBS"/*; do
+    [ -d "$d" ] && [ ! -L "$d" ] || continue
     # Auto-GC examines only a small oldest-first sample.  Manual gc remains a
     # complete maintenance operation; launch-time housekeeping never becomes a
     # proportional shell walk as history grows.
     if [ "$auto" = 1 ] && [ "$checked" -ge "$cap" ]; then break; fi
     # Kept jobs stay the oldest, so they do not use up the sample (they get their own bound).
-    if _osrc_wt_receipt_live "${d%/}"; then
+    if _osrc_wt_receipt_live "$d"; then
       kept=$((kept+1)); skipped=$((skipped+1))
       if [ "$auto" = 1 ] && [ "$kept" -ge $((cap * 10)) ]; then break; fi
       continue
@@ -975,18 +945,23 @@ cmd_gc() {
       running|stalled\?|exploring\?|no-progress-writes|launching) st="$(_reconcile_status "$(basename "$d")" 2>/dev/null || echo "$st")" ;;
     esac
     _osrc_job_ended "$st" || { skipped=$((skipped+1)); continue; }
-    mtime="$(_mtime "$d")"
+    mtime="$(_mtime "$d/status")"
     if [ -z "$mtime" ] || ! printf '%s\n' "$mtime" | grep -q '^[0-9][0-9]*$'; then
       skipped=$((skipped+1)); continue
     fi
     if [ "$mtime" -lt "$cutoff" ]; then
-      local owner="${d%/}"
-      if ! warning="$(_osrc_folder preserve-job "${owner##*/}" ${skip_trim:+--skip-trim} 2>&1)"; then
+      local owner="${d##*/}"
+      if ! token="$(_osrc_cleanup_guard pin "$d")" || ! _osrc_job_collected "$owner" ||
+         ! _osrc_files_clear "$d" optional || _osrc_wt_receipt_live "$d"; then
+        skipped=$((skipped+1)); continue
+      fi
+      if ! warning="$(_osrc_folder preserve-job "$owner" ${skip_trim:+--skip-trim} 2>&1)"; then
         [ -z "$warning" ] || printf '%s\n' "$warning" >&2
         skipped=$((skipped+1)); continue
       fi
       if [ -n "$warning" ]; then printf '%s\n' "$warning" >&2; skip_trim=1; fi
-      rm -rf "$d"
+      if [ "$(cat "$d/status" 2>/dev/null)" != "$st" ] || ! _osrc_job_collected "$owner" ||
+         ! _osrc_cleanup_guard gc "$d" "$token"; then skipped=$((skipped+1)); continue; fi
       removed=$((removed+1))
     else
       skipped=$((skipped+1))

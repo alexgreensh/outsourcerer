@@ -50,11 +50,9 @@ def save(file, payload):
 
 def switch(root):
     state = "off"
-    if os.name != "posix":
+    if sys.platform not in ("darwin", "linux"):
         return state
     try:
-        if discovery.metadata(root) is None:
-            return "own"
         file = root / "sweep.on"
         info = file.lstat()
         if (root.is_symlink() or not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
@@ -268,6 +266,13 @@ def verify_journal(stream, record):
         raise ValueError("claim renewed")
 
 
+def check_aliases(found, path, expected):
+    for other, entry in found.items():
+        alias = entry.get("claim", {})
+        if other != path and alias.get("state") == "claimed" and alias["identity"] == expected:
+            raise ValueError("another claim holds the same folder")
+
+
 def finish(parent, file, data, log, observed):
     preview = observed.preview
     root = file.parent
@@ -280,6 +285,15 @@ def finish(parent, file, data, log, observed):
         raise ValueError("keep list protects this folder")
     if discovery.metadata(root / claims.journal_name(path)):
         raise ValueError("private folder claimed")
+    # After the rename, another spelling of the old name can no longer
+    # acquire this inode. Catch claims published during the initial scan.
+    original = Path(data["path"])
+    found, problems = {}, discovery.Problems()
+    discovery.recorded(root.parent, found, problems, held_path=original)
+    problems.check_record(original)
+    if problems.journals:
+        raise ValueError("cannot verify other claims")
+    check_aliases(found, original, expected)
     entries = tree.snapshot(parent, path, expected, observed.poll, prior=data["entries"])
     if (data["phase"] == "moving" and entries != data["entries"]
             or any(data["entries"].get(k) != v for k, v in entries.items())):
@@ -433,6 +447,7 @@ def inspect_one(home, path, observed):
     with claims.journal(home, path, False) as stream:
         record = source["claim"]
         verify_journal(stream, record)
+        check_aliases(found, path, record["identity"])
         if observed.scope == "own" or record.get("automatic") is True:
             own.check_scope(home, path, record, found, problems, watched if observed.scope == "own" else {})
         if discovery.metadata(file):
@@ -509,7 +524,8 @@ def run_pass(home, preview=False):
                 try:
                     if record is None:
                         checkpoint()
-                        state, reason = lanes.reclaim(home, path, found, problems, preview, scope)
+                        with log_stream(home, preview):
+                            state, reason = lanes.reclaim(home, path, found, problems, preview, scope)
                     elif scope == "own" and not (record.get("automatic") is True or
                                                  record.get("build_dir") is True):
                         if preview:

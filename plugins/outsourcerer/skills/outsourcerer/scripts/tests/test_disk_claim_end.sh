@@ -53,7 +53,7 @@ for word in done 'done?' blocked permission-blocked failed timeout canceled inte
   expect "job $word has ended" ended check "$out"
 done
 reject "already ended job" claim "$out" --for old --until job:j
-touch -t 200101010000 "$OSRC_JOBS/j"
+touch -t 200101010000 "$OSRC_JOBS/j" "$OSRC_JOBS/j/status"
 ( _osrc_folder() { return 1; }; cmd_gc --older-than 1 >/dev/null )
 [ -d "$OSRC_JOBS/j" ] && ok "gc requires an archive write" || bad "lost job on failure"
 cmd_gc --older-than 1 >/dev/null && [ ! -d "$OSRC_JOBS/j" ] && ok "job collected" || bad "job gc"
@@ -67,7 +67,7 @@ reject "archived job already ended" claim "$out" --for old --until job:j
   echo '{' > "$claims/damaged.jsonl"
   for id in first second; do
     echo done > "$OSRC_JOBS/$id/status"
-    touch -t 200101010000 "$OSRC_JOBS/$id"
+    touch -t 200101010000 "$OSRC_JOBS/$id" "$OSRC_JOBS/$id/status"
   done
   cmd_gc --older-than 1 >/dev/null 2>gc.err &&
     [ ! -d "$OSRC_JOBS/first" ] && [ ! -d "$OSRC_JOBS/second" ] &&
