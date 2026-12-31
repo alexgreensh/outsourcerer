@@ -53,6 +53,19 @@ branch()  { git -C "$REPO" rev-parse -q --verify "refs/heads/outsourcerer/w$1" >
 said()    { grep -qF -- "$1" "$ST/out"; }
 content() { [ "$(cat "$1" 2>/dev/null)" = "$2" ]; }
 
+scenario reused <<'SC'
+reused() {
+  mkdir -p "$OSRC_HOME/fanout/fanout-t"
+  OSRC_WORKTREE_BASE="$1" worker 1 done 'git checkout -qb replacement'
+  git -C "$REPO" checkout -q outsourcerer/w1 || return 2
+  _crew_remove_worker "$REPO" w1 "$1"
+}
+SC
+OSRC_HOME="$ST" bash "$TMP/driver.sh" reused "$BASE_SHA"
+t "the caller still has the worker branch checked out" test "$(git -C "$REPO" symbolic-ref HEAD)" = refs/heads/outsourcerer/w1
+t "cleanup preserves the worker branch in a different checkout" branch 1
+t "cleanup leaves a switched checkout alone" test -d "$(wt 1)"
+
 # ---- 1. What is integrated, and what cleanup may remove ----
 scenario mixed <<'SC'
 c() { echo "$1" > "$1"; git add -f "$1"; git commit -qm "$1"; }
@@ -124,6 +137,27 @@ run_crew true
 t "unreadable scan: the worker is not promoted" not on_main a.txt
 t "unreadable scan: its branch is kept" branch 1
 t "unreadable scan: crew says why" said 'the secret scan could not read the staged delta'
+
+scenario switch_late <<'SC'
+workers() { worker 1 done 'echo a > a.txt; git add a.txt; git commit -qm a'; }
+_land_untracked_collisions() { git -C "$1" checkout -qb side; }
+SC
+run_crew true
+t "late branch switch leaves the other branch alone" test "$(git -C "$REPO" rev-parse side)" = "$BASE_SHA"
+t "late branch switch preserves integration" test -n "$(git -C "$REPO" branch --list 'outsourcerer/crew-*-int')"
+
+scenario merge_error <<'SC'
+workers() { worker 1 done 'echo a > a.txt; git add a.txt; git commit -qm a'; }
+git() {
+  case " $* " in *" merge --squash "*) echo 'fatal: disk full token=secret123' >&2; return 128 ;; esac
+  command git "$@"
+}
+SC
+run_crew true
+t "failed squash keeps git's reason" said 'disk full'
+t "failed squash hides tokens" not said secret123
+t "failed squash without unmerged files is not a conflict" not said 'MERGE CONFLICT'
+t "failed squash keeps the worker" branch 1
 
 scenario planted <<'SC'
 workers() { worker 1 done 'printf "k=gh%s_%s\n" p AAAAAAAAAAAAAAAAAAAAAAAAAAAA > k.txt; git add k.txt; git commit -qm k'; }

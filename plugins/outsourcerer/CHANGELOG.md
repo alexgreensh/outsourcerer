@@ -4,6 +4,12 @@ All notable changes to the Outsourcerer plugin are documented here.
 
 ## Unreleased
 
+- **Landing and crew only advance the intended branch.** A checkout that switches branches at the same commit stops the update.
+- **Crew leaves a switched worker checkout alone.** It also keeps the worker branch if another checkout uses it or Git cannot verify that it is free.
+- **Landing stops when Git cannot verify the worktrees or common directory.** Only a confirmed absence allows a branch update without a checkout.
+- **Landing and crew report a conflict only when Git lists unmerged files.** Other failures show Git's message with credentials removed. The plan only suggests a rebase for confirmed conflicts.
+- **Plan status warns when finished builds clash.** On supported Git versions, supervise reports each new clash once with both tasks, commits and affected files.
+
 - **A Claude session starts with `--perm safe` again.** Its permission list is longer than tmux accepts in one command, so the session never opened. A long launch command now goes through a private file that removes itself. (#101)
 - **Relaunching a Claude session brings it back.** The old process was stopped and the new one could not start. The new command is now prepared first, and if that fails the running session stays open. (#101)
 - **A session started without an effort level can relaunch.** It was refused with no reason. It now comes back with the same settings it started with, on Claude and Codex. An unknown effort is refused and named.

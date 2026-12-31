@@ -30,13 +30,15 @@ _finding_plan_launch() {
 }
 
 _finding_plan_status() {
-  local gid mode
+  local gid mode clashes
+  clashes="$(_plan_clashes "$(_plan_dir "$plan")" "$view")"
   gid="$(_ft_jq -r '.finding_group // ""' <<<"$pj")"
   mode="$(_ft_jq -r '.share // "off"' <<<"$pj")"
   if [ "$json" = 1 ]; then
     _ft_jq -n --argjson p "$pj" --argjson t "$view" --argjson counts "$(_finding_counts "$gid")" \
-      '{plan:$p,tasks:$t,findings:$counts}'
+      --argjson clashes "$clashes" '{plan:$p,tasks:$t,findings:$counts,clashes:$clashes}'
   else
+    _plan_clash_lines status <<<"$clashes"
     printf 'Sharing findings: %s. ' "$mode"
     _finding_summary "$gid"
   fi

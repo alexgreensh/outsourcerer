@@ -31,7 +31,8 @@ WRITES = {
     "cleanup_ack": r'cleanup/(ask-ack)',
     "reminder": r'hub/(card-nag)|underused\.(seen)',
     "escalation": r'\bstatus(?::| = )"' + WORD + '"',
-    "landing": r'_land_json ' + WORD + r'|verdict:"(conflict|landed)"|\.delivered=\\"' + WORD + r'|\.(land_intent)=',
+    "landing": r'_land_json ' + WORD + r'|verdict:"(conflict|landed)"|\bverdict=(conflict|merge_failed)\b|\.delivered=\\"' + WORD + r'|\.(land_intent)=',
+    "plan_clash": r'(?P<clean>return \[\])|(?P<clash>return \[p.decode)|(?P<sent>: > "\$sent")',
     "done_cache": r'\bstate=' + WORD,
     "registry": r'_session_registry_append (?:start|effort|end) \S+ \S+ \S+ ' + WORD,
     "obligation": r'state:"(pending)",pid:\$pid,pid_start:\$start|_obligation_append "\$\w+" "\$\w+" ' + WORD,
@@ -106,6 +107,7 @@ WRITES = {
 }
 # Only these functions count, where the same words mean something else in the rest of the file.
 INSIDE = {"card_life": {"life", "settle"}, "question_life": {"question_left"},
+          "plan_clash": {"combine", "_plan_clash_events"},
           "loop": {"cmd_loop", "cmd_loop_escalate", "_loop_claim", "_loop_ladder_launch", "_loop_ladder_open"},
           "hub_answer": {"answer_state"}, "project_report": {"cmd_hub_report"}}
 # What a person sees as waiting or working. Each needs an answer to "and when its session ends?".

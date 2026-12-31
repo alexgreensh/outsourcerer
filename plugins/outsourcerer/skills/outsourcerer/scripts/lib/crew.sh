@@ -88,7 +88,7 @@ _crew_verdict() {
 # untracked or ignored files (dependency caches excepted). Never forces; the branch is deleted only
 # while it still points at <merged-sha>.
 _crew_remove_worker() {
-  local root="$1" jid="$2" sha="$3" wj="$OSRC_JOBS/$2/worktree.json" path br
+  local root="$1" jid="$2" sha="$3" wj="$OSRC_JOBS/$2/worktree.json" path br co
   [ -n "$sha" ] || return 1
   path="$(jq -r '.path // ""' "$wj" 2>/dev/null)"; br="$(jq -r '.branch // ""' "$wj" 2>/dev/null)"
   [ -n "$path" ] && [ -n "$br" ] || return 1
@@ -96,16 +96,19 @@ _crew_remove_worker() {
   [ "$path" = "$(cd "$root" 2>/dev/null && pwd -P)/.outsourcerer/worktrees/$jid" ] || return 1
   [ "$(git -C "$path" rev-parse HEAD 2>/dev/null)" = "$sha" ] || return 1
   [ "$(git -C "$root" rev-parse -q --verify "refs/heads/$br" 2>/dev/null)" = "$sha" ] || return 1
+  [ "$(git -C "$path" symbolic-ref --no-recurse -q HEAD 2>/dev/null)" = "refs/heads/$br" ] || return 1
+  co="$(_merge_target "$root" "$br")" && [ "$co" -ef "$path" ] || return 1
   _osrc_wt_remove "$root" "$path" "crew $jid" caches || return 1
-  git -C "$root" update-ref -d "refs/heads/$br" "$sha" 2>/dev/null || return 1
+  co="$(_merge_target "$root" "$br")" && [ -z "$co" ] || return 1
+  git -C "$root" update-ref --no-deref -d "refs/heads/$br" "$sha" 2>/dev/null || return 1
   rm -f "$wj"
 }
 
-# _crew_promote <root> <iwt> <ibr> <tip> <base_sha> <caller_branch> <accepted> -> ff-only update of
+# _crew_promote <root> <iwt> <ibr> <tip> <base_sha> <caller_branch> <accepted> <crew-dir> -> ff-only update of
 # the caller's branch to <tip>. rc 1 = refused, with the reason printed and nothing changed.
 _crew_promote() {
-  local root="$1" iwt="$2" ibr="$3" tip="$4" base_sha="$5" caller_branch="$6" accepted="$7" coll
-  if [ "$(git -C "$root" rev-parse HEAD)" != "$base_sha" ] || [ "$(git -C "$root" symbolic-ref --quiet --short HEAD 2>/dev/null)" != "$caller_branch" ]; then
+  local root="$1" iwt="$2" ibr="$3" tip="$4" base_sha="$5" caller_branch="$6" accepted="$7" cdir="$8" coll
+  if [ "$(git -C "$root" rev-parse HEAD)" != "$base_sha" ] || [ "$(git -C "$root" symbolic-ref --no-recurse -q HEAD 2>/dev/null)" != "refs/heads/$caller_branch" ]; then
     echo "[crew] caller branch moved/switched during the run; REFUSING to promote. Integration preserved at $iwt (branch $ibr). Inspect, then merge manually." >&2
     return 1
   fi
@@ -123,12 +126,11 @@ _crew_promote() {
     echo "[crew] the work adds files that already exist, untracked or git-ignored, in your checkout: $(printf '%s' "$coll" | tr '\n' ' '); REFUSING to promote, it would overwrite them. Move or back them up, then: git merge --ff-only $ibr. Integration preserved at $iwt." >&2
     return 1
   fi
-  # --no-overwrite-ignore: git itself refuses if such a file appears after the check above.
-  if ! git -C "$root" merge --ff-only --no-overwrite-ignore "$tip" >/dev/null 2>&1; then
+  if ! _merge_target "$root" "$caller_branch" "$root" "$base_sha" "$tip" "$cdir/nohooks" "crew: promote $ibr"; then
     echo "[crew] ff-only promotion refused (caller diverged, or a file is in the way); integration preserved at $iwt." >&2
     return 1
   fi
-  if [ "$(git -C "$root" rev-parse HEAD)" = "$tip" ]; then
+  if [ "$(git -C "$root" rev-parse "refs/heads/$caller_branch")" = "$tip" ]; then
     echo "[crew] promoted $accepted worker(s) onto $caller_branch (ff-only)." >&2
   else
     echo "[crew] promotion applied but caller advanced again in the gap; verify $caller_branch." >&2
@@ -162,8 +164,8 @@ cmd_crew() {
   git -C "$root" worktree list >/dev/null 2>&1 || die "crew: this git build lacks 'git worktree'."
   _crew_worktree_clean "$root" || die "crew: caller tree has uncommitted tracked changes; commit or stash first (crew never auto-stashes)."
   local caller_branch base_sha
-  caller_branch="$(git -C "$root" symbolic-ref --quiet --short HEAD 2>/dev/null || echo '')"
-  [ -n "$caller_branch" ] || die "crew: HEAD is detached; check out a branch to promote onto."
+  caller_branch="$(git -C "$root" symbolic-ref --no-recurse -q HEAD 2>/dev/null)"
+  case "$caller_branch" in refs/heads/*) caller_branch="${caller_branch#refs/heads/}" ;; *) die "crew: HEAD is detached; check out a branch to promote onto." ;; esac
   base_sha="$(git -C "$root" rev-parse HEAD)"
 
   # --- Crew state + integration worktree at the PINNED base (baseline runs HERE, before launch) ---
@@ -257,10 +259,17 @@ _crew_integrate() {
       skipped=$((skipped+1)); continue
     fi
     # The squash stages exactly the worker's committed delta; nothing else is ever added to the index.
-    if ! git -C "$iwt" merge --squash "$wsha" >/dev/null 2>&1; then
-      echo "[crew] $label: MERGE CONFLICT; skipped + preserved (resolve manually), non-learnable." >&2
-      record_outcome blocked merge_conflict "" "$jid" "$lane" "$model" "$tclass"
-      _crew_verdict "$cdir" "$jid" "$label" conflict "$wsha"
+    local merge_output
+    if ! merge_output="$(git -C "$iwt" merge --squash "$wsha" 2>&1)"; then
+      if _merge_unmerged "$iwt" >/dev/null; then
+        echo "[crew] $label: MERGE CONFLICT; skipped + preserved (resolve manually), non-learnable." >&2
+        record_outcome blocked merge_conflict "" "$jid" "$lane" "$model" "$tclass"
+        _crew_verdict "$cdir" "$jid" "$label" conflict "$wsha"
+      else
+        echo "[crew] $label: merge failed, worker preserved. $(_merge_clean_message <<<"$merge_output")" >&2
+        record_outcome blocked provider_error "" "$jid" "$lane" "$model" "$tclass"
+        _crew_verdict "$cdir" "$jid" "$label" blocked "$wsha"
+      fi
       skipped=$((skipped+1)); continue
     fi
     local _dirty=0; [ -n "$(git -C "$wpath" status --porcelain 2>/dev/null)" ] && _dirty=1
@@ -340,7 +349,7 @@ _crew_integrate() {
     echo "[crew] nothing to promote (no worker was accepted)." >&2
   elif [ "$promote_ok" != "1" ]; then
     echo "[crew] promotion disabled (unmeasurable baseline); integration preserved at $iwt (branch $ibr)." >&2
-  elif _crew_promote "$root" "$iwt" "$ibr" "$tip" "$base_sha" "$caller_branch" "$accepted"; then
+  elif _crew_promote "$root" "$iwt" "$ibr" "$tip" "$base_sha" "$caller_branch" "$accepted" "$cdir"; then
     promoted=1
   fi
 
