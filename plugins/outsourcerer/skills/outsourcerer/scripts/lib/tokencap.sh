@@ -33,13 +33,32 @@ osrc_lane_token_cap() {
   echo "lane token-cap cx ${n:-cleared}"
 }
 
+_token_default() {
+  [ -n "$1" ] || return 1
+  awk -v lane="$1" '$1==lane {print ($2==""?"invalid":$2)}' "$OSRC_HOME/lane-token-caps"
+}
+
+_token_dispatch() {
+  local state="$1/tokencap.json" lane="$2" limit=""
+  if [ -s "$OSRC_HOME/lane-token-caps" ]; then
+    limit="$(_token_default "$lane")" || return 1
+  fi
+  if [ ! -f "$state" ]; then [ -z "$limit" ]; return; fi
+  _token_lane "$lane" || return 1
+  [ -z "$limit" ] || limit="$(_token_number "$limit")" || return 1
+  jq -e --argjson standing "${limit:-0}" '
+    def positive: type=="number" and .>0 and floor==.;
+    (.final!=true) and ((.cap|positive) or (.plan_cap|positive)) and
+    ($standing==0 or ((.cap|positive) and (.explicit or .cap <= $standing)))' "$state" >/dev/null
+}
+
 _token_check() {
   local lane="$1" ref="$2" f="$OSRC_HOME/lane-token-caps" pc=""
   _token_limit="${OSRC_TOKEN_CAP:-}"
   _token_plan="${OSRC_TOKEN_PLAN:-}"
   if [ -z "$_token_limit" ] && [ -s "$f" ]; then
     [ -n "$lane" ] || { echo "cannot determine lane for standing token cap" >&2; return 1; }
-    _token_limit="$(awk -v l="$lane" '$1==l {print ($2==""?"invalid":$2)}' "$f")" || return 1
+    _token_limit="$(_token_default "$lane")" || return 1
   fi
   if [ -n "$ref" ]; then
     _token_plan="${ref%%/*}"
@@ -75,6 +94,35 @@ _token_meter() {
 }
 
 _token_arm() {
+  local plan="${OSRC_TOKEN_PLAN:-}" ref="" rc=0
+  _token_active=0
+  if [ -f "$1/task_ref" ]; then
+    ref="$(cat "$1/task_ref")" && _plan_name_ok "${ref%%/*}" && _task_id_ok "${ref#*/}" || return 1
+    [ -z "$plan" ] || [ "$plan" = "${ref%%/*}" ] || return 1
+    plan="${ref%%/*}"
+  fi
+  if [ -n "$plan" ]; then
+    _plan_name_ok "$plan" && _plan_lock "$plan" || return 1
+  fi
+  _cap_reserve "$@" || rc=$?
+  if [ -n "$plan" ]; then
+    if [ "$rc" != 0 ] && [ "${_token_active:-0}" = 1 ]; then
+      rm -f "$OSRC_HOME/plans/$plan/token-legs/${1##*/}"
+      _token_active=0
+    fi
+    _plan_unlock "$plan"
+  fi
+  return "$rc"
+}
+
+_cap_reserve() {
+  local parent="${OSRC_CAP_PARENT:-}"
+  if [ -n "$parent" ] && [ -n "$plan" ]; then _plan_can_claim "$plan" || return 1; fi
+  _token_start "$@" || return 1
+  [ -z "$parent" ] || _cap_ack "$1"
+}
+
+_token_start() {
   local jd="$1" ref="" lane="" _token_limit _token_plan
   shift
   if [ -f "$jd/task_ref" ]; then
@@ -86,24 +134,46 @@ _token_arm() {
   [ -n "$_token_limit$_token_plan" ] || return 0
   [ ! -f "$jd/team.json" ] || return 1
   _cap_save_args "$jd" "$@" || return 1
-  _token_meter arm "$jd" "$_token_limit" "${OSRC_TOKEN_CARRY:-0}" "${OSRC_TOKEN_FROM:-}" "$_token_plan" || return 1
+  _token_meter arm "$jd" "$_token_limit" "${OSRC_TOKEN_CARRY:-0}" "${OSRC_TOKEN_FROM:-}" "$_token_plan" "$ref" "${OSRC_TOKEN_CAP:+explicit}" || return 1
   unset OSRC_TOKEN_CARRY OSRC_TOKEN_FROM OSRC_TOKEN_PLAN OSRC_TOKEN_CAP
   _token_active=1
 }
 
 _token_summary() {
   [ -s "$1/tokencap.json" ] || return 0
+  if [ -f "$1/.token-unknown" ]; then echo 'tokens unknown'; return; fi
   jq -r '"tokens \(.used // "unknown")" + (if .cap>0 then "/\(.cap)" else "" end)
     + (if .plan_cap then " plan \(.plan_used // "unknown")/\(.plan_cap)" else "" end)' "$1/tokencap.json"
 }
 
+_token_read() {
+  local reading pattern='^(job|plan) (0|[1-9][0-9]{0,14}) ([1-9][0-9]{0,14})$'
+  reading="$(_token_meter "$2" "$1")" || return 1
+  reading="${reading%$'\r'}"
+  if [ "$reading" = "pending 0 0" ] && [ "$2" = poll ]; then scope=pending; return 0; fi
+  [[ "$reading" =~ $pattern ]] || return 1
+  read -r scope spent cap <<<"$reading" || return 1
+  # A failed integer conversion must never be interpreted as remaining budget.
+  [ "$spent" -lt "$cap" ] || [ "$spent" -ge "$cap" ]
+}
+
+_token_finalize() {
+  local scope spent cap
+  [ -f "$1/tokencap.json" ] && [ ! -f "$1/.token-unknown" ] || return 0
+  if grep -q 'kill-survivors-remain' "$1/reason" 2>/dev/null; then
+    : > "$1/.token-unknown"
+  elif ! jq -e '.final==true' "$1/tokencap.json" >/dev/null; then
+    _token_read "$1" finish || : > "$1/.token-unknown"
+  fi
+  return 0
+}
+
 _token_poll() {
-  local jd="$1" pid="$2" op="${3:-poll}" reading scope spent cap pct why
-  reading="$(_token_meter "$op" "$jd")" || {
+  local jd="$1" pid="$2" op="${3:-poll}" scope spent cap pct why
+  if [ -f "$jd/.token-unknown" ] || ! _token_read "$jd" "$op"; then
     : > "$jd/.token-unknown"
-    reading="unknown 0 0"
-  }
-  read -r scope spent cap <<<"$reading"
+    scope=unknown; spent=0; cap=0
+  fi
   case "$scope" in
     pending) return 0 ;;
     unknown) why='Token usage unknown' ;;
@@ -114,7 +184,7 @@ _token_poll() {
         _osrc_event limit "${jd##*/}" "token-cap: $scope $spent/$cap ($pct%)" "$0 status ${jd##*/}" tokencap >&2
         printf '>>> [token-cap] %s %s/%s (%s%%)\n' "$scope" "$spent" "$cap" "$pct" >&2
       fi
-      [ "$spent" -ge "$cap" ] || [ -f "$jd/.cashcap.req" ] || return 0
+      if [ "$spent" -lt "$cap" ] && [ ! -f "$jd/.cashcap.req" ]; then return 0; fi
       why="Token cap reached ($scope $spent/$cap)" ;;
     *) why='Token meter unavailable'; spent=0; cap=0 ;;
   esac
@@ -123,6 +193,7 @@ _token_poll() {
 
 _token_status_json() {
   if [ -s "$1/tokencap.json" ]; then
+    if [ -f "$1/.token-unknown" ]; then echo '{"tokens_used":null,"plan_tokens_used":null}'; return; fi
     jq -c '{tokens_used:.used,token_cap:.cap,plan_tokens_used:.plan_used,plan_token_cap:.plan_cap}' "$1/tokencap.json"
   else printf '{}'; fi
 }

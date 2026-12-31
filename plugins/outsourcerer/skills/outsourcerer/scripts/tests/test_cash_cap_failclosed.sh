@@ -79,6 +79,8 @@ park() {  # <job> -> a job parked at a $2 cap after $2.10
 }
 cat > "$T/self.sh" <<'EOF'
 #!/usr/bin/env bash
+[ "$PWD" -ef "$HOME/work" ] || exit 1
+: > "$OSRC_JOBS/$OSRC_CAP_PARENT/.resume.claim/armed"
 sleep "${SELF_SLEEP:-0}"; echo launched >> "$RESUME_LOG"; echo "job leg-$$"
 EOF
 chmod +x "$T/self.sh"

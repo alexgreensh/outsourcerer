@@ -380,7 +380,7 @@ _osrc_cashcap_park() {
   fi
   local kind="${8:-cash}" state="$jd/${8:-cash}cap.json" summary next
   if [ "$kind" = token ]; then
-    _token_meter finish "$jd" >/dev/null || : > "$jd/.token-unknown"
+    _token_finalize "$jd"
     summary="$(_token_summary "$jd")"
     if [ -f "$jd/.token-unknown" ]; then
       summary="tokens unknown"; spent=null
@@ -426,6 +426,7 @@ _osrc_cashcap_park() {
 _osrc_cashcap_ledger_json() {
   local f="${OSRC_JOB_DIR:-}/cashcap.json"
   if [ -n "${OSRC_JOB_DIR:-}" ] && [ -s "$OSRC_JOB_DIR/tokencap.json" ]; then
+    if [ -f "$OSRC_JOB_DIR/.token-unknown" ]; then echo '{"in_tokens":null,"out_tokens":null}'; return; fi
     jq -c '{token_cap:.cap,plan_token_cap:.plan_cap,in_tokens,out_tokens,parked}
       + (if .parked then {park_reason:"token-cap",tokens_at_park:.used} else {} end)' "$OSRC_JOB_DIR/tokencap.json"
     return
@@ -460,7 +461,7 @@ _osrc_cashcap_prompt() {
 
 # osrc_cashcap_resume <job> --cash-cap <usd> [--spend-ok] -> relaunch a parked job as a new bg job with
 # the same verb and args, a raised cap (total across legs) and the wrap-up note in its prompt.
-osrc_cashcap_resume() {
+osrc_cashcap_resume() (
   local id="" cap="${OSRC_CASH_CAP:-}" ok=0 token="${OSRC_TOKEN_CAP:-}" state rc=0
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -474,6 +475,7 @@ osrc_cashcap_resume() {
     esac
   done
   [ -n "$id" ] || die "usage: resume <job> --token-cap N or --cash-cap <usd> [--spend-ok]"
+  case "$id" in *[!A-Za-z0-9_-]*) die "resume: invalid job id" ;; esac
   local jd="$OSRC_JOBS/$id"
   local spent verb prov
   state="$jd/cashcap.json"
@@ -509,6 +511,7 @@ osrc_cashcap_resume() {
   while IFS= read -r -d '' a; do args+=("$a"); done < "$jd/cashcap.argv"
   prov="$(cat "$jd/cashcap.provider" 2>/dev/null)"; [ -n "$prov" ] && pre=(--provider "$prov")
   [ "$ok" = 1 ] && args=(--spend-ok ${args[@]+"${args[@]}"})
+  _cap_resume_context "$jd" || die "resume: cannot verify the original checkout and task"
   # One resume per parked leg: the carry is this leg's spend, so a second resume would spend the
   # raised cap again on top of the first (5.2 + 3 x 4.8 against $10). mkdir is the atomic claim;
   # .resumed covers legs resumed before the claim existed. A launch that fails releases the claim.
@@ -523,15 +526,23 @@ osrc_cashcap_resume() {
   else
     printf '>>> [cash-cap] resuming %s: new cap $%s total ($%s already spent)\n' "$id" "$cap" "$(_osrc_cashcap_money "$spent")" >&2
     OSRC_CASH_CAP="$cap" OSRC_CASHCAP_CARRY="$spent" OSRC_CASHCAP_RESUME_FROM="$id" \
-      "${OSRC_CASHCAP_SELF:-$SCRIPT_PATH}" ${pre[@]+"${pre[@]}"} bg ${lead[@]+"${lead[@]}"} "$verb" ${args[@]+"${args[@]}"}
-    rc=$?
+      "${OSRC_CASHCAP_SELF:-$SCRIPT_PATH}" ${pre[@]+"${pre[@]}"} bg ${lead[@]+"${lead[@]}"} "$verb" ${args[@]+"${args[@]}"} || rc=$?
   fi
-  if [ "$rc" = 0 ]; then
-    jq '.resumed=true' "$state" > "$state.tmp" 2>/dev/null && mv -f "$state.tmp" "$state"
-  else
+  if [ -s "$jd/.resume.claim/job" ]; then
+    local child
+    child="$(cat "$jd/.resume.claim/job")"
+    if [ ! -f "$jd/.resume.claim/armed" ]; then
+      case "$(cat "$OSRC_JOBS/$child/status" 2>/dev/null)" in
+        failed|canceled) return 1 ;;
+      esac
+      echo "resume: waiting for job $child to arm. Check status $child." >&2
+    fi
+  elif [ "$rc" != 0 ]; then
     rm -rf "$jd/.resume.claim" 2>/dev/null
     echo "resume: the relaunch of $id failed (rc $rc); the job is still parked and can be resumed again." >&2
+  else
+    [ -f "$jd/.resume.claim/armed" ] || return 1
   fi
   return "$rc"
-}
+)
 _OSRC_LIBEND_CASHCAP=1   # last line: the loader proves this lib loaded whole (_osrc_spend_libs_ok)

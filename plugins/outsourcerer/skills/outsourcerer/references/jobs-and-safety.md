@@ -772,6 +772,8 @@ Use `bg --token-cap 500k edit -m sol "Fix the parser"` for one job or
 `lane token-cap cx 2m`, list with `lane token-cap` and remove it with
 `lane token-cap cx --clear`. An explicit cap wins. Use positive integers,
 with optional decimal k or m suffixes. 500k means 500000.
+If failover would move a job onto a capped lane without a matching meter,
+the dispatch stops. Start a new supervised job on that lane.
 
 Only supervised local `cx` jobs support this. They need jq, Python 3 and
 readable Codex sessions. Claude stream events undercount output until exit.
@@ -785,10 +787,20 @@ At 100% it asks for a wrap-up and parks on the note, exit, 90 seconds of
 grace or 10% overshoot, whichever comes first. The same
 `OSRC_CASHCAP_GRACE` and `OSRC_CASHCAP_OVER_PCT` settings apply.
 Missing the first reading for 90 seconds also triggers a stop.
+An unreadable usage event stops the job even after a good reading.
+Rate-limit notices alone do not change the count. Cancellation and watchdog
+stops take a final reading. If that fails, the receipt shows unknown usage.
 `status JOB` shows usage and `result JOB` prints it on stderr.
 Read the note before using `resume JOB --token-cap 2m` once with a higher
 total across legs. Unknown usage blocks resume. A plan limit must also
 have room. See [plan budgets](factory-flow-cli.md).
+
+Cash and token resumes use the original folder. Keep the worktree, branch
+and parked commit in place, including any unfinished edits. A missing or
+changed worktree blocks resume. A factory job must still own the same task
+attempt. The old job reserves one resume while the new supervisor waits for
+a slot. A confirmed refusal before launch releases the reservation. Check
+the new job's status before retrying.
 
 **Limits feed (Mission Control "Lanes and limits" panel):** `lane summary --json` emits ONE
 record per harness actually detected on this machine — its CLI

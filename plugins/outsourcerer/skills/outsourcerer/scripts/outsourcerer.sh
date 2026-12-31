@@ -9872,6 +9872,7 @@ _bg_launch() {
   [ -z "${_mhost_claim:-}" ] || _mhost_link "$_mhost_claim" "$id" || { _osrc_job_mark_canceled "$jd"; return 1; }
   if [ -n "${_team_limit:-}${_team_old:-}" ]; then _team_create "$jd" "$1" || { _osrc_job_mark_canceled "$jd"; return 1; }; fi
   _osrc_pin_internal_args
+  _cap_bind "$id" || return 1
   OSRC_PROVIDER_EXPLICIT="${PROVIDER_EXPLICIT:-0}" OSRC_PROVIDER_ARG="${OSRC_PROVIDER_ARG:-0}" OSRC_SPEND_NEXT="${OSRC_SPEND_NEXT:-}" OSRC_JOB_TOKEN="$OSRC_JOB_TOKEN" nohup "$SCRIPT_PATH" ${_OSRC_PIN_ARGS[@]+"${_OSRC_PIN_ARGS[@]}"} __runjob "$id" "$PROVIDER" "$@" >/dev/null 2>&1 &
   # Verified supervision arm (SPEC heartbeat-liveness A+B): nothing claims "armed" over a dead
   # watcher. Everything here goes to STDERR ONLY -- this function runs inside `id=$(_bg_launch ...)`
@@ -10471,18 +10472,17 @@ run_job() {
   if [ -z "${OSRC_SPEND_NEXT:-}" ]; then
     _osrc_spend_next_build "$verb" "$@"
   fi
-  # OPT-IN worktree isolation: run this job in its own disposable git worktree so parallel EDITING jobs
-  # never collide. cd into it BEFORE meta.json is written so cwd records the worktree.
+  # Enter the checkout before recording cwd.
   local wt="" wbr="" wbase="" _wl
   # Mark the slow pre-supervisor setup phase. `git worktree add` on a large repo can take minutes, and
   # until _supervise runs there is no pid and no out.log — exactly the signature of a job the
   # environment killed. Without this marker the stillborn check reports a perfectly healthy job as
   # dead the moment setup outlasts the launch grace.
   printf 'worktree\n' > "$jd/setup" 2>/dev/null || true
-  if _wl="$(_worktree_setup "$id")"; then
+  if [ -n "${OSRC_CAP_PARENT:-}" ]; then
+    _cap_restore_job "$jd" || return 1
+  elif _wl="$(_worktree_setup "$id")"; then
     wt="${_wl%%$'\t'*}"; _wl="${_wl#*$'\t'}"; wbr="${_wl%%$'\t'*}"; wbase="${_wl##*$'\t'}"
-    # If cd fails, DON'T run in the old cwd while pretending to be isolated — clear worktree state so the
-    # job runs (unisolated) in the normal checkout and no bogus worktree.json/cleanup target is recorded.
     if ! cd "$wt" 2>/dev/null; then
       echo "[outsourcerer] worktree cd failed for $id; running in the normal checkout (not isolated)." >&2
       wt=""; wbr=""; wbase=""
@@ -17660,7 +17660,7 @@ main() {
   type osrc_hub_beat_cmd >/dev/null 2>&1 && osrc_hub_beat_cmd "$cmd" "$@"   # Mission Control heartbeat + watcher/auto-open hook (lib/hub-report.sh)
   case "$cmd" in
     --version|-V) echo "outsourcerer $OSRC_VERSION"; exit 0 ;;
-    __runjob) run_job "$@" ;;                             # internal: detached supervised job (cmd_bg)
+    __runjob) _cap_run_job "$@" ;;                         # internal: detached supervised job (cmd_bg)
     __heartbeat-beacon) _heartbeat_beacon "$@" ;;          # internal: persistent fleet heartbeat leader
     __gencost) _or_gen_cost "$1"; echo ;;                 # internal test: real cost of one generation id
     __runcost) _or_run_cost "$1"; echo ;;                 # internal test: real cost of a bg out.log

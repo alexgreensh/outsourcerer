@@ -36,7 +36,7 @@ echo 'PASS parsing, defaults and refusal'
 job() {
   jd="$OSRC_JOBS/$1"
   mkdir -p "$jd"
-  printf '{"id":"%s","verb":"explore","lane":"%s","model":"stub"}\n' "$1" "$2" > "$jd/meta.json"
+  printf '{"id":"%s","verb":"explore","lane":"%s","model":"stub","cwd":"%s"}\n' "$1" "$2" "$T" > "$jd/meta.json"
   : > "$jd/out.log"
 }
 thread() {
@@ -48,12 +48,76 @@ usage() {
   printf '{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":%s,"cached_input_tokens":70,"output_tokens":%s}}}}\n' "$1" "$2" >> "$rollout"
 }
 export OSRC_JOB_VERB=explore
+failures=0
+check_failure() { echo "FAIL $1"; failures=$((failures+1)); }
+job hop cc
+if ( osrc_lane_billing() { echo subscription; }; OSRC_JOB_DIR="$jd" _osrc_spend_gate cx stub "" failover ); then check_failure "unarmed hop"; fi
+echo '{"cap":0,"plan_cap":2000}' > "$jd/tokencap.json"
+if ( osrc_lane_billing() { echo subscription; }; OSRC_JOB_DIR="$jd" _osrc_spend_gate cx stub "" failover ); then check_failure "plan meter missed standing job limit"; fi
+for kind in cash token; do
+  job "$kind-lost" cx
+  jq --arg path "$T/lost" '.cwd=$path | .worktree=$path' "$jd/meta.json" > "$jd/new"
+  mv "$jd/new" "$jd/meta.json"
+  printf 'task\0' > "$jd/cashcap.argv"
+  echo cx > "$jd/cashcap.provider"
+  echo '{"parked":true,"spent_at_park":1,"used":1}' > "$jd/${kind}cap.json"
+  if ( OSRC_CASHCAP_SELF=/usr/bin/true osrc_cashcap_resume "$kind-lost" "--$kind-cap" 2 ); then
+    check_failure "$kind resumed outside lost checkout"
+  fi
+done
 job refused cc
 if OSRC_TOKEN_CAP=100 _supervise "$jd" 60 120 30 -- touch "$T/ran"; then exit 1; fi
 [ ! -f "$T/ran" ]
 grep '^token-cap-refused:.*cx' "$jd/reason"
+for broken in '{"type":"event_msg","payload":{"type":"token_count","info":null}}' '{"type":"token_count",bad}' '{"type":"event_msg","payload":{"type":"token_count","info":{}}}'; do
+  job broken-$RANDOM cx
+  _token_arm "$jd" x explore task
+  thread 7
+  : > "$rollout"
+  usage 400 0
+  _token_poll "$jd" ""
+  echo "$broken" >> "$rollout"
+  if _token_meter finish "$jd"; then check_failure "stale final reading"; fi
+done
+job replaced cx
+_token_arm "$jd" x explore task
+thread 9
+usage 100 10
+_token_poll "$jd" ""
+echo '{"type":"event_msg","payload":{"type":"token_count","info":null,"rate_limits":{"primary":{"used_percent":2}}}}' >> "$rollout"
+_token_poll "$jd" ""
+[ ! -f "$jd/.token-unknown" ]
+sed 's/input_tokens":100/input_tokens":900/' "$rollout" > "$rollout.changed"
+mv "$rollout.changed" "$rollout"
+if _token_meter finish "$jd" && jq -e '.used==110' "$jd/tokencap.json"; then check_failure "accepted replaced rollout"; fi
+for reply in $'job 1200 1000\r' 'job 50 bad' 'job 20 100 extra' 'job 2 0' 'job 1 999999999999999999999999'; do
+  job pipe-$RANDOM cx
+  ( _token_meter() { echo "$reply"; }; _token_poll "$jd" "" ) || true
+  [ -s "$jd/WRAPUP_NOW" ] || check_failure "ignored threshold or invalid pipe"
+  if [ "$reply" = $'job 1200 1000\r' ]; then
+    [ ! -f "$jd/.token-unknown" ]
+  else
+    [ -f "$jd/.token-unknown" ]
+  fi
+done
+job canceled cx
+thread 8
+usage 400 0
+(
+  _supervise_run() {
+    _token_arm "$jd" x explore task
+    _token_poll "$jd" ""
+    usage 600 0
+    echo canceled > "$jd/status"
+    return 130
+  }
+  _supervise "$jd" 1 2 3 || [ "$?" = 130 ]
+)
+jq -e '.used==600' "$jd/tokencap.json" || check_failure "stale cancellation"
 job one cx
 _token_arm "$jd" x explore --spend-ok task
+( osrc_lane_billing() { echo subscription; }; OSRC_JOB_DIR="$jd" _osrc_spend_gate cx stub "" dispatch )
+if ( OSRC_JOB_DIR="$jd" _osrc_spend_gate cc stub "" failover ); then check_failure "meter left cx"; fi
 thread 1
 printf '%s\n' '{"name":"Read"}' '{"name":"Write"}' '{"name":"Bash"}' >> "$jd/out.log"
 usage 770 30
@@ -75,9 +139,27 @@ _job_json one | jq -e '.token_cap==1000 and .tokens_used==1000'
 cmd_result one 2>"$T/result"
 grep 'tokens 1000/1000' "$T/result"
 if ( osrc_cashcap_resume one --token-cap 1000 ); then exit 1; fi
+mkdir -p "$OSRC_JOBS/refusal"
+echo failed > "$OSRC_JOBS/refusal/status"
+echo token-cap-refused > "$OSRC_JOBS/refusal/reason"
+cat > "$T/refuse" <<'SH'
+#!/usr/bin/env bash
+echo refusal > "$OSRC_JOBS/one/.resume.claim/job"
+echo refusal
+SH
+chmod +x "$T/refuse"
+if ( OSRC_CASHCAP_SELF="$T/refuse" osrc_cashcap_resume one --token-cap 2k ); then
+  check_failure "detached refusal consumed resume"
+fi
+if [ -d "$jd/.resume.claim" ]; then
+  ( run_job() { return 1; }; OSRC_CAP_PARENT=one _cap_run_job refusal ) || true
+fi
+[ ! -d "$jd/.resume.claim" ]
 cat > "$T/resume" <<'SH'
 #!/usr/bin/env bash
 echo "$OSRC_TOKEN_CAP $OSRC_TOKEN_CARRY $OSRC_TOKEN_FROM $*" > "$HOME/resumed"
+[ "$PWD" -ef "$HOME" ] || exit 1
+: > "$OSRC_JOBS/one/.resume.claim/armed"
 SH
 chmod +x "$T/resume"
 OSRC_CASHCAP_SELF="$T/resume" osrc_cashcap_resume one --token-cap 2k
@@ -113,6 +195,9 @@ thread 3
 usage 500 50
 _token_poll "$jd" ""
 _plan_can_claim demo
+: > "$jd/cancel-requested"
+if _plan_can_claim demo; then check_failure "accepted pending cancellation"; fi
+rm "$jd/cancel-requested"
 job second cx
 echo demo/t2 > "$jd/task_ref"
 printf '{"id":"t2","state":"running","job":"second"}\n' > "$pd/tasks/t2.json"
@@ -136,3 +221,122 @@ printf '{"run_id":"earlier","in_tokens":900,"out_tokens":99}\n' > "$OSRC_LEDGER"
 _plan_can_claim demo
 jq -s . "$pd"/tasks/t*.json | _plan_records json demo | jq -e '.usage.tokens_used==1999 and .usage.token_cap==2000'
 echo 'PASS unknown usage holds claims and combined usage parks both jobs'
+job race cx
+echo demo/t4 > "$jd/task_ref"
+if ( _plan_lock() { return 1; }; _token_arm "$jd" x explore task ); then check_failure "armed without plan lock"; fi
+[ -s "$pd/token-cache.json" ] || check_failure "no terminal cache"
+jq -e '.terminal.first==550 and .terminal.second==450 and .ledger.receipts.earlier==999' "$pd/token-cache.json"
+echo '{"run_id":"earlier","in_tokens":0,"out_tokens":1}' >> "$OSRC_LEDGER"
+if _plan_can_claim demo; then check_failure "missed added ledger receipt"; fi
+jq -e '.ledger.receipts.earlier==1000' "$pd/token-cache.json"
+python3 -I - "$DIR/../lib/tokencap.py" "$pd" <<'PY'
+import runpy
+import sys
+from pathlib import Path
+
+balance = runpy.run_path(sys.argv[1])["balance"]
+pd = Path(sys.argv[2])
+assert balance(pd, None) == (2000, [])
+original = Path.open
+def checked(path, *args, **kwargs):
+    assert path.name not in ("tokencap.json", "ledger.jsonl") and path.parent.name != "tasks", path
+    return original(path, *args, **kwargs)
+Path.open = checked
+assert balance(pd, None) == (2000, [])
+PY
+echo 'PASS ledger additions count once'
+
+# A tiny local checkout shares objects and never checks out the repository files.
+git clone -q --shared --no-checkout "$(git -C "$DIR" rev-parse --show-toplevel)" "$T/repo"
+git -C "$T/repo" worktree add -q --no-checkout -b cap-test "$T/tree" HEAD
+base="$(git -C "$T/tree" rev-parse HEAD)"
+echo unfinished > "$T/tree/change"
+pd="$OSRC_HOME/plans/ship"
+mkdir -p "$pd/tasks"
+echo '{"name":"ship","token_cap":2000}' > "$pd/plan.json"
+for i in 1 2; do
+  job old$i cx
+  echo "ship/t$i" > "$jd/task_ref"
+  echo "attempt$i" > "$jd/task_attempt"
+  echo '{"final":true,"in_tokens":100,"out_tokens":0,"used":100,"parked":true,"plan":"ship"}' > "$jd/tokencap.json"
+  jq -n --arg p "$T/tree" --arg s "$base" '{path:$p,branch:"cap-test",base_sha:$s,head_sha:$s}' > "$jd/worktree.json"
+  jq '{cwd:.path,worktree:.path,branch,base_sha,lane:"cx",verb:"edit"}' "$jd/worktree.json" > "$jd/meta.json"
+  jq -n --arg i "$i" --arg p "$T/tree" '{id:("t"+$i),shape:"ship",job:("old"+$i),jobs:[("old"+$i)],
+    state:"held",hold:{generated:true,reason:"its worker is blocked and needs input (token-cap-parked: usage)"},
+    attempt_token:("attempt"+$i),worktree:$p,branch:"cap-test"}' > "$pd/tasks/t$i.json"
+  mkdir "$jd/.resume.claim"
+done
+resume_worker() (
+  local i="$1" old="$OSRC_JOBS/old$1" wt="" wbr="" wbase="" _token_active=0
+  cd "$T/repo" || exit 1
+  _cap_resume_context "$old" || exit 1
+  [ "$PWD" -ef "$T/tree" ] && [ -f change ] && [ "$OSRC_WORKTREE_REQUIRED" = 1 ] || exit 1
+  job new$i cx
+  _cap_bind new$i || exit 1
+  echo "$OSRC_TASK_REF" > "$jd/task_ref"
+  echo "$OSRC_TASK_ATTEMPT" > "$jd/task_attempt"
+  run_job() {
+    _cap_restore_job "$jd" || return 1
+    jq --arg p "$PWD" '.cwd=$p' "$old/meta.json" > "$jd/meta.json"
+    OSRC_TOKEN_FROM=old$i OSRC_TOKEN_CAP=2000 OSRC_TOKEN_CARRY=100 _token_arm "$jd" x edit task
+  }
+  _cap_run_job new$i
+)
+# The task changes hands between launch and arming. No reservation may leak.
+jq '.job="moved"' "$pd/tasks/t1.json" > "$pd/moved"
+echo '{"run_id":"moved","in_tokens":10,"out_tokens":0}' >> "$OSRC_LEDGER"
+mv "$pd/tasks/t1.json" "$pd/saved"
+mv "$pd/moved" "$pd/tasks/t1.json"
+if resume_worker 1; then check_failure "attached over a different owner"; fi
+[ ! -f "$pd/token-legs/new1" ] && [ ! -d "$OSRC_JOBS/old1/.resume.claim" ] || exit 1
+mv "$pd/tasks/t1.json" "$pd/moved"
+mv "$pd/saved" "$pd/tasks/t1.json"
+mv "$OSRC_JOBS/new1" "$OSRC_JOBS/refused-owner"
+mkdir "$OSRC_JOBS/old1/.resume.claim"
+resume_worker 1 & a=$!
+resume_worker 2 & b=$!
+wins=0
+wait "$a" && wins=$((wins+1))
+wait "$b" && wins=$((wins+1))
+[ "$wins" = 1 ] || { echo "FAIL $wins simultaneous resumes"; exit 1; }
+for i in 1 2; do
+  if [ -f "$pd/token-legs/new$i" ]; then
+    jq -e --arg i "$i" '.state=="running" and .job==("new"+$i) and .jobs==[("old"+$i),("new"+$i)]' "$pd/tasks/t$i.json"
+    jq -e .resumed "$OSRC_JOBS/old$i/tokencap.json"
+  else
+    [ ! -d "$OSRC_JOBS/old$i/.resume.claim" ]
+    jq -e '.state=="held"' "$pd/tasks/t$i.json"
+  fi
+done
+echo 'PASS checkout restored, one factory resume attached, other claim released'
+(
+  pd="$OSRC_HOME/plans/cash"
+  mkdir -p "$pd/tasks"
+  echo '{"name":"cash"}' > "$pd/plan.json"
+  job dollars or
+  old="$jd"
+  cp "$OSRC_JOBS/old1/worktree.json" "$old/worktree.json"
+  jq '.lane="or"' "$OSRC_JOBS/old1/meta.json" > "$old/meta.json"
+  echo cash/t1 > "$old/task_ref"
+  echo attempt1 > "$old/task_attempt"
+  echo '{"applied":true,"parked":true,"spent_at_park":2}' > "$old/cashcap.json"
+  mkdir "$old/.resume.claim"
+  jq '.job="dollars" | .jobs=["dollars"] | .state="held" |
+      .hold={generated:true,reason:"its worker is blocked and needs input (cash-cap-parked: spend)"}' \
+    "$OSRC_HOME/plans/ship/tasks/t1.json" > "$pd/tasks/t1.json"
+  cd "$T/repo"
+  _cap_resume_context "$old"
+  job raised or
+  _cap_bind raised
+  echo "$OSRC_TASK_REF" > "$jd/task_ref"
+  echo "$OSRC_TASK_ATTEMPT" > "$jd/task_attempt"
+  _cap_restore_job "$jd"
+  jq --arg p "$PWD" '.cwd=$p' "$old/meta.json" > "$jd/meta.json"
+  OSRC_CASH_CAP=5 OSRC_CASHCAP_CARRY=2 OSRC_CASHCAP_RESUME_FROM=dollars _osrc_cashcap_arm "$jd" -- x explore task
+  _token_arm "$jd" x explore task
+  jq -e '.resumed' "$old/cashcap.json"
+  jq -e '.state=="running" and .jobs==["dollars","raised"] and .job=="raised"' "$pd/tasks/t1.json"
+  [ "$PWD" -ef "$T/tree" ] && [ -f change ]
+)
+echo 'PASS cash and token resumes keep the original factory checkout'
+[ "$failures" = 0 ]

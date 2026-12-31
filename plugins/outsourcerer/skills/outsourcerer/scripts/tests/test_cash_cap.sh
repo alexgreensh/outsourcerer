@@ -153,6 +153,8 @@ unset OSRC_CASHCAP_UNPRICED_TRIES OSRC_CASHCAP_UNPRICED_SECS OSRC_CASHCAP_GRACE
 printf '%s\0' "-m" "glm" "fix the parser" > "$OSRC_JOBS/coop/cashcap.argv"; printf 'or\n' > "$OSRC_JOBS/coop/cashcap.provider"
 cat > "$T/self.sh" <<'EOF'
 #!/usr/bin/env bash
+[ "$PWD" -ef "$HOME/work" ] || exit 1
+: > "$OSRC_JOBS/$OSRC_CAP_PARENT/.resume.claim/armed"
 printf '%s|' "$@" > "$RESUME_OUT"; printf '\n%s %s %s\n' "$OSRC_CASH_CAP" "$OSRC_CASHCAP_CARRY" "$OSRC_CASHCAP_RESUME_FROM" >> "$RESUME_OUT"
 EOF
 chmod +x "$T/self.sh"

@@ -364,12 +364,13 @@ question unanswered. Readers show it again at the deadline even after a restart.
 
 One delegated run. State: `$OSRC_JOBS/<id>/status`. Words and readers: `lib/job_state.sh`.
 
-<!-- machine: job; files: outsourcerer.sh lib/watchdog.sh lib/cashcap.sh lib/job_state.sh; start: launching; final: done done? blocked permission-blocked failed wedged timeout interrupted canceled -->
+<!-- machine: job; files: outsourcerer.sh lib/watchdog.sh lib/cashcap.sh lib/cap-resume.sh lib/tokencap.py lib/job_state.sh; start: launching; final: done done? blocked permission-blocked failed wedged timeout interrupted canceled -->
 
 | From | Event | To | Code |
 |---|---|---|---|
 | launching | a machine-wide slot is free and the delegate is about to start | running | `_supervise` |
 | launching | refused launch, or no process within the launch grace | failed | `_reconcile_status` |
+| launching | the parked checkout cannot be restored | failed | `_cap_restore_job` |
 | launching | `cancel` | canceled | `_osrc_job_mark_canceled` |
 | running | quiet past the warning time | stalled? | `_supervise` |
 | running | an edit job reads for long without a write | exploring? | `_supervise` |
@@ -395,6 +396,10 @@ writes `WRAPUP_NOW`. A note, exit, grace expiry or overshoot ends the wait.
 The job parks with exit 3 and `token-cap-parked`. A measured park permits
 one new job via `resume JOB --token-cap N`, carrying forward prior usage.
 If the meter fails, read the wrap-up note and recover usage before resuming.
+The supervisor reserves the plan balance under the task lock until the first
+reading. A confirmed refusal before dispatch releases the resume claim.
+Cancellation and watchdog stops need a final reading too. Unknown usage
+holds new claims until the receipt is repaired.
 
 A job waiting for a slot stays `launching`. When none of our jobs runs and only outside load is in the way, the
 first in line starts after ten minutes (`lib/job_slots.sh`). `cancel` ends the wait.
@@ -872,7 +877,7 @@ claims without spending a try. The scheduler returns 3 once only the hold
 prevents launch. Record an unknown cost with `plan cost <plan> <job> <dollars>`
 or raise an exhausted cap with the same list. A measured price takes precedence.
 
-<!-- machine: task; files: factory-tasks.sh factory-flow.sh factory-land.sh lib/factory-parallel.sh lib/factory-dispatch.sh lib/task-retry.sh lib/review-revisions.sh lib/rules.sh lib/plan-records.sh; start: todo; final: done -->
+<!-- machine: task; files: factory-tasks.sh factory-flow.sh factory-land.sh lib/factory-parallel.sh lib/factory-dispatch.sh lib/task-retry.sh lib/review-revisions.sh lib/rules.sh lib/plan-records.sh lib/cap-resume.sh; start: todo; final: done -->
 
 | From | Event | To | Code |
 |---|---|---|---|
@@ -890,6 +895,7 @@ or raise an exhausted cap with the same list. A measured price takes precedence.
 | todo | approved rule answers a new hold | todo | `_rules_transition` |
 | todo | undo receipt before dispatch | held | `_rules_undo` |
 | held | the answer is the result | done | `_task_cli_release` |
+| held | A cap resume arms in the original checkout and takes over the same attempt | running | `_cap_attach` |
 | running | the job finished | verifying | `_ff_reconcile` |
 | running | the job asks something, or two jobs match one attempt | held | `_ff_hold` |
 | running | the launch failed, or no retries left | failed | `_ff_fail_or_retry` |

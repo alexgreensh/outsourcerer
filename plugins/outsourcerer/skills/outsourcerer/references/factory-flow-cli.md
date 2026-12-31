@@ -30,6 +30,9 @@ task is done. Workers see their assignments in their briefs.
 all jobs and retries. Only local Codex (`cx`) workers have a verified live
 meter. Input including cached input counts once, plus output. Each job
 needs a reading before another can start. Missing usage holds launches.
+Resumes share this reservation. When the supervisor arms, the task follows
+the new job in the original checkout. A canceled or timed-out worker needs
+a verified final count before the remaining budget can be used.
 At the limit, new claims stop and running jobs wrap up and park. Parallel
 calls can overshoot before readings arrive. Check `plan status shop` and
 raise the total with the same task list and a larger `--token-cap`.

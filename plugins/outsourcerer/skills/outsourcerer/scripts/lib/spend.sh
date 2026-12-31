@@ -722,8 +722,9 @@ _osrc_event() {  # <kind> <target> <detail> <next> [src]
 # non-zero as "do not dispatch" and invokes the gate BEFORE any side effects.
 _osrc_spend_gate() {
   local lane="${1:-}" model="${2:-}" disp="${3:-}" why="${4:-launch}"
-  if [ -n "${OSRC_JOB_DIR:-}" ] && [ -f "$OSRC_JOB_DIR/tokencap.json" ]; then
-    _token_lane "$lane" || die "token-cap: cannot switch away from cx"
+  if [ -n "${OSRC_JOB_DIR:-}" ] && { [ -f "$OSRC_JOB_DIR/tokencap.json" ] || [ -s "$OSRC_HOME/lane-token-caps" ]; }; then
+    _token_dispatch "$OSRC_JOB_DIR" "$lane" ||
+      die "token-cap: no matching meter armed for destination $lane. Start a new bg job on that lane."
   fi
   local bill; bill="$(osrc_lane_billing "$lane" "$model" "$disp" 2>/dev/null)"
   # Devin bills per model: a caller that cannot name the model it launches (a picker choice)

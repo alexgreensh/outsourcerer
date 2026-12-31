@@ -116,7 +116,9 @@ _agy_fs_activity() {
 # Byte-growth watchdog + OSRC:: semantic layer + exit contract (0 done / 2 done? / 3 blocked /
 # 124 timeout / 125 wedged / other = delegate rc).
 _supervise() {
-  _supervise_run "$@"; local rc=$?
+  local rc=0
+  _supervise_run "$@" || rc=$?
+  if [ -f "$1/tokencap.json" ]; then _token_finalize "$1"; fi
   _osrc_slots_release "$1"
   if [ -f "$1/team.json" ]; then
     _team_record finish "${1##*/}"
@@ -163,8 +165,14 @@ _supervise_run() {
     printf 'cash-cap-refused: %s\n' "$_ccr" > "$jd/reason" 2>/dev/null || true; echo failed > "$jd/status"; echo 1 > "$jd/exit"
     printf '>>> [cash-cap] job %s refused before launch: %s\n' "${jd##*/}" "$_ccr" >&2; return 1
   fi
+  if [ -f "$jd/team.json" ]; then
+    if ! _team_arm "$jd"; then
+      echo team-policy-refused > "$jd/reason"; echo failed > "$jd/status"; echo 1 > "$jd/exit"; return 1
+    fi
+    set -- python3 -I "$_OSRC_FACTORY_DIR/lib/team_guard.py" serve "$jd" "$@"
+  fi
   local _token_active=0
-  if [ -n "${OSRC_TOKEN_CAP:-}${OSRC_TOKEN_PLAN:-}" ] || [ -f "$jd/task_ref" ] || [ -s "$OSRC_HOME/lane-token-caps" ]; then
+  if [ -n "${OSRC_CAP_PARENT:-}${OSRC_TOKEN_CAP:-}${OSRC_TOKEN_PLAN:-}" ] || [ -f "$jd/task_ref" ] || [ -s "$OSRC_HOME/lane-token-caps" ]; then
     if ! _token_arm "$jd" "$@" 2>"$jd/.token-check"; then
       printf 'token-cap-refused: %s\n' "$(cat "$jd/.token-check")" > "$jd/reason"
       cat "$jd/reason" >&2
@@ -174,12 +182,6 @@ _supervise_run() {
       cat "$jd/.token-check" >&2
       local -x OSRC_FALLBACK=0
     fi
-  fi
-  if [ -f "$jd/team.json" ]; then
-    if ! _team_arm "$jd"; then
-      echo team-policy-refused > "$jd/reason"; echo failed > "$jd/status"; echo 1 > "$jd/exit"; return 1
-    fi
-    set -- python3 -I "$_OSRC_FACTORY_DIR/lib/team_guard.py" serve "$jd" "$@"
   fi
   local _mon=0; case "$-" in *m*) _mon=1 ;; esac
   [ "$_mon" = 1 ] || set -m
@@ -225,7 +227,7 @@ _supervise_run() {
     _kill_job "$jd" "$pid"; wait "$pid" 2>/dev/null; _osrc_job_mark_canceled "$jd"; echo 130 > "$jd/exit"; return 130
   fi
   # Signal trap: kill the delegate tree if the supervisor is signaled.
-  trap '_kill_job "$jd" "$pid"; _osrc_slots_release "$jd"; printf "interrupted:signal\n" > "$jd/reason" 2>/dev/null || true; echo interrupted > "$jd/status"; exit 130' TERM INT
+  trap '_kill_job "$jd" "$pid"; _token_finalize "$jd"; _osrc_slots_release "$jd"; printf "interrupted:signal\n" > "$jd/reason" 2>/dev/null || true; echo interrupted > "$jd/status"; exit 130' TERM INT
   if [ -f "$jd/t3-job" ]; then
     trap '_kill_job "$jd" "$pid"; _osrc_slots_release "$jd"; printf "T3 watcher interrupted. Use resume %s.\n" "${jd##*/}" > "$jd/progress"; exit 130' TERM INT
   fi
