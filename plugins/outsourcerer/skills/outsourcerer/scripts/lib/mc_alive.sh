@@ -45,7 +45,7 @@ _osrc_mc_headless() { # 0 when no person could see a browser window here
   case "$(uname -s 2>/dev/null)" in
     # The person logged in at the screen is this user. Not launchctl's manager name: inside tmux it
     # reads "Background" even on a desktop session.
-    Darwin) [ "$(stat -f %Su /dev/console 2>/dev/null)" = "$(id -un 2>/dev/null)" ] || return 0 ;;
+    Darwin) [ "$(stat -f%Su /dev/console 2>/dev/null)" = "$(id -un 2>/dev/null)" ] || return 0 ;;
     *) [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] || return 0 ;;
   esac
   return 1
@@ -194,7 +194,7 @@ _osrc_mc_stale_pid() {
   elif [ -n "$sver" ]; then   # 0.17.4+ records its version
     [ "$sver" != "${OSRC_VERSION:-0}" ] || return 1
   else                        # older records: was the engine file rewritten after this server started
-    mt="$(stat -c %Y "$eng_rp" 2>/dev/null || stat -f %m "$eng_rp" 2>/dev/null || echo 0)"
+    mt="$(stat -c %Y "$eng_rp" 2>/dev/null || stat -f%m "$eng_rp" 2>/dev/null || echo 0)"
     case "$mt" in ''|*[!0-9]*) mt=0 ;; esac
     start="$(_osrc_mc_etime_to_epoch "$(ps -p "$pid" -o etime= 2>/dev/null)")"
     case "$start" in ''|*[!0-9]*) start=0 ;; esac

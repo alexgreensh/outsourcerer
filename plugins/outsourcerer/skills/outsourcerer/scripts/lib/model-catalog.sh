@@ -18,7 +18,7 @@ refresh_models() {
 
 # _models_file_mtime <path> -> epoch seconds, 0 when unreadable (GNU stat first, then BSD).
 _models_file_mtime() {
-  local t; t="$(stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null)"
+  local t; t="$(stat -c %Y "$1" 2>/dev/null || stat -f%m "$1" 2>/dev/null)"
   case "$t" in ''|*[!0-9]*) t=0 ;; esac
   printf '%s' "$t"
 }

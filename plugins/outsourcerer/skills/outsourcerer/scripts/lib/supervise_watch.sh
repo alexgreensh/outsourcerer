@@ -28,7 +28,7 @@
 _sv_fp() { # <path>
   [ -f "$1" ] || return 0
   local m s c
-  m="$(stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null)"
+  m="$(stat -c %Y "$1" 2>/dev/null || stat -f%m "$1" 2>/dev/null)"
   read -r c s _ < <(cksum 2>/dev/null < "$1")
   printf '%s:%s:%s:%s' "$(basename "$1")" "${m:-0}" "${s:-0}" "${c:-0}"
 }
@@ -134,7 +134,7 @@ _sv_fp_batch() { # <file>...
   local -a ms=() ck=()
   _SV_FPS=()
   [ "$n" -gt 0 ] || return 0
-  while IFS= read -r m; do ms[${#ms[@]}]="$m"; done < <(stat -c %Y "$@" 2>/dev/null || stat -f %m "$@" 2>/dev/null)
+  while IFS= read -r m; do ms[${#ms[@]}]="$m"; done < <(stat -c %Y "$@" 2>/dev/null || stat -f%m "$@" 2>/dev/null)
   while IFS= read -r c; do ck[${#ck[@]}]="$c"; done < <(cksum "$@" 2>/dev/null)
   for f in "$@"; do
     if [ "${#ms[@]}" = "$n" ] && [ "${#ck[@]}" = "$n" ]; then

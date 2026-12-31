@@ -633,7 +633,7 @@ grep -q '^exported 1 lane: 1 working at$' <<<"$r9" && ok "the export derives the
 # CI run 5: on Linux GNU `stat -f %m` is filesystem status (junk, rc 0). Emulate GNU stat; the file's mtime must come back.
 g9="$(LIB="$(dirname "$SRC")/lib" F="$R9/osrc/hub/projects/p.json" bash -c '
 . "$LIB/hub.sh"
-stat() { case "$1" in -f) printf "  File: \"%s\"\n    ID: 0 Namelen: 255 Type: ext2/ext3\n" "$3" ;; -c) python3 -c "import os,sys; print(int(os.path.getmtime(sys.argv[1])))" "$3" ;; *) return 1 ;; esac; }
+stat() { case "$1" in -f?*) return 1 ;; -f) printf "  File: \"%s\"\n    ID: 0 Namelen: 255 Type: ext2/ext3\n" "$3" ;; -c) python3 -c "import os,sys; print(int(os.path.getmtime(sys.argv[1])))" "$3" ;; *) return 1 ;; esac; }
 [ "$(_osrc_hub_mt "$F")" = "$(python3 -c "import os,sys; print(int(os.path.getmtime(sys.argv[1])))" "$F")" ] && echo same || echo "differs: $(_osrc_hub_mt "$F")"' 2>&1)"
 [ "$g9" = same ] && ok "_osrc_hub_mt reads mtimes with GNU stat (stat -c first)" || bad "GNU stat mtime: $g9"
 

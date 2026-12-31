@@ -81,7 +81,7 @@ _sg_card_nag() {
   mk="$mkd/$sid"
   [ -L "$OSRC_HOME/hub" ] || [ -L "$mkd" ] || [ -L "$mk" ] && return 1
   if [ -f "$mk" ]; then
-    mt="$(stat -c %Y "$mk" 2>/dev/null || stat -f %m "$mk" 2>/dev/null || echo 0)"
+    mt="$(stat -c %Y "$mk" 2>/dev/null || stat -f%m "$mk" 2>/dev/null || echo 0)"
     case "$mt" in ''|*[!0-9]*) mt=0 ;; esac
     [ $(( now - mt )) -lt $(( smin * 60 )) ] && return 1
   fi

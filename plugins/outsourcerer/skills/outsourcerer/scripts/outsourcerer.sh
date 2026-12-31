@@ -1685,7 +1685,7 @@ _catalog_path() {
 
 # _catalog_fresh <lane> -> rc 0 if cache exists and is younger than TTL, rc 1 otherwise.
 # stat portability: GNU stat takes -c %Y (mtime epoch); macOS BSD stat takes -f %m. GNU MUST be
-# tried first: on Linux `stat -f %m` does not fail, it prints the MOUNT POINT ("/"), which read as
+# tried first: on Linux `stat -f%m` does not fail, it prints the MOUNT POINT ("/"), which read as
 # a non-numeric mtime and made every cached catalog look stale on Linux, so the cache was never
 # used there and a fixture catalog (tests) or an offline run never resolved.
 _catalog_fresh() {
@@ -1693,7 +1693,7 @@ _catalog_fresh() {
   f="$(_catalog_path "$1")" || return 1
   [ -f "$f" ] || return 1
   now="$(date +%s 2>/dev/null)" || return 1
-  mtime="$(stat -c %Y "$f" 2>/dev/null || stat -f %m "$f" 2>/dev/null || echo 0)"
+  mtime="$(stat -c %Y "$f" 2>/dev/null || stat -f%m "$f" 2>/dev/null || echo 0)"
   case "$mtime" in ''|*[!0-9]*) return 1 ;; esac
   age=$(( now - mtime ))
   [ "$age" -lt "${OSRC_CATALOG_TTL:-300}" ] 2>/dev/null
@@ -6809,7 +6809,7 @@ _fleet_transcript_mtime() { # <session-id> <cwd>
   local path value
   path="$(_fleet_transcript_path "$1" "$2")"
   [ -f "$path" ] && [ ! -L "$path" ] || { printf '0'; return 0; }
-  value="$(stat -f '%m' "$path" 2>/dev/null)" || value="$(stat -c '%Y' "$path" 2>/dev/null)" || value=0
+  value="$(stat -f'%m' "$path" 2>/dev/null)" || value="$(stat -c '%Y' "$path" 2>/dev/null)" || value=0
   case "$value" in ''|*[!0-9]*) value=0 ;; esac
   printf '%s' "$value"
 }
@@ -9373,7 +9373,7 @@ cmd_sanitize() {
 }
 
 # Portable file mode (octal): GNU `stat -c`, BSD `stat -f`. Empty if neither is available.
-_portable_mode() { stat -c '%a' "$1" 2>/dev/null || stat -f '%Lp' "$1" 2>/dev/null; }
+_portable_mode() { stat -c '%a' "$1" 2>/dev/null || stat -f'%Lp' "$1" 2>/dev/null; }
 
 cmd_tap() {
   local settings="${OSRC_CLAUDE_SETTINGS:-$HOME/.claude/settings.json}"

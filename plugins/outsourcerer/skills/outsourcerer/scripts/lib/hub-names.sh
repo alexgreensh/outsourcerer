@@ -101,7 +101,7 @@ _osrc_hub_session_detail() {
   c="$OSRC_HOME/hub/titles-v4/$sid"
   for f in "${OSRC_CLAUDE_PROJECTS_DIR:-$HOME/.claude/projects}"/*/"$sid".jsonl; do
     [ -f "$f" ] || continue
-    sz="$(stat -c %s "$f" 2>/dev/null || stat -f %z "$f" 2>/dev/null)"
+    sz="$(stat -c %s "$f" 2>/dev/null || stat -f%z "$f" 2>/dev/null)"
     if [ -n "$sz" ] && [ -f "$c" ] && [ ! -L "$c" ]; then
       IFS= read -r line 2>/dev/null < "$c" || true
       [ "${line%% *}" = "$sz" ] && { [ "$line" = "$sz" ] || printf '%s' "${line#* }"; return 0; }

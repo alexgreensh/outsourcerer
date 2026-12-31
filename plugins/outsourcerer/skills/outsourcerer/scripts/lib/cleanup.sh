@@ -616,7 +616,7 @@ _osrc_cleanup_tick() {
   local lock="$(_osrc_cl_root)/.lock" lage token corpse current
   _osrc_guarded_mutex_acquire "$lock" || return 0
   if ! _osrc_atomic_mkdir "$lock"; then
-    lage=$(( now - $(stat -c %Y "$lock" 2>/dev/null || stat -f %m "$lock" 2>/dev/null || echo 0) ))
+    lage=$(( now - $(stat -c %Y "$lock" 2>/dev/null || stat -f%m "$lock" 2>/dev/null || echo 0) ))
     corpse="$lock.stale.${BASHPID:-$$}.$RANDOM"
     if ! { [ "$lage" -gt 600 ] && mv "$lock" "$corpse" 2>/dev/null \
       && rm -rf "$corpse" 2>/dev/null && _osrc_atomic_mkdir "$lock"; }; then

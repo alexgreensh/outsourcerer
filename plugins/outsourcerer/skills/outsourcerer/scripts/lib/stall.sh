@@ -237,7 +237,7 @@ osrc_watcher_gap() { # <sid> [now] -> minutes unwatched + live lane count; rc 1 
   [ "${#ms[@]}" -gt 0 ] || return 1
   # ONE stat for every marker (one per marker was ~50 forks per hub export on a state home with old
   # markers). GNU first: GNU `stat -f` is filesystem status.
-  for m in $(stat -c %Y "${ms[@]}" 2>/dev/null || stat -f %m "${ms[@]}" 2>/dev/null); do
+  for m in $(stat -c %Y "${ms[@]}" 2>/dev/null || stat -f%m "${ms[@]}" 2>/dev/null); do
     case "$m" in ''|*[!0-9]*) continue ;; esac
     { [ "$start" = 0 ] || [ "$m" -lt "$start" ]; } && start="$m"
   done

@@ -121,7 +121,7 @@ _osrc_notify_quiet() { # <epoch> -> 0 inside OSRC_NOTIFY_QUIET
 # The notify lock: a folder holding `pid` (line 1 the holder, line 2 its token). It is held for well under a
 # second, so a dead holder or 60 s means it was left behind (a pid can be reused). Not named .lock: versions
 # before 0.20 clear that name with rmdir and spin on one that holds a file.
-_osrc_notify_mtime() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null; }
+_osrc_notify_mtime() { stat -c %Y "$1" 2>/dev/null || stat -f%m "$1" 2>/dev/null; }
 _osrc_notify_lock() { # <dir>: sets _OSRC_NOTIFY_TOK for _osrc_notify_unlock
   local l="$1/.turn" i=0 p m
   # this (sub)shell's own pid: $$ names the parent script, which outlives a killed subshell holder

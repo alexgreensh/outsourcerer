@@ -742,7 +742,7 @@ _osrc_disk_lock_alive() { # [owner file]
   [ -d "$lk" ] || return 1
   c="$(cat "${1:-$lk/owner}" 2>/dev/null)"
   if [ -z "$c" ]; then   # being created: alive for a few seconds
-    m="$(stat -c %Y "$lk" 2>/dev/null || stat -f %m "$lk" 2>/dev/null || echo 0)"
+    m="$(stat -c %Y "$lk" 2>/dev/null || stat -f%m "$lk" 2>/dev/null || echo 0)"
     [ $(( $(date +%s) - m )) -lt 10 ]; return
   fi
   pid="${c%%|*}"; id="${c#*|}"

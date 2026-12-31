@@ -117,7 +117,7 @@ _devin_catalog_free_ids() {
   cf="$OSRC_HOME/.devin-free-ids"
   # GNU-first order (matches outsourcerer.sh's catalog mtime): on Linux `stat -f` is
   # --file-system and its output poisoned every cache line; BSD stat rejects -c silently.
-  mt="$(stat -c %Y "$rawf" 2>/dev/null || stat -f %m "$rawf" 2>/dev/null || echo 0)"
+  mt="$(stat -c %Y "$rawf" 2>/dev/null || stat -f%m "$rawf" 2>/dev/null || echo 0)"
   case "$mt" in ''|*[!0-9]*|0) mt=0 ;; esac
   if [ "$mt" != "0" ] && [ -f "$cf" ]; then
     # v2: the extractor version is part of the cache key. v1 rows were produced

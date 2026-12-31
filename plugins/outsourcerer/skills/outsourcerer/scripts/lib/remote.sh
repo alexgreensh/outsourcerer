@@ -19,6 +19,11 @@
 # Minutes are scaled by OSRC_TIME_UNIT (default 60 seconds per minute) so tests can run in seconds;
 # OSRC_NOW overrides the clock for the same reason.
 
+# Helpers this file cannot work without, for a caller that loads it alone.
+declare -F _osrc_atomic_mkdir >/dev/null || . "${BASH_SOURCE[0]%/*}/atomic-claim.sh"
+declare -F _osrc_guarded_mutex_acquire >/dev/null || . "${BASH_SOURCE[0]%/*}/devin-lock.sh"
+declare -F _osrc_checks_safe >/dev/null || . "${BASH_SOURCE[0]%/*}/lane-files.sh"
+
 _osrc_now() { if [ -n "${OSRC_NOW:-}" ]; then printf '%s' "$OSRC_NOW"; else date +%s; fi; }
 _osrc_mins() { # <minutes> -> seconds
   case "${1:-}" in ''|*[!0-9]*) set -- 0 ;; esac
@@ -46,7 +51,7 @@ _osrc_lock() { # <dir> -> 0 acquired
   _osrc_guarded_mutex_acquire "$d" lane || return 1
   if _osrc_atomic_mkdir "$d"; then rc=0
   else
-    age=$(( $(date +%s) - $(stat -c %Y "$d" 2>/dev/null || stat -f %m "$d" 2>/dev/null || echo 0) ))
+    age=$(( $(date +%s) - $(stat -c %Y "$d" 2>/dev/null || stat -f%m "$d" 2>/dev/null || echo 0) ))
     if [ "$age" -gt "${OSRC_LOCK_STALE_SECS:-300}" ]; then
       rmdir "$d" 2>/dev/null && _osrc_atomic_mkdir "$d" && rc=0
     fi

@@ -135,8 +135,8 @@ def check_open_files(path, identity, observed):
         if pid and fields.get(b"f") and b"t" not in fields and fields.get(b"n") == b"(revoked)":
             continue  # macOS keeps the number of a revoked descriptor. It reaches no file.
         if (sys.platform == "darwin" and pid and fields.get(b"f") and b"t" not in fields
-                and fields.get(b"n") == b"no more information"):
-            # macOS can omit descriptor identities in a global listing.
+                and fields.get(b"n", b"").endswith((b"no more information", b": FD unavailable"))):
+            # macOS can omit descriptor identities in a global listing, or a file closes while it is read.
             # Require a successful direct folder check before declaring it clear.
             direct_check = True
             continue

@@ -98,7 +98,7 @@ _osrc_hub_ended_ids() {
     files+=("$f")
   done
   [ "${#files[@]}" -gt 0 ] || return 0
-  { stat -c '%Y %n' "${files[@]}" 2>/dev/null || stat -f '%m %N' "${files[@]}" 2>/dev/null; } \
+  { stat -c '%Y %n' "${files[@]}" 2>/dev/null || stat -f'%m %N' "${files[@]}" 2>/dev/null; } \
     | awk -v cut="$cutoff" '$1 + 0 >= cut { t=$1; sub(/^[^ ]+ /, ""); sub(/^.*\//, ""); print t "\t" $0 }' \
     | sort -rn | cut -f2
 }

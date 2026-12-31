@@ -57,7 +57,7 @@ _sv_lock_stale() { # <lock-dir> <stale-seconds>
   local o="" m
   [ -r "$1/owner" ] && read -r o _ 2>/dev/null < "$1/owner"
   case "$o" in ''|*[!0-9]*) ;; *) kill -0 "$o" 2>/dev/null || return 0 ;; esac
-  m="$(stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null)"
+  m="$(stat -c %Y "$1" 2>/dev/null || stat -f%m "$1" 2>/dev/null)"
   case "$m" in ''|*[!0-9]*) return 1 ;; esac
   [ $(( $(_sv_now) - m )) -ge "$2" ]
 }

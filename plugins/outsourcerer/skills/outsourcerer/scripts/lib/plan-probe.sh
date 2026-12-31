@@ -38,7 +38,7 @@ _osrc_login_status() {
 _osrc_logged_in() {
   _osrc_login_status "$@" >/dev/null
 }
-_osrc_probe_mt() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null || printf '0'; }
+_osrc_probe_mt() { stat -c %Y "$1" 2>/dev/null || stat -f%m "$1" 2>/dev/null || printf '0'; }
 
 # _osrc_probe_ttl <id> -> seconds a cached answer stays fresh.
 _osrc_probe_ttl() {

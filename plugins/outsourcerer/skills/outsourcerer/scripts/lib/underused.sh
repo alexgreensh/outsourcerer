@@ -39,6 +39,8 @@ _osrc_fo_split_path() { printf '%s/splits/%s.tasks' "$OSRC_HOME" "$1"; }
 # when the brief holds at least OSRC_FANOUT_SPLIT_MIN (3) independent deliverables; rc1 otherwise.
 _osrc_fo_split_file() {
   local id="$1" items ind tot f min
+  # A brief that asks for one verdict is one review: its numbered questions and context notes are not separate jobs.
+  case "$2" in *VERDICT:*) return 1 ;; esac
   min="${OSRC_FANOUT_SPLIT_MIN:-3}"; case "$min" in ''|*[!0-9]*|0|1) min=3 ;; esac
   items="$(_osrc_fo_items "$2")"
   ind="$(printf '%s\n' "$items" | grep -c '^ind	')"; tot="$(printf '%s\n' "$items" | grep -c .)"

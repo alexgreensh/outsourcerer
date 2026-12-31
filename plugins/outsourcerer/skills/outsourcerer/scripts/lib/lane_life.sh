@@ -141,7 +141,7 @@ _sv_handin_file() { # <id>
         case "$start" in ''|*[!0-9]*) return 1 ;; esac
         ws="$(_sv_stretch_start "$id")"
       fi
-      m="$(stat -c %Y "$f" 2>/dev/null || stat -f %m "$f" 2>/dev/null)"; m="$(_sv_num "$m" 0)"
+      m="$(stat -c %Y "$f" 2>/dev/null || stat -f%m "$f" 2>/dev/null)"; m="$(_sv_num "$m" 0)"
       [ "$m" -ge "$start" ] && [ "$m" -gt "$ws" ] && [ "$m" -ge "$bm" ] && { best="$f"; bm="$m"; }
     done < <(_sv_watch_files "$p")
   done

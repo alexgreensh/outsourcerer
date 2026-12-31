@@ -137,7 +137,7 @@ if on F39; then
   a="$(rs done MERGE)"; b="$(rs done '')"
   [ "$a" = "Approved|" ] && ok "F39: a cloud lane with a MERGE verdict reads Approved" || no "F39: MERGE verdict reads $a"
   [ "$b" = "Done|100" ] && ok "F39: a done cloud lane with no verdict reads Done, not Merged" || no "F39: done, no verdict reads $b"
-  echo '{"head":"abc1234def","state":"closed","closed_reason":"merged"}' > "$OSRC_HOME/review/items/r1-abc1234.json"
+  echo '{"lane":"r1","head":"abc1234def","state":"closed","closed_reason":"merged"}' > "$OSRC_HOME/review/items/r1-abc1234.json"
   c="$(rs done MERGE)"
   [ "$c" = "Merged|100" ] && ok "F39: a closed-as-merged review item reads Merged" || no "F39: closed-merged reads $c"
   mkjob j39 done

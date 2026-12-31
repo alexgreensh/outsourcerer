@@ -47,12 +47,12 @@ except OSError:
 _osrc_lock_break() {
   local lk="$1" b="$1.break" p="" m rc=1
   if ! _osrc_atomic_mkdir "$b"; then   # a breaker needs far less than 30 s: an older one was killed
-    m="$(stat -c %Y "$b" 2>/dev/null || stat -f %m "$b" 2>/dev/null)"
+    m="$(stat -c %Y "$b" 2>/dev/null || stat -f%m "$b" 2>/dev/null)"
     case "$m" in ''|*[!0-9]*) ;; *) [ $(( $(date +%s) - m )) -le 30 ] || rmdir "$b" 2>/dev/null ;; esac
     return 1
   fi
   { IFS= read -r p < "$lk/pid"; } 2>/dev/null
-  m="$(stat -c %Y "$lk" 2>/dev/null || stat -f %m "$lk" 2>/dev/null)"; case "$m" in ''|*[!0-9]*) m="" ;; esac
+  m="$(stat -c %Y "$lk" 2>/dev/null || stat -f%m "$lk" 2>/dev/null)"; case "$m" in ''|*[!0-9]*) m="" ;; esac
   if [ "$p" = "$2" ] && [ -n "$m" ] && { { [ -n "$p" ] && ! kill -0 "$p" 2>/dev/null; } || [ $(( $(date +%s) - m )) -gt "$3" ]; }; then
     rm -rf "$lk" 2>/dev/null && rc=0
   fi

@@ -25,6 +25,7 @@
 # Guards: when `guards` is loaded, `proof run` stores `guards run --json` under .guards and a
 # failing enforce result fails the proof; otherwise .guards is "unavailable" and the proof continues.
 
+declare -F _osrc_proof_safe >/dev/null || . "${BASH_SOURCE[0]%/*}/lane-files.sh"   # for a caller that loads this file alone
 _osrc_proof_root() { printf '%s/proof' "$OSRC_HOME"; }
 _osrc_proof_dir() { printf '%s/proof/%s' "$OSRC_HOME" "$1"; }
 _osrc_proof_file() { printf '%s/proof/%s/proof.json' "$OSRC_HOME" "$1"; }

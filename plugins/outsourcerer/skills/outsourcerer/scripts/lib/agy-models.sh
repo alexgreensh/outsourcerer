@@ -36,7 +36,7 @@ _agy_models_fresh() {
   f="$(_agy_models_cache)"
   [ -f "$f" ] || return 1
   now="$(date +%s 2>/dev/null)" || return 1
-  mtime="$(stat -c %Y "$f" 2>/dev/null || stat -f %m "$f" 2>/dev/null || echo 0)"
+  mtime="$(stat -c %Y "$f" 2>/dev/null || stat -f%m "$f" 2>/dev/null || echo 0)"
   case "$mtime" in ''|*[!0-9]*) return 1 ;; esac
   age=$(( now - mtime ))
   [ "$age" -lt "${OSRC_AGY_MODELS_TTL:-86400}" ] 2>/dev/null

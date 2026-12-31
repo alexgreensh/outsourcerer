@@ -150,7 +150,7 @@ EOF
   # One stat for every transcript (GNU first: GNU `stat -f` is filesystem status), joined by path.
   local mt=""
   if [ "${#tps[@]}" -gt 0 ]; then
-    if stat -c %Y / >/dev/null 2>&1; then mt="$(stat -c '%Y|%n' "${tps[@]}" 2>/dev/null)"; else mt="$(stat -f '%m|%N' "${tps[@]}" 2>/dev/null)"; fi
+    if stat -c %Y / >/dev/null 2>&1; then mt="$(stat -c '%Y|%n' "${tps[@]}" 2>/dev/null)"; else mt="$(stat -f'%m|%N' "${tps[@]}" 2>/dev/null)"; fi
   fi
   # The mtimes go in on stdin ahead of the rows: macOS awk rejects a multi-line -v ("newline in string").
   { [ -z "$mt" ] || printf '%s\n' "$mt"; printf '@rows\n%s' "$rows"; } | awk -F'|' -v OFS='|' '

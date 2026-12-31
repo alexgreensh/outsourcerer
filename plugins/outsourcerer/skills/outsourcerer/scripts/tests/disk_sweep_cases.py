@@ -329,12 +329,13 @@ class Cases(unittest.TestCase):
     @unittest.skipUnless(sys.platform == "darwin", "macOS descriptor format")
     def test_opaque_descriptor_requires_direct_check(self):
         path = self.folder()
-        opaque = self.listing(b"f11\0nno more information\0\n")
-        with patch.object(scan, "SCAN_ENTRIES", 1), \
-                patch.object(scan.subprocess, "run", return_value=opaque), \
-                patch.object(scan, "no_open_files", side_effect=ValueError("cannot check")) as direct:
-            self.assertIn("cannot check", self.tick())
-            direct.assert_called_once_with(path)
+        for name in (b"no more information", b"vnode: FD unavailable"):
+            opaque = self.listing(b"f11\0n" + name + b"\0\n")
+            with self.subTest(name=name), patch.object(scan, "SCAN_ENTRIES", 1), \
+                    patch.object(scan.subprocess, "run", return_value=opaque), \
+                    patch.object(scan, "no_open_files", side_effect=ValueError("cannot check")) as direct:
+                self.assertIn("cannot check", self.tick())
+                direct.assert_called_once_with(path, 8)
         self.assertTrue(path.exists())
 
     @unittest.skipUnless(shutil.which("lsof"), "needs lsof")
@@ -761,7 +762,8 @@ class OwnCases(unittest.TestCase):
         with patch.object(scan, "no_open_files", side_effect=ValueError("files open")):
             self.assertIn("files open", self.tick())
         self.git(wt, "add", "-f", "target/CACHEDIR.TAG")
-        self.assertIn("Git tracks", self.tick())
+        self.assertIn("uncommitted work", self.tick())
+        self.git(wt, "reset", "-q")
         keep = Path.home() / ".claude/state/leftovers-keep.txt"
         keep.parent.mkdir(parents=True, exist_ok=True)
         keep.write_text(str(output) + "\n")

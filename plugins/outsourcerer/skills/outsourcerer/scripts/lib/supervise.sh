@@ -125,7 +125,7 @@ _sv_agy_limit() {
 _sv_cc_transcript() { # <session-id>
   local rec ccid cwd cache; cache="$(_sv_lanes)/state/$1.cc"
   [ -s "$cache" ] && { cat "$cache"; return 0; }
-  [ -e "$cache" ] && [ $(( $(_sv_now) - $(stat -c %Y "$cache" 2>/dev/null || stat -f %m "$cache" 2>/dev/null || echo 0) )) -lt 120 ] && return 1
+  [ -e "$cache" ] && [ $(( $(_sv_now) - $(stat -c %Y "$cache" 2>/dev/null || stat -f%m "$cache" 2>/dev/null || echo 0) )) -lt 120 ] && return 1
   # One grep + one jq: _state_jsonl_read spawns a jq per registry line, and this runs per pane per poll.
   [ -f "$OSRC_SESSION_REGISTRY" ] || return 1
   rec="$(grep -F "\"$1\"" "$OSRC_SESSION_REGISTRY" 2>/dev/null | grep -F cc_session_id | jq -r --arg id "$1" 'select(.session_id==$id and (.cc_session_id // "") != "") | .cc_session_id + "\t" + (.cwd // "")' 2>/dev/null | tail -1)"
@@ -317,7 +317,7 @@ _sv_observe() { # <id> <now> [src] [owner]
         case "$(head -c 15 "$OSRC_JOBS/$id/reason" 2>/dev/null)" in cash-cap-parked) SV_K=limit; SV_D="job parked at its cash cap: $(head -c 160 "$OSRC_JOBS/$id/reason" | tr '\n' ' ')" ;; esac ;;
       failed|wedged|timeout|interrupted|canceled) SV_K=failed; SV_D="job $st: $(head -c 120 "$OSRC_JOBS/$id/reason" 2>/dev/null | tr '\n' ' ')"; SV_DROP=1 ;;
       'stalled?'|no-progress-writes)
-        SV_STALL_START="$(stat -c %Y "$OSRC_JOBS/$id/status" 2>/dev/null || stat -f %m "$OSRC_JOBS/$id/status")"
+        SV_STALL_START="$(stat -c %Y "$OSRC_JOBS/$id/status" 2>/dev/null || stat -f%m "$OSRC_JOBS/$id/status")"
         SV_K=stalled; SV_D="job reports $st"; SV_OUT=1 ;;
       *) SV_OUT=1; SV_PEND=1 ;;
     esac
@@ -651,7 +651,7 @@ _sv_armed_cover() { # <sid> -> `*` or the explicit ids a live, polling supervise
     [ -f "$f" ] || continue
     pid="${f##*.}"
     if kill -0 "$pid" 2>/dev/null && ps -o command= -p "$pid" 2>/dev/null | grep -q 'supervise'; then
-      m="$(_sv_num "$(stat -c %Y "$f" 2>/dev/null || stat -f %m "$f" 2>/dev/null)" 0)"
+      m="$(_sv_num "$(stat -c %Y "$f" 2>/dev/null || stat -f%m "$f" 2>/dev/null)" 0)"
       case "$f" in */armed.*) [ ! -f "${f%/*}/loop.$pid" ] || continue; [ "$m" -gt "$alive" ] || m="$alive" ;; esac
       [ $(( $(_sv_now) - m )) -le "$(_sv_num "${OSRC_SUPERVISE_HUNG:-}" 600)" ] && cat "$f" 2>/dev/null
     else rm -f "$f"; fi

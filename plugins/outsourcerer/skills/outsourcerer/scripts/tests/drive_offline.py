@@ -308,7 +308,7 @@ class Sensitivity(unittest.TestCase):
                 lib, tests = root / "lib", root / "tests"
                 lib.mkdir()
                 tests.mkdir()
-                for source in [*LIB.glob("drive*.*"), LIB / "proof.sh"]:
+                for source in [*LIB.glob("drive*.*"), LIB / "proof.sh", LIB / "lane-files.sh"]:
                     shutil.copy(source, lib)
                 path = lib / file
                 code = path.read_text()

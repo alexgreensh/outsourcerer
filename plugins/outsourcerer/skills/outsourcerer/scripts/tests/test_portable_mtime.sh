@@ -34,3 +34,10 @@ for TEST_STAT in gnu bsd; do
   [ -n "$(_osrc_hub_project_mtime example)" ] || { echo "FAIL: $TEST_STAT hub timestamp"; exit 1; }
   echo "PASS: $TEST_STAT watch fingerprint and hub timestamp"
 done
+unset -f stat
+# With a space, GNU stat reads the format as a file name and prints filesystem text for the real file.
+if grep -rnE "stat -f +[\"'%]" "$HERE/../lib" "$HERE/../outsourcerer.sh"; then
+  echo "FAIL: write stat -f%m without the space: GNU stat then fails cleanly"; exit 1
+fi
+out="$(stat -f%m "$OSRC_HOME/fixture/L1.DONE" 2>/dev/null)" || [ -z "$out" ] || { echo "FAIL: this stat printed text and failed"; exit 1; }
+case "$out" in ''|1577836800) echo "PASS: the BSD form gives a time or nothing here" ;; *) echo "FAIL: got $out"; exit 1 ;; esac

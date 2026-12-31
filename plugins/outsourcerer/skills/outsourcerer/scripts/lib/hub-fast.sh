@@ -206,7 +206,7 @@ _osrc_hub_history_cands_fast() {
 "
   done
   # When each job ended, one stat for all of them: "<epoch> <id>/exit" per line.
-  ends="$(cd "$OSRC_JOBS" 2>/dev/null && { stat -c '%Y %n' */exit 2>/dev/null || stat -f '%m %N' */exit 2>/dev/null; })"
+  ends="$(cd "$OSRC_JOBS" 2>/dev/null && { stat -c '%Y %n' */exit 2>/dev/null || stat -f'%m %N' */exit 2>/dev/null; })"
   if [ "${#mfiles[@]}" -gt 0 ]; then
     local st_map raw
     st_map="$(printf '%s%s\n' "$st_lines" "$ends" | jq -Rsc 'split("\n")

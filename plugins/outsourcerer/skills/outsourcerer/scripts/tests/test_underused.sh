@@ -44,6 +44,9 @@ rows="$(_osrc_fs_parse "$f" 2>&1)" && [ "$(printf '%s\n' "$rows" | grep -c .)" =
 err="$( _wake_on_finish_hint job-a2 "1. only one thing
 2. then the next thing" 2>&1 >/dev/null )"
 ! grep -q 'FAN OUT' <<<"$err" && [ ! -f "$OSRC_HOME/splits/job-a2.tasks" ] && ok "a short or sequential brief gets no nudge and no file" || bad "false nudge: $err"
+err="$( _wake_on_finish_hint job-review "$BRIEF
+End with VERDICT: SHIP or DO NOT SHIP." 2>&1 >/dev/null )"
+! grep -q 'FAN OUT' <<<"$err" && [ ! -f "$OSRC_HOME/splits/job-review.tasks" ] && ok "a review that ends in one verdict is not split" || bad "review nudge: $err"
 printf '%s\n' "$BRIEF" > "$TMP/brief.md"
 err="$( _wake_on_finish_hint job-a3 --prompt-file "$TMP/brief.md" 2>&1 >/dev/null )"
 grep -q 'FAN OUT: this one lane got 4' <<<"$err" && ok "a brief passed as a file path is read" || bad "brief file: $err"

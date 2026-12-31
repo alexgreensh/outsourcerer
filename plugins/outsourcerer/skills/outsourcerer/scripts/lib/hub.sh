@@ -467,7 +467,7 @@ _osrc_hub_mt() {
   [ "${#ex[@]}" -gt 0 ] || { printf '0'; return 0; }
   # ONE stat for the whole list (a fork per path was ~480 forks per export). GNU first: GNU `stat -f`
   # is filesystem status. A path that vanished since the -e test only drops its own line.
-  out=""; [ "${_OSRC_STAT_GNU:-1}" = 0 ] || out="$(stat -c %Y "${ex[@]}" 2>/dev/null)"; [ -n "$out" ] || out="$(stat -f %m "${ex[@]}" 2>/dev/null)"
+  out=""; [ "${_OSRC_STAT_GNU:-1}" = 0 ] || out="$(stat -c %Y "${ex[@]}" 2>/dev/null)"; [ -n "$out" ] || out="$(stat -f%m "${ex[@]}" 2>/dev/null)"
   for m in $out; do [ "$m" -gt "$b" ] 2>/dev/null && b="$m"; done
   printf '%s' "$b"
 }

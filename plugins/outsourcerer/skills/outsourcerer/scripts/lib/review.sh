@@ -20,6 +20,7 @@
 # cloud lane may own or protect; the orchestrator is already the relay, and a local file cannot fail
 # on credentials at 03:00.
 
+declare -F _osrc_lock >/dev/null || . "${BASH_SOURCE[0]%/*}/remote.sh"   # its lock and clock, for a caller that loads this file alone
 _osrc_rv_dir() { printf '%s/review' "$OSRC_HOME"; }
 _osrc_rv_item() { printf '%s/review/items/%s.json' "$OSRC_HOME" "$1"; }
 
@@ -408,7 +409,7 @@ _osrc_review_ingest_locked() {
         fi
         [ "$pre" -eq 0 ] || _osrc_review_note_pre "$(jq -r .lane "$p")" "$id" "$vf" "$pre"
     else
-        age=$(( $(date +%s) - $(stat -c %Y "$vf" 2>/dev/null || stat -f %m "$vf" 2>/dev/null || date +%s) ))   # real file mtime vs real clock
+        age=$(( $(date +%s) - $(stat -c %Y "$vf" 2>/dev/null || stat -f%m "$vf" 2>/dev/null || date +%s) ))   # real file mtime vs real clock
         [ "$age" -ge "$settle" ] || continue
         bad="$(jq -r '.bad_verdicts // 0' "$p")"
         mv -f "$vf" "$vf.bad$((bad + 1))" 2>/dev/null || continue   # the reviewer rewrites it; never re-read the bad one

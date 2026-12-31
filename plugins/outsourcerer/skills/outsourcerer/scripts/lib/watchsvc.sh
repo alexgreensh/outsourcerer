@@ -75,7 +75,7 @@ _ws_run() {
   if ! _osrc_atomic_mkdir "$l"; then
     [ -n "$(_ws_daemon_pid)" ] && { echo "outsourcerer: watcher already running" >&2; return 0; }
     # a starter that has not published its pid yet keeps the lock for 10 s
-    [ -f "$l/pid" ] || [ $(( $(_sv_now) - $(_sv_num "$(stat -c %Y "$l" 2>/dev/null || stat -f %m "$l" 2>/dev/null)" 0) )) -ge 10 ] || { echo "outsourcerer: watcher already starting" >&2; return 0; }
+    [ -f "$l/pid" ] || [ $(( $(_sv_now) - $(_sv_num "$(stat -c %Y "$l" 2>/dev/null || stat -f%m "$l" 2>/dev/null)" 0) )) -ge 10 ] || { echo "outsourcerer: watcher already starting" >&2; return 0; }
     # Break a dead owner atomically: only one breaker's rename of its pid file succeeds, and a live owner
     # renamed by mistake gets it back. The lock dir itself is never removed here, so no breaker can delete
     # a lock another one just claimed (a check-then-rm let several loops tick at once).
@@ -384,7 +384,7 @@ _ws_limits() {
     # Claimed before the send (O_EXCL): two loops can never both send this `continue`. A claim left by a
     # loop that died mid-send is let go after the tick timeout. Its age is file mtime against the WALL clock:
     # against a pinned OSRC_NOW a live claim looked years old and a second loop broke it (double send).
-    [ -f "$f.sending" ] && wall="$(date +%s)" && [ $(( wall - $(_sv_num "$(stat -c %Y "$f.sending" 2>/dev/null || stat -f %m "$f.sending" 2>/dev/null)" "$wall") )) -gt "$(_sv_num "${OSRC_WATCH_TICK_TIMEOUT:-}" 300)" ] && rm -f "$f.sending"
+    [ -f "$f.sending" ] && wall="$(date +%s)" && [ $(( wall - $(_sv_num "$(stat -c %Y "$f.sending" 2>/dev/null || stat -f%m "$f.sending" 2>/dev/null)" "$wall") )) -gt "$(_sv_num "${OSRC_WATCH_TICK_TIMEOUT:-}" 300)" ] && rm -f "$f.sending"
     ( set -C; printf '%s\n' "$$" > "$f.sending" ) 2>/dev/null || continue
     [ "$(cat "$f.done" 2>/dev/null)" = "$ep" ] && { rm -f "$f.sending"; continue; }   # another loop sent it meanwhile
     # One owner per stop (torture H5): a stop the limit hop already moved to a fresh agent in the same

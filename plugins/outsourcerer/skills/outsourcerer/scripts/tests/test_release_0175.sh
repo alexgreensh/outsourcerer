@@ -63,11 +63,12 @@ guard() { printf '{"session_id":"%s"}' "$1" | bash "$SRC" stop-guard 2>/dev/null
 
 echo "=== 1. card_fresh.sh: GNU stat -c %Y first (no Linux infinite block loop) ==="
 _sec_arm
-grep -q 'stat -c %Y "\$mk".*stat -f %m "\$mk"' "$LIB/card_fresh.sh" \
-  && ok "card_fresh.sh tries GNU stat -c %Y before BSD stat -f %m" || bad "card_fresh.sh stat order wrong"
+grep -q 'stat -c %Y "\$mk".*stat -f%m "\$mk"' "$LIB/card_fresh.sh" \
+  && ok "card_fresh.sh tries GNU stat -c %Y before BSD stat -f%m" || bad "card_fresh.sh stat order wrong"
 mkdir -p "$T/gnubin"
 cat > "$T/gnubin/stat" <<'SH'
 #!/bin/sh
+case "$1" in -f?*) exit 1 ;; esac   # GNU -f takes no value
 if [ "$1" = "-f" ]; then
   printf '  File: "%s"\n    ID: 0 Namelen: 255 Type: ext2/ext3\n' "$3"
   exit 1
