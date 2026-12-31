@@ -18,8 +18,11 @@ All notable changes to the Outsourcerer plugin are documented here.
 - **A session tmux refuses to create says why** instead of reporting that another start won.
 - **`session start "<task>"` sends the task.** It waits for the prompt box, sends once and confirms. If the session asks something first, the command fails and says the task is not in it. If a menu opens at that moment, the task is kept and goes in once the menu closes, and the command says not to send it again. It used to drop the task without a word. On Windows the task is still sent separately, and the command says so and exits with 1.
 - **A stopped session stays stopped**, even when the check that repairs a slow start runs at the same moment.
-- **Long Gemini reviews finish.** A background job gets 30 minutes to answer instead of 5. `OSRC_AGY_PRINT_TIMEOUT` still sets its own limit. A `research` job on any engine is no longer stopped because it wrote no file, and a quiet Gemini edit job gets the full stall window.
+- **Long Gemini reviews finish.** A background job gets 30 minutes to answer instead of 5. `OSRC_AGY_PRINT_TIMEOUT` still sets its own limit. A `research` job on any engine is no longer stopped because it wrote no file, and a quiet Gemini edit job gets the full stall window on every Gemini lane.
 - **A background job no longer waits forever on a busy computer.** When no other job is running and only load is in the way, one starts after ten minutes.
+- **Asking for help never sends anything.** `lane msg --help` used to send the word "--help" to every session, and `session send --help` typed it into yours. Both now print their usage. `exclude add` no longer accepts a flag as a model name.
+- **Work your lanes report is easier to trust.** A queued task says it is queued, and a send that was interrupted says it may have landed, so nothing is sent twice.
+- **Shared findings turn away more secrets**, including passwords given as a flag and tokens set as variables.
 - **Quieter.** A job that a running `supervise` covers is no longer reported as unwatched, and the suggestion to split one lane is made once, not every half hour.
 
 ## 0.22.1

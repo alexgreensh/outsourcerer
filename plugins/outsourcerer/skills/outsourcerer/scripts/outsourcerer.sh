@@ -5959,7 +5959,7 @@ _OSRC_EXCL_LSB
     add)
       [ "$#" -ge 1 ] || die "exclude add needs a model or family, e.g.: $0 exclude add fable"
       local -a norm=()
-      for m in "$@"; do lm="$(_exclude_entry_norm "$m")" || exit 1; norm+=("$lm"); done
+      for m in "$@"; do case "$m" in -*) die "exclude add takes model names, not '$m'. Nothing was changed." ;; esac; lm="$(_exclude_entry_norm "$m")" || exit 1; norm+=("$lm"); done
       _mkdir_private "$OSRC_HOME" >/dev/null 2>&1 || die "exclude: cannot write the state home $OSRC_HOME"
       [ ! -L "$OSRC_EXCLUDE_FILE" ] || die "exclude: $OSRC_EXCLUDE_FILE is a symlink; refusing to write through it"
       _state_lock_acquire "$OSRC_EXCLUDE_FILE" || die "exclude: the list is busy (another update holds its lock); try again in a moment"

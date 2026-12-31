@@ -66,11 +66,30 @@ Names to hold (old names keep working):
 EOF
 }
 
+# The whole message is the word --help, so it is a question for us. Inside a longer text it is text.
+_osrc_help_message() {
+  local what="$1"; shift
+  [ "$what" != "lane msg" ] || [ "$#" -ne 2 ] || shift   # lane msg <to> --help
+  [ "$#" -eq 1 ] || return 1
+  case "$1" in -h|--help) ;; *) return 1 ;; esac
+  case "$what" in
+    "lane msg") echo 'usage: outsourcerer lane msg [<to>|all|orchestrator] "<text>"   No recipient means all.' ;;
+    "session send") echo 'usage: outsourcerer session send "<text>"   Types the text into the running session.' ;;
+    "session answer") echo 'usage: outsourcerer session answer [y|n|<number>|<label>]   No choice lists the open menu.' ;;
+  esac
+  echo 'Nothing was sent.'
+}
+
 _osrc_help_only() {
   local verb="$1" a; shift
   case "$verb" in
     run|explore|research|edit|yolo|bg|fanout|crew|continue|cont|image|second-opinion) ;;
-    session) [ "${1:-}" = start ] || return 1 ;;
+    lane|session)
+      case "$verb:${1:-}" in
+        session:start) ;;
+        lane:msg|session:send|session:answer) _osrc_help_message "$verb $1" "${@:2}"; return ;;
+        *) return 1 ;;
+      esac ;;
     *) return 1 ;;
   esac
   for a in "$@"; do
