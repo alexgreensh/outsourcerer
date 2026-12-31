@@ -4,6 +4,12 @@ All notable changes to the Outsourcerer plugin are documented here.
 
 ## Unreleased
 
+- **A missing plan base stops the worker before launch.** The error names the branch. Only a plan without a named base can start from HEAD.
+- **Report-only tasks refuse write access.** A flow stage with `edit` or `yolo` and no shape gets its own worktree.
+- **A worker that cannot start for lack of process slots, memory or file descriptors keeps its try.** Confirmed refusals wait 30 seconds, then 60 seconds. The third puts the task on hold.
+- **A request that exceeds the model’s context gets a larger approved fallback or a clear stop.** Paid models still need consent. A full conversation can restart on the same model.
+- **The next free slot goes to the task that unblocks the most unfinished work.** Older tasks win ties and take priority after 30 minutes. `task ready` explains the order.
+
 - **A Claude session starts with `--perm safe` again.** Its permission list is longer than tmux accepts in one command, so the session never opened. A long launch command now goes through a private file that removes itself. (#101)
 - **Relaunching a Claude session brings it back.** The old process was stopped and the new one could not start. The new command is now prepared first, and if that fails the running session stays open. (#101)
 - **A session started without an effort level can relaunch.** It was refused with no reason. It now comes back with the same settings it started with, on Claude and Codex. An unknown effort is refused and named.

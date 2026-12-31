@@ -770,11 +770,12 @@ or competes with another read. Cancellation of a task counts toward completion.
 
 State: `$OSRC_HOME/plans/<plan>/tasks/<tid>.json`. Every change goes through `_task_update` under the plan lock.
 
-<!-- machine: task; files: factory-tasks.sh factory-flow.sh factory-land.sh lib/factory-parallel.sh lib/rules.sh; start: todo; final: done -->
+<!-- machine: task; files: factory-tasks.sh factory-flow.sh factory-land.sh lib/factory-parallel.sh lib/factory-dispatch.sh lib/rules.sh; start: todo; final: done -->
 
 | From | Event | To | Code |
 |---|---|---|---|
 | todo | claimed for launch | running | `_task_claim_locked` |
+| todo | still waiting after a resource refusal | todo | `_task_launch_due` |
 | todo | needs a person first, or `task hold` | held | `_task_claim_locked` |
 | todo | a question answered by its default | done | `_ff_dispatch` |
 | held | Deadline default unless explicitly marked person-only | todo | `_ff_apply_defaults` |
@@ -786,6 +787,12 @@ State: `$OSRC_HOME/plans/<plan>/tasks/<tid>.json`. Every change goes through `_t
 | running | the job finished | verifying | `_ff_reconcile` |
 | running | the job asks something, or two jobs match one attempt | held | `_ff_hold` |
 | running | the launch failed, or no retries left | failed | `_ff_fail_or_retry` |
+| running | invalid task rights, missing base branch or missing program | failed | `_task_dispatch_fail` |
+| running | disk gate refused before launch, restore the try | todo | `_task_disk_unclaim` |
+| running | proven resource refusal before launch, restore the try and wait 30 seconds, then 60 | todo | `_task_refund_launch` |
+| running | third consecutive resource refusal, restore the try and ask for help | held | `_task_refund_launch` |
+| running | fixed input too large, retry on an approved larger fallback within budget | todo | `_ff_fail_or_retry` |
+| running | fixed input too large, no eligible larger model or no tries left | failed | `_ff_fail_or_retry` |
 | running | failed with retries left, or its launcher died | todo | `_ff_fail_or_retry` |
 | verifying | the check passes | done | `_ff_verify` |
 | verifying | the check fails with retries left | todo | `_ff_verify` |

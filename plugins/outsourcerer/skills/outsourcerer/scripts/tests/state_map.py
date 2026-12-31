@@ -221,6 +221,11 @@ def check(doc, scripts):
         states = {start} | final | {row[0] for row in table} | {row[2] for row in table}
         files = [scripts / f for f in head[2].split()]
         code = written(name, files)
+        if name == "task":
+            refunds = {dst for src, _, dst, owner in table
+                       if src == "running" and owner.strip("`") == "_task_refund_launch"}
+            if refunds != {"todo", "held"}:
+                problems.append("task: resource refusals need both delayed retry and hold")
         if name == "sweep" and start != "off":
             problems.append("sweep: a missing switch must start off")
         # A crash after saving a pass leaves the check in the same state.

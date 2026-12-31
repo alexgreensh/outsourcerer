@@ -65,7 +65,7 @@ _task_id_ok() {
 
 _plan_dir() { printf '%s/%s' "$(_plans_root)" "$1"; }
 
-for _ft_l in plan-current provider-alias attempts rules; do [ ! -r "$(dirname "${BASH_SOURCE[0]}")/lib/$_ft_l.sh" ] || . "$(dirname "${BASH_SOURCE[0]}")/lib/$_ft_l.sh"; done; unset _ft_l   # _plan_current (per owner), _osrc_provider_alias
+for _ft_l in plan-current provider-alias attempts rules factory-dispatch; do [ ! -r "$(dirname "${BASH_SOURCE[0]}")/lib/$_ft_l.sh" ] || . "$(dirname "${BASH_SOURCE[0]}")/lib/$_ft_l.sh"; done; unset _ft_l   # _plan_current (per owner), _osrc_provider_alias
 
 # _plan_resolve [plan] -> the plan name to use: the argument, else the current plan. Dies with a
 # next step when neither names an existing plan.
@@ -311,9 +311,10 @@ def view:
 
 _task_view() { _task_list "$1" | _ft_jq -c "$_FACTORY_JQ_VIEW view"; }
 
-# _task_ready <plan> -> ready tids, one per line: shallower dependency depth first, then id.
+# Default library order is dependency depth. Workers and the CLI share slot priority.
 _task_ready() {
-  _task_list "$1" | _ft_jq -r "$_FACTORY_JQ_VIEW view | map(select(.derived == \"ready\")) | sort_by([.depth, idn]) | .[].id"
+  if [ -n "${2:-}" ]; then _task_queue "$@"; return; fi
+  _task_list "$1" | _ft_jq -r "$_FACTORY_JQ_VIEW view | map(select(.derived == \"ready\" and (.launch_after // 0) <= now)) | sort_by([.depth, idn]) | .[].id"
 }
 
 # Caller holds the plan lock. Capture the transition for the wake after unlock.
@@ -370,13 +371,12 @@ _task_update() {
 }
 
 # Callers cannot prefill identity, dispatch, proof or landing records.
-_FACTORY_TASK_PROTECTED='["schema","id","plan","attempts","job","jobs","worktree","branch","base_sha","head_sha","evidence","created","updated","landed","landed_into","landed_sha","pr","claimed_at","claimed_by","launch_failed","spend_ok"]'
+_FACTORY_TASK_PROTECTED='["schema","id","plan","attempts","job","jobs","worktree","branch","base_sha","head_sha","evidence","created","updated","landed","landed_into","landed_sha","pr","claimed_at","claimed_by","launch_failed","launch_after","launch_refusals","spend_ok"]'
 
 # Allocate under the lock. Dependencies must already exist, so the graph stays acyclic.
 _task_new() {
   local plan="$1" fields="$2" n max=0 f tid now task missing d bad="" st
-  fields="$(printf '%s' "$fields" | _ft_jq -c 'if type == "object" then . else error("not an object") end' 2>/dev/null)" \
-    || { echo "outsourcerer: a new task must be described by a JSON object." >&2; return 1; }
+  fields="$(printf '%s' "$fields" | _ft_jq -ce "$_TASK_RIGHTS"'if type == "object" then task_rights else error("a new task must be a JSON object") end')" || return 1
   st="$(printf '%s' "$fields" | _ft_jq -r '.state // "todo"')"
   case "$st" in todo|held) ;; *) echo "outsourcerer: a new task starts as todo or held, not '$st'." >&2; return 1 ;; esac
   printf '%s' "$fields" | _ft_jq -e '(.deps // []) | type == "array" and all(.[]; type == "string")' >/dev/null 2>&1 \
@@ -409,7 +409,6 @@ _task_new() {
      worktree:"",branch:"",base_sha:"",head_sha:"",hold:{reason:"",until:"",answer:""},
      result:"",evidence:"",flow:{name:"",stage:""},created:$now,updated:$now}
     * ($f | delpaths([$prot[] | [.]])) | .id = $id | .plan = $plan
-    | if .verb == "" then .verb = (if .shape == "ship" then "edit" else "run" end) else . end
     | if .prompt == "" then .prompt = .title else . end')" || { _plan_unlock "$plan"; return 1; }
   if [ "$st" = held ]; then
     task="$(_rules_transition '{}' "$task")" || { _plan_unlock "$plan"; return 1; }
@@ -606,6 +605,7 @@ _task_brief_lint() {
 _task_claim_locked() {
   local plan="$1" tid="$2" claimer="${3:-}" t st bl kind
   t="$(_task_get "$plan" "$tid")" || return 1
+  _task_launch_due "$t" || return 1
   st="$(printf '%s' "$t" | _ft_jq -r .state)"
   case "$st" in
     todo) ;;
@@ -670,8 +670,8 @@ _task_claim_stale() {
 # A failed launch counts against the retry budget. Cancellation still wins.
 _task_dispatch_fail() {
   FACTORY_EVENT_NOTE="launch failed: $3" _task_update "$1" "$2" \
-    'if .state != "running" or (.job // "") != "" or (.attempt_token // "") != $tok then error("moved on") else .state = "failed" | .result = ("launch failed: " + $r) | .launch_failed = true end' \
-    --arg r "$3" --arg tok "$4" >/dev/null 2>&1 || true
+    'if .state != "running" or (.job // "") != "" or (.attempt_token // "") != $tok then error("moved on") else .state = "failed" | .result = ("launch failed: " + $r) | .launch_failed = $retry end' \
+    --argjson retry "${5:-true}" --arg r "$3" --arg tok "$4" >/dev/null 2>&1 || true
   echo "outsourcerer: $2 could not start: $3" >&2
 }
 
@@ -696,7 +696,7 @@ _task_dispatch_model() {
 
 # Claim before comparing families so task start and plan run use the same attempt.
 _task_dispatch() {
-  local plan="$1" tid="$2" t pj repo base shape verb model provider brief prompt wd wt=0 base_sha="" jid out errf rc=0 me now_st tok
+  local plan="$1" tid="$2" t problem="cannot read dispatch settings" repo base shape verb model provider brief prompt wd wt=0 base_sha="" jid out errf rc=0 me now_st tok
   _factory_need_jq
   _factory_self_pid "$(_plan_dir "$plan")"; me="$_FACTORY_SELF_PID"
   _task_disk_precheck "$plan" "$tid" && _plan_lock "$plan" || return 1   # a disk refusal claims nothing
@@ -708,37 +708,21 @@ _task_dispatch() {
   _plan_unlock "$plan"
   [ "$rc" -eq 0 ] || return 1
 
-  pj="$(_ft_jq -c . "$(_plan_dir "$plan")/plan.json" 2>/dev/null)" || pj='{}'
-  repo="$(printf '%s' "$pj" | _ft_jq -r '.repo // ""')"; base="$(printf '%s' "$pj" | _ft_jq -r '.base_branch // ""')"
-  shape="$(printf '%s' "$t" | _ft_jq -r '.shape // "scout"')"
-  verb="$(printf '%s' "$t" | _ft_jq -r '.verb // ""')"; [ -n "$verb" ] || { [ "$shape" = ship ] && verb=edit || verb=run; }
+  _task_dispatch_setup || { _task_dispatch_fail "$plan" "$tid" "$problem" "$tok" false; return 1; }
   model="$(_task_dispatch_model "$t")"
   if declare -F _swarm_judge_apply >/dev/null; then
     local choice
     choice="$(_swarm_judge_apply "$plan" "$tid" "$t" "$model")" && model="$choice" || echo "  $tid: review family check failed, keeping the pick" >&2
   fi
+  if ! _task_context_choice "$t" "$model"; then
+    _task_dispatch_fail "$plan" "$tid" "the larger fallback is no longer available. Choose a model that fits the request" "$tok" false
+    return 1
+  fi
   _task_update "$plan" "$tid" \
-    'if .state != "running" or (.attempt_token // "") != $tok then error("claim lost") else .model = $m end' \
-    --arg tok "$tok" --arg m "$model" >/dev/null 2>&1 || return 1
+    'if .state != "running" or (.attempt_token // "") != $tok then error("claim lost")
+     else .model = $m | .shape = $shape | .verb = $verb end' \
+    --arg tok "$tok" --arg m "$model" --arg shape "$shape" --arg verb "$verb" >/dev/null 2>&1 || return 1
   provider="$(printf '%s' "$t" | _ft_jq -r '.provider // ""')"
-
-  wd="$PWD"
-  if [ -n "$repo" ]; then
-    if ! git -C "$repo" rev-parse --show-toplevel >/dev/null 2>&1; then
-      _task_dispatch_fail "$plan" "$tid" "the plan's repo $repo is not a git repository any more" "$tok"; return 1
-    fi
-    wd="$repo"
-  fi
-  if [ "$shape" = ship ]; then
-    if [ -z "$repo" ]; then
-      _task_dispatch_fail "$plan" "$tid" "ship tasks change code in their own git worktree, and this plan has no repo. Make the plan with --repo <path>" "$tok"; return 1
-    fi
-    wt=1
-    base_sha=""
-    [ -n "$base" ] && base_sha="$(git -C "$repo" rev-parse --verify -q "$base^{commit}" 2>/dev/null)"
-    [ -n "$base_sha" ] || base_sha="$(git -C "$repo" rev-parse --verify -q "HEAD^{commit}" 2>/dev/null)"
-    [ -n "$base_sha" ] || { _task_dispatch_fail "$plan" "$tid" "cannot find the base commit in $repo" "$tok"; return 1; }
-  fi
 
   brief="$(_task_brief "$plan" "$tid")" || { _task_dispatch_fail "$plan" "$tid" "could not write the brief" "$tok"; return 1; }
   case "$brief" in /*) ;; *) brief="$(cd "$(dirname "$brief")" 2>/dev/null && pwd -P)/$(basename "$brief")" ;; esac
@@ -764,14 +748,17 @@ _task_dispatch() {
   args+=("$prompt")
 
   errf="$(_task_dir "$plan" "$tid")/launch.log"
+  : >"$errf" || { _task_dispatch_fail "$plan" "$tid" "cannot open $errf" "$tok"; return 1; }
   out="$( export OSRC_WORKTREE="$wt" OSRC_TASK_REF="$plan/$tid" OSRC_TASK_ATTEMPT="$tok" OSRC_TASK_SHAPE="$shape"
           if [[ "$t" == *'"difference_card"'* ]]; then _dc_body="$(printf '%s' "$t" | _ft_jq -r '.difference_card.body // ""')" || exit 1; fi
-          if [ "$wt" = 1 ]; then export OSRC_WORKTREE_BASE="$(_att_task_start "$plan" "$tid" "$repo" "$base_sha")" OSRC_WORKTREE_REQUIRED=1; else unset OSRC_WORKTREE_BASE OSRC_WORKTREE_REQUIRED; fi
+          if [ "$wt" = 1 ]; then
+            OSRC_WORKTREE_BASE="$(_att_task_start "$plan" "$tid" "$repo" "$base_sha")" && [ -n "$OSRC_WORKTREE_BASE" ] || exit 1
+            export OSRC_WORKTREE_BASE OSRC_WORKTREE_REQUIRED=1
+          else unset OSRC_WORKTREE_BASE OSRC_WORKTREE_REQUIRED; fi
           _task_bg_launch "$wd" "${args[@]}" 2>"$errf" )" || rc=$?
   jid="$(printf '%s\n' "$out" | grep -E '^[0-9]{8}-[0-9]{6}-[0-9A-Za-z]+$' | tail -n 1)"
   if [ "$rc" -ne 0 ] || [ -z "$jid" ]; then
-    [ -s "$errf" ] && grep -a -m 3 -E 'ERROR|refus|cannot|could not' "$errf" >&2
-    _task_disk_unclaim "$plan" "$tid" "$tok" "$errf" || _task_dispatch_fail "$plan" "$tid" "the worker did not launch (details: $errf)" "$tok"
+    _task_launch_error "$plan" "$tid" "$tok" "$errf" "$rc" "$out" "$t"
     return 1
   fi
   [ -d "$OSRC_JOBS/$jid" ] && printf '%s/%s\n' "$plan" "$tid" > "$OSRC_JOBS/$jid/task_ref" 2>/dev/null
@@ -783,7 +770,7 @@ _task_dispatch() {
   # keep committing for a task nobody is tracking.
   if ! FACTORY_EVENT_NOTE="job $jid" _task_update "$plan" "$tid" \
     'if .state != "running" or ((.job // "") != "" and .job != $j) or (.attempt_token // "") != $tok then error("claim lost")
-     else .job = $j | .jobs = ((.jobs // []) | if index($j) == null then . + [$j] else . end)
+     else del(.launch_after,.launch_refusals) | .job = $j | .jobs = ((.jobs // []) | if index($j) == null then . + [$j] else . end)
        | .worktree = $w | .branch = $b | .base_sha = $s | .claimed_by = "" end' \
     --arg tok "$tok" --arg j "$jid" --arg w "$wtp" --arg b "$br" --arg s "$base_sha" 2>/dev/null; then
     # Recovery may have adopted this exact job and already started checking it.
@@ -892,7 +879,7 @@ _plan_cli_new() {
   if [ -n "$repo" ] && [ -z "$base" ]; then
     base="$(git -C "$repo" symbolic-ref --short -q HEAD 2>/dev/null)" || base=""
   fi
-  if [ -n "$repo" ] && [ -n "$base" ] && ! git -C "$repo" rev-parse --verify -q "$base^{commit}" >/dev/null 2>&1; then
+  if [ -n "$base" ] && ! _task_base_commit "$repo" "$base" >/dev/null; then
     die "plan new: branch '$base' does not exist in $repo."
   fi
   _mkdir_private "$(_plans_root)" || die "cannot create $(_plans_root)"
@@ -1104,9 +1091,8 @@ _task_cli_add() {
   done
   [ -n "$title" ] || die "task add needs a title, e.g. outsourcerer task add \"map the auth flow\" --shape scout"
   [ -z "$provider" ] && [ "${PROVIDER_EXPLICIT:-0}" = "1" ] && provider="${PROVIDER:-}"
-  case "$verb" in ''|run|research|edit|yolo) ;; *) die "task add: --verb must be run, research, edit or yolo." ;; esac
-  if [ -z "$shape" ]; then case "$verb" in edit|yolo) shape=ship ;; *) shape=scout ;; esac; fi
-  case "$shape" in ship|scout) ;; *) die "task add: --shape must be ship (changes code) or scout (investigates)." ;; esac; ! declare -F _osrc_task_check_rung_warn >/dev/null || _osrc_task_check_rung_warn "$provider" "$shape"
+  shape="$(_ft_jq -ner --arg shape "$shape" --arg verb "$verb" "$_TASK_RIGHTS"'{shape:$shape,verb:$verb} | task_rights | .shape')" || exit 1
+  ! declare -F _osrc_task_check_rung_warn >/dev/null || _osrc_task_check_rung_warn "$provider" "$shape"
   case "$deliver" in local|branch|pr) ;; *) die "task add: --deliver must be local, branch or pr." ;; esac
   case "$retries" in ''|*[!0-9]*) die "task add: --retries must be a whole number." ;; esac
   retries="$(printf '%s' "$retries" | sed 's/^0*//')"; retries="${retries:-0}"
@@ -1201,9 +1187,8 @@ _task_cli_show() {
 
 _task_cli_ready() {
   _task_cli_args "$@"
-  local ids; ids="$(_task_ready "$_TASK_PLAN")"
-  [ -n "$ids" ] || { echo "Nothing is ready in plan '$_TASK_PLAN'. See why with: outsourcerer plan show" >&2; return 0; }
-  _task_list "$_TASK_PLAN" | _ft_jq -r --arg ids "$ids" '($ids | split("\n")) as $o | INDEX(.id) as $by | $o[] | "\(.)\t\($by[.].title)"'
+  local rows; rows="$(_task_ready "$_TASK_PLAN" explain)" || return 1
+  if [ -n "$rows" ]; then printf '%s\n' "$rows"; else echo "Nothing is ready in plan '$_TASK_PLAN'. See why with: outsourcerer plan show" >&2; fi
 }
 
 _task_cli_brief() {
@@ -1513,7 +1498,7 @@ _task_adopt_job() {
   [ ! -f "$jd/worktree.json" ] || receipt="$(_ft_jq -ce . "$jd/worktree.json")" || return 1
   _task_update "$plan" "$tid" \
     'if .state != "running" or (.job // "") != "" or (.attempt_token // "") != $tok then error("claim lost")
-     else .job=$j | .jobs=((.jobs // []) + [$j]) | .claimed_by=""
+     else del(.launch_after,.launch_refusals) | .job=$j | .jobs=((.jobs // []) + [$j]) | .claimed_by=""
        | .worktree=($r.path // $m.worktree // $w) | .branch=($r.branch // $m.branch // $b)
        | .base_sha=(if (.base_sha // "") != "" then .base_sha else ($r.base_sha // $m.base_sha // "") end) end' \
     --arg j "$job" --arg tok "$tok" --arg w "$wt" --arg b "$br" --argjson m "$meta" --argjson r "$receipt"

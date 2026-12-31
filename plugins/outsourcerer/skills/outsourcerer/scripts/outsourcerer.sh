@@ -10451,13 +10451,11 @@ _worktree_setup() {
   [ -n "$root" ] || { echo "[outsourcerer] --worktree ignored: not inside a git repo (running in the normal checkout)." >&2; return 1; }
   wt="$root/.outsourcerer/worktrees/$id"; br="outsourcerer/$id"
   _osrc_git_exclude_state "$root"
-  base="$(git -C "$root" rev-parse HEAD 2>/dev/null)"
-  # An explicit pinned base (set by crew) makes ALL workers branch from the SAME commit, avoiding the
-  # base-SHA race where each job would otherwise snapshot repo HEAD at its own launch instant.
-  # Unset/invalid -> HEAD (unchanged legacy behavior).
-  if [ -n "${OSRC_WORKTREE_BASE:-}" ] && git -C "$root" rev-parse --verify "${OSRC_WORKTREE_BASE}^{commit}" >/dev/null 2>&1; then
-    base="$(git -C "$root" rev-parse "${OSRC_WORKTREE_BASE}^{commit}")"
-  fi
+  # A pinned commit can disappear between dispatch and worktree creation.
+  base="$(git -C "$root" rev-parse --verify -q --end-of-options "${OSRC_WORKTREE_BASE:-HEAD}^{commit}" 2>/dev/null)" || {
+    echo "[outsourcerer] cannot find worktree base '${OSRC_WORKTREE_BASE:-HEAD}' in $root." >&2
+    return 1
+  }
   if ! git -C "$root" worktree add -q -b "$br" "$wt" "$base" 2>/dev/null; then
     echo "[outsourcerer] --worktree setup failed for $id (branch exists / detached?); running in the normal checkout." >&2
     return 1

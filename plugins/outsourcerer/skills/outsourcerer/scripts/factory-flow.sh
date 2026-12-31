@@ -338,11 +338,7 @@ _ff_attempts() {
 }
 
 # _ff_fail_class <reason> -> why an attempt failed, which decides how the retry differs:
-#   work       the done check said no (or nothing more specific is known): retry with the reason
-#   transient  a launch, network or rate-limit problem: retry the same model, the task was never tried
-#   model      the model, its plan or its lane failed (unknown model, empty answer, quota, auth, a
-#              launch the lane refused): switch model
-#   too_big    the run timed out, wedged, stalled or ran out of room: retry asking for a smaller piece
+# Fixed input needs a larger context. Conversation growth can use a fresh run.
 _ff_fail_class() {
   local r
   # Job ids carry digits (20261023-131700-a503b) that could look like an HTTP code, so drop them first.
@@ -350,8 +346,9 @@ _ff_fail_class() {
   case "$r" in
     "the done check said no"*) echo work; return ;;
   esac
+  if _task_fixed_input "$r"; then echo fixed_input; return; fi
   if printf '%s' "$r" | grep -Eq 'rate[ _-]?limit|too many requests|(^|[^0-9])(429|50[234])([^0-9]|$)|overloaded|network|connection (reset|refused|closed)|econn|temporar(il)?y unavailable|service unavailable'; then echo transient; return; fi
-  if printf '%s' "$r" | grep -Eq 'context (length|window)|too long|max(imum)?[ _-]?tokens|token limit|output limit|truncat|wedged|timeout|timed out|(^|[^a-z])stall'; then echo too_big; return; fi
+  if printf '%s' "$r" | grep -Eq 'context[ _-](length|window|full)|conversation (filled|full)|too long|max(imum)?[ _-]?tokens|token limit|output limit|truncat|wedged|timeout|timed out|(^|[^a-z])stall'; then echo too_big; return; fi
   if printf '%s' "$r" | grep -Eq 'model (not found|unavailable|is not|not supported|error)|unknown model|invalid model|unsupported model|empty (output|answer|response|result)|no output|quota|usage limit|plan limit|credits?|billing|unauthori[sz]ed|(^|[^0-9])40[13]([^0-9]|$)|did not launch|launch failure'; then echo model; return; fi
   if printf '%s' "$r" | grep -Eq 'never launched|never got a worker|no job was recorded|no record on disk|ended interrupted'; then echo transient; return; fi
   echo work
@@ -359,9 +356,6 @@ _ff_fail_class() {
 
 # _ff_fail_or_retry <plan> <tid> <reason> [guard-jq]: retry while attempts remain, putting the reason
 # into the task so the next brief says why the last try failed; otherwise fail and call the captain.
-# How it retries depends on _ff_fail_class: same model for a launch or network blip, the next model
-# for a model or lane problem, a smaller piece for a run that was too big. The same model or too-big
-# failure twice in a row is held for the captain to re-plan, since another identical try rarely helps.
 # The guard (default: always) makes the change only if the task is still in the state this pass saw.
 _ff_fail_or_retry() {
   local plan="$1" tid="$2" reason="$3" guard="${4:-true}" t n retries m cur cls prev note
@@ -371,8 +365,12 @@ _ff_fail_or_retry() {
   cls="$(_ff_fail_class "$reason")"; _att_task_record "$plan" "$tid" "$reason"   # archive it for "Tried already"
   prev="$(printf '%s' "$t" | _ff_jq -r '.last_fail_class // ""')"
   cur="$(printf '%s' "$t" | _ff_jq -r '.model // ""')"
-  # Too big twice is held even on the last attempt: a re-plan beats a bare "failed". Model twice is
-  # held only while retries remain; out of budget it fails as usual.
+  if [ "$cls" = fixed_input ] && [ "$n" -le "$retries" ]; then
+    if ! m="$(_task_larger_model "$t" "$reason")"; then
+      reason="$reason. No allowed fallback with a larger known context and spend approval. Shorten the input or choose a larger model"
+      retries=-1
+    fi
+  fi
   if [ "$cls" = "$prev" ] && { [ "$cls" = too_big ] || { [ "$cls" = model ] && [ "$n" -le "$retries" ]; }; }; then
     case "$cls" in
       too_big) note="it failed twice for being too big to finish in one run ($reason). Split it into smaller tasks, or answer to try once more" ;;
@@ -385,6 +383,7 @@ _ff_fail_or_retry() {
   fi
   if [ "$n" -le "$retries" ]; then
     case "$cls" in
+      fixed_input) note="The fixed request exceeded the previous context ($reason). Retrying on $m." ;;
       transient) m="$cur"
                  [ "$prev" = transient ] && m="$(_ff_next_model "$t" retry)"
                  note="previous attempt failed because $reason. That was a launch or network problem, not the work itself, so start the task fresh." ;;
@@ -410,7 +409,7 @@ _ff_fail_or_retry() {
   else
     FACTORY_EVENT_NOTE="failed: $reason" _task_update "$plan" "$tid" \
       "if ($guard) | not then error(\"moved\") else . end
-       | .state = \"failed\" | .last_fail_class = \$c | .result = (\"failed after \" + \$n + \" attempt(s): \" + \$r)
+       | .state = \"failed\" | .launch_failed = false | .last_fail_class = \$c | .result = (\"failed after \" + \$n + \" attempt(s): \" + \$r)
        | del(.verifying_at) | del(.verifying_pid, .verifying_start, .verifying_token)
        | .hold = ((.hold // {}) + {reason: (\"failed after \" + \$n + \" attempt(s): \" + \$r + \". Run it again: \" + \$retry + \" (or cancel it: \" + \$cancel + \")\")})" \
       --arg r "$reason" --arg n "$n" --arg c "$cls" --arg retry "$(_ff_cmd "$plan" task retry "$tid")" --arg cancel "$(_ff_cmd "$plan" task cancel "$tid")" \
@@ -420,7 +419,7 @@ _ff_fail_or_retry() {
 }
 
 _ff_class_words() {
-  case "$1" in transient) echo "launch or network problem" ;; model) echo "model or lane problem" ;; too_big) echo "too big for one run" ;; *) echo "the work fell short" ;; esac
+  case "$1" in fixed_input) echo "input exceeds context" ;; transient) echo "launch or network problem" ;; model) echo "model or lane problem" ;; too_big) echo "too big for one run" ;; *) echo "the work fell short" ;; esac
 }
 
 _ff_hold() {   # <plan> <tid> <reason> [guard-jq]   (the task store sends the wake)
@@ -1106,8 +1105,8 @@ else
           then "stage \($s.id): retries must be a whole number from 0 to 10"
         elif ($s.land // "") != "" and (($s.hold // false) or ($s.verdict // false) or ($s | has("repeat")) or (($s.prompt // "") != ""))
           then "stage \($s.id): a land stage only lands; it cannot also hold, review, repeat or have a prompt"
-        elif ($s.land // "") == "" and (($s.shape // "scout") | IN("scout","ship") | not) then "stage \($s.id): shape must be scout or ship"
-        elif ($s.land // "") == "" and (($s.verb // "run") | IN("run","research","edit","yolo") | not) then "stage \($s.id): verb must be run, research, edit or yolo"
+        elif ($s.land // "") == "" and (try ($s | task_rights | false) catch true)
+          then (try ($s | task_rights) catch "stage \($s.id): \(.)")
         elif ([($s.deps // [])[] | . as $d | select(($ids[0:$k] | index($d)) == null)] | length) > 0
           then "stage \($s.id) depends on \([($s.deps // [])[] | . as $d | select(($ids[0:$k] | index($d)) == null)] | join(", ")), which is not an earlier stage"
         elif ($s.land // "") != "" and (($ids[0:$k] | index($s.land)) == null) then "stage \($s.id) lands \($s.land), which is not an earlier stage"
@@ -1126,13 +1125,13 @@ _ff_flow_load() {
   _ff_name_ok "$name" || die "flow names use letters, digits, dot, dash and underscore only (got '$name')"
   path="$(_ff_flow_path "$name")" || die "no flow named '$name' (see: flow ls)"
   _ff_jq -e . "$path" >/dev/null 2>&1 || die "flow file $path is not valid JSON"
-  err="$(_ff_jq -r "$_FF_FLOW_CHECK_JQ" "$path" 2>/dev/null)" || die "flow '$name' ($path) could not be checked (its layout is not what a flow file looks like); fix it against references/factory-flow-cli.md"
+  err="$(_ff_jq -r "$_TASK_RIGHTS$_FF_FLOW_CHECK_JQ" "$path" 2>/dev/null)" || die "flow '$name' ($path) could not be checked (its layout is not what a flow file looks like); fix it against references/factory-flow-cli.md"
   [ -z "$err" ] || die "flow '$name' ($path) is broken: $err"
   # Land targets must be build (ship) stages.
-  tgt="$(_ff_jq -r '. as $f | [.stages[] | select((.land // "") != "") | .land as $l | select(([$f.stages[] | select(.id == $l) | (.shape // "scout")][0]) != "ship") | .id + " lands " + $l] | first // ""' "$path" 2>/dev/null)" \
+  tgt="$(_ff_jq -r "$_TASK_RIGHTS"'. as $f | [.stages[] | select((.land // "") != "") | .land as $l | select(([$f.stages[] | select(.id == $l) | task_rights.shape][0]) != "ship") | .id + " lands " + $l] | first // ""' "$path" 2>/dev/null)" \
     || die "flow '$name' ($path) could not be checked"
   [ -z "$tgt" ] || die "flow '$name' ($path) is broken: stage $tgt, which is not a build (ship) stage"
-  _ff_jq -c --arg src "$path" '. + {_source: $src}' "$path"
+  _ff_jq -c --arg src "$path" "$_TASK_RIGHTS"'.stages |= map(if (.land // "") == "" then task_rights else . end) | . + {_source: $src}' "$path"
 }
 
 # _ff_flow_vars_used <flow-json> -> newline list of {{var}} names used in the stages
@@ -1177,7 +1176,7 @@ _ff_flow_expand() {
   n="$(printf '%s' "$flow" | _ff_jq '.stages | length')"
   i=0
   while [ "$i" -lt "$n" ]; do
-    stage="$(printf '%s' "$flow" | _ff_jq -c --argjson i "$i" '.stages[$i]')"
+    stage="$(printf '%s' "$flow" | _ff_jq -c --argjson i "$i" "$_TASK_RIGHTS"'.stages[$i] | if (.land // "") == "" then task_rights else . end')" || return 1
     cnt="$(_ff_jq_with "$vars" "$stage" -r "$_FF_SUBST_JQ"' input as $v | input | (.repeat // "1") | tostring | sub($v)')"
     case "$cnt" in ''|*[!0-9]*) die "stage $(printf '%s' "$stage" | _ff_jq -r .id) repeats '$cnt' times; that must be a whole number (for example --var n=3)" ;; esac
     { [ "$cnt" -ge 1 ] && [ "$cnt" -le 10 ]; } || die "stage $(printf '%s' "$stage" | _ff_jq -r .id) repeats $cnt times; pick 1 to 10"
@@ -1189,7 +1188,7 @@ _ff_flow_expand() {
         | ({i: $i, n: $n} + $v) as $vv
         | . as $s
         | {sid: (if ($s | has("repeat")) then $s.id + "-" + $i else $s.id end), copy_of: $s.id,
-           title: (($s.title // $s.id) | sub($vv)), shape: ($s.shape // "scout"), verb: ($s.verb // "run"),
+           title: (($s.title // $s.id) | sub($vv)), shape: $s.shape, verb: $s.verb,
            prompt: (($s.prompt // "") | sub($vv)), check: (($s.check // "") | sub($vv)), setup: (($s.setup // "") | sub($vv)),
            deps: ($s.deps // []), hold: ($s.hold // false), land: ($s.land // ""), verdict: ($s.verdict // false),
            retries: ($s.retries // 1), deliver: ($s.deliver // "local"),
