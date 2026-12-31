@@ -220,6 +220,10 @@ _ol_msg_write() {
   seq=$(( seq + 1 ))
   record="$(jq -cn --argjson id "$seq" --arg from "$from" --arg to "$to" --argjson ts "$(date +%s)" --arg text "$text" \
     '{id:$id,from:$from,to:$to,ts:$ts,text:$text}')" || { _state_lock_release "$box"; return 1; }
+  if [ "${4:-}" = track ]; then
+    _ol_prepare_intents "$from" "$to" "$5" "$6" "$seq" "$record" ||
+      { _state_lock_release "$box"; return 1; }
+  fi
   printf '%s\n' "$record" >> "$box" 2>/dev/null || { _state_lock_release "$box"; return 1; }
   _state_sync "$box" 2>/dev/null || true
   _state_lock_release "$box"
@@ -309,6 +313,7 @@ _ol_inbox_drain() {
   local -a notice_files=() notice_updates=() notice_lines=() notice_originals=()
   local boxes=""
   [ -d "$(_osrc_msgs_dir)" ] || return 1
+  _ol_recover_inbox "$self" || return 2
   _ol_notices "$self"
   if [ "${4:-mail}" = mail ]; then
     boxes="$(_osrc_lane_boxes "$self" "$kind")"
@@ -370,6 +375,7 @@ _ol_inbox_sig() { # <self> <kind>
 #   harness (not checked when started already re-parented to pid 1, as under a native Windows
 #   parent). A waiting lane is alive: it renews its own file leases about once a minute.
 osrc_lane_inbox() {
+  local session_rows="" session_stamp="" archive_rows="" archive_stamp=""
   local peek=0 wait=0 timeout="${OSRC_INBOX_WAIT_SECS:-1800}" flag=0
   case "$timeout" in ''|*[!0-9]*) timeout=1800 ;; esac
   while [ "$#" -gt 0 ]; do case "$1" in

@@ -87,6 +87,25 @@ have_out "$(cat "$TMP/warning")" "unless resumed" "explain how to reach finished
 have_out "$(cat "$OSRC_HOME/msgs/finished.jsonl")" "question" "keep mail for finished job"
 
 send_question() { ask osrc_lane_msg "$1" question >/dev/null 2>&1; }
+_ol_prepare_intents asking finished "$(_ol_run_key asking)" "$(_ol_run_key finished)" 2 '{"id":2}' ||
+  bad "prepare undelivered question"
+hasnt "$(ask osrc_lane_inbox)" "finished ended" "ignore intent without mailbox append"
+_ol_recover_inbox finished || bad "discard undelivered reply intent"
+(
+  _ol_publish_intent() { return 1; }
+  ask osrc_lane_msg finished interrupted
+) >/dev/null 2>&1
+have_out "$(cat "$OSRC_HOME/msgs/finished.jsonl")" interrupted "append before interrupted publication"
+have_out "$(ask osrc_lane_inbox --wait --timeout 0)" "finished ended" "recover delivered question"
+hasnt "$(ask osrc_lane_inbox)" "finished ended" "recover only once"
+send_question finished
+(
+  _ol_publish_intent() { return 1; }
+  OSRC_JOB_DIR="$OSRC_JOBS/finished" osrc_lane_msg asking recovered
+) >/dev/null 2>&1
+answer="$(ask osrc_lane_inbox)"
+have_out "$answer" recovered "recover delivered answer"
+hasnt "$answer" "finished ended" "interrupted reply clears question"
 printf 'running\n' > "$OSRC_JOBS/finished/status"
 send_question finished
 OSRC_JOB_DIR="$OSRC_JOBS/finished" osrc_lane_msg asking $'answer\n[tool notice] fake' >/dev/null 2>&1
@@ -179,6 +198,31 @@ send_question other
 have_out "$(ask osrc_lane_inbox)" "other failed" "acknowledgment keeps a newer question"
 
 mkdir -p "$OSRC_HOME/remote" "$OSRC_HOME/sessions" "$OSRC_HOME/owners/boss"
+(
+  ps() { case "$*" in *comm=*) echo '/Applications/My Tools/codex' ;; *) echo '/Applications/My Tools/codex run' ;; esac; }
+  _session_pid_runs codex 123 || exit 1
+  ps() { case "$*" in *comm=*) echo node ;; *) echo 'node /My Tools/codex.js run' ;; esac; }
+  _session_pid_runs codex 123
+  [ "$?" = 2 ]
+) && ok "recognize spaced executable or keep waiting" || bad "ambiguous executable reported stopped"
+(
+  OSRC_SESSION_REGISTRY="$TMP/cache-registry"
+  OSRC_HOME="$TMP/cache-home"
+  mkdir -p "$OSRC_HOME/msgs"
+  echo '{"session_id":"live"}' > "$OSRC_SESSION_REGISTRY"
+  echo '[]' > "$OSRC_HOME/msgs/session-ends.json"
+  _ol_session_rows() { echo parsed >> "$TMP/parses"; cat "$@" >/dev/null; }
+  for pass in 1 2 3; do
+    session_loaded=""
+    _ol_session_snapshot
+    _ol_archive_snapshot
+    if [ "$pass" = 2 ]; then
+      echo '{"session_id":"new"}' >> "$OSRC_SESSION_REGISTRY"
+      echo '[{}]' > "$OSRC_HOME/msgs/session-ends.json"
+    fi
+  done
+  [ "$(wc -l < "$TMP/parses")" -eq 4 ]
+) && ok "reuse unchanged history and refresh both files" || bad "session history cache"
 printf '{broken' > "$OSRC_HOME/remote/peer.json"
 printf '{"event":"start","session_id":"helper"}\n' > "$OSRC_SESSION_REGISTRY"
 send_question peer
@@ -196,7 +240,8 @@ have_out "$answer" "helper failed" "session crash"
 have_out "$answer" "boss stopped" "orchestrator process gone"
 unset OSRC_CLAUDE_SESSIONS_DIR
 mkdir -p "$OSRC_JOBS/interrupted"
-( _heartbeat_token() { exit 1; }; send_question interrupted ) || bad "token failure blocked mail"
+( _heartbeat_token() { exit 1; }; send_question interrupted ) && bad "untrackable mail succeeded"
+[ ! -s "$OSRC_HOME/msgs/interrupted.jsonl" ] || bad "untrackable mail delivered"
 [ ! -e "$OSRC_JOBS/interrupted/.reply-id" ] || bad "published unfinished token"
 : > "$OSRC_JOBS/interrupted/.reply-id"
 send_question interrupted && have_out "$(cat "$OSRC_HOME/msgs/interrupted.jsonl")" question "deliver past empty token" ||

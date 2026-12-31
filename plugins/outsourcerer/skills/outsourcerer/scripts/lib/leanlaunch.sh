@@ -198,12 +198,21 @@ _session_engine_pid() { # <pane> <harness-pid>
 # <engine-name> <pid>: rc 0 when the process is that CLI itself: its program name, or the script a runtime was
 # started with (node .../codex), or a version file inside the CLI's own folder. A name in other arguments is not it.
 _session_pid_runs() {
-  local w1 w2 rest
-  local command
+  local executable command runtime script rest
+  executable="$(ps -o comm= -p "$2" 2>/dev/null)" && [ -n "$executable" ] || return 2
+  case "$executable" in
+    "$1"|*/"$1"|*/"$1".js|*/"$1".mjs|*/"$1"/versions/*|*/"$1"-code/cli.js) return 0 ;;
+  esac
+  case "${executable##*/}" in
+    node|bun|deno|python|python3|bash|sh|env) ;;
+    *) [ "${#executable}" -lt 15 ] || return 2; return 1 ;;
+  esac
+  # A flattened command line cannot disprove a script path with spaces.
   command="$(ps -o command= -p "$2" 2>/dev/null)" && [ -n "$command" ] || return 2
-  read -r w1 w2 rest <<<"$command"
-  case "${w1##*/}" in node|bun|deno|python|python3|bash|sh|env) w1="$w2" ;; esac
-  case "$w1" in "$1"|*/"$1"|*/"$1".js|*/"$1".mjs|*/"$1"/versions/*|*/"$1"-code/cli.js) return 0 ;; esac
+  read -r runtime script rest <<<"$command"
+  [ "${runtime##*/}" = "${executable##*/}" ] || return 2
+  case "$script" in "$1"|*/"$1"|*/"$1".js|*/"$1".mjs|*/"$1"/versions/*|*/"$1"-code/cli.js) return 0 ;; esac
+  [ -z "$rest" ] || return 2
   return 1
 }
 

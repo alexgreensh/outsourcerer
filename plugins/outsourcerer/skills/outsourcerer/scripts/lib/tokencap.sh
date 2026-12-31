@@ -38,12 +38,24 @@ _token_default() {
   awk -v lane="$1" '$1==lane {print ($2==""?"invalid":$2)}' "$OSRC_HOME/lane-token-caps"
 }
 
+_token_groups_available() {
+  local rows group
+  case "$OSTYPE" in msys*|cygwin*|win32*) ;;
+    *) group="$(ps -o pgid= -p "$$" 2>/dev/null)" && [[ "$group" =~ ^[[:space:]]*[0-9]+[[:space:]]*$ ]] &&
+      rows="$(ps -axo pgid=,stat= 2>/dev/null)" &&
+      awk -v g="$group" '$1 == g+0 && $2 ~ /^[A-Za-z]/ { found=1 } END { exit !found }' <<<"$rows" && return 0 ;;
+  esac
+  echo 'token-cap needs Unix process group checks. Capped jobs cannot start on this host.' >&2
+  return 1
+}
+
 _token_dispatch() {
   local state="$1/tokencap.json" lane="$2" limit=""
   if [ -s "$OSRC_HOME/lane-token-caps" ]; then
     limit="$(_token_default "$lane")" || return 1
   fi
   if [ ! -f "$state" ]; then [ -z "$limit" ]; return; fi
+  _token_groups_available || return 1
   _token_lane "$lane" || return 1
   [ -z "$limit" ] || limit="$(_token_number "$limit")" || return 1
   jq -e --argjson standing "${limit:-0}" '
@@ -73,6 +85,7 @@ _token_check() {
     else _token_number "$pc" >/dev/null || return 1; fi
   fi
   [ -n "$_token_limit$_token_plan" ] || return 0
+  _token_groups_available || return 1
   _token_lane "$lane" || return 1
   if [ -n "$_token_limit" ]; then
     _token_limit="$(_token_number "$_token_limit")" || { echo 'invalid token cap' >&2; return 1; }
