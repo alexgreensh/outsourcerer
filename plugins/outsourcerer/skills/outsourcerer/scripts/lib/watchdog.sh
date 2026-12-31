@@ -52,6 +52,15 @@ _delegate_has_model_output() { # <out.log> <progress>
   ' "$log" 2>/dev/null
 }
 
+# _printmode_rejected <log> <lines> -> 0 when devin's own rejection line is in the last <lines> lines.
+# A line that starts with { is an event from Codex or Claude: it quotes files and commands the worker
+# read, so the words in it prove nothing. The tail is captured first, because under pipefail a
+# `tail | grep -q` on long lines ends in SIGPIPE and reads as a miss.
+_printmode_rejected() {
+  local scan; scan="$(tail -n "$2" "$1" 2>/dev/null | LC_ALL=C sed '/^[[:space:]]*{/d')"
+  grep -aqF "$(_printmode_needle)" <<<"$scan"
+}
+
 # _stall_floor <provider> <lane>: widens the caller's $warn, $kill and $hard on lanes that print only at the end.
 # Devin's print mode and agy -p write nothing while the model answers, up to about 1450 s on hard tasks, so the
 # tier window would stop a healthy job. The floor never lowers a window; $hard stays the real backstop.
@@ -464,14 +473,11 @@ _supervise_run() {
     #      to sit right here, and a delegate that greps or reads outsourcerer.sh in its final actions
     #      would land it in the tail and abort ITSELF instantly — one occurrence, no threshold, at the
     #      end of a run that had already done all its work.
+    #   4. Skip JSON event lines (_printmode_rejected): they carry what a worker read, not what devin logged.
     # If devin's log format ever changes, the check simply no-ops and the 15-min byte-growth stall-kill
     # (still in place) reaps the hang instead — slower, but correct.
     if [ "${OSRC_NO_PRINTMODE_ABORT:-0}" != "1" ] && [ "$(cat "$jd/status" 2>/dev/null)" != "permission-blocked" ]; then
-      # Capture the tail before matching: log lines are unbounded, so once the tail outgrows the
-      # pipe buffer `tail | grep -q` takes grep's early-exit SIGPIPE (141) under pipefail and a
-      # real print-mode hang reads as a miss.
-      local _pm_scan; _pm_scan="$(tail -n "${OSRC_PRINTMODE_TAIL:-25}" "$jd/out.log" 2>/dev/null)"
-      if grep -aq "$(_printmode_needle)" <<<"$_pm_scan"; then
+      if _printmode_rejected "$jd/out.log" "${OSRC_PRINTMODE_TAIL:-25}"; then
         echo "permission-blocked" > "$jd/status"
         printf 'permission-blocked:print-mode-hang\n' > "$jd/reason" 2>/dev/null || true
         echo "[outsourcerer] ABORT job $(basename "$jd"): devin print-mode rejected a tool exec that requires confirmation — a headless delegate cannot prompt, so it will hang silently. Re-run with 'yolo' (bypassPermissions), or restructure the prompt so the delegate ends on a file write (move validation/commit/PR creation to the orchestrator)." >&2

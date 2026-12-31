@@ -630,14 +630,20 @@ _session_cc_resume_for() {
 # claude sessionId when known: --resume <id> pins THIS conversation, --continue
 # (the fallback) picks the newest in the folder and can grab a sibling pane's.
 # --perm safe adds the same allow-list/ask-rules suffix session start emits
-# (default -> empty suffix). No effort -> rc1 (the caller leaves it intact).
+# (default -> empty suffix). A session with no recorded model or effort comes back without that
+# setting, as it started. An effort name nobody knows is refused, with the reason.
 _session_relaunch_cc() {
-  local tokens suffix flag resume="${3:-}"
-  tokens="$(_effort_thinking_tokens "$2")"
-  [ -n "$tokens" ] || return 1
+  local tokens="" suffix flag="" resume="${3:-}"
+  if [ -n "$2" ]; then
+    tokens="$(_effort_thinking_tokens "$2")"
+    [ -n "$tokens" ] || { echo "session relaunch: unknown effort '$2'; the session runs on unchanged." >&2; return 1; }
+    flag="$(_cc_effort_flag "$2")"
+  fi
   suffix="$(osrc_perm_string_suffix cc "${PERM_PROFILE:-default}")" || return 1
-  flag="$(_cc_effort_flag "$2")"
-  printf 'env -u CLAUDECODE -u CLAUDE_CODE_ENTRYPOINT -u CLAUDE_CODE_SESSION_ID -u CLAUDE_CODE_CHILD_SESSION -u CLAUDE_CODE_EXECPATH MAX_THINKING_TOKENS=%q claude --model %s' "$tokens" "$(_osrc_q "$1")"
+  printf 'env -u CLAUDECODE -u CLAUDE_CODE_ENTRYPOINT -u CLAUDE_CODE_SESSION_ID -u CLAUDE_CODE_CHILD_SESSION -u CLAUDE_CODE_EXECPATH'
+  [ -z "$tokens" ] || printf ' MAX_THINKING_TOKENS=%q' "$tokens"
+  printf ' claude'
+  [ -z "$1" ] || printf ' --model %s' "$(_osrc_q "$1")"
   if _session_cc_uuid_valid "$resume"; then printf ' --resume %q' "$resume"
   elif [ -n "$resume" ]; then printf ' --continue'; echo "session relaunch: resume id '$resume' is not a UUID; falling back to --continue" >&2
   else printf ' --continue'; fi
@@ -654,11 +660,14 @@ _session_relaunch_cc() {
 _session_relaunch_cx() { # <model> <effort> -> relaunch command string
   local cid code_mode_host sbx
   cid="$(resolve_model_row "$1")"; cid="${cid%%|*}"; [ -n "$cid" ] || cid="$1"
-  _validate_model_token "$cid"
+  [ -z "$cid" ] || _validate_model_token "$cid"
   code_mode_host="$(_codex_code_mode_host_flag)" || return 1
   sbx="-s workspace-write"
   [ "${PERM_PROFILE:-default}" = "safe" ] && sbx="--approve-for-me"
-  printf 'codex -m %s %s -c features.code_mode_host=%q -c model_reasoning_effort=%q' "$(_osrc_q "$cid")" "$sbx" "$code_mode_host" "$2"
+  printf 'codex'
+  [ -z "$cid" ] || printf ' -m %s' "$(_osrc_q "$cid")"
+  printf ' %s -c features.code_mode_host=%q' "$sbx" "$code_mode_host"
+  [ -z "$2" ] || printf ' -c model_reasoning_effort=%q' "$2"
 }
 
 # osrc_perm_flags <engine> <profile> <workdir> — see header. Engine keys accept both

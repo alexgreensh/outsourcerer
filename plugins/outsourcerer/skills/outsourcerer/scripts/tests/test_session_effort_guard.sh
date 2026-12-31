@@ -281,6 +281,23 @@ grep -q -- '--effort low' <<<"$Relaunch_min" \
   && ok "minimal/none map to --effort low with the zero env cap" \
   || bad "minimal mapping wrong: [$Relaunch_min]"
 
+Relaunch_none="$(_session_relaunch_cc fable '' 2>/dev/null)"
+case "$Relaunch_none" in
+  *MAX_THINKING*|*--effort*|'') bad "no recorded effort: [$Relaunch_none]" ;;
+  *" claude --model fable --continue"*) ok "no recorded effort relaunches without one" ;;
+  *) bad "no recorded effort: [$Relaunch_none]" ;;
+esac
+Relaunch_odd="$(_session_relaunch_cc fable sideways 2>&1)" && bad "an unknown effort was accepted"
+case "$Relaunch_odd" in
+  *"unknown effort 'sideways'"*) ok "an unknown effort is refused by name" ;;
+  *) bad "unknown effort: [$Relaunch_odd]" ;;
+esac
+Relaunch_cx="$(_codex_code_mode_host_flag() { echo x; }; _session_relaunch_cx test-model-1 '' 2>/dev/null)"
+case "$Relaunch_cx" in
+  *model_reasoning_effort*|'') bad "codex no effort: [$Relaunch_cx]" ;;
+  *) ok "codex relaunches without an empty effort setting" ;;
+esac
+
 Cmd_out="$(_session_relaunch_command cc fable high 2>/dev/null)"
 grep -q -- '--effort high' <<<"$Cmd_out" \
   && grep -q -- '--continue' <<<"$Cmd_out" \

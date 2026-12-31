@@ -11089,9 +11089,7 @@ _classify_job() {
     # and the old `case "$reason" in *print-mode*` never matched -- wedge:print-mode-hang was dead
     # code. Scan out.log tail for the same assembled needle the runtime watchdog uses
     # (_printmode_needle) so the post-hoc verdict stays consistent with the runtime detection.
-    # Captured before matching for the same reason as the runtime check above: pipefail turns
-    # `tail | grep -q` producer SIGPIPE (141) into a miss on a log tail with long lines.
-    if [ -s "$jd/out.log" ] && grep -aq "$(_printmode_needle)" <<<"$(tail -n "${OSRC_CLASSIFY_TAIL:-200}" "$jd/out.log" 2>/dev/null)"; then
+    if [ -s "$jd/out.log" ] && _printmode_rejected "$jd/out.log" "${OSRC_CLASSIFY_TAIL:-200}"; then
       printf 'RETRY-DIFFERENT-LANE\twedge:print-mode-hang'
     else
       printf 'RETRY-DIFFERENT-LANE\twedge:permission-blocked'
@@ -15184,8 +15182,7 @@ _session_control_relaunch() { # <pane> <provider> <model> <effort>
   _keycard_restore_session "$pane" && launch="$(_keycard_pane "$prov" "$model" "$launch")" || return 1
   cmd="$(_session_launch_short "$launch")" && [ -n "$cmd" ] || { echo "relaunch: the new command could not be prepared, so nothing was stopped; '$pane' runs on." >&2; return 1; }
   tmux respawn-pane -k -t "$pane" "$(_cloud_pane_env) $cmd" || return 1
-  pid_after=""
-  i=0
+  pid_after=""; i=0
   while [ "$i" -lt "${OSRC_CONTROL_VERIFY_POLLS:-20}" ]; do
     pid_after="$(tmux display-message -p -t "$pane" '#{pane_pid}' 2>/dev/null)" || break
     [ -n "$pid_after" ] && [ "$pid_after" != "$pid_before" ] && break

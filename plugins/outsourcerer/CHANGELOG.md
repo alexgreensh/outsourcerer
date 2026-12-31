@@ -6,6 +6,8 @@ All notable changes to the Outsourcerer plugin are documented here.
 
 - **A Claude session starts with `--perm safe` again.** Its permission list is longer than tmux accepts in one command, so the session never opened. A long launch command now goes through a private file that removes itself. (#101)
 - **Relaunching a Claude session brings it back.** The old process was stopped and the new one could not start. The new command is now prepared first, and if that fails the running session stays open. (#101)
+- **A session started without an effort level can relaunch.** It was refused with no reason. It now comes back with the same settings it started with, on Claude and Codex. An unknown effort is refused and named.
+- **A worker that reads about a blocked prompt is no longer stopped as blocked.** The check for a stuck Devin run also matched text that Codex or Claude had only read in a file.
 
 ## 0.23.0
 

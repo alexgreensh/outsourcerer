@@ -244,6 +244,7 @@ PYTEST
 relaunch() { ( # [setup] -> rc; every respawn-pane command is left in $TMP/respawn
   _session_relaunch_command() { printf 'env true %s' "$(printf '%020000d' 0)"; }
   _osrc_perm_restore_profile() { :; }; _exclude_hit() { return 1; }
+  _cloud_disclose() { :; }; _keycard_restore_session() { :; }; _keycard_pane() { printf '%s' "$3"; }   # their own suites cover these
   tmux() { case "$1" in respawn-pane) printf '%s' "$5" > "$TMP/respawn"; return 1 ;; display-message) echo 1 ;; esac; }
   eval "${1:-:}"; _session_control_relaunch p1 claude claude-fable-5-2 "" ); }
 rm -f "$TMP/respawn"; relaunch >/dev/null 2>&1

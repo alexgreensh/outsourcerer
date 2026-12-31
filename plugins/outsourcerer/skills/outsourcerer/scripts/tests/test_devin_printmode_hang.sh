@@ -24,7 +24,7 @@ bash -n "$SRC" || { echo "FAIL: bash -n failed for $SRC"; exit 1; }
 
 TMP="$(mktemp -d)"
 export OSRC_HOME="$TMP"
-export HOME="$TMP"
+export HOME="$TMP" OSRC_JOBS_FORCE=1   # a busy machine must not queue these fake jobs
 cleanup() { rm -rf "$TMP"; }
 trap cleanup EXIT
 
@@ -89,6 +89,21 @@ if [ "$status" = "permission-blocked" ]; then
 else
   bad "runtime: job status is '$status' (expected 'permission-blocked')"
 fi
+
+# --- Scenario 2b: a Codex or Claude worker that READ that line (it arrives inside a JSON event) works on. ---
+READER="$TMP/reader.sh"
+cat > "$READER" <<'EOF'
+#!/usr/bin/env bash
+echo '{"type":"item.completed","item":{"type":"command_execution","aggregated_output":"2026-07-19 INFO chisel::repl::handler: Print mode: rejecting tool exec that requires confirmation"}}'
+sleep 3
+echo '{"type":"item.completed","item":{"type":"agent_message","text":"finished"}}'
+EOF
+chmod +x "$READER"
+jdr="$TMP/jobs/printmode-reader"; mkdir -p -m 700 "$jdr"; echo '{"verb":"edit"}' > "$jdr/meta.json"
+OSRC_POLL=1 _supervise "$jdr" 5 60 120 -- "$READER" >/dev/null 2>&1; rcr=$?
+[ "$rcr" -ne 3 ] && [ "$(cat "$jdr/status")" != permission-blocked ] && grep -q finished "$jdr/out.log" \
+  && ok "runtime: a worker that only read the line runs to its end" \
+  || bad "runtime: a worker that only read the line was stopped (rc=$rcr, status=$(cat "$jdr/status"))"
 
 # --- Scenario 3: the opt-out disables the fast abort; the stall-kill backstop still applies.
 # This proves the check is gated by OSRC_NO_PRINTMODE_ABORT, not unconditional. ---
