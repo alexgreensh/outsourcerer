@@ -35,7 +35,13 @@ expect missing 1 'uncovered: b' cmd_plan start example list --dry-run
 expect sharing 0 'No shared finding: alpha' cmd_plan status p
 expect usage 0 'cash unknown' cmd_plan status p
 echo '{"run_id":"j1","lane":"gm","verb":"run","cost_usd":""}' > "$OSRC_HOME/ledger.jsonl"
-expect keyless 0 'cash $0' cmd_plan status p
+expect no-proof 0 'cash unknown' cmd_plan status p
+echo '{"run_id":"j1","lane":"gm","billing":"metered","cost_usd":""}' > "$OSRC_HOME/ledger.jsonl"
+expect metered 0 'cash unknown' cmd_plan status p
+for billing in free subscription; do
+  printf '{"run_id":"j1","lane":"gm","billing":"%s","cost_usd":""}\n' "$billing" > "$OSRC_HOME/ledger.jsonl"
+  expect "$billing" 0 'cash $0' cmd_plan status p
+done
 echo '{"run_id":"j1","lane":"cc","verb":"run","cost_usd":""}' > "$OSRC_HOME/ledger.jsonl"
 expect unpriced 0 'cash unknown' cmd_plan status p
 rm "$OSRC_HOME/ledger.jsonl"
@@ -74,6 +80,30 @@ echo '{"id":"t5","title":"other entry","state":"done","prompt":"save  the output
 expect goal 0 'a  path' cmd_task search 'save  the output'
 expect cli-search 0 'distinctive error' bash "$src" task search 'distinctive error' --json
 expect cli-cap 0 'cash cap $2' bash "$src" plan start simple plain --cash-cap 2 --dry-run
+echo 'scan | inspect | provider=tokenrouter' > paid
+expect price-warning 0 'Lane tokenrouter cannot report' cmd_plan start prices paid --cash-cap 2 --dry-run
+echo 'scan | inspect | provider=t3' > unpriced
+expect unpriced-worker 0 'plan cost prices' cmd_plan start prices unpriced --dry-run
+worker_flag() {
+  local OSRC_CASH_CAP=1
+  _osrc_cashcap_argv --cash-cap=2 plan start demo list
+  [ "$OSRC_CASH_CAP" = 1 ] && [ "${_OSRC_CC_ARGV[*]}" = 'plan start demo list --cash-cap=2' ] || return 1
+  _osrc_cashcap_argv plan --provider local start demo list --cash-cap 3
+  [ "$OSRC_CASH_CAP" = 1 ] && [ "${_OSRC_CC_ARGV[*]}" = 'plan --provider local start demo list --cash-cap=3' ]
+}
+check independent-limits worker_flag
+expect worker-only 0 'Launch cap 2' env OSRC_CASH_CAP=1 bash "$src" plan start simple plain --max-parallel 2 --dry-run
+_or_run_cost() { :; }
+check cash-job test -z "$(_resolve_run_cost cc 0 /dev/null metered)"
+check unknown-job test -z "$(_resolve_run_cost dv 0 /dev/null unknown)"
+check plan-job test "$(_resolve_run_cost gm 0 /dev/null subscription)" = 0.000000
+(
+  osrc_lane_billing() { echo metered; }
+  OSRC_RUN_ID=paid OSRC_LEDGER_FORCE=1 record_ledger native m normal run task "" gm
+  OSRC_RUN_ID=plan OSRC_LEDGER_FORCE=1 record_ledger native m normal run task "" gm subscription
+)
+check billing-saved jq -se 'any(.[]; .run_id=="paid" and .billing=="metered" and .cost_usd=="") and
+  any(.[]; .run_id=="plan" and .billing=="subscription" and .cost_usd=="0.000000")' "$OSRC_LEDGER"
 expect empty 2 'enter some text' cmd_task search '' --json
 # A successful terminal pass should name only workers actually bound to this group.
 mkdir -p "$OSRC_JOBS/j2"
@@ -85,7 +115,7 @@ export OSRC_FACTORY_GATE=off OSRC_HEARTBEAT_DISABLED=1
 _task_disk_precheck() { return 0; }
 _task_bg_launch() {
   local id="20261231-110000-${OSRC_TASK_REF##*/}"
-  [ -z "${OSRC_CASH_CAP:-}" ] || return 1
+  [ "${OSRC_CASH_CAP:-}" = "${want_worker_cap:-}" ] || return 1
   echo "$id" >> "$root/launches"
   mkdir -p "$OSRC_JOBS/$id"
   echo running > "$OSRC_JOBS/$id/status"
@@ -114,15 +144,27 @@ _task_update split t1 '.state="done"' >/dev/null
 expect progress 0 '3/3 covered, 2/3 finished' cmd_plan status split
 printf 'items: x, y\nalpha | work | covers=x | hold=wait\nbeta | work | covers=y | hold=wait\n' > rewritten
 expect changed 1 'changed' cmd_plan start split rewritten
+echo 'alpha | inspect | hold=wait' > before
+printf 'items: extra\nalpha | inspect | hold=wait | covers=extra\n' > after
+expect saved 3 'needs the captain' cmd_plan start assigned before
+_task_update assigned t1 '.state="done"' >/dev/null
+expect no-credit 1 'new task' cmd_plan start assigned after
+check no-assignments jq -e 'has("covers")|not' "$OSRC_HOME/plans/assigned/plan.json"
+_task_update assigned t1 '.state="running"' >/dev/null
+expect no-active 1 'new task' cmd_plan start assigned after
 expect plain 0 'nothing was created' cmd_plan start simple plain --dry-run
 expect stdin 0 'nothing was created' cmd_plan start simple - --dry-run <<< $'items: a, b\nx | work | covers=a,b'
 expect badcap 1 'positive amount' cmd_plan start simple plain --cash-cap 0
 # A single remaining balance is reserved by the first claim under the plan lock.
 printf 'first | inspect the output\nsecond | inspect the report\n' > race
-expect initial 0 'started job' cmd_plan start cash race --cash-cap 0.30 --max-parallel 2
+OSRC_CASH_CAP=4 want_worker_cap=4 expect initial 0 'started job' cmd_plan start cash race --cash-cap 0.30 --max-parallel 2
 cash="$OSRC_HOME/plans/cash"
 check reserved test "$(wc -l < "$root/launches" | tr -d ' ')" = 1
 check recorded jq -e '.cash_cap=="0.30"' "$cash/plan.json"
+expect still-working 1 'Wait for this job' cmd_plan cost cash "$(jq -r .job "$cash/tasks/t1.json")" 0
+echo '{"mode":"on"}' > "$cash/auto.json"
+_pa_eval cash
+check deliberate-wait test "$PA_ST/$PA_MOVE" = moving/1
 _task_update cash t1 '.state="done" | .jobs += ["earlier"]' >/dev/null
 j="$(jq -r .job "$cash/tasks/t1.json")"
 receipt() {
@@ -145,7 +187,27 @@ expect absent 3 'cash unknown' cmd_plan run cash --once
 echo '{"run_id":"earlier","cost_usd":"0.10"}' > "$OSRC_LEDGER"
 expect partial 0 'cash unknown' cmd_plan status cash
 expect no-meter 0 'weekly plan limit unknown' cmd_plan status cash
+echo done > "$OSRC_JOBS/$j/status"
+expect receipt-gap 124 'Waiting for the receipt' cmd_plan run cash --once
+check still-ready jq -e '.attempts==0 and .state=="todo"' "$cash/tasks/t2.json"
+_pa_eval cash
+check auto-waits test "$PA_ST/$PA_MOVE" = moving/1
+touch -t 202001010000 "$OSRC_JOBS/$j/status"
+expect expired 3 "plan cost cash $j" cmd_plan run cash --once
+for invalid in -1 1e5 NaN 1.1.2 '$2'; do
+  expect invalid-price 1 'actual cost' cmd_plan cost cash "$j" "$invalid"
+done
+expect wrong-job 1 'does not belong' cmd_plan cost cash j1 0
+expect measured 1 'already has' cmd_plan cost cash earlier 0
+expect zero-price 0 'Recorded cost' cmd_plan cost cash "$j" 0
+expect zero-counted 0 'cash $0.10' cmd_plan status cash
+expect enter 0 'Recorded cost' bash "$src" plan cost cash "$j" 0.19
+expect shown 0 "Recorded cost for $j: \$0.19" cmd_plan status cash
+check counted jq -e --arg j "$j" '.usage.cash_usd=="0.29" and .usage.recorded_costs[$j]=="0.19" and .cash_hold==null' <<<"$(cmd_plan status cash --json)"
+receipt '~0'
+expect override 0 'cash $0.29' cmd_plan status cash
 receipt 0.21
+expect authoritative 0 'cash $0.31' cmd_plan status cash
 expect raised 0 'started job' cmd_plan start cash race --cash-cap 0.32
 check resumed test "$(wc -l < "$root/launches" | tr -d ' ')" = 2
 # Race independent task start processes, bypassing the scheduler's driver lock.

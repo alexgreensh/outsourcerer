@@ -31,11 +31,14 @@ The plan reserves the remaining cash for one worker at a time, even when
 `--max-parallel` is higher. A running worker can spend past the limit and
 will finish normally. All launches, including manual starts and retries,
 use the same balance. Rerunning without a cap keeps the saved limit.
+An exported `OSRC_CASH_CAP` still applies to each worker independently.
+Add new items on new rows once a task has started.
 
 At or above the limit the scheduler holds ready work and returns 3 once
 running work settles. Raise the total with `plan start shop tasks.txt --cash-cap 8`.
-If a price is missing or estimated, check the affected jobs' receipts in
-`$OSRC_HOME/ledger.jsonl` and run `plan run shop` once actual prices are available.
+The driver waits up to 60 seconds after a job ends for its receipt. Missing
+or estimated prices then hold the plan. For example, if job123 cost $0.25,
+use `plan cost shop job123 0.25` and resume with `plan run shop`.
 
 - Eligible workers can [share checked facts](parallel-and-fanout.md#share-findings-across-different-tasks).
   Use `plan share <plan> on|off|auto` to change the saved choice. `share=off` excludes one task.

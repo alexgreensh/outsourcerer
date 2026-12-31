@@ -19,7 +19,7 @@ run_rule() { # <suite>
 n=0
 for t in $rules; do
   ( run_rule "$t" > "$R/$t.out" 2>&1; echo "$?" > "$R/$t.rc" ) &
-  n=$((n + 1)); [ $((n % 6)) != 0 ] || wait
+  n=$((n + 1)); [ "${OSRC_TEST_SERIAL:-0}" != 1 ] && [ $((n % 6)) != 0 ] || wait
 done
 wait
 bad=0

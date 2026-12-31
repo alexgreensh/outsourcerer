@@ -440,7 +440,8 @@ reader's receipts, never from the age or owner of a log row.
 
 Each plan stores the last progress time and reason per task in `task-clocks.json`.
 The warning uses that task's ready time and `OSRC_PLAN_STUCK_SECS` (default 300 seconds
-with a driver). A ready task is reported immediately in check mode or without a driver.
+with a driver). A ready task is reported immediately in check mode or without a driver,
+unless the plan is waiting for cash to become available.
 
 <!-- machine: task_clock; files: lib/plan_clocks.py; start: inactive; final: inactive -->
 
@@ -448,6 +449,7 @@ with a driver). A ready task is reported immediately in check mode or without a 
 |---|---|---|---|
 | inactive | Dependencies met and ready for work | waiting | `observe` |
 | waiting | Sibling changes or a launch fails without a worker | waiting | `observe` |
+| waiting | Cash reserved or held, defer the ready warning | waiting | `evaluate` |
 | waiting | Warning due for this task | waiting | `evaluate` |
 | waiting | Worker recorded or task no longer eligible | inactive | `observe` |
 
@@ -816,8 +818,9 @@ or competes with another read. Cancellation of a task counts toward completion.
 | gone | Plan exists, empty or mode missing, damaged or disabled | off | `_pa_eval` |
 | off | Work starts or resumes | moving | `_pa_eval` |
 | off | Task store unreadable | need | `_pa_eval` |
+| moving | A worker has the remaining budget or its receipt is due within 60 seconds | moving | `_pa_eval` |
 | moving | Hold, failure, blocked dependency or stall timeout | need | `_pa_item` |
-| need | Answer, retry or land resolves the problem | moving | `_pa_eval` |
+| need | Answer, retry, land, confirmed cost or higher cap resolves the problem | moving | `_pa_eval` |
 | moving | Nothing left to advance | finished | `_pa_eval` |
 | finished | More tasks | moving | `_pa_sweep` |
 | moving | Cancel advancing | off | `cmd_plan_auto` |
@@ -826,7 +829,9 @@ or competes with another read. Cancellation of a task counts toward completion.
 ## Plan merge warnings
 
 Status and supervise share results in `plans/<plan>/clashes`. The base and both
-build commits identify a result. Warnings leave task and plan states unchanged.
+build commits identify a cached result. Dispatch and previews resolve the same saved
+local branch, remote branch, tag or commit. Delivery is keyed by task IDs and build
+commits alone. Warnings leave task and plan states unchanged.
 
 <!-- machine: plan_clash; files: lib/plan_clashes.py lib/plan-clashes.sh; start: unseen; final: clean sent; derived: unseen -->
 
@@ -837,24 +842,32 @@ build commits identify a result. Warnings leave task and plan states unchanged.
 | unseen | Git identifies unmerged paths | clash | `combine` |
 | clash | Status reads the warning or event append fails | clash | `_plan_clash_events` |
 | clash | Supervise appends the warning and records delivery | sent | `_plan_clash_events` |
+| sent | The base moves and the same builds still clash | sent | `_plan_clash_events` |
 
 ## Plan task
 
 State: `$OSRC_HOME/plans/<plan>/tasks/<tid>.json`. Every change goes through `_task_update` under the plan lock.
 
-An invalid item list stops before plan creation. A plan cash hold is derived from
-the saved cap and job receipts. The claim lock reserves the remaining cash for
-one running worker. A missing final price or a total at or above the cap stops
-new claims without spending a try. Restore receipts or raise the cap with the
-same list to resume. The scheduler returns 3 when only the hold prevents launch.
+An invalid item list stops before plan creation. Started tasks cannot take new
+items. Only `plan start --cash-cap` sets a plan limit. `OSRC_CASH_CAP` applies
+to individual workers. The claim lock reserves the balance for one worker.
 
-<!-- machine: task; files: factory-tasks.sh factory-flow.sh factory-land.sh lib/factory-parallel.sh lib/factory-dispatch.sh lib/review-revisions.sh lib/rules.sh lib/plan-records.sh; start: todo; final: done -->
+After a job ends, allow 60 seconds for a missing receipt. The driver keeps
+checking. A blank price counts as zero only with confirmed free or subscription
+billing for that job. Unknown prices and totals at or above the cap stop new
+claims without spending a try. The scheduler returns 3 once only the hold
+prevents launch. Record an unknown cost with `plan cost <plan> <job> <dollars>`
+or raise an exhausted cap with the same list. A measured price takes precedence.
+
+<!-- machine: task; files: factory-tasks.sh factory-flow.sh factory-land.sh lib/factory-parallel.sh lib/factory-dispatch.sh lib/task-retry.sh lib/review-revisions.sh lib/rules.sh lib/plan-records.sh; start: todo; final: done -->
 
 | From | Event | To | Code |
 |---|---|---|---|
 | todo | claimed for launch | running | `_task_claim_locked` |
 | todo | still waiting after a resource refusal | todo | `_task_launch_due` |
 | todo | plan cash reserved, unknown or exhausted | todo | `_plan_can_claim` |
+| todo | Waiting for a finished job's receipt | todo | `_plan_can_claim` |
+| done | Refuse an added assignment | done | `_plan_assignments_ok` |
 | todo | a review input has no matching commit | held | `_review_hold_claim` |
 | todo | needs a person first, or `task hold` | held | `_task_claim_locked` |
 | todo | a question answered by its default | done | `_ff_dispatch` |
@@ -867,7 +880,7 @@ same list to resume. The scheduler returns 3 when only the hold prevents launch.
 | running | the job finished | verifying | `_ff_reconcile` |
 | running | the job asks something, or two jobs match one attempt | held | `_ff_hold` |
 | running | the launch failed, or no retries left | failed | `_ff_fail_or_retry` |
-| running | invalid task rights, missing base branch or missing program | failed | `_task_dispatch_fail` |
+| running | Invalid task rights, missing saved base ref or missing executable | failed | `_task_dispatch_fail` |
 | running | disk gate refused before launch, restore the try | todo | `_task_disk_unclaim` |
 | running | proven resource refusal before launch, restore the try and wait 30 seconds, then 60 | todo | `_task_refund_launch` |
 | running | third consecutive resource refusal, restore the try and ask for help | held | `_task_refund_launch` |
@@ -883,10 +896,10 @@ same list to resume. The scheduler returns 3 when only the hold prevents launch.
 | verifying | the check fails with retries left | todo | `_ff_verify` |
 | verifying | the check fails, no retries left | failed | `_ff_fail_or_retry` |
 | verifying | the check needs a person | held | `_ff_hold` |
-| failed | `task retry` | todo | `_task_cli_retry` |
+| failed | `task retry` clears the failure class and optionally sets a model with `-m` | todo | `_task_cli_retry` |
 | failed | `task done` runs the check again | verifying | `_task_cli_done` |
 | running | `task cancel` (any state but done) | canceled | `_task_cli_cancel` |
-| canceled | `task retry` | todo | `_task_cli_retry` |
+| canceled | `task retry` clears the failure class and optionally sets a model with `-m` | todo | `_task_cli_retry` |
 | canceled | retry with unanswered explicit risk | held | `_task_cli_retry` |
 | failed | retry with unanswered explicit risk | held | `_task_cli_retry` |
 
@@ -1285,6 +1298,7 @@ before either saves. A crash or lost timestamp can repeat a reminder.
 |---|---|---|---|
 | due | Stale card or decision, touch session marker | card-nag | `_sg_card_nag` |
 | due | Spare capacity, save key and time | seen | `_sv_uu_once` |
+| due | Plan cash limit prevents another worker, skip advice | due | `_sv_underused` |
 | due | Marker write failed, skip and retry | due | `_sg_card_nag` |
 | card-nag | Interval passes or no usable marker on resume | due | `_sg_card_nag` |
 | seen | Interval passes or timestamp missing or damaged | due | `_sv_uu_once` |

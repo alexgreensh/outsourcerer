@@ -15,26 +15,23 @@ def task_rights:
     else . end;
 '
 
-# A branch wins over a tag of the same name. A remote branch, a tag or a commit id also works.
+_task_base_ref() {
+  python3 -I "$_plan_records_dir/plan_clashes.py" ref "$1" "$2"
+}
+
 _task_base_commit() {
-  local repo="$1" base="$2"
-  [ -n "$repo" ] || return 1
-  case "$base" in
-    '') base=HEAD ;;
-    -*) return 1 ;;
-    *) git -C "$repo" rev-parse --verify -q "refs/heads/$base^{commit}" 2>/dev/null && return 0 ;;
-  esac
-  git -C "$repo" rev-parse --verify -q "$base^{commit}" 2>/dev/null
+  python3 -I "$_plan_records_dir/plan_clashes.py" commit "$1" "$2" "${3:-}"
 }
 
 # Caller holds a claim. Resolve a named branch once and pass its commit to the worker.
 _task_dispatch_setup() {
-  local pj rights
+  local pj rights saved
   pj="$(_ft_jq -ce 'select(type=="object" and ((.repo // "")|type=="string") and
        (.base_branch == null or (.base_branch|type=="string")))' "$(_plan_dir "$plan")/plan.json")" ||
     { problem="cannot read plan $plan"; return 1; }
   repo="$(printf '%s' "$pj" | _ft_jq -r '.repo // ""')" || return 1
   base="$(printf '%s' "$pj" | _ft_jq -r '.base_branch // ""')" || return 1
+  saved="$(_ft_jq -er '.base_ref // "" | strings' <<<"$pj")" || return 1
   rights="$(printf '%s' "$t" | _ft_jq -er "$_TASK_RIGHTS"'task_rights | .shape + " " + .verb' 2>&1)" ||
     { problem="$rights"; return 1; }
   shape="${rights% *}"; verb="${rights#* }"
@@ -50,7 +47,7 @@ _task_dispatch_setup() {
   fi
   if [ "$wt" = 1 ] || [ -n "$base" ]; then
     [ -n "$repo" ] || { problem="base branch '$base' requires a repository"; return 1; }
-    base_sha="$(_task_base_commit "$repo" "$base")" ||
+    base_sha="$(_task_base_commit "$repo" "$base" "$saved")" ||
       { problem="cannot find base branch '${base:-HEAD}' in $repo"; return 1; }
     [ "$wt" = 1 ] || base_sha=""
   fi
@@ -122,7 +119,7 @@ _task_refund_launch() {
 _task_launch_error() {
   local plan="$1" tid="$2" tok="$3" log="$4" rc="$5" out="$6" t="$7" linked missing why
   why="$(grep -a -m 3 -E 'ERROR|refus|cannot|could not' "$log" 2>/dev/null)"
-  missing="$(grep -aiEm1 'command not found|no such file or directory|supervisor not executable|executable not found' "$log" | cut -c1-240)"
+  missing="$(grep -aiEm1 '(^|: )[^:]+: command not found$|supervisor not executable|executable not found|: (exec: |cannot execute: )[^:]+: no such file or directory$' "$log" | cut -c1-240)"
   if [ "$rc" = 127 ] || [ -n "$missing" ]; then
     _task_dispatch_fail "$plan" "$tid" "missing program: ${missing:-command not found} (details: $log)" "$tok" false
     return

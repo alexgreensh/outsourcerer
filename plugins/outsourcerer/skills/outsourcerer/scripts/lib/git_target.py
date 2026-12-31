@@ -137,6 +137,7 @@ def recover_sync(root, branch, ref, receipt):
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     root, branch, *move = sys.argv[1:]
     ref = "refs/heads/" + branch
     try:

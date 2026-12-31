@@ -299,6 +299,7 @@ def main(argv):
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     try:
         sys.exit(main(sys.argv[1:]))
     except (KeyError, OSError, ValueError, subprocess.SubprocessError) as exc:

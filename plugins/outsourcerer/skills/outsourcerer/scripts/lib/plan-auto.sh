@@ -82,7 +82,7 @@ _pa_after() {
     2) [ "${3:-0}" != 1 ] || { _pa_set "$1" '.mode = "capped"'; return 0; } ;;
   esac
   _pa_enabled || return 0
-  if [ "$2" = 3 ] && [ -n "$(_plan_cash_stop "$1")" ]; then return 0; fi
+  if [ "$2" = 3 ] && [[ "$(_plan_cash_stop "$1")" == "Plan held:"* ]]; then return 0; fi
   _pa_ensure "$1"
   echo "$1 keeps advancing in the background; what needs you arrives as an event (outsourcerer supervise). Stop that with: outsourcerer plan auto off $1"
 }
@@ -160,9 +160,11 @@ EOF_NEED
 $(printf '%s' "$v" | _ff_jq -r '.[] | select(.state == "running" and (.job // "") != "") | .id + "\u001f" + .job')
 EOF_RUN
   [ "$mode" != check ] || lim=0
-  id="$(printf '%s' "$v" | python3 -I "$_OSRC_FACTORY_DIR/lib/plan_clocks.py" "$pd" "$now" "$lim")" ||
+  why=""
+  if [ "$ready" -gt 0 ]; then why="$(_plan_cash_stop "$plan")"; fi
+  id="$(printf '%s' "$v" | python3 -I "$_OSRC_FACTORY_DIR/lib/plan_clocks.py" "$pd" "$now" "$lim" "${why:+reserved}")" ||
     _pa_item plan failed "cannot track task progress" "$s plan show $q"
-  if [ "$ready" -gt 0 ] && [ "$active" = 0 ] && why="$(_plan_cash_stop "$plan")" && [ -n "$why" ]; then
+  if [ "$ready" -gt 0 ] && [ "$active" = 0 ] && [[ "$why" == "Plan held:"* ]]; then
     PA_MOVE=0
     _pa_item plan question "$why" "$s plan status $q"
   elif [ "$ready" -gt 0 ]; then

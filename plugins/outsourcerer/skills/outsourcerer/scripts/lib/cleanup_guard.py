@@ -152,6 +152,7 @@ def main(home, action, *args):
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     try:
         if sys.argv[2] == "record":
             Path(sys.argv[1]).mkdir(mode=0o700, parents=True, exist_ok=True)

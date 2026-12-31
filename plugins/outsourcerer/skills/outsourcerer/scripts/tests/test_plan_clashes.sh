@@ -57,6 +57,9 @@ check 'structured status names only the conflicting pair' "$(status --json | jq 
 check 'status emits no events' "$([ -s "$events" ] && echo yes || echo no)" no
 observe; observe
 check 'supervise reports the clash once' "$(count)" 1
+for sent in "$pd"/clashes/*.sent; do mv "$sent" "$pd/clashes/$(git rev-parse base)-${sent##*/}"; done
+observe
+check 'a delivery saved with its base still counts' "$(count)" 1
 detail="$(jq -r 'select(.kind=="clash") | .detail' "$events")"
 check 'event names both builds, commits and file' "$(grep -c "t1.*$(git rev-parse t1).*t2.*$(git rev-parse t2).*shared file" <<<"$detail" || true)" 1
 check 'only overlapping pairs tried once, including clean pairs' "$(grep -c . "$LOG" || true)" 3
@@ -68,6 +71,13 @@ check 'only pairs with a new commit recomputed' "$(grep -c . "$LOG" || true)" 5
 git commit --allow-empty -qm 'new base'
 status >/dev/null
 check 'a new base invalidates all three results' "$(grep -c . "$LOG" || true)" 8
+observe
+check 'a base change does not repeat the warning' "$(count)" 2
+git update-ref refs/remotes/origin/base HEAD
+for ref in origin/base "$(git rev-parse HEAD)"; do
+  jq -cn --arg repo "$repo" --arg b "$ref" '{name:"p",repo:$repo,base_branch:$b}' > "$pd/plan.json"
+  check "clashes for $ref" "$(status --json | jq -c '[.clashes[]?.files]')" '[["shared file"]]'
+done
 jq '.state="running"' "$pd/tasks/t2.json" > "$tmp/task"
 mv "$tmp/task" "$pd/tasks/t2.json"
 observe

@@ -32,6 +32,10 @@ grep -qF 'tid<TAB>title<TAB>reason' "$refs/factory-tasks-cli.md" &&
   grep -qF '30 seconds, then 60 seconds' "$refs/factory-flow-cli.md" &&
   grep -qF 'reviewed_heads' "$refs/factory-land-cli.md" &&
   ok "CLI contracts include ready order, resource delays, input limits and review inputs" || bad "stale factory CLI reference"
+fresh; grep -v "Waiting for a finished job's receipt" "$MAP" > "$TMP/map.md"
+breaks "a lost receipt wait is noticed" "task: receipt waits"
+fresh; grep -v '^| sent | The base moves' "$MAP" > "$TMP/map.md"
+breaks "a repeated warning is noticed" "plan_clash: missing sent"
 fresh; printf 'x() { echo paused > "$jd/status"; }\n' >> "$TMP/s/lib/watchdog.sh"
 breaks "a new job state in the code is noticed" "job: the code writes 'paused'"
 fresh; grep -v '^| interrupted |' "$MAP" > "$TMP/map.md"

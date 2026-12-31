@@ -63,7 +63,7 @@ _task_id_ok() {
 
 _plan_dir() { printf '%s/%s' "$(_plans_root)" "$1"; }
 
-for _ft_l in plan-records plan-current provider-alias attempts rules factory-dispatch review-revisions; do [ ! -r "$(dirname "${BASH_SOURCE[0]}")/lib/$_ft_l.sh" ] || . "$(dirname "${BASH_SOURCE[0]}")/lib/$_ft_l.sh"; done; unset _ft_l   # _plan_current (per owner), _osrc_provider_alias
+for _ft_l in plan-records plan-current provider-alias attempts rules factory-dispatch task-retry review-revisions; do [ ! -r "$(dirname "${BASH_SOURCE[0]}")/lib/$_ft_l.sh" ] || . "$(dirname "${BASH_SOURCE[0]}")/lib/$_ft_l.sh"; done; unset _ft_l
 
 # _plan_resolve [plan] -> the plan name to use: the argument, else the current plan. Dies with a
 # next step when neither names an existing plan.
@@ -854,7 +854,7 @@ _plan_new_abort() {
 }
 
 _plan_cli_new() {
-  local share=auto name="" goal="" repo="" repo_set=0 base="" use=1 pd now top
+  local share=auto name="" goal="" repo="" repo_set=0 base="" ref="" use=1 pd now top
   while [ $# -gt 0 ]; do
     case "$1" in
       --goal) _factory_optval "$1" $#; goal="$2"; shift 2 ;;
@@ -877,9 +877,9 @@ _plan_cli_new() {
     top="$(git rev-parse --show-toplevel 2>/dev/null)" && repo="$(cd "$top" && pwd -P)" || repo=""
   fi
   if [ -n "$repo" ] && [ -z "$base" ]; then
-    base="$(git -C "$repo" symbolic-ref --short -q HEAD 2>/dev/null)" || base=""
+    base="$(git -C "$repo" symbolic-ref -q HEAD 2>/dev/null)" || base=""; base="${base#refs/heads/}"
   fi
-  if [ -n "$base" ] && ! _task_base_commit "$repo" "$base" >/dev/null; then
+  if [ -n "$base" ] && ! ref="$(_task_base_ref "$repo" "$base")"; then
     die "plan new: branch '$base' does not exist in $repo."
   fi
   _mkdir_private "$(_plans_root)" || die "cannot create $(_plans_root)"
@@ -890,7 +890,7 @@ _plan_cli_new() {
   _mkdir_claim "$pd/tasks" || _plan_new_abort "$pd" "could not create $pd/tasks"
   now="$(_factory_now)"
   _factory_write_json "$pd/plan.json" "$(_ft_jq -cn --arg share "$share" --argjson opts "${_plan_options:-null}" --arg gid "plan-$(_new_job_id)" --arg n "$name" --arg g "$goal" --arg r "$repo" --arg b "$base" --arg now "$now" \
-    '{schema:1,share:$share,finding_group:$gid,name:$n,goal:$g,repo:$r,base_branch:$b,created:$now,updated:$now} + $opts')" || _plan_new_abort "$pd" "could not save $pd/plan.json"
+    --arg ref "$ref" '{schema:1,share:$share,finding_group:$gid,name:$n,goal:$g,repo:$r,base_branch:$b,base_ref:$ref,created:$now,updated:$now} + $opts')" || _plan_new_abort "$pd" "could not save $pd/plan.json"
   ( : > "$pd/events.jsonl" ) 2>/dev/null || _plan_new_abort "$pd" "could not create $pd/events.jsonl"
   _task_event_full "$name" "" plan-created "" "" "$goal" || true
   local cnote=""; if [ "$use" = 1 ]; then cnote="$(_plan_set_current "$name" new)" || _plan_new_abort "$pd" "could not make '$name' the current plan ($(_plans_root)/current)"; fi
@@ -1040,7 +1040,7 @@ outsourcerer task hold <tid> --reason "..." [--until "..."] [--default "..."] [-
 outsourcerer task release <tid> --answer "..." [--by person [--said "exact words"] | --by agent] [--done] [--plan p]
 outsourcerer task done <tid> [--result "..."] [--force] [--plan p]
 outsourcerer task fail <tid> [--reason "..."] [--plan p]  outsourcerer task cancel <tid> [--plan p]
-outsourcerer task retry <tid> [--plan p]               outsourcerer task brief <tid> [--plan p]
+outsourcerer task retry <tid> [-m model] [--plan p]    outsourcerer task brief <tid> [--plan p]
 EOF
   _rules_relay_help
 }
@@ -1496,39 +1496,4 @@ _task_adopt_job() {
        | .worktree=($r.path // $m.worktree // $w) | .branch=($r.branch // $m.branch // $b)
        | .base_sha=(if (.base_sha // "") != "" then .base_sha else ($r.base_sha // $m.base_sha // "") end) end' \
     --arg j "$job" --arg tok "$tok" --arg w "$wt" --arg b "$br" --argjson m "$meta" --argjson r "$receipt"
-}
-
-_task_cli_retry() {
-  _task_cli_args "$@"; set -- ${_TASK_ARGV[@]+"${_TASK_ARGV[@]}"}
-  local tid="${1:-}" t note tok job
-  _task_id_ok "$tid" || die "task retry needs a task id, e.g. outsourcerer task retry t2 --plan $_TASK_PLAN"
-  t="$(_task_get "$_TASK_PLAN" "$tid")" || exit 1
-  tok="$(printf '%s' "$t" | _ft_jq -r '.attempt_token // ""')"
-  # A task stuck "running" with no job is a launch that died between claim and recording its job.
-  # Retry may recover it, but only when that claim is provably dead or old (never a live launch).
-  if _task_claim_stale "$t"; then
-    job="$(_task_find_job_by_ref "$_TASK_PLAN" "$tid" "$t")" || return 1
-    if [ -n "$job" ]; then
-      _task_adopt_job "$_TASK_PLAN" "$tid" "$job" "$tok" || return 1
-      echo "$tid recovered its existing worker $job. See: outsourcerer task show $tid --plan $_TASK_PLAN"
-      return 0
-    fi
-    FACTORY_EVENT_NOTE="recovered a launch that never finished" _task_update "$_TASK_PLAN" "$tid" \
-      'if .state != "running" or (.job // "") != "" or (.attempt_token // "") != $tok or (.claimed_at // 0) != $at then error("moved on")
-       else .state = "todo" | .worktree = "" | .branch = "" | .base_sha = "" | .head_sha = "" | .evidence = "" | .claimed_by = "" end' \
-      --arg tok "$tok" --argjson at "$(printf '%s' "$t" | _ft_jq -c '.claimed_at // 0')" \
-      || die "$tid changed while recovering it. See: outsourcerer task show $tid --plan $_TASK_PLAN"
-    echo "$tid was stuck starting (its launcher stopped before the worker began); it is back in line."
-    return 0
-  fi
-  _att_task_record "$_TASK_PLAN" "$tid" "$(printf '%s' "$t" | _ft_jq -r '.result // ""')"; FACTORY_EVENT_NOTE="retry by hand" _task_update "$_TASK_PLAN" "$tid" \
-    'if (.attempt_token // "") != $tok or ((.state == "failed" or .state == "canceled") | not) then error("not retryable")
-     elif (.hold.person_only or .hold.pending_risk) and .hold.answer=="" then .state = "held"
-     else .state = "todo" | .job = "" | .worktree = "" | .branch = "" | .base_sha = "" | .head_sha = "" | .evidence = "" | .launch_failed = false end' \
-    --arg tok "$tok" \
-    || die "only a failed or canceled task can be retried; $tid is $(_task_get "$_TASK_PLAN" "$tid" 2>/dev/null | _ft_jq -r '.state // "unknown"')."
-  if [ "$_FACTORY_LAST_TO" = held ]; then echo "$tid still needs a personal answer. Use task release."; return 0; fi
-  note="$(_task_release_worktree "$_TASK_PLAN" "$t")"
-  [ -n "$note" ] && echo "$note"
-  echo "$tid is back in line. It runs when its dependencies are done (start it now with: outsourcerer task start $tid --plan $_TASK_PLAN)."
 }

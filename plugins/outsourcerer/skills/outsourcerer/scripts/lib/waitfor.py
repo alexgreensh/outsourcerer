@@ -250,6 +250,7 @@ def main(home, action, target, *args):
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     try:
         main(*sys.argv[1:])
     except (ValueError, KeyError, TypeError, OSError) as err:

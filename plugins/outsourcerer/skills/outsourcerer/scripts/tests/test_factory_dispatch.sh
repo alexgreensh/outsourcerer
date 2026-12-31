@@ -73,6 +73,14 @@ base_is() { [ "$(_task_base_commit "$PWD" "$1")" = "$(git rev-parse "$2")" ]; }
 check "a remote branch works as the base" base_is origin/fixture pinned
 check "a commit id works as the base" base_is "$(git rev-parse pinned)" pinned
 check "a branch wins over a tag of the same name" base_is shared fixture
+_plan_cli_new named --base shared --no-use >/dev/null || exit 1
+_task_new named '{"title":"build","shape":"ship"}' >/dev/null || exit 1
+check "creation remembers the full branch name" jq -e '.base_ref=="refs/heads/shared"' "$OSRC_HOME/plans/named/plan.json"
+git branch -D shared >/dev/null || exit 1
+: >"$OSRC_HOME/started"
+_task_dispatch named t1 >"$pd/out" 2>&1
+check "a tag cannot replace a missing branch" grep -q "cannot find base branch 'shared'" "$pd/out"
+check "missing branch starts no worker" test ! -s "$OSRC_HOME/started"
 fixture '' '{"shape":"scout","verb":"yolo"}'
 dispatch
 check "stored scout cannot write" test ! -s "$OSRC_HOME/started"
@@ -132,6 +140,28 @@ fixture '' '{}'
 failure='bash: absent-tool: command not found'
 dispatch
 check "missing program is named and fails" stored '.state=="failed" and .launch_failed==false and (.result|contains("absent-tool"))'
+fixture '' '{"retries":1}'
+failure='cat: optional.txt: No such file or directory
+ERROR: 429 too many requests'
+dispatch
+check "an absent file does not rule out retry" stored '.state=="failed" and .launch_failed'
+fixture '' '{"state":"running","attempts":1,"retries":1}'
+_ff_fail_or_retry p t1 "prompt is too long" || exit 1
+check "router choice stops on oversized input" stored '.state=="failed" and .last_fail_class=="fixed_input"'
+_task_cli_retry t1 --plan p || exit 1
+check "manual retry resets the failure" stored '.state=="todo" and .last_fail_class==null'
+dispatch
+check "router may run again" test -s "$OSRC_HOME/started"
+fixture '' '{"state":"failed","last_fail_class":"fixed_input","jobs":["first"]}'
+_task_cli_retry t1 -m larger --plan p || exit 1
+check "manual retry can select a model and keeps history" stored '.model=="larger" and .last_fail_class==null and .jobs==["first"]'
+fixture '' '{"state":"canceled","model":"small","last_fail_class":"fixed_input"}'
+( _task_cli_retry t1 --plan p -m ) >"$pd/out" 2>&1
+check "missing retry model refuses without resetting the task" stored '.state=="canceled" and .last_fail_class=="fixed_input"'
+( _exclude_refuse() { die "excluded $1"; }; _task_cli_retry t1 --plan p -m disabled ) >"$pd/out" 2>&1
+check "retry checks an explicit model against exclusions" grep -q 'excluded disabled' "$pd/out"
+_task_cli_retry t1 --plan p --model larger || exit 1
+check "canceled tasks accept a new model too" stored '.model=="larger" and .state=="todo" and .last_fail_class==null'
 check "fixed input classified separately" test "$(_ff_fail_class 'input prompt is too long')" = fixed_input
 check "full conversation can restart" test "$(_ff_fail_class 'conversation filled the context window')" = too_big
 check "conversation history is not fixed input" test "$(_ff_fail_class 'context_length_exceeded after 20 turns')" = too_big

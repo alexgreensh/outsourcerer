@@ -240,10 +240,24 @@ def check(doc, scripts):
             if not any(src == before and dst == after and owner.strip("`") == handler
                        for src, _, dst, owner in table):
                 problems.append(f"{name}: missing {before} -> {after} in {handler}")
-        if name == "task":
-            if not any(src == dst == "todo" and owner.strip("`") == "_plan_can_claim"
+        preserved = {"plan_view": ("moving", "_pa_eval"),
+                     "plan_clash": ("sent", "_plan_clash_events"),
+                     "reminder": ("due", "_sv_underused"),
+                     "task": ("done", "_plan_assignments_ok")}
+        if name in preserved:
+            state, handler = preserved[name]
+            if not any(src == dst == state and owner.strip("`") == handler
                        for src, _, dst, owner in table):
-                problems.append("task: a cash hold must preserve unclaimed work")
+                problems.append(f"{name}: missing {state} self-transition in {handler}")
+        if name == "task":
+            waits = [event for src, event, dst, owner in table
+                     if src == dst == "todo" and owner.strip("`") == "_plan_can_claim"]
+            if len(waits) < 2 or not any("receipt" in event for event in waits):
+                problems.append("task: receipt waits and cash holds must preserve unclaimed work")
+            for state in ("failed", "canceled"):
+                if not any(src == state and dst == "todo" and owner.strip("`") == "_task_cli_retry"
+                           for src, _, dst, owner in table):
+                    problems.append(f"task: missing manual retry from {state}")
             refunds = {dst for src, _, dst, owner in table
                        if src == "running" and owner.strip("`") == "_task_refund_launch"}
             if refunds != {"todo", "held"}:

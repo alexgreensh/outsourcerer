@@ -48,6 +48,14 @@ err="$( _wake_on_finish_hint job-review "$BRIEF
 End with VERDICT: SHIP or DO NOT SHIP." 2>&1 >/dev/null )"
 ! grep -q 'FAN OUT' <<<"$err" && [ ! -f "$OSRC_HOME/splits/job-review.tasks" ] && ok "a review that ends in one verdict is not split" || bad "review nudge: $err"
 # Bullets that describe the job (rules, proof, files, examples in a code block) are not jobs.
+paths='Inspect these paths.
+- lib/a.sh
+- `src/folder/file`
+- "folder with spaces/notes.txt"
+- README.md
+- C:\project\guide.txt
+- Fix lib/a.sh'
+[ "$(_osrc_fo_items "$paths")" = "$(printf 'ind\tFix lib/a.sh')" ] && ok "paths alone are not tasks" || bad "file list counted as work"
 RULED='## Rules for this lane
 - Work only in this folder.
 - Do not push.
@@ -151,12 +159,19 @@ _sv_underused "$SID" 9100
 _pa_set pu '.mode = "off"'; rm -f "$OSRC_HOME/supervise/$SID/underused.seen"; _sv_underused "$SID" 9500
 [ "$(rows | grep -c .)" = 4 ] && ok "a plan paused with plan auto off is not underuse: no event" || bad "paused: $(rows | tail -1)"
 _pa_set pu '.mode = "on"'
+_plan_options='{"cash_cap":"2"}' _plan_save_options pu
+_sv_underused "$SID" 9800
+[ "$(rows | grep -c .)" = 4 ] && ok "reserved cash prevents parallel launch advice" || bad "capped plan nudge"
 _sv_underused other-orch 9000
 [ "$(rows | grep -c .)" = 4 ] && ok "another orchestrator with no current plan gets nothing from this plan" || bad "other owner: $(rows | tail -1)"
 
 # ------------------------------------------------------------------ 5. EVENT underused (one lane, many deliverables)
 SID2=orch-2; mkdir -p "$OSRC_HOME/owners/$SID2" "$OSRC_JOBS/job-a1"
 echo running > "$OSRC_JOBS/job-a1/status"; : > "$OSRC_HOME/owners/$SID2/job-a1"
+echo pu/t1 > "$OSRC_JOBS/job-a1/task_ref"
+_sv_underused "$SID2" 4600
+[ "$(rows | grep -c .)" = 4 ] && ok "a capped worker is not split into another plan" || bad "worker nudge"
+: > "$OSRC_JOBS/job-a1/task_ref"
 _sv_underused "$SID2" 5000
 r="$(rows | tail -1)"
 jq -e --arg s "$SRC" --arg f "$OSRC_HOME/splits/job-a1.tasks" '.target == "job-a1" and .owner == "orch-2"

@@ -14,6 +14,30 @@ def git(repo, *args):
                           stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
 
 
+def resolve_base(repo, name, saved=None):
+    """Keep a named ref live, and pin a raw revision to its full commit id."""
+    if not repo or (name or "").startswith("-"):
+        raise ValueError("invalid base")
+    ref = saved or name or "HEAD"
+    if name and not saved:
+        for prefix in ("refs/heads/", "refs/remotes/", "refs/tags/", ""):
+            candidate = prefix + name
+            if candidate.startswith("refs/") and not git(repo, "show-ref", "--verify", "--quiet", candidate).returncode:
+                ref = candidate
+                break
+    target = ref
+    if ref.startswith("refs/"):
+        exact = git(repo, "show-ref", "--verify", "--hash", ref)
+        if exact.returncode:
+            raise ValueError("missing base ref")
+        target = exact.stdout.decode("ascii").strip()
+    tip = git(repo, "rev-parse", "--verify", "-q", target + "^{commit}")
+    if tip.returncode:
+        raise ValueError("missing base commit")
+    sha = tip.stdout.decode("ascii").strip()
+    return (ref if ref.startswith("refs/") or ref == "HEAD" else sha), sha
+
+
 def cached(path, compute):
     try:
         paths = json.loads(path.read_text(encoding="utf8"))
@@ -23,7 +47,7 @@ def cached(path, compute):
         pass
     paths = compute()
     if paths is not None:
-        with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as f:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as f:
             json.dump(paths, f)
         os.replace(f.name, path)
     return paths
@@ -59,15 +83,11 @@ def clashes(pd, tasks):
         return []
     plan = json.loads((pd / "plan.json").read_text(encoding="utf8"))
     repo = plan["repo"]
-    base_ref = "refs/heads/" + plan["base_branch"] if plan.get("base_branch") else "HEAD"
-    tip = git(repo, "rev-parse", "--verify", base_ref + "^{commit}")
-    if tip.returncode:
-        return []
-    base = tip.stdout.decode().strip()
+    _, base = resolve_base(repo, plan.get("base_branch"), plan.get("base_ref"))
     cache = pd / "clashes"
     cache.mkdir(mode=0o700, exist_ok=True)
     by_path = {}
-    for build in builds:
+    for build in sorted(builds, key=lambda pair: int(pair[0][1:])):
         head = build[1]
         paths = cached(cache / f"{base}-{head}.json", lambda: changed(repo, base, head))
         for name in paths or []:
@@ -85,6 +105,14 @@ def clashes(pd, tasks):
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8", newline="\n")
+    if sys.argv[1] in ("ref", "commit"):
+        try:
+            ref, commit = resolve_base(*sys.argv[2:])
+            print(ref if sys.argv[1] == "ref" else commit)
+        except (OSError, ValueError):
+            sys.exit(1)
+        sys.exit(0)
     try:
         print(json.dumps(clashes(Path(sys.argv[1]), json.load(sys.stdin.buffer))))
     except (OSError, ValueError, KeyError, TypeError, NotImplementedError):
