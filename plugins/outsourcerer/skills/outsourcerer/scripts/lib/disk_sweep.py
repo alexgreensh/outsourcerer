@@ -340,6 +340,21 @@ def retained_mains(rows):
 
 def compact_sessions(home):
     # Input is exactly the last row per id selected under the registry lock.
+    # Keep the full ending (including the harness identity and crash receipt)
+    # until the last waiting reader acknowledges it. The disk archive alone
+    # records only the time. A later compaction drops unneeded rows.
+    messages = home / "msgs"
+    waiting = set()
+    if messages.is_dir() and not messages.is_symlink():
+        for directory in messages.glob("*.await"):
+            if directory.is_dir() and not directory.is_symlink():
+                waiting.update(p.stem[2:] for p in directory.glob("p-*.pending")
+                               if not p.is_symlink() and p.is_file())
+
+    def awaiting_reply(row):
+        alias = row.get("cc_session_id")
+        return row["session_id"] in waiting or (isinstance(alias, str) and alias in waiting)
+
     ends, mains = {}, []
     for line in sys.stdin:
         row = json.loads(line)
@@ -347,6 +362,8 @@ def compact_sessions(home):
                 and isinstance(row.get("session_id"), str) and row["session_id"]):
             main = row.get("main")
             if main is None:
+                if awaiting_reply(row):
+                    print(line, end="")
                 ends["session:" + row["session_id"]] = ["ended", row.get("ts")]
                 continue
             if (isinstance(main, dict) and main.get("state") in ("gone", "stopped", "failed")
@@ -356,7 +373,7 @@ def compact_sessions(home):
         print(line, end="")
     keep = retained_mains(mains)
     for row in mains:
-        if row["session_id"] in keep:
+        if row["session_id"] in keep or awaiting_reply(row):
             print(json.dumps(row, separators=(",", ":")))
         else:
             ends["session:" + row["session_id"]] = ["ended", row.get("ts")]

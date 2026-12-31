@@ -116,12 +116,67 @@ printf 'canceled\n' > "$OSRC_JOBS/other/status"
 have_out "$(ask osrc_lane_inbox)" "other stopped" "other pending recipient stops later"
 
 printf '101\n' > "$OSRC_JOBS/other/started_at"
+printf 'launching\n' > "$OSRC_JOBS/other/status"
 send_question other
 printf '102\n' > "$OSRC_JOBS/other/started_at"
+hasnt "$(ask osrc_lane_inbox)" "[tool notice]" "slot polling keeps the same job"
+printf 'done\n' > "$OSRC_JOBS/other/status"
+have_out "$(ask osrc_lane_inbox)" "other ended without replying" "queued question survives polling"
+send_question other
+mv "$OSRC_JOBS/other" "$TMP/previous"
+mkdir "$OSRC_JOBS/other"
+printf '102\n' > "$OSRC_JOBS/other/started_at"
+printf 'failed\n' > "$OSRC_JOBS/other/status"
 have_out "$(ask osrc_lane_inbox)" "job id reused" "do not report a replacement's status"
 send_question other
+mv "$OSRC_JOBS/asking" "$TMP/previous-sender"
+mkdir "$OSRC_JOBS/asking"
 printf '103\n' > "$OSRC_JOBS/asking/started_at"
 hasnt "$(ask osrc_lane_inbox)" "[tool notice]" "new sender does not inherit a question"
+_ol_pending asking && bad "obsolete sender still polls" || ok "retire obsolete sender"
+printf 'asking other job101 job102 1\n' > "$OSRC_HOME/msgs/asking.await/p-other.pending"
+ask osrc_lane_inbox >/dev/null
+_ol_pending asking && bad "old timestamp tracking still polls" || ok "retire obsolete timestamp tracking"
+
+for reader in asking other; do
+  cursor="$OSRC_HOME/msgs/$reader.read"
+  _state_lock_acquire "$cursor" || exit 1
+  ask osrc_lane_msg other "during-$reader" >/dev/null 2>&1
+  _state_lock_release "$cursor"
+  have_out "$(cat "$OSRC_HOME/msgs/other.jsonl")" "during-$reader" "deliver while $reader reads"
+done
+( _ol_msg_write() { return 1; }; send_question other ) && bad "lost mail returned success" || ok "report failed append"
+( _ol_msg_write() { return 1; }; ask osrc_lane_msg all broadcast >/dev/null 2>&1 ) &&
+  bad "broadcast hid failed appends" || ok "broadcast reports failed appends"
+_ol_msg_write asking other unread >/dev/null
+send_question other
+for mode in plain wait; do
+  if [ "$mode" = plain ]; then
+    ( _ol_inbox_header() { return 1; }; ask osrc_lane_inbox ) >/dev/null
+  else
+    ( _ol_inbox_header() { :; }; ask osrc_lane_inbox --wait --timeout 0 >&- ) 2>/dev/null
+  fi
+  [ $? -ne 0 ] && ok "report $mode output failure" || bad "$mode ignored output failure"
+done
+answer="$(ask osrc_lane_inbox)"
+have_out "$answer" "other failed" "retry notice after failed output"
+have_out "$answer" "other -> asking: unread" "retry message after failed output"
+
+# Stop the reply between mailbox append and clearing the question.
+send_question other
+(
+  _state_sync() { touch "$TMP/appended"; sleep 2; }
+  OSRC_JOB_DIR="$OSRC_JOBS/other" osrc_lane_msg asking arrived
+) >/dev/null 2>&1 & responding=$!
+for attempt in {1..100}; do [ ! -f "$TMP/appended" ] || break; sleep 0.05; done
+answer="$(ask osrc_lane_inbox)"
+wait "$responding" || bad "concurrent reply failed"
+have_out "$answer" "other -> asking: arrived" "read concurrent reply"
+hasnt "$answer" "other failed" "a delivered reply beats the pending notice"
+
+send_question other
+( _ol_inbox_header() { send_question other; }; ask osrc_lane_inbox ) >/dev/null
+have_out "$(ask osrc_lane_inbox)" "other failed" "acknowledgment keeps a newer question"
 
 mkdir -p "$OSRC_HOME/remote" "$OSRC_HOME/sessions" "$OSRC_HOME/owners/boss"
 printf '{broken' > "$OSRC_HOME/remote/peer.json"
@@ -140,6 +195,54 @@ have_out "$answer" "peer failed" "remote failure"
 have_out "$answer" "helper failed" "session crash"
 have_out "$answer" "boss stopped" "orchestrator process gone"
 unset OSRC_CLAUDE_SESSIONS_DIR
+for name in compacted engine renewing reused; do
+  printf '{"event":"start","session_id":"%s","harness_pid":%s,"engine_pid":99999999,"ts":"2027-01-01T00:00:00Z"}\n' "$name" "$$" >> "$OSRC_SESSION_REGISTRY"
+  send_question "$name" || bad "send to $name"
+done
+printf '{"event":"end","state":"ended","session_id":"reused","harness_pid":99999997,"receipt":"crash-reap","ts":"2027-01-01T00:00:01Z"}\n' >> "$OSRC_SESSION_REGISTRY"
+printf '{"event":"start","session_id":"uncertain","engine_pid":"broken","harness_pid":99999999}\n' >> "$OSRC_SESSION_REGISTRY"
+send_question uncertain || bad "send to uncertain"
+printf '{"event":"end","state":"ended","session_id":"compacted","harness_pid":%s,"receipt":"crash-reap","ts":"2027-01-01T00:00:01Z"}\n' "$$" >> "$OSRC_SESSION_REGISTRY"
+OSRC_REGISTRY_COMPACT_LINES=1 _session_registry_compact || bad "compact registry"
+answer="$( _session_engine_renew() { [ "$1" = renewing ]; }; ask osrc_lane_inbox )"
+have_out "$answer" "compacted failed" "recover crash after compaction"
+have_out "$answer" "engine stopped" "dead engine behind live shell"
+hasnt "$answer" "renewing stopped" "renewed engine stays live"
+hasnt "$answer" "reused failed" "ignore ending of a different session generation"
+hasnt "$answer" "uncertain stopped" "damaged engine identity stays unknown"
+printf '{"event":"end","state":"ended","session_id":"damaged","cc_session_id":[],"ts":"2027-01-01T00:00:02Z"}\n' >> "$OSRC_SESSION_REGISTRY"
+OSRC_REGISTRY_COMPACT_LINES=1 _session_registry_compact || bad "compact after acknowledgment"
+hasnt "$(cat "$OSRC_SESSION_REGISTRY")" "compacted" "release acknowledged ending"
+printf '{"event":"start","session_id":"badstart","engine_pid":%s,"engine_pid_start":{}}\n' "$$" >> "$OSRC_SESSION_REGISTRY"
+send_question badstart
+answer="$( _pid_start_identity() { printf live; }; _session_engine_renew() { [ "$1" = renewing ]; }; ask osrc_lane_inbox )"
+hasnt "$answer" "badstart stopped" "invalid start identity cannot prove engine death"
+for name in waiting1 waiting2; do
+  printf '{"event":"start","session_id":"%s"}\n' "$name" >> "$OSRC_SESSION_REGISTRY"
+  send_question "$name" || bad "send to $name"
+done
+(
+  jq() {
+    case "$*" in
+      *"$OSRC_SESSION_REGISTRY"*) echo registry >> "$TMP/scans" ;;
+      *"$OSRC_HOME/msgs/asking.jsonl"*) echo mailbox >> "$TMP/scans" ;;
+    esac
+    command jq "$@"
+  }
+  _session_engine_renew() { return 0; }
+  sleep() { echo tick >> "$TMP/scans"; exit 0; }
+  ask osrc_lane_inbox --wait --timeout 5
+) >/dev/null
+[ "$(grep -c registry "$TMP/scans")" -eq 1 ] && ok "batch session reads" || bad "expected one registry scan"
+(
+  sleep() { [ -f "$TMP/tick" ] && exit 0; touch "$TMP/tick"; }
+  _session_engine_renew() { return 0; }
+  _ol_read_get() { echo read >> "$TMP/reads"; printf '99999'; }
+  ask osrc_lane_inbox --wait --timeout 5
+) >/dev/null
+[ "$(wc -l < "$TMP/reads")" -eq 1 ] && ok "poll only notices" || bad "reread unchanged mailbox"
+printf '{"event":"end","session_id":"renewing"}\n' >> "$OSRC_SESSION_REGISTRY"
+ask osrc_lane_inbox >/dev/null
 ask osrc_lane_msg all discovery >/dev/null 2>&1
 ask osrc_lane_msg orchestrator note >/dev/null 2>&1
 hasnt "$(ask osrc_lane_inbox)" "[tool notice]" "broadcast and orchestrator notes never await replies"

@@ -1439,11 +1439,15 @@ Canceling the source job does not retract a queued event.
 Each reader has a cursor per mailbox. Appenders lock the box and drains lock the reader.
 An absent or nonnumeric cursor starts at zero. Damaged message lines are skipped.
 
-Direct sends lock both readers in byte order before locking the destination mailbox.
+Direct sends lock reply tracking in byte order before locking the destination mailbox.
+They never take a reader cursor. Failed delivery returns nonzero.
 `msgs/<sender>.await/p-<recipient>.pending` records one outstanding question per pair.
 The inbox derives notices from current evidence. It acknowledges them after printing.
 An interrupted send between mailbox append and tracking can leave stale or missing
-tracking. Send again to renew it. A new sender job ignores the old job's questions.
+tracking. Send again to renew it. A token in each job directory survives slot polling.
+The inbox retires questions from previous sender jobs. Session compaction keeps
+ending evidence while a question is pending. The engine identity takes priority
+over the pane shell, with a renewal check before reporting a stop.
 
 <!-- machine: inbox; files: lib/lanemsg.sh lib/lane_replies.sh; start: absent; final: read; derived: absent unread awaiting paused notice -->
 
@@ -1451,7 +1455,7 @@ tracking. Send again to renew it. A new sender job ignores the old job's questio
 |---|---|---|---|
 | absent | Append message | unread | `_ol_msg_write` |
 | absent | Failed append or lock timeout, retry | absent | `_ol_msg_write` |
-| unread | Peek, cancel wait or crash after output before marking, may repeat | unread | `_ol_inbox_drain` |
+| unread | Peek, cancel wait, failed output or crash before marking, may repeat | unread | `_ol_inbox_drain` |
 | unread | Save high water mark after printing | read | `_ol_read_set` |
 | read | Resume with missing or damaged cursor | unread | `_ol_read_get` |
 | read | Second reader sees saved cursor | read | `_ol_inbox_drain` |
@@ -1459,7 +1463,9 @@ tracking. Send again to renew it. A new sender job ignores the old job's questio
 | awaiting | Live, missing or uncertain evidence, timeout or cancelled wait | awaiting | `_ol_reply_state` |
 | awaiting | Direct reply clears the question | read | `_ol_direct_locked` |
 | awaiting | Recipient stops, pauses, fails, finishes or is replaced | notice | `_ol_notices` |
-| notice | Peek or crash before acknowledgment, check evidence again | awaiting | `_ol_notices` |
+| awaiting | Sender job replaced, retire old tracking | read | `_ol_notices` |
+| paused | Sender job replaced, retire old tracking | read | `_ol_notices` |
+| notice | Peek, failed output or crash before acknowledgment, check evidence again | awaiting | `_ol_notices` |
 | notice | Print a resumable wait once and keep watching | paused | `_ol_ack_notices` |
 | paused | Recipient ends after a pause | notice | `_ol_notices` |
 | paused | Direct reply clears the question | read | `_ol_direct_locked` |

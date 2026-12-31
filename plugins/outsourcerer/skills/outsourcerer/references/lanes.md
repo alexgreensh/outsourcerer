@@ -86,9 +86,15 @@ and remains tracked. Another direct send renews tracking after resume.
 
 The inbox checks job status, session records, local process evidence and cached
 remote results while a reply is pending. Unknown states keep waiting. A folder,
-silence or a missing record alone cannot prove a lane stopped. Job reuse is
-distinguishable when recorded start times differ. Notices are computed on read,
+silence or a missing record alone cannot prove a lane stopped. A job keeps its
+identity while it waits for a slot. Notices are computed on read,
 so a lane that resumes before the next check can still answer.
+
+Pending questions share one session lookup per poll. Unchanged mailboxes stay
+closed between polls. Reading does not block direct delivery. A failed send
+returns nonzero. If inbox output fails, retry to get the unread messages and notices.
+If you used the earlier timestamp-based tracking, resend outstanding job
+questions. The inbox discards those records because slot polling changed the timestamps.
 
 - Without pending replies the idle cost is a file-size check per sleep. Sleeps back off from 0.2 s to 2 s
   (`OSRC_INBOX_WAIT_MAX_SLEEP`). No new dependencies, no file-watch daemon.

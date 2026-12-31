@@ -1,36 +1,48 @@
-# Direct mail changes both lanes' reply expectations. Take cursor locks in byte
+# Direct mail changes both lanes' reply expectations. Take tracking locks in byte
 # order, each in its own shell because the state lock uses one file descriptor.
 _ol_direct_write() {
   local LC_ALL=C first="$1" second="$2" rc=0
   [ "$first" != "$second" ] || { _ol_msg_write "$@"; return; }
   if [[ "$first" > "$second" ]]; then first="$2"; second="$1"; fi
   _mkdir_private "$OSRC_HOME/msgs" || return 1
-  _state_lock_acquire "$OSRC_HOME/msgs/$first.read" || return 1
+  _state_lock_acquire "$OSRC_HOME/msgs/$first.tracking" || return 1
   (
-    _state_lock_acquire "$OSRC_HOME/msgs/$second.read" || exit 1
+    _state_lock_acquire "$OSRC_HOME/msgs/$second.tracking" || exit 1
     _ol_direct_locked "$@" || rc=$?
-    _state_lock_release "$OSRC_HOME/msgs/$second.read"
+    _state_lock_release "$OSRC_HOME/msgs/$second.tracking"
     exit "$rc"
   ) || rc=$?
-  _state_lock_release "$OSRC_HOME/msgs/$first.read"
+  _state_lock_release "$OSRC_HOME/msgs/$first.tracking"
   return "$rc"
 }
 
 # An id may be assigned to a new job while a question is outstanding.
 _ol_run_key() {
-  local d="$OSRC_JOBS/$1" started
+  local d="$OSRC_JOBS/$1" key
   if [ -d "$d" ]; then
-    started="$(cat "$d/started_at" 2>/dev/null)"
-    case "$started" in *[!0-9]*) started="" ;; esac
-    printf 'job%s' "$started"
+    # Slot polling rewrites started_at. Mint once per directory, including for
+    # older jobs, and never replace another writer's token.
+    if [ ! -e "$d/.reply-id" ]; then
+      ( umask 077; set -C; _heartbeat_token > "$d/.reply-id" ) 2>/dev/null || :
+    fi
+    [ -f "$d/.reply-id" ] && [ ! -L "$d/.reply-id" ] &&
+      read -r key < "$d/.reply-id" && [[ "$key" =~ ^[0-9a-f-]+$ ]] || return 1
+    printf 'job-%s' "$key"
   elif [ -f "$OSRC_HOME/remote/$1.json" ]; then printf remote
-  else printf session
+  else
+    local session generation status endpoint harness started engine engine_start
+    if _ol_session_row "$1"; then printf '%s' "$generation"; else printf session; fi
   fi
 }
 
 _ol_direct_locked() {
-  local to="$1" from="$2" dir="$OSRC_HOME/msgs" seq state sender peer file
-  sender="$(_ol_run_key "$from")"; peer="$(_ol_run_key "$to")"
+  local to="$1" from="$2" dir="$OSRC_HOME/msgs" seq state sender peer file id
+  local session_rows="" session_loaded=""
+  for id in "$from" "$to"; do
+    [ -d "$OSRC_JOBS/$id" ] || [ -f "$OSRC_HOME/remote/$id.json" ] || _ol_session_snapshot
+  done
+  sender="$(_ol_run_key "$from")" || return 1
+  peer="$(_ol_run_key "$to")" || return 1
   state="$(_ol_reply_state "$to" 2>/dev/null)" || state=""
   seq="$(_ol_msg_write "$@")" || return 1
   printf '%s' "$seq"
@@ -84,8 +96,45 @@ _ol_reply_state() {
   fi
 }
 
+# One snapshot for all pending sessions. Keep the harness identity across
+# engine renewals. Never feed record delimiters from the registry to read.
+_ol_session_snapshot() {
+  [ -z "${session_loaded:-}" ] || return 0
+  session_loaded=1
+  [ -f "$OSRC_SESSION_REGISTRY" ] || return 0
+  session_rows="$(jq -rs '
+    def field: if .==null then "" else tostring end;
+    def pid: field | if test("^([1-9][0-9]*)?$") then . else "invalid" end;
+    map(objects | select(.session_id | type=="string"))
+    | sort_by(.ts // "") | reduce .[] as $r ({};
+        .[$r.session_id]=$r |
+        if ($r.cc_session_id|type)=="string" then .[$r.cc_session_id]=$r else . end)
+    | to_entries[] | .key as $id | .value |
+      [ $id, .session_id,
+        (if (.harness_pid|pid|test("^[1-9]")) then
+           "session-" + (.harness_pid|tostring|@base64) + "-" + (.pid_start|field|@base64)
+         else "session" end),
+        (if .event=="end" then (if .receipt=="crash-reap" then "failed" else "stopped" end)
+         elif .state=="parked" or .state=="blocked" then .state
+         elif any(.pid_start, .engine_pid_start; .!=null and type!="string") then "unknown"
+         elif .event=="start" or .event=="effort" then "probe" else "unknown" end),
+        (.endpoint // ("tmux:"+.session_id)), (.harness_pid|pid), (.pid_start|field),
+        (.engine_pid|pid), (.engine_pid_start|field) ]
+      | select(all(.[]; type=="string" and (test("[[:cntrl:]]")|not)))
+      | join("\u001f")' "$OSRC_SESSION_REGISTRY" 2>/dev/null)" || session_loaded=error
+}
+
+_ol_session_row() {
+  local alias
+  [ "$session_loaded" != error ] || return 1
+  while IFS=$'\x1f' read -r alias session generation status endpoint harness started engine engine_start; do
+    [ "$alias" != "$1" ] || return 0
+  done <<< "$session_rows"
+  return 1
+}
+
 _ol_session_reply_state() {
-  local id="$1" pid row gone="" lane key
+  local id="$1" pid gone="" lane key session generation status endpoint harness started engine engine_start
   # An owner may have resumed with a new pid. A live row wins over stale rows.
   if [ -d "$OSRC_HOME/owners/$id" ]; then
     while read -r pid; do
@@ -94,23 +143,21 @@ _ol_session_reply_state() {
       gone=stopped
     done < <(_osrc_hub_cc_rows | awk -F'|' -v id="$id" '$1==id {print $5}')
   fi
-  if [ -f "$OSRC_SESSION_REGISTRY" ]; then
-    row="$(jq -rs --arg id "$id" '
-      [ .[] | objects | select(.session_id==$id or .cc_session_id==$id) ] | last |
-      if .event=="end" then
-        if .receipt=="crash-reap" then "failed" else "stopped" end
-      elif .state=="parked" or .state=="blocked" then .state
-      elif .event=="start" or .event=="effort" then
-        [.engine_pid,.harness_pid] | map(select(.!=null) | tostring) |
-        if length>0 and all(test("^[1-9][0-9]*$")) then join(" ") else "unknown" end
-      elif .!=null then "unknown" else empty end' "$OSRC_SESSION_REGISTRY")" || return 1
-    case "$row" in
-      stopped|failed|parked|blocked) printf '%s' "$row"; return ;;
-      '') ;;
-      unknown) gone="" ;;
-      *)
-        gone=stopped
-        for pid in $row; do _devin_pid_gone "$pid" || gone=""; done ;;
+  [ "$session_loaded" != error ] || return 1
+  if _ol_session_row "$id"; then
+    case "$status" in
+      stopped|failed|parked|blocked) printf '%s' "$status"; return ;;
+      probe)
+        pid="${engine:-$harness}"
+        case "$pid" in ''|invalid) return 1 ;; esac
+        # A denied process probe is not proof of death.
+        kill -0 "$pid" 2>/dev/null || _devin_pid_gone "$pid" || return 1
+        gone=""
+        if ! _session_engine_alive "$endpoint" "$harness" "$started" "$engine" "$engine_start" &&
+           ! _session_engine_renew "$session" "$endpoint" "$harness" "$started"; then
+          gone=stopped
+        fi ;;
+      *) gone="" ;;
     esac
   fi
   if [ -n "$gone" ]; then printf stopped; return; fi
@@ -125,23 +172,37 @@ _ol_pending() {
   return 1
 }
 
-# Called under the reader lock. Only this renderer emits a nonnumeric prefix.
-# Queue acknowledgments for after printing, like the mailbox cursor.
+# Probe outside both locks. The drain rechecks each pending record after
+# obtaining the cursor, so two waiters cannot print the same notice.
 _ol_notices() {
-  local self="$1" file from to sender peer seq state why current seen pause
+  local self="$1" file from to sender peer seq state why current seen pause original own=""
+  local session_rows="" session_loaded=""
   for file in "$OSRC_HOME/msgs/$self.await/"*.pending; do
     [ -f "$file" ] && [ ! -L "$file" ] || continue
-    read -r from to sender peer seq seen < "$file" || continue
+    IFS= read -r original < "$file" || continue
+    read -r from to sender peer seq seen <<< "$original" || continue
     [ "$from" = "$self" ] && _osrc_lane_id_ok "$to" &&
       [ "$file" = "$OSRC_HOME/msgs/$self.await/p-$to.pending" ] || continue
-    [[ "$seq" =~ ^[1-9][0-9]*$ && "$peer" =~ ^(job[0-9]*|remote|session)$ ]] || continue
-    [ "$sender" = "$(_ol_run_key "$self")" ] || continue
-    current="$(_ol_run_key "$to")"
+    # A timestamp from an older sender cannot identify either job reliably.
+    if [[ "$sender" =~ ^job[0-9]*$ || "$peer" =~ ^job[0-9]*$ ]]; then
+      _ol_change_pending "$self" "$file" "$original" ""
+      continue
+    fi
+    [[ "$seq" =~ ^[1-9][0-9]*$ && "$peer" =~ ^(job-[0-9a-f-]+|remote|session[-A-Za-z0-9+/=]*)$ ]] || continue
+    case "$sender:$peer" in session*|*:session*) _ol_session_snapshot ;; esac
+    [ -n "$own" ] || own="$(_ol_run_key "$self")" || continue
+    if [ "$sender" != "$own" ]; then
+      case "$sender:$own" in
+        job*:job-*|session-*:session-*) _ol_change_pending "$self" "$file" "$original" "" ;;
+      esac
+      continue
+    fi
+    current="$(_ol_run_key "$to")" || continue
     pause=""
-    if [[ "$peer" =~ ^job[0-9]+$ && "$current" =~ ^job[0-9]+$ && "$peer" != "$current" ]]; then
+    if [[ "$peer" =~ ^job-[0-9a-f-]+$ && "$current" =~ ^job-[0-9a-f-]+$ && "$peer" != "$current" ]]; then
       state="job id reused"; why="was replaced before replying"
     else
-      [ "$peer" = "$current" ] || [[ "$peer" = job && "$current" = job* ]] || continue
+      [ "$peer" = "$current" ] || [[ "$peer" = session && "$current" = session-* ]] || continue
       state="$(_ol_reply_state "$to" 2>/dev/null)" || continue
       case "$state" in
         done|'done?') why="ended without replying" ;;
@@ -154,22 +215,54 @@ _ol_notices() {
         *) continue ;;
       esac
     fi
-    out="$out[tool notice] $to $why ($state)"$'\n'
+    notice_lines[${#notice_files[@]}]="[tool notice] $to $why ($state)"
+    notice_originals[${#notice_files[@]}]="$original"
     notice_updates[${#notice_files[@]}]="$pause"
     notice_files[${#notice_files[@]}]="$file"
   done
 }
 
-_ol_ack_notices() {
-  local i=0 file
-  while [ "$i" -lt "${#notice_files[@]}" ]; do
-    file="${notice_files[i]}"
-    if [ -n "${notice_updates[i]}" ]; then
-      ( umask 077; printf '%s\n' "${notice_updates[i]}" > "$file.new" ) &&
-        mv -f "$file.new" "$file" || return 1
+# Compare and update under the same tracking lock as direct sends. A reply
+# or a newer question during output must survive the old acknowledgment.
+_ol_change_pending() (
+  local lock="$OSRC_HOME/msgs/$1.tracking" file="$2" line rc=0
+  _state_lock_acquire "$lock" || exit 1
+  if [ -f "$file" ] && IFS= read -r line < "$file" && [ "$line" = "$3" ]; then
+    if [ -n "$4" ]; then
+      ( umask 077; printf '%s\n' "$4" > "$file.new" ) &&
+        mv -f "$file.new" "$file" || rc=1
     else
-      rm -f "$file" || return 1
+      rm -f "$file" || rc=1
+    fi
+  fi
+  _state_lock_release "$lock"
+  exit "$rc"
+)
+
+_ol_render_notices() {
+  local i=0 line lock="$OSRC_HOME/msgs/$self.tracking"
+  [ "${#notice_files[@]}" -gt 0 ] || return 0
+  # A reply already visible in the mailbox can still be clearing its
+  # question. Let that writer finish before rechecking the pending files.
+  # Keep the cursor descriptor in the parent and release before output.
+  ( _state_lock_acquire "$lock" && _state_lock_release "$lock" ) || return 1
+  while [ "$i" -lt "${#notice_files[@]}" ]; do
+    if [ -f "${notice_files[i]}" ] && IFS= read -r line < "${notice_files[i]}" &&
+       [ "$line" = "${notice_originals[i]}" ]; then
+      out="$out${notice_lines[i]}"$'\n'
+    else
+      notice_files[i]=""
     fi
     i=$((i+1))
   done
+}
+
+_ol_ack_notices() {
+  local i=0 rc=0
+  while [ "$i" -lt "${#notice_files[@]}" ]; do
+    [ -z "${notice_files[i]}" ] ||
+      _ol_change_pending "$self" "${notice_files[i]}" "${notice_originals[i]}" "${notice_updates[i]}" || rc=1
+    i=$((i+1))
+  done
+  return "$rc"
 }

@@ -215,8 +215,8 @@ _ol_msg_write() {
   if [ -s "$box" ] && [ -n "$(tail -c 1 "$box")" ]; then
     printf '\n' >> "$box" || { _state_lock_release "$box"; return 1; }
   fi
-  seq="$(jq -Rrn '[inputs | fromjson? | objects | .id | numbers | select(.>0 and .==floor and .<9007199254740991)] | max // 0' "$box" 2>/dev/null)"
-  case "$seq" in ''|*[!0-9]*) seq=0 ;; esac
+  seq="$(jq -Rrn '[inputs | fromjson? | objects | .id | numbers | select(.>0 and .==floor and .<9007199254740991)] | max // 0' "$box" 2>/dev/null)" || { _state_lock_release "$box"; return 1; }
+  case "$seq" in ''|*[!0-9]*) _state_lock_release "$box"; return 1 ;; esac
   seq=$(( seq + 1 ))
   record="$(jq -cn --argjson id "$seq" --arg from "$from" --arg to "$to" --argjson ts "$(date +%s)" --arg text "$text" \
     '{id:$id,from:$from,to:$to,ts:$ts,text:$text}')" || { _state_lock_release "$box"; return 1; }
@@ -266,15 +266,15 @@ osrc_lane_msg() { # [<to>] <text...>  (one argument = text for `all`: discoverie
     recipients="$(_swarm_msg_filter "$from" "$recipients")"
     [ -n "$recipients" ] || [ "$to" = all ] || die "lane msg: $to is an independent candidate like you; messages between you are held until the judge starts"
   fi
-  local rcpt seq unread owner writer=_ol_direct_write
+  local rcpt seq unread owner failed=0 writer=_ol_direct_write
   case "$to" in all|orchestrator) writer=_ol_msg_write ;; esac
-  printf '%s\n' "$recipients" | while IFS= read -r rcpt; do
+  while IFS= read -r rcpt; do
     [ -n "$rcpt" ] || continue
     if [ "$rcpt" != "orchestrator" ] && ! _osrc_lane_registered "$rcpt"; then
       printf 'lane msg: %s is not a registered lane — skipped\n' "$rcpt" >&2
-      continue
+      failed=1; continue
     fi
-    seq="$("$writer" "$rcpt" "$from" "$text")" || { printf 'lane msg: write to %s failed\n' "$rcpt" >&2; continue; }
+    seq="$("$writer" "$rcpt" "$from" "$text")" || { printf 'lane msg: write to %s failed\n' "$rcpt" >&2; failed=1; continue; }
     unread="$(_osrc_lane_unread "$rcpt" "" lane 2>/dev/null)"
     owner="$(_osrc_lane_owner_of "$rcpt" 2>/dev/null)"
     printf 'EVENT msg %s %s %s\n' "$rcpt" "$(date +%s)" "$from"
@@ -289,7 +289,8 @@ osrc_lane_msg() { # [<to>] <text...>  (one argument = text for `all`: discoverie
       _osrc_lane_event msg "$rcpt" "from $from" "$(_osrc_lane_msg_next "$rcpt" "$unread")" "$owner" || true
     fi
     printf 'lane msg %s -> %s (id %s)\n' "$from" "$rcpt" "$seq" >&2
-  done
+  done <<< "$recipients"
+  return "$failed"
 }
 
 _ol_inbox_header() { # <self>
@@ -298,17 +299,24 @@ _ol_inbox_header() { # <self>
 
 # _ol_inbox_drain <self> <kind> <peek> -> print the header and the unread messages, THEN mark them
 # read unless peek (a kill in between shows a message twice, never zero times); rc 0 when something
-# was printed, 1 when nothing was unread, 2 when the cursor lock was busy. One jq pass per box yields
+# was printed, 1 when nothing was unread, 2 for lock contention, 3 for output failure. One jq pass per box yields
 # both the lines and the highest id among them, so a message appended mid-drain (senders do not take
 # the cursor lock) stays unread for the next drain. Serialised on the reader's cursor lock, so two
 # readers (two `inbox --wait` racing) never both deliver one message.
 _ol_inbox_drain() {
   local self="$1" kind="$2" peek="$3" cur box f last got out="" marks="" locked=0 m id
   cur="$(_osrc_msgs_dir)/$self.read"
-  local -a notice_files=() notice_updates=()
+  local -a notice_files=() notice_updates=() notice_lines=() notice_originals=()
+  local boxes=""
   [ -d "$(_osrc_msgs_dir)" ] || return 1
+  _ol_notices "$self"
+  if [ "${4:-mail}" = mail ]; then
+    boxes="$(_osrc_lane_boxes "$self" "$kind")"
+  elif [ "${#notice_files[@]}" -eq 0 ]; then
+    return 1
+  fi
   [ "$peek" = 1 ] || { _state_lock_acquire "$cur" && locked=1; } || return 2
-  for box in $(_osrc_lane_boxes "$self" "$kind"); do
+  for box in $boxes; do
     f="$(_osrc_msgs_box "$box")"
     [ -f "$f" ] || continue
     last="$(_ol_read_get "$self" "$box")"; case "$last" in ''|*[!0-9]*) last=0 ;; esac
@@ -322,9 +330,15 @@ _ol_inbox_drain() {
     out="$out${got%$'\x1f'*}"; marks="$marks$box ${got##*$'\x1f'}
 "
   done
-  _ol_notices "$self"
+  if ! _ol_render_notices; then
+    [ "$locked" = 0 ] || _state_lock_release "$cur"
+    return 2
+  fi
   if [ -n "$out" ]; then
-    _ol_inbox_header "$self"; printf '%s' "$out"
+    if ! _ol_inbox_header "$self" || ! printf '%s' "$out"; then
+      [ "$locked" = 0 ] || _state_lock_release "$cur"
+      return 3
+    fi
     [ "$peek" = 1 ] || _ol_ack_notices || printf 'lane inbox: could not mark notices read\n' >&2
     [ "$peek" = 1 ] || while read -r m id; do
       [ -n "$m" ] || continue
@@ -372,21 +386,23 @@ osrc_lane_inbox() {
   "$touch" "$self"
   if [ "$wait" = 0 ]; then
     _ol_inbox_drain "$self" "$kind" "$peek"; rc=$?
-    [ "$rc" -ne 2 ] || { printf 'lane inbox: busy (the read cursor is locked); try again, or read without marking: lane inbox --peek\n' >&2; return 1; }
-    [ "$rc" -eq 0 ] || { _ol_inbox_header "$self"; printf '(no unread lane messages)\n'; }
+    [ "$rc" -ne 2 ] || { printf 'lane inbox: busy reading mail or reply tracking, try again\n' >&2; return 1; }
+    [ "$rc" -ne 3 ] || return 1
+    [ "$rc" -eq 0 ] || { _ol_inbox_header "$self" && printf '(no unread lane messages)\n' || return 1; }
     return 0
   fi
-  local deadline renew sig="" now_sig nap=0.2 maxnap="${OSRC_INBOX_WAIT_MAX_SLEEP:-2}" parent="$PPID"
+  local deadline renew mode sig="" now_sig nap=0.2 maxnap="${OSRC_INBOX_WAIT_MAX_SLEEP:-2}" parent="$PPID"
   case "$maxnap" in [1-9]|[1-9][0-9]|[0-9].[0-9]) ;; *) maxnap=2 ;; esac
   [ "$maxnap" != 0.0 ] || maxnap=2
   deadline=$(( $(date +%s) + timeout )); renew=$(( $(date +%s) + 60 ))
   while :; do
     now_sig="$(_ol_inbox_sig "$self" "$kind")"
     if [ "$now_sig" != "$sig" ] || _ol_pending "$self"; then
-      [ "$now_sig" = "$sig" ] || nap=0.2
+      if [ "$now_sig" = "$sig" ]; then mode=notices; else mode=mail; nap=0.2; fi
       sig="$now_sig"
-      _ol_inbox_drain "$self" "$kind" "$peek"; rc=$?
+      _ol_inbox_drain "$self" "$kind" "$peek" "$mode"; rc=$?
       [ "$rc" -eq 0 ] && return 0
+      [ "$rc" -ne 3 ] || return 1
       [ "$rc" -eq 2 ] && sig=""   # cursor lock busy: look again next tick
     fi
     [ "$(date +%s)" -lt "$deadline" ] || { printf 'lane inbox: no message for %s within %ss\n' "$self" "$timeout" >&2; return 124; }
