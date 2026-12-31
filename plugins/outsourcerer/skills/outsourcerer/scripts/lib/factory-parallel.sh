@@ -348,7 +348,7 @@ _ff_dispatch() {   # <plan> <max-parallel>
   _plan_lock "$plan" || return 1
   if [ -f "$(_plan_dir "$plan")/flow-expansion.json" ]; then _plan_unlock "$plan"; return 1; fi
   _ff_pair_recover "$plan" || { _plan_unlock "$plan"; return 1; }
-  ready="$(_task_ready "$plan")"
+  ready="$(_task_ready "$plan" dispatch)" || { _plan_unlock "$plan"; return 1; }
   _plan_unlock "$plan"
   tasks="$(_task_list "$plan")" || return 1
   active="$(printf '%s' "$tasks" | _ff_jq '[.[] | select(.state == "running" or .state == "verifying")] | length')"
@@ -397,7 +397,7 @@ _ff_dispatch() {   # <plan> <max-parallel>
     fi
     # Model: skip one the exclude list now names; the stored fallbacks keep the stage's intent.
     m="$(_ff_next_model "$t" dispatch)"
-    if [ "$m" != "$(printf '%s' "$t" | _ff_jq -r '.model // ""')" ] && ! { declare -F _swarm_is_judge >/dev/null && _swarm_is_judge "$t"; }; then
+    if [ "$m" != "$(printf '%s' "$t" | _ff_jq -r '.model // ""')" ] && _task_context_choice "$t" "$m" && ! { declare -F _swarm_is_judge >/dev/null && _swarm_is_judge "$t"; }; then
       _task_update "$plan" "$tid" 'if .state != "todo" then error("moved") else . end | .model = $m' --arg m "$m" >/dev/null 2>&1 \
         && printf '  %s: model %s is excluded now; using %s\n' "$tid" "$(printf '%s' "$t" | _ff_jq -r '.model // "(none)"')" "${m:-whatever the router picks}"
     fi
