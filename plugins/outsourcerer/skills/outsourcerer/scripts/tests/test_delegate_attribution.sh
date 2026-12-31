@@ -24,7 +24,7 @@ mkdir -p "$HOME"
 export OSRC_HOME="$TMP/home"; mkdir -p "$OSRC_HOME"
 # Lift the launch and pause disk floors for this fake home only (the host's free disk must not decide this test).
 mkdir -p "$OSRC_HOME/disk-policy" && printf 'OSRC_DISK_MIN_GB=0\nOSRC_DISK_PAUSE_GB=0\n' > "$OSRC_HOME/disk-policy/settings"
-SRC_ONLY="$TMP/src.sh"; sed '/^\[ "${OSRC_SOURCED:-}" = "1" \] || main "\$@"$/d' "$SRC" > "$SRC_ONLY"
+SRC_ONLY="$TMP/src.sh"; sed '/^\[ "${OSRC_SOURCED:-}" = "1" \] || { main "\$@"/d' "$SRC" > "$SRC_ONLY"
 # shellcheck disable=SC1090
 . "$SRC_ONLY" >/dev/null 2>&1
 # The stripped copy has no lib/ beside it: load the crew library it would have loaded.

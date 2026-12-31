@@ -30,4 +30,8 @@ _osrc_help_only session send run ls --help >/dev/null && bad "unquoted text endi
 _osrc_help_only run "explain what --help prints" >/dev/null && bad "task text mentioning --help was taken for help" || ok "a task that mentions --help is still a task"
 _osrc_help_only fanout -- "a" --help >/dev/null && bad "text after -- was taken for help" || ok "text after -- is a task"
 _osrc_help_only cancel --help >/dev/null && bad "a verb that launches nothing was intercepted" || ok "other verbs keep their own help"
+# A script replaced while it runs: bash must not go on reading the new file once main returns.
+mkdir "$tmp/swap"; { printf 'main() { printf "\\necho reread; (((\\n" >> "$0"; return 3; }\n'; tail -1 "$here/../outsourcerer.sh"; } > "$tmp/swap/s.sh"
+out="$(bash "$tmp/swap/s.sh" 2>&1)"; rc=$?
+[ "$rc" = 3 ] && [ -z "$out" ] && ok "a script replaced while it runs ends with its own result" || bad "replaced script (rc $rc): $out"
 echo "help: $pass passed, $fail failed"; [ "$fail" = 0 ]

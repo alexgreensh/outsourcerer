@@ -52,7 +52,7 @@ _delegate_has_model_output() { # <out.log> <progress>
   ' "$log" 2>/dev/null
 }
 
-# _stall_floor <provider> <lane>: widens the caller's $kill and $hard on lanes that print only at the end.
+# _stall_floor <provider> <lane>: widens the caller's $warn, $kill and $hard on lanes that print only at the end.
 # Devin's print mode and agy -p write nothing while the model answers, up to about 1450 s on hard tasks, so the
 # tier window would stop a healthy job. The floor never lowers a window; $hard stays the real backstop.
 # Overrides: OSRC_DEVIN_STALL_KILL, OSRC_AGY_STALL_KILL (longer than the wait agy itself is given). 0 = no floor.
@@ -63,6 +63,8 @@ _stall_floor() {
   else return 0; fi
   case "$floor" in ''|*[!0-9]*) floor=1900 ;; esac
   [ "$floor" -eq 0 ] || [ "$kill" -ge "$floor" ] || kill="$floor"
+  # Quiet is normal here for a while, so half the window passes before the job reads as stalled.
+  [ "$floor" -eq 0 ] || [ "${warn:-0}" -ge $((floor / 2)) ] || warn=$((floor / 2))
   [ "$hard" -ge "$kill" ] || hard="$kill"   # the hard cap must never sit below the stall floor
 }
 

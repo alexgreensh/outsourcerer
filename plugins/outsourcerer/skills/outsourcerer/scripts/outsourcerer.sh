@@ -10561,7 +10561,7 @@ run_job() {
   lane="$(_effective_lane "$lane" "$prov" "$MODEL" "$MODEL_EXPLICIT")"
   tier="$(resolve_tier "$id2" "$ttier")"
   local wins warn kill hard; wins="$(_tier_windows "$tier")"; warn="${wins%% *}"; hard="${wins##* }"; kill="$(echo "$wins" | awk '{print $2}')"
-  _stall_floor "$prov" "$lane"   # quiet lanes: widens kill and hard (lib/watchdog.sh)
+  _stall_floor "$prov" "$lane"   # quiet lanes: widens warn, kill and hard (lib/watchdog.sh)
   # Prefer the start time _bg_launch recorded before detaching (job liveness), so `started` reflects
   # the real launch instant, not the later meta write; fall back to now for a direct (non-bg) call.
   local _started; _started="$(cat "$jd/started_at" 2>/dev/null)"; case "$_started" in ''|*[!0-9]*) _started="$(date +%s)" ;; esac
@@ -17824,4 +17824,4 @@ main() {
   esac
   return $_cmd_rc
 }
-[ "${OSRC_SOURCED:-}" = "1" ] || main "$@"
+[ "${OSRC_SOURCED:-}" = "1" ] || { main "$@"; _main_rc=$?; [ "${BASH_SOURCE[0]}" != "$0" ] || exit "$_main_rc"; return "$_main_rc"; }   # one read: a file replaced while a watcher runs is never read again
