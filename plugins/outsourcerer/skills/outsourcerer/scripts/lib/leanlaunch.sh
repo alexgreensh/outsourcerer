@@ -41,7 +41,11 @@ _session_account_record() {
 _session_account_restore() {
   local saved dir
   saved="$(_session_registry_last_event "$1" | jq -ce 'select(.event=="start" or .event=="effort")
-    | .cc_account | select(type=="object")')" || return 1
+    | .cc_account')" || {
+    # A session older than this record: safe only when there is a single account it can belong to.
+    [ -n "$(_session_registry_last_event "$1")" ] && [ "$(_osrc_accounts | grep -c .)" = 1 ] || return 1
+    OSRC_ACCOUNT=default; OSRC_ACCOUNT_DIR="${CLAUDE_CONFIG_DIR:-}"; return 0
+  }
   OSRC_ACCOUNT="$(jq -er '.name | strings' <<<"$saved")" || return 1
   _osrc_account_name_valid "$OSRC_ACCOUNT" || return 1
   OSRC_ACCOUNT_DIR="$(jq -er '.dir | strings | select(test("[[:cntrl:]]") | not)' <<<"$saved")" || return 1

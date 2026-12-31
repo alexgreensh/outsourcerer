@@ -87,6 +87,19 @@ account_relaunch() (
   launch="$(_osrc_session_relaunch_gated "$SESSION_NAME" cc opus "")" || return 1
   [[ "$launch" == *"CLAUDE_CONFIG_DIR=$(_osrc_q "$HOME/other") claude"* ]]
 )
+older_session() (
+  SESSION_NAME=older-test
+  unset OSRC_ACCOUNT OSRC_ACCOUNT_DIR CLAUDE_CONFIG_DIR
+  hats() { return 1; }
+  rm -f "$OSRC_HOME/claude-accounts"
+  _session_account_record() { return 0; }   # as written before accounts were recorded
+  _session_registry_append start cc opus "" started launch || return 1
+  _session_account_restore "$SESSION_NAME" && [ "$OSRC_ACCOUNT" = default ] || return 1
+  ( _session_account_restore never-started ) && return 1
+  printf 'work\t%s\n' "$HOME/other" > "$OSRC_HOME/claude-accounts"
+  ! ( _session_account_restore "$SESSION_NAME" )
+)
+older_session && ok "an older session relaunches when only one account exists, and is refused when it could be either" || bad "older session relaunch"
 account_relaunch && ok "relaunch preserves the account through effort changes and refuses missing or replaced accounts" || bad "account relaunch"
 
 # (a) finalize teardown contract. tmux is shadowed by a function that records every call.
