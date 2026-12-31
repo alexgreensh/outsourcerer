@@ -68,6 +68,11 @@ check "unnamed base permits HEAD" grep -qx "1 $(git rev-parse HEAD)" "$OSRC_HOME
 fixture pinned '{"shape":"ship"}'
 dispatch
 check "named base pins a commit other than HEAD" grep -qx "1 $(git rev-parse pinned)" "$OSRC_HOME/started"
+git update-ref refs/remotes/origin/fixture pinned && git tag shared pinned && git branch shared fixture || exit 1
+base_is() { [ "$(_task_base_commit "$PWD" "$1")" = "$(git rev-parse "$2")" ]; }
+check "a remote branch works as the base" base_is origin/fixture pinned
+check "a commit id works as the base" base_is "$(git rev-parse pinned)" pinned
+check "a branch wins over a tag of the same name" base_is shared fixture
 fixture '' '{"shape":"scout","verb":"yolo"}'
 dispatch
 check "stored scout cannot write" test ! -s "$OSRC_HOME/started"

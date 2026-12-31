@@ -15,16 +15,16 @@ def task_rights:
     else . end;
 '
 
+# A branch wins over a tag of the same name. A remote branch, a tag or a commit id also works.
 _task_base_commit() {
-  local repo="$1" base="$2" ref
+  local repo="$1" base="$2"
   [ -n "$repo" ] || return 1
   case "$base" in
-    '') ref=HEAD ;;
-    refs/heads/*|refs/remotes/*) ref="$base" ;;
-    *) ref="refs/heads/$base" ;;
+    '') base=HEAD ;;
+    -*) return 1 ;;
+    *) git -C "$repo" rev-parse --verify -q "refs/heads/$base^{commit}" 2>/dev/null && return 0 ;;
   esac
-  [ "$ref" = HEAD ] || git check-ref-format "$ref" >/dev/null 2>&1 || return 1
-  git -C "$repo" rev-parse --verify -q "$ref^{commit}" 2>/dev/null
+  git -C "$repo" rev-parse --verify -q "$base^{commit}" 2>/dev/null
 }
 
 # Caller holds a claim. Resolve a named branch once and pass its commit to the worker.
