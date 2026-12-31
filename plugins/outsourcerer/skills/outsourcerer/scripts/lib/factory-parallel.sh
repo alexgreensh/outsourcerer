@@ -401,14 +401,6 @@ _ff_dispatch() {   # <plan> <max-parallel>
       _task_update "$plan" "$tid" 'if .state != "todo" then error("moved") else . end | .model = $m' --arg m "$m" >/dev/null 2>&1 \
         && printf '  %s: model %s is excluded now; using %s\n' "$tid" "$(printf '%s' "$t" | _ff_jq -r '.model // "(none)"')" "${m:-whatever the router picks}"
     fi
-    if [ "$(printf '%s' "$t" | _ff_jq -r '.require_verdict // false')" = true ]; then
-      target="$(_ff_review_target "$t" "$(_task_list "$plan")")"
-      if [ -n "$target" ]; then
-        _task_update "$plan" "$tid" 'if .state != "todo" then error("moved") else . end
-          | .reviewed_head = $h | .review_target = $t' \
-          --arg h "$(_task_get "$plan" "$target" | _ff_jq -r '.head_sha // ""')" --arg t "$target" >/dev/null 2>&1 || continue
-      fi
-    fi
     out="$( _task_dispatch "$plan" "$tid" 2>&1 )"; rc=$?
     printf '%s\n' "$out" | grep -F -e "  $tid: review family" -e 'Sharing findings:' >&2 || true
     if [ "$rc" -eq 0 ]; then
@@ -458,6 +450,8 @@ _ff_review_failed() (
   else
     [ "$(printf '%s' "$v" | _ff_jq -r .state)" = verifying ] || return 1
   fi
+  _review_current_locked "$plan" "$vt" || return 1
+  tasks="$(_task_list "$plan")" || return 1
   pd="$(_plan_dir "$plan")"
   # This pass's verdict line; the reason stored at the last hold only when the captain asks for a redo.
   if [ "$who" = captain ]; then r="$(printf '%s' "$v" | _ff_jq -r '.verdict_failed.reason // ""')"

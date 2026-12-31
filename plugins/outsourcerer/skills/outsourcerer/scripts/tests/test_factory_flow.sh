@@ -97,8 +97,8 @@ _task_get cancelreview t2 | jq -e '.state == "verifying" and .verifying_token ==
 
 # Simulate a crash after only the build reset landed, then recover the paired transaction.
 mkplan paircrash 't1||ship|1' 't2|t1|scout|1'
-_task_update paircrash t1 '.state="done"' >/dev/null
-_task_update paircrash t2 '.state="verifying" | .require_verdict=true | .job="ownership-check"' >/dev/null
+_task_update paircrash t1 '.state="done" | .head_sha="abc123"' >/dev/null
+_task_update paircrash t2 '.state="verifying" | .require_verdict=true | .reviewed_head="abc123" | .job="ownership-check"' >/dev/null
 eval "_saved_write_json() $(declare -f _factory_write_json | tail -n +2)"
 ( _factory_write_json() { case "$1" in */paircrash/tasks/t2.json) return 1 ;; esac; _saved_write_json "$@"; }
   _FF_VERDICT_LINE='VERDICT: FAIL - bug'; _ff_review_failed paircrash t2 "$(_task_list paircrash)" ) >/dev/null

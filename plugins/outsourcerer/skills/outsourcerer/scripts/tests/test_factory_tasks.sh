@@ -628,10 +628,12 @@ r3_review_binds() (
   _task_update r3 "$r" '.state="running" | .require_verdict=true' || exit 1
   _factory_done_check() { echo passed; }
   _factory_review_verdict() { echo PASS; return 0; }
-  cmd_task done "$r" --plan r3 >/dev/null || exit 1
-  _task_get r3 "$r" | jq -e --arg b "$b" '.state=="done" and .reviewed_head=="feedface" and .review_target==$b' >/dev/null
+  local out
+  out="$(cmd_task done "$r" --plan r3 2>&1)" && exit 1
+  [[ "$out" == *"fresh review"* && "$out" == *feedface* ]] || exit 1
+  _task_get r3 "$r" | jq -e '.state=="todo" and (has("reviewed_head") | not)' >/dev/null
 )
-check 'R3 S3 a review closed by hand binds to the build head it approved' r3_review_binds
+check 'A manual PASS with no recorded commit needs a fresh review' r3_review_binds
 r3_verify_owner() (
   . "$LIB"
   local id; id="$(r3_task)"

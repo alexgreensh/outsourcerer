@@ -65,7 +65,7 @@ _task_id_ok() {
 
 _plan_dir() { printf '%s/%s' "$(_plans_root)" "$1"; }
 
-for _ft_l in plan-current provider-alias attempts rules; do [ ! -r "$(dirname "${BASH_SOURCE[0]}")/lib/$_ft_l.sh" ] || . "$(dirname "${BASH_SOURCE[0]}")/lib/$_ft_l.sh"; done; unset _ft_l   # _plan_current (per owner), _osrc_provider_alias
+for _ft_l in plan-current provider-alias attempts rules review-revisions; do [ ! -r "$(dirname "${BASH_SOURCE[0]}")/lib/$_ft_l.sh" ] || . "$(dirname "${BASH_SOURCE[0]}")/lib/$_ft_l.sh"; done; unset _ft_l   # _plan_current (per owner), _osrc_provider_alias
 
 # _plan_resolve [plan] -> the plan name to use: the argument, else the current plan. Dies with a
 # next step when neither names an existing plan.
@@ -370,7 +370,7 @@ _task_update() {
 }
 
 # Callers cannot prefill identity, dispatch, proof or landing records.
-_FACTORY_TASK_PROTECTED='["schema","id","plan","attempts","job","jobs","worktree","branch","base_sha","head_sha","evidence","created","updated","landed","landed_into","landed_sha","pr","claimed_at","claimed_by","launch_failed","spend_ok"]'
+_FACTORY_TASK_PROTECTED='["schema","id","plan","attempts","job","jobs","worktree","branch","base_sha","head_sha","reviewed_heads","reviewed_head","review_target","evidence","created","updated","landed","landed_into","landed_sha","pr","claimed_at","claimed_by","launch_failed","spend_ok"]'
 
 # Allocate under the lock. Dependencies must already exist, so the graph stays acyclic.
 _task_new() {
@@ -527,7 +527,7 @@ _task_brief() {
         dshape="$(printf '%s' "$dt" | _ft_jq -r '.shape // "scout"')"
         dres="$(printf '%s' "$dt" | _ft_jq -r '.result // ""' | _factory_trim 2000 "in $(_task_file "$plan" "$d") (field result)")"
         dbr="$(printf '%s' "$dt" | _ft_jq -r '.branch // ""')"
-        dhead="$(printf '%s' "$dt" | _ft_jq -r '.head_sha // ""')"
+        dhead="$(printf '%s\n%s\n' "$t" "$dt" | _ft_jq -sr '.[0].reviewed_heads[.[1].id] // .[1].head_sha // ""')"
         djob="$(printf '%s' "$dt" | _ft_jq -r '.job // ""')"
         printf '### %s: %s (%s, %s)\n\n' "$d" "$dtitle" "$dshape" "$(printf '%s' "$dt" | _ft_jq -r .state)"
         [ -n "$dres" ] && printf 'Summary: %s\n\n' "$dres"
@@ -644,10 +644,15 @@ _task_claim_locked() {
     _factory_self_pid "$(_plan_dir "$plan")"
     claimer="$_FACTORY_SELF_PID $(_pid_start_identity "$_FACTORY_SELF_PID" 2>/dev/null)"
   fi
+  local review='{}'
+  if _ft_jq -e '.require_verdict == true' <<<"$t" >/dev/null; then
+    review="$(_review_revisions "$plan" "$tid" claim)" || { _review_hold_claim "$plan" "$tid" "$review"; return 1; }
+  fi
   FACTORY_EVENT_NOTE="claimed for dispatch" _task_update_locked "$plan" "$tid" \
     'if .state != "todo" then error("not todo") else .state = "running" | .attempts = ((.attempts // 0) + 1) | .job = ""
-       | .head_sha = "" | .evidence = "" | .launch_failed = false | .claimed_at = $at | .claimed_by = $by | .attempt_token = $tok end' \
-    --argjson at "$(date +%s)" --arg by "$claimer" --arg tok "$(date +%s)-${claimer%% *}-${RANDOM:-0}-${RANDOM:-0}"
+       | .head_sha = "" | .evidence = "" | .launch_failed = false | .claimed_at = $at | .claimed_by = $by | .attempt_token = $tok
+       | del(.reviewed_heads,.reviewed_head,.review_target) | . + $review end' \
+    --argjson review "$review" --argjson at "$(date +%s)" --arg by "$claimer" --arg tok "$(date +%s)-${claimer%% *}-${RANDOM:-0}-${RANDOM:-0}"
 }
 
 # _task_claim_stale <task-json> -> rc0 when a running task has no job and its claimer is provably gone
@@ -1333,16 +1338,10 @@ _task_cli_done() {
   local t; t="$(_task_get "$_TASK_PLAN" "$tid")" || exit 1
   prev="$(printf '%s' "$t" | _ft_jq -r .state)"
   case "$prev" in
-    done) echo "$tid is already done."; return 0 ;;
+    done) _review_done_current "$_TASK_PLAN" "$tid" "$t" || return 1; echo "$tid is already done."; return 0 ;;
     canceled) die "$tid was canceled. Run it again with: outsourcerer task retry $tid --plan $_TASK_PLAN" ;;
   esac
-  if [ "$force" = 1 ]; then
-    _OSRC_FORCED_DONE=1 FACTORY_EVENT_NOTE="marked done by hand${result:+: $result}" _task_update "$_TASK_PLAN" "$tid" \
-      'if .state == "canceled" then error("canceled") else .state = "done" | (if $r != "" then .result = $r else . end) end' --arg r "$result" \
-      || die "$tid could not be marked done (it was canceled meanwhile?). See: outsourcerer task show $tid --plan $_TASK_PLAN"
-    echo "$tid marked done by hand (no check was run)."
-    return 0
-  fi
+  if [ "$force" = 1 ]; then _review_force_done "$_TASK_PLAN" "$tid" "$result"; return $?; fi
   case "$prev" in
     running|failed) ;;
     verifying) die "$tid is already being checked (by plan run or another task done). Wait for it, then see: outsourcerer task show $tid --plan $_TASK_PLAN" ;;
@@ -1380,18 +1379,16 @@ _task_cli_done() {
       rc=1; why="review verdict checker is unavailable"
     fi
   fi
-  if [ "$rc" -eq 0 ]; then
+  if [ "$rc" -eq 0 ] || [ -n "${verdict:-}" ]; then
     _plan_lock "$_TASK_PLAN" || { _task_done_interrupted; }
-    # A review closed by hand binds to the build it approved, so a replacement build needs a new review.
-    local rtarget="" rhead=""
-    if [ "$(printf '%s' "$t" | _ft_jq -r '.require_verdict // false')" = true ] && declare -F _ff_review_target >/dev/null; then
-      rtarget="$(_ff_review_target "$t" "$(_task_list "$_TASK_PLAN")")"
-      [ -n "$rtarget" ] && rhead="$(_task_get "$_TASK_PLAN" "$rtarget" | _ft_jq -r '.head_sha // ""')"
+    if ! _review_manual_current "$_TASK_PLAN" "$tid" "$t"; then
+      _plan_unlock "$_TASK_PLAN"; trap - INT TERM HUP; _TASK_DONE_TID=""; return 1
     fi
+    [ "$rc" -eq 0 ] || _plan_unlock "$_TASK_PLAN"
+  fi
+  if [ "$rc" -eq 0 ]; then
     if ! FACTORY_EVENT_NOTE="$why" _task_done_update \
-         '.state = "done" | if $r != "" then .result = $r else . end
-          | if $rt != "" and (has("reviewed_head") | not) then .reviewed_head = $rh | .review_target = $rt else . end' \
-         --arg r "$result" --arg rt "$rtarget" --arg rh "$rhead" 2>/dev/null; then
+         '.state = "done" | if $r != "" then .result = $r else . end' --arg r "$result" 2>/dev/null; then
       _plan_unlock "$_TASK_PLAN"
       trap - INT TERM HUP; _TASK_DONE_TID=""
       die "$tid passed its check, but it was changed meanwhile (now $(_task_get "$_TASK_PLAN" "$tid" 2>/dev/null | _ft_jq -r '.state // "?"')), so it was left as is."

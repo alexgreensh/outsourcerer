@@ -79,13 +79,49 @@ lg_reviews() {
     && ok "review: --force does not override a started review" || bad "force skipped a started review ($rc $out)"
   mk_task t74 ship true; commit_in t74 lg-r3.txt a; lg_review t75 '["t74"]' "done"
   out="$(drv cmd_land t74 2>&1)"; rc=$?
-  [ "$rc" = 0 ] && ok "review: a finished review with no recorded commit still counts" || bad "older review ($rc $out)"
+  [ "$rc" != 0 ] && grep -qi 'fresh review' <<<"$out" && ! lg_on_main lg-r3.txt \
+    && ok "review: a finished review without a commit needs a fresh review" || bad "older review ($rc $out)"
   mk_task t76 ship true; commit_in t76 lg-r4.txt a
   jq -cn '{id:"t77",plan:"p",shape:"scout",state:"running",deps:["t76"],land_target:"t76"}' > "$PD/tasks/t77.json"
   jq -cn '{id:"t78",plan:"p",shape:"scout",state:"todo",deps:["t77"]}' > "$PD/tasks/t78.json"
   lg_review t79 '["t76","t78"]' todo
   out="$(drv cmd_land t76 2>&1)"; rc=$?
   [ "$rc" = 0 ] && ok "review: one that runs after the land step does not block it" || bad "post-land review blocks ($rc $out)"
+  lg_review_pair || bad "review pair setup failed"
+}
+
+lg_review_pair() {
+  local a b next lk pid n=0 out rc
+  mk_task t83 ship true; commit_in t83 lg-a.txt a
+  mk_task t81 ship true; commit_in t81 lg-b.txt b
+  a="$(git -C "$(wt_of t83)" rev-parse HEAD)"
+  b="$(git -C "$(wt_of t81)" rev-parse HEAD)"
+  drv _task_update p t83 '.state="done" | .head_sha=$h' --arg h "$a" || return 1
+  drv _task_update p t81 '.state="done" | .head_sha=$h' --arg h "$b" || return 1
+  lg_review t82 '["t83","t81"]' done
+  drv _task_update p t82 '.reviewed_heads={t83:$a,t81:$b}' --arg a "$a" --arg b "$b" || return 1
+
+  # Hold the real merge queue until the first review check has passed.
+  lk="$(drv _land_lock_dir "$REPO")" || return 1
+  mkdir -p "$lk" || return 1
+  printf '%s %s\n' "$$" "$(drv _pid_start_identity "$$")" > "$lk/owner"
+  OSRC_LAND_LOCK_WAIT=60 drv cmd_land t83 --plan p > "$TMP/review-wait" 2>&1 & pid=$!
+  until grep -q 'waiting in the merge queue' "$TMP/review-wait"; do
+    kill -0 "$pid" 2>/dev/null && [ "$n" -lt 600 ] || break
+    sleep 0.1; n=$((n+1))
+  done
+  commit_in t81 lg-b.txt replacement
+  next="$(git -C "$(wt_of t81)" rev-parse HEAD)"
+  rm -f "$lk/owner"; rmdir "$lk"
+  wait "$pid"; rc=$?; out="$(cat "$TMP/review-wait")"
+  [ "$rc" != 0 ] && [[ "$out" == *"waiting in the merge queue"*t81*"$b"*"$next"*"outsourcerer plan run --plan p"* ]] \
+    && ! lg_on_main lg-a.txt && ok "review: a sibling moved while landing waited" || bad "queue review ($rc $out)"
+
+  drv _task_update p t81 '.head_sha=$h' --arg h "$next" || return 1
+  drv _task_update p t82 '.reviewed_heads.t81=$h' --arg h "$next" || return 1
+  out="$(drv cmd_land t83 --plan p 2>&1 && drv cmd_land t81 --plan p 2>&1)"; rc=$?
+  [ "$rc" = 0 ] && lg_on_main lg-a.txt && lg_on_main lg-b.txt \
+    && ok "review: both builds land when their commits match" || bad "matching pair ($rc $out)"
 }
 
 lg_time() {
