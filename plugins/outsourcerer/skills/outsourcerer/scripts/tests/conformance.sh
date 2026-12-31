@@ -494,7 +494,8 @@ if [ -n "${OSRC_TEST_BASH:-}" ]; then
     echo "test TMPDIR: $TMPDIR -> $_conf_tmp_real"
   fi
 fi
-_conf_tmux_dir="$(mktemp -d "${TMPDIR%/}/osrc-conf-tmux.XXXXXX")" || { echo "FAIL: mktemp for the tmux sandbox"; exit 1; }
+# Under /tmp on purpose: macOS refuses socket paths over 104 bytes and its TMPDIR takes 57 of them.
+_conf_tmux_dir="$(mktemp -d "$(cd /tmp && pwd -P)/osrc-ct.XXXXXX")" || { echo "FAIL: mktemp for the tmux sandbox"; exit 1; }
 [ -d "$_conf_tmux_dir" ] || { echo "FAIL: tmux sandbox missing"; exit 1; }
 # A PATH shim routes EVERY tmux call a suite makes — its own and the engine's — onto a private
 # named socket inside that suite's TMUX_TMPDIR, so kill-server can never reach the developer's
@@ -570,8 +571,8 @@ else
       t="${_par_order[$_l]}"
       _suite_path="$SCRIPT_DIR/$t.sh"; [ -f "$_suite_path" ] || _suite_path="$SCRIPT_DIR/$t.py"
       if [ -f "$_suite_path" ]; then
-        mkdir -p "$_conf_tmux_dir/$t"
-        ( export TMUX_TMPDIR="$_conf_tmux_dir/$t"
+        mkdir -p "$_conf_tmux_dir/$_l"   # a number keeps the socket path short
+        ( export TMUX_TMPDIR="$_conf_tmux_dir/$_l"
           _suite_out_at="$_par_dir/$t.live"   # a worker that dies leaves behind what its suite had printed
           _run_unit_suite_bounded "$_suite_path"
           printf '%s' "$_suite_out" > "$_par_dir/$t.out"

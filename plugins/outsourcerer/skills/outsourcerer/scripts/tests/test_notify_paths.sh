@@ -111,10 +111,12 @@ spend _osrc_event approval paidlane "paid lane" "rerun" spend; spend _osrc_event
 touch -t 202001010000 "$OSRC_HOME/notify/lanes/paidlane"; spend _osrc_event approval paidlane "paid lane" "rerun" spend
 [ "$(sent)" = 2 ] && ok "and again an hour later" || no "a refused lane is silent for ever: $(sent)"
 fresh 5e; t0="$(date +%s)"
-( OSRC_NOTIFY_TIMEOUT=1 OSRC_NOTIFY_CMD='trap "" TERM; while :; do sleep 1; done' ev approval G1 ) & p=$!
+( OSRC_NOTIFY_TIMEOUT=1 OSRC_NOTIFY_CMD='echo $$ > "$OSRC_HOME/stuck"; trap "" TERM; while :; do sleep 1; done' ev approval G1 ) & p=$!
 ( sleep 40; kill -KILL "$p" 2>/dev/null; pkill -KILL -P "$p" 2>/dev/null ) & k=$!
 wait "$p"; r=$?; kill "$k" 2>/dev/null; wait "$k" 2>/dev/null
 [ "$r" = 0 ] && [ $(( $(date +%s) - t0 )) -lt 35 ] && ok "a notifier that ignores TERM is killed ($(( $(date +%s) - t0 ))s)" || no "the notifier blocked its caller (rc $r)"
+p="$(cat "$OSRC_HOME/stuck" 2>/dev/null)"; sleep 0.3
+if [ -n "$p" ] && ! kill -0 "$p" 2>/dev/null; then ok "and it is really gone"; else no "the notifier is still running (pid ${p:-unknown})"; [ -z "$p" ] || kill -KILL "$p" 2>/dev/null; fi
 
 echo "=== M9: the notify lock has a holder ==="
 fresh 4; d="$OSRC_HOME/notify"; mkdir -p "$d"

@@ -4,6 +4,7 @@ All notable changes to the Outsourcerer plugin are documented here.
 
 ## Unreleased
 
+- **A stuck notification command is really stopped.** One that ignored the stop signal kept running in the background.
 - **A missing plan base stops the worker before launch.** The error names the branch. Only a plan without a named base can start from HEAD.
 - **Report-only tasks refuse write access.** A flow stage with `edit` or `yolo` and no shape gets its own worktree.
 - **A worker that cannot start for lack of process slots, memory or file descriptors keeps its try.** Confirmed refusals wait 30 seconds, then 60 seconds. The third puts the task on hold.

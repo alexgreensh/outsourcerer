@@ -158,16 +158,17 @@ _osrc_notify_stale_send() { # <file> -> 0 when its sender is gone or overran its
 _osrc_notify_send() { # <channel> <title> <body> <lane> <state> <kind>
   local np kp rc
   case "$1" in
-    cmd) ( OSRC_NOTIFY_LANE="$4" OSRC_NOTIFY_STATE="$5" OSRC_NOTIFY_KIND="$6" sh -c "$OSRC_NOTIFY_CMD" osrc-notify "$2" "$3" ) ;;
-    osascript) ( osascript -e 'on run argv' -e 'display notification (item 2 of argv) with title (item 1 of argv)' -e 'end run' "$2" "$3" ) ;;
-    notify-send) ( notify-send -a Outsourcerer -- "$2" "$3" ) ;;
+    cmd) OSRC_NOTIFY_LANE="$4" OSRC_NOTIFY_STATE="$5" OSRC_NOTIFY_KIND="$6" exec sh -c "$OSRC_NOTIFY_CMD" osrc-notify "$2" "$3" ;;
+    osascript) exec osascript -e 'on run argv' -e 'display notification (item 2 of argv) with title (item 1 of argv)' -e 'end run' "$2" "$3" ;;
+    notify-send) exec notify-send -a Outsourcerer -- "$2" "$3" ;;
     *) return 1 ;;
   esac </dev/null >/dev/null 2>&1 &
   np=$!
-  # The whole tree, and KILL for a notifier that ignores TERM: the caller waits for it.
+  # exec makes $np the notifier itself. At the limit KILL its whole tree at once, children first: after a
+  # TERM, one that ignores it would outlive this timer.
   ( sleep "$(_osrc_notify_n "${OSRC_NOTIFY_TIMEOUT:-}" 5)"
     kids=""; ! type _descendants >/dev/null 2>&1 || kids="$(_descendants "$np")"
-    kill $np $kids; sleep 1; kill -KILL $np $kids ) >/dev/null 2>&1 &
+    kill -KILL $kids $np ) >/dev/null 2>&1 &
   kp=$!
   wait "$np" 2>/dev/null; rc=$?
   kill "$kp" 2>/dev/null; wait "$kp" 2>/dev/null
