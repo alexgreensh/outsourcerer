@@ -28,6 +28,7 @@ import re
 import shutil
 import stat
 import sys
+import time
 
 home, action, lane = sys.argv[1:]
 if not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}", lane):
@@ -55,7 +56,17 @@ try:
         enter("remote")
         enter("checks")
         inspect(lane)
-        shutil.rmtree(lane)
+        for left in (2, 1, 0):   # a check still running can add a file meanwhile
+            try:
+                shutil.rmtree(lane)
+                break
+            except FileNotFoundError:
+                if not os.path.lexists(lane):
+                    break
+            except OSError:
+                if not left:
+                    raise
+            time.sleep(.2)
     elif action in ("proof", "reset"):
         enter("proof")
         enter(lane)

@@ -298,9 +298,9 @@ tick 1; ev="$(events)"
 grep -q '^EVENT failed deadrun .*check runner died' <<<"$ev" && [ "$(osrc_remote_state deadrun)" = failed ] && ok "dead check runner: EVENT failed naming it" || bad "dead runner not reported: $ev"
 lost="$TMP/lost.json"
 printf '{"check":{"head":"abcdefg","state":"running","ts":10,"pid":0}}' > "$lost"
-OSRC_CHECK_TIMEOUT=30 _osrc_lane_check_collect unlinked "$lost" 99
+OSRC_CHECK_TIMEOUT=30 _osrc_lane_check_collect unlinked "$lost" 129
 jq -e '.check.state=="running"' "$lost" >/dev/null && ok "unlinked runner has time to finish" || bad "premature expiry"
-OSRC_CHECK_TIMEOUT=30 _osrc_lane_check_collect unlinked "$lost" 100
+OSRC_CHECK_TIMEOUT=30 _osrc_lane_check_collect unlinked "$lost" 130
 jq -e '.check.state=="done" and .check.rc==125' "$lost" >/dev/null && ok "lost launch cannot wait forever" || bad "unlinked runner never expired"
 
 # ---- 11. queued item superseded by a newer push -------------------------------------------------------

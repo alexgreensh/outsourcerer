@@ -497,11 +497,12 @@ _osrc_lane_check_collect() { # <id> <json> <now>   (called under the lane lock)
     fi
     if [ "$grace" = 1 ]; then
       # No pid: the poller may have died between publishing running and linking the child.
-      # No start time to compare (Git Bash, or a check begun by an older version): trust the pid until the time limit.
+      # No start time to compare (Git Bash, or a check begun by an older version): trust the pid until the
+      # time limit, twice over: one run can hold the repo's own check and the lane's.
       case "$limit" in ''|*[!0-9]*) limit=900 ;; esac
       if jq -e --arg now "$3" --arg limit "$limit" '
         .check.ts | numbers | select(. <= ($now|tonumber))
-        | . + ($limit|tonumber) + 60 > ($now|tonumber)' "$f" >/dev/null; then return 0; fi
+        | . + 2 * ($limit|tonumber) + 60 > ($now|tonumber)' "$f" >/dev/null; then return 0; fi
       why="check runner could not be confirmed and recorded no result"
     fi
     if ! _osrc_lane_check_result "$rcfile" "$run"; then
@@ -834,8 +835,9 @@ _osrc_lane_rm() {
   _osrc_checks_safe "$id" || die "cannot safely remove checks for '$id'"
   _osrc_lock "$lk" || die "lane '$id' is busy, try again"
   [ -f "$(_osrc_lane_json "$id")" ] || { _osrc_unlock "$lk"; die "no lane '$id'"; }
-  _osrc_lane_cleanup checks "$id" || { _osrc_unlock "$lk"; die "cannot safely remove checks for '$id'"; }
+  # The record goes first: a check still running sees that its lane ended and leaves no result.
   rm -f "$(_osrc_lane_json "$id")" || { _osrc_unlock "$lk"; die "cannot remove lane '$id'"; }
+  _osrc_lane_cleanup checks "$id" || echo "lane $id: some check files stay in $OSRC_HOME/remote/checks/$id" >&2
   rm -rf "$OSRC_HOME/remote/$id.git" "$OSRC_HOME/remote/.ev/$id"
   rm -rf "$OSRC_HOME/cloud/$id.verify.git"   # the done check's scratch clone (lib/cloudrun.sh), ~70 MB
   rm -f "$OSRC_HOME/cloud/$id.done.sh"; ! type osrc_done_clear >/dev/null 2>&1 || { osrc_done_clear "$id" || echo "lane $id: done contract not cleared" >&2; }   # else a later done read re-clones it

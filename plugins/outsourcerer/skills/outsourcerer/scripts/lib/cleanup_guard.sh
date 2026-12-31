@@ -92,10 +92,10 @@ _osrc_branch_merged() {
     ref="${target:-$ref}"
     case "$ref" in
       ""|"refs/heads/$br") continue ;;
-      refs/remotes/*/"$br") remote="${ref#refs/remotes/}"; own+=("${remote%/"$br"}"$'\t'"$br") ;;
-      refs/remotes/*/main|refs/remotes/*/master) return 0 ;;
+      refs/remotes/*/"$br") remote="${ref#refs/remotes/}"; own=("${remote%/"$br"}"$'\t'"$br" ${own[@]+"${own[@]}"}) ;;   # its own name is asked first
       refs/remotes/*)
         ref="${ref#refs/remotes/}"; remote="${ref%%/*}"; name="${ref#*/}"
+        case "$name" in main|master) return 0 ;; esac
         head="$(git -C "$repo" symbolic-ref -q "refs/remotes/$remote/HEAD" 2>/dev/null)"
         [ "$head" != "refs/remotes/$ref" ] || return 0
         own+=("$remote"$'\t'"$name") ;;
@@ -103,7 +103,7 @@ _osrc_branch_merged() {
     esac
   done <<<"$rows"
   # A tracking ref can outlive the branch it followed. Ask the remote what it holds now, a few at most.
-  ssh="${GIT_SSH_COMMAND:-$(git -C "$repo" config core.sshCommand 2>/dev/null || echo ssh)} -oBatchMode=yes"
+  ssh="${GIT_SSH_COMMAND:-$(git -C "$repo" config core.sshCommand 2>/dev/null)}"; ssh="${ssh:-ssh} -oBatchMode=yes"
   for ref in ${own[@]+"${own[@]:0:3}"}; do
     remote="${ref%%$'\t'*}"; name="${ref#*$'\t'}"
     git -C "$repo" remote get-url -- "$remote" >/dev/null 2>&1 || continue

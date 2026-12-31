@@ -94,11 +94,11 @@ runner_match() {
   _osrc_jq_set "$f" --argjson pid "$$" --arg birth "$birth" '.check |= (.state="running"|.pid=$pid|.pid_start=$birth|del(.rc))'
   _osrc_lane_check_collect demo "$f" "$OSRC_NOW"
   jq -e '.check.state=="running"' "$f" >/dev/null || return 1
-  # A start time nobody can read (Git Bash, an older record) waits for the time limit, then ends.
+  # A start time nobody can read (Git Bash, an older record) waits for twice the time limit, then ends.
   _osrc_jq_set "$f" --argjson now "$OSRC_NOW" 'del(.check.pid_start)|.check.ts=$now'
   _osrc_lane_check_collect demo "$f" "$OSRC_NOW"
   jq -e '.check.state=="running"' "$f" >/dev/null || return 1
-  _osrc_lane_check_collect demo "$f" "$((OSRC_NOW + ${OSRC_CHECK_TIMEOUT:-900} + 61))"
+  _osrc_lane_check_collect demo "$f" "$((OSRC_NOW + 2 * ${OSRC_CHECK_TIMEOUT:-900} + 61))"
   jq -e '.check.state=="done" and .check.rc==125' "$f" >/dev/null
 }
 linked_home() {
@@ -109,6 +109,29 @@ linked_home() {
   { _osrc_checks_safe demo && _osrc_lane_cleanup checks demo && [ ! -e "$real/remote/checks/demo" ]; } || rc=1
   OSRC_HOME="$real"
   return "$rc"
+}
+busy_folder() {
+  fixture busy
+  mkdir -p "$OSRC_HOME/remote/checks/demo/run" || return 1
+  # The first tries fail the way an open file does on Windows. The lane still goes, with a note.
+  ( _osrc_lane_cleanup() { return 1; }; _osrc_lane_rm demo ) >"$root/busy.log" 2>&1 || return 1
+  [ ! -e "$f" ] && grep -q "some check files stay" "$root/busy.log" && grep -q "lane demo removed" "$root/busy.log" || return 1
+  fixture busy
+  ( _osrc_lane_rm demo ) >"$root/busy.log" 2>&1 && [ ! -e "$OSRC_HOME/remote/checks/demo" ]
+}
+came_back() {
+  fixture back
+  mkdir -p "${item%/*}"
+  local other=9999999999999999999999999999999999999999 st
+  for st in verdict queued; do
+    jq --arg s "$st" '.lane="demo"|.id="demo-1234567"|.state=$s|.stale=false' "$f" > "$item"
+    _osrc_review_supersede demo "$other"
+    jq -e '.stale' "$item" >/dev/null || return 1
+    _osrc_review_supersede demo "$head_sha"
+    jq -e --arg s "$st" '.state==$s and (.stale|not)' "$item" >/dev/null || return 1
+  done
+  # An empty lane record is unreadable, so its review is not current.
+  : > "$f"; [ -z "$(_osrc_review_items)" ]
 }
 prior_review() {
   fixture prior
@@ -187,6 +210,8 @@ check_case 'refuse linked proof parent' proof_parent
 check_case 'reused runner pid ends without a result' runner_reused
 check_case 'a live pid ends on a different start time, or at the limit without one' runner_match
 check_case 'a linked state home still works' linked_home
+check_case "a folder in use does not stop lane removal" busy_folder
+check_case "a branch that comes back to a reviewed commit gets its review back" came_back
 check_case 're-registration rejects old merge and can queue the same head' prior_review
 check_case 'an old merge sweep cannot close the replacement review' replace_during_sweep
 check_case 'unregistered evidence counts only on an unregistered lane' legacy

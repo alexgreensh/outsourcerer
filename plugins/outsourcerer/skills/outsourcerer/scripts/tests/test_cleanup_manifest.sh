@@ -409,6 +409,12 @@ bm() { OSRC_SOURCED=1 bash -c '. "'"$SRC"'" >/dev/null 2>&1; _osrc_branch_merged
 git init -q --bare "$TMP/br-remote" && git -C "$BR" remote add origin "$TMP/br-remote" && git -C "$BR" push -q origin "$FEAT:refs/heads/feat"
 [ "$(bm "$BR" outsourcerer/wt-lo)" = "rc=0" ] \
   && ok "base held by a remote-tracking ref still preserves the branch" || bad "remote-held base not accepted"
+# A deleted branch leaves its tracking ref behind, and "feat/main" is a branch, not the main one.
+git -C "$BR" update-ref -d refs/remotes/origin/feat; git --git-dir="$TMP/br-remote" update-ref -d refs/heads/feat
+git -C "$BR" update-ref refs/remotes/origin/feat/main "$FEAT"
+[ "$(bm "$BR" outsourcerer/wt-lo)" = "rc=1" ] \
+  && ok "a tracking ref named feat/main, gone from the remote, does not vouch" || bad "a deleted feat/main counted as the main branch"
+git -C "$BR" update-ref -d refs/remotes/origin/feat/main; git -C "$BR" push -q origin "$FEAT:refs/heads/feat"
 # Branch with a commit past the remote-held base is not preserved.
 ( cd "$BR/.outsourcerer/worktrees/wt-lo" && printf 'more\n' > more.txt && git add more.txt && git commit -qm more )
 [ "$(bm "$BR" outsourcerer/wt-lo)" = "rc=1" ] \

@@ -875,7 +875,7 @@ Publication replaces an obsolete item or empty reservation atomically. The
 reviewer writes `<item>.<registration>.VERDICT` for registered lanes and
 `<item>.VERDICT` otherwise, so late verdicts stay with the original review.
 
-<!-- machine: review; files: lib/review.sh; start: queued; final: closed superseded dropped -->
+<!-- machine: review; files: lib/review.sh; start: queued; final: closed dropped -->
 
 | From | Event | To | Code |
 |---|---|---|---|
@@ -890,9 +890,11 @@ reviewer writes `<item>.<registration>.VERDICT` for registered lanes and
 | needs-you | `review requeue` | queued | `cmd_review` |
 | needs-you | the head already merged | closed | `_osrc_review_sweep_merged` |
 | needs-you | the lane pushed a newer head | superseded | `_osrc_review_supersede` |
+| superseded | the branch moved back to this commit | queued | `_osrc_review_supersede` |
 | verdict | `review requeue`, or a MERGE that covered only part | queued | `_osrc_review_ingest` |
 
-- A push while `inflight` or `verdict` marks the item `stale`, so an old MERGE never counts for a new head.
+- A push while `inflight` or `verdict` marks the item `stale`, so an old MERGE never counts for a new head. If the branch
+  moves back to that commit, the mark is cleared and its review counts again.
 
 ## Cloud start
 
@@ -951,7 +953,7 @@ log and result under `remote/checks/<id>/`.
 The run name includes the registration. Only pre-existing lanes without a registration
 read the old head-based result, until their next check starts. A recorded pid
 must match its saved UTC start time. If no pid was saved, allow a late
-result for the check timeout (default 900 seconds) plus 60 seconds. Expiry records a failure
+result for the check timeout (default 900 seconds) twice, since a run can hold two checks, plus 60 seconds. Expiry records a failure
 without signaling or relaunching an unidentified process. Only a current passing head queues review.
 
 <!-- machine: remote_check; files: lib/remote.sh; start: absent; final: done -->
@@ -965,7 +967,7 @@ without signaling or relaunching an unidentified process. Only a current passing
 | running | A new READY push starts a separate check, retiring the previous run | running | `_osrc_lane_check_start` |
 | running | Pass, failure, timeout, canceled runner or invalid result | done | `_osrc_lane_check_collect` |
 | running | No result and the recorded pid is gone or reused, record 125 | done | `_osrc_lane_check_collect` |
-| running | No result and no start time to compare: wait for the time limit plus a minute, then record 125 | done | `_osrc_lane_check_collect` |
+| running | No result and no start time to compare: wait for twice the time limit plus a minute, then record 125 | done | `_osrc_lane_check_collect` |
 | running | Crash before pid saved, missing result past grace or damaged timestamp without pid | done | `_osrc_lane_check_collect` |
 | running | Removed before setup or proof publication, ownership check fails | absent | `_osrc_lane_owns_check` |
 | running | Removed during execution, the runner sees its folder gone and stops its own group | absent | `_osrc_lane_check_run` |

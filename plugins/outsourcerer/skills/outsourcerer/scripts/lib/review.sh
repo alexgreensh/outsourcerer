@@ -111,9 +111,10 @@ _osrc_review_items() { # [json] otherwise print paths
   [ -e "${1:-}" ] || return 0
   set -- "$OSRC_HOME"/remote/*.json "$@"
   [ -f "$1" ] || shift
+  for p in "$@"; do [ -s "$p" ] || { mode="$mode-each"; break; }; done   # jq reads an empty record as no record
   # Read the registrations first. Fall back to individual reads on a torn
   # record so one damaged file cannot hide another lane's queue.
-  if output="$(jq -nrc --arg mode "$mode" '
+  if [ "$mode" = "${mode%-each}" ] && output="$(jq -nrc --arg mode "$mode" '
     foreach inputs as $r ({};
       (input_filename | gsub("\\\\"; "/")) as $path |
       if ($path | split("/")[-2])=="items" then
@@ -125,7 +126,7 @@ _osrc_review_items() { # [json] otherwise print paths
   else
     for p in "$OSRC_HOME"/review/items/*.json; do
       _osrc_review_current "$p" || continue
-      if [ "$mode" = json ]; then jq -c objects "$p"; else printf '%s\n' "$p"; fi
+      if [ "${mode%-each}" = json ]; then jq -c objects "$p"; else printf '%s\n' "$p"; fi
     done
   fi
   return 0
@@ -211,8 +212,12 @@ _osrc_review_supersede() { # <lane> <new-head>
   local lane="$1" new="$2" p st h
   for p in $(_osrc_review_items); do
     [ "$(jq -r .lane "$p")" = "$lane" ] || continue
-    h="$(jq -r .head "$p")"; [ "$h" != "$new" ] || continue
-    st="$(jq -r .state "$p")"
+    h="$(jq -r .head "$p")"; st="$(jq -r .state "$p")"
+    if [ "$h" = "$new" ]; then   # the branch came back to a commit it had left: that review counts again
+      case "$(jq -r '.stale_by // ""' "$p")" in ''|null) continue ;; esac
+      _osrc_jq_set "$p" '.stale=false | .stale_by="" | if .state=="superseded" then .state="queued" else . end'
+      continue
+    fi
     case "$st" in
       queued) _osrc_jq_set "$p" --arg by "$new" '.state="superseded" | .stale=true | .stale_by=$by' ;;
       inflight|verdict) _osrc_jq_set "$p" --arg by "$new" '.stale=true | .stale_by=$by' ;;
