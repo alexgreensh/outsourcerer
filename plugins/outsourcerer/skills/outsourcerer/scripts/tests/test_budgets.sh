@@ -101,9 +101,15 @@ case "$*" in
   *commits*)
     echo poll >> "$OSRC_HOME/calls"
     if [ -f "$OSRC_HOME/limited" ]; then echo "HTTP 429 $GH_TOKEN" >&2; exit 1; fi
-    if [ -f "$OSRC_HOME/ready" ]; then echo '{"sha":"def","commit":{"message":"READY"}}'
+    if [ -f "$OSRC_HOME/pair" ]; then echo '{"sha":"def","files":[{"filename":"one.RESULT"}]}'
+    elif [ -f "$OSRC_HOME/ready" ]; then echo '{"sha":"def","commit":{"message":"READY"}}'
     else echo '{"sha":"abc"}'; fi ;;
-  *contents*) echo result >> "$OSRC_HOME/calls"; printf 'RESULT\nrc=1\n' ;;
+  *git/trees*)
+    if [ -f "$OSRC_HOME/tree-error" ]; then echo 'HTTP 500' >&2; exit 1; fi
+    printf 'one.READY\none.RESULT\n' ;;
+  *contents*) echo result >> "$OSRC_HOME/calls"
+    if [ -s "$OSRC_HOME/read-error" ]; then cat "$OSRC_HOME/read-error" >&2; exit 1; fi
+    printf 'RESULT\nrc=1\n' ;;
   *) exit 1 ;;
 esac
 STUB
@@ -129,6 +135,57 @@ STUB
   jq -e '.head=="def" and .head_ready==false and .result_rc=="1"' "$OSRC_HOME/remote/one.json" >/dev/null
   [ "$(cat "$OSRC_HOME/calls")" = $'poll\npoll\npoll\nresult' ]
   echo 'PASS deferred RESULT rechecked after reset'
+  (
+    lane="$OSRC_HOME/remote/one.json"
+    _osrc_lane_check_and_enqueue() { touch "$root/queued"; }
+    _osrc_review_item_exists_for_lane() { return 0; }
+    OSRC_REVIEW_REREVIEW_ANY=1
+    _osrc_jq_set "$lane" '.head="abc" | .result_rc=""'
+    for error in 'HTTP 500' 'timed out' 'HTTP 422'; do
+      echo "$error" > "$OSRC_HOME/read-error"
+      _osrc_lane_poll one force
+      jq -e '.head=="abc" and .err_count>0' "$lane" >/dev/null
+      [ ! -e "$root/queued" ]
+    done
+    touch "$OSRC_HOME/pair" "$OSRC_HOME/tree-error"
+    _osrc_lane_poll one force
+    jq -e '.head=="abc" and .err_count>0' "$lane" >/dev/null
+    rm "$OSRC_HOME/tree-error"
+    echo 'HTTP 404' > "$OSRC_HOME/read-error"
+    _osrc_lane_poll one force
+    jq -e '.head=="abc" and .err_count>0' "$lane" >/dev/null
+    [ ! -e "$root/queued" ]
+    : > "$OSRC_HOME/read-error"
+    _osrc_lane_poll one force
+    jq -e '.head=="def" and .result_rc=="1" and .err_count==0' "$lane" >/dev/null
+    [ ! -e "$root/queued" ]
+    rm "$OSRC_HOME/pair"
+    _osrc_jq_set "$lane" '.head="abc"'
+    echo 'HTTP 404' > "$OSRC_HOME/read-error"
+    _osrc_lane_poll one force
+    [ -e "$root/queued" ]
+    jq -e '.head=="def" and .head_ready' "$lane" >/dev/null
+  )
+  echo 'PASS unreadable results retry, only an absent result permits review'
+  (
+    . lib/handin_local.sh
+    lane="$OSRC_HOME/remote/local.json"
+    git init -q -b work "$root/repo"
+    printf 'RESULT\nrc=2\n' > "$root/repo/local.RESULT"
+    git -C "$root/repo" add local.RESULT
+    git -C "$root/repo" -c user.name=test -c user.email=t@example.org commit -qm READY
+    jq -cn --arg repo "$root/repo" '{repo:$repo,url:"unused",transport:"git",branch:"work",
+      poll_branch:"old",ready_marker:"READY",head:"old"}' > "$lane"
+    _osrc_net() { if [ "$2" = ls-remote ]; then return 0; fi; "$@"; }
+    _osrc_lane_check_and_enqueue() { die "unreadable local result queued"; }
+    git() { if [ "$2" = show ]; then return 1; fi; command git "$@"; }
+    _osrc_lane_poll local force
+    jq -e '.head=="old" and .err_msg=="cannot read RESULT"' "$lane" >/dev/null
+    unset -f git
+    _osrc_lane_poll local force
+    jq -e '.head_src=="local" and .poll_branch=="work" and .result_rc=="2"' "$lane" >/dev/null
+  )
+  echo 'PASS local hand-in fetches the pending branch and retries an unreadable result'
   touch "$OSRC_HOME/limited"
   OSRC_NOW=11160
   _osrc_lane_poll one

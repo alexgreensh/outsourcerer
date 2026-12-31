@@ -229,6 +229,17 @@ def check(doc, scripts):
         states = {start} | final | {row[0] for row in table} | {row[2] for row in table}
         files = [scripts / f for f in head[2].split()]
         code = written(name, files)
+        required = {
+            "task": [("done", "done", "_review_revisions"), ("failed", "done", "_review_force_done")],
+            "landing": [("land_intent", "pending", "recover_sync")],
+            "lane": [("live", "live", "_osrc_lane_evidence_error")],
+            "account_reserve": [("protected", "protected", "_osrc_account_rank")],
+            "registry": [(s, s, "_osrc_session_relaunch_gated") for s in ("started", "running", "advisory")],
+        }
+        for before, after, handler in required.get(name, []):
+            if not any(src == before and dst == after and owner.strip("`") == handler
+                       for src, _, dst, owner in table):
+                problems.append(f"{name}: missing {before} -> {after} in {handler}")
         if name == "task":
             if not any(src == dst == "todo" and owner.strip("`") == "_plan_can_claim"
                        for src, _, dst, owner in table):

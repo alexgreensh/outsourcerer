@@ -169,14 +169,17 @@ EOF
 }
 
 _osrc_account_select() {
-  local name="${OSRC_ACCOUNT:-}" dir
+  local name="${OSRC_ACCOUNT:-}" dir reason
   if [ -z "$name" ]; then
-    name="$(_osrc_accounts | _osrc_account_choose)" || { _osrc_account_has_caps && die "no Claude account has known usage under the configured caps"; name=default; }
+    name="$(_osrc_accounts | _osrc_account_choose auto explain)" || {
+      _osrc_account_has_caps && die "${name:-no eligible Claude account to check against the configured caps}"
+      name=default
+    }
   fi
   dir="$(_osrc_account_dir "$name")" || die "unknown Claude account: $name"
   [ "$name" = default ] || [ -d "$dir" ] || die "Claude account directory does not exist: $dir"
   if _osrc_account_has_caps; then
-    printf '%s\t%s\n' "$name" "$dir" | _osrc_account_choose allow-metered >/dev/null || die "$(_osrc_account_refusal "$name" "$dir")"
+    reason="$(printf '%s\t%s\n' "$name" "$dir" | _osrc_account_choose allow-metered explain)" || die "${reason:-cannot check Claude account $name}"
   fi
   OSRC_ACCOUNT="$name"; OSRC_ACCOUNT_DIR="$dir"
   [ "$name" != default ] || OSRC_ACCOUNT_DIR=""
@@ -184,13 +187,11 @@ _osrc_account_select() {
 
 # Say which it is: a cap that was reached, or a reading that is missing.
 _osrc_account_refusal() {
-  local usage c5 c7
-  usage="$(_osrc_account_usage "$2")" || usage='|'
-  c5="${usage%%|*}"; c7="${usage#*|}"
-  printf 'Claude account %s cannot start: 5-hour use %s, weekly use %s, configured cap %s. ' "$1" \
-    "${c5:-unknown}${c5:+%}" "${c7:-unknown}${c7:+%}" "$(_osrc_cap_specs_for cc | tr '\n' ' ' | sed 's/ *$//')"
-  if [ -z "$c5$c7" ]; then printf 'No usage reading from the last 10 minutes: send any message in a Claude Code session, then retry'
-  else printf 'Raise a cap with: lane cap cc "weekly<=N"'; fi
+  local label=weekly
+  [ "$2" != claude5h ] || label=5-hour
+  printf 'Claude account %s cannot start: %s use %s, configured cap %s. ' "$1" "$label" "${3:-unknown}${3:+%}" "$4"
+  if [ -z "$3" ]; then printf 'No usage reading from the last 10 minutes. Send a message in this account and retry.\n'
+  else printf 'Raise a cap with: lane cap cc "%s<=N"\n' "${4%%<=*}"; fi
 }
 
 _osrc_account_has_caps() {
@@ -247,11 +248,13 @@ _osrc_account_console() {
 
 # Prefer usable plan accounts, then approved paid accounts; spent accounts are last.
 _osrc_account_choose() {
-  _osrc_account_candidates "$@" | _osrc_account_rank "$(_osrc_limit_threshold)" "$(_osrc_reserve_read)"
+  local rows
+  rows="$(_osrc_account_candidates "$@")" || { printf '%s' "$rows"; return 1; }
+  _osrc_account_rank "$(_osrc_limit_threshold)" "$(_osrc_reserve_read)" <<<"$rows"
 }
 
 _osrc_account_candidates() {
-  local name dir usage c5 c7 spec meter window value cap bill
+  local name dir usage c5 c7 spec meter window value cap bill reasons="" found=0
   while IFS=$'\t' read -r name dir; do
     _osrc_account_name_valid "$name" || continue
     [ "$name" = default ] || [ -d "$dir" ] || continue
@@ -265,13 +268,19 @@ _osrc_account_candidates() {
       meter="${spec%%<=*}"; cap="${spec##*<=}"
       window="$(_osrc_cap_window cc "$meter" 2>/dev/null)" || continue
       case "$window" in claude5h) value="$c5" ;; claude7d) value="$c7" ;; *) continue ;; esac
-      [ -n "$value" ] && awk -v a="$value" -v b="$cap" 'BEGIN { exit !(a+0 < b+0) }' || allowed=0
+      [ -n "$value" ] && awk -v a="$value" -v b="$cap" 'BEGIN { exit !(a+0 < b+0) }' && continue
+      allowed=0
+      if [ "${2:-}" = explain ]; then
+        reasons="$reasons$(_osrc_account_refusal "$name" "$window" "$value" "$spec")"$'\n'
+      fi
     done <<EOF
 $(_osrc_cap_specs_for cc)
 EOF
     [ "$allowed" = 1 ] || continue
+    found=1
     printf '%s|%s|%s|%s\n' "$name" "$bill" "$c5" "$c7"
   done
+  if [ "$found" = 0 ]; then printf '%s' "$reasons"; return 1; fi
 }
 
 osrc_lane_summary() {

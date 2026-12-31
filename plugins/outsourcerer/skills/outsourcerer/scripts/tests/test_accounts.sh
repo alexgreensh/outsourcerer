@@ -64,6 +64,11 @@ _osrc_cap_valid() { case "$1" in weekly\<\=*|5h\<\=*) return 0 ;; *) return 1 ;;
 _osrc_cap_window() { case "$2" in weekly) echo claude7d ;; 5h) echo claude5h ;; *) return 1 ;; esac; }
 _osrc_cap_specs_for() { printf '%s\n' "${TEST_CAP:-}"; }
 . "$ROOT/lib/accounts.sh"
+for partial in '5|' '|5'; do
+  held="default|subscription|$partial"
+  [ "$(printf '%s\n' "$held" 'hat|subscription|91|91' | _osrc_account_rank 95 default)" = hat ] || exit 1
+  [ "$(printf '%s\n' "$held" | _osrc_account_rank 95 default)" = default ] || exit 1
+done
 . "$ROOT/lib/leanlaunch.sh"
 MODEL_EXPLICIT=0; EFFORT=''; OSRC_ACCOUNT_DIR="$OSRC_HOME/a"
 _cc_effort_flag() { :; }
@@ -111,10 +116,24 @@ printf '{"timestamp":%s999,"seven_day":{"used_percentage":78}}\n' "$now" > "$OSR
 [ "$(_osrc_account_usage "$OSRC_HOME/b")" = '|78' ] || { echo 'FAIL: a reading written this second was ignored'; exit 1; }
 [ "$(printf 'hat\t%s\n' "$OSRC_HOME/b" | _osrc_account_choose allow-metered)" = hat ]
 TEST_CAP='weekly<=70'
-[[ "$(_osrc_account_refusal hat "$OSRC_HOME/b")" == *'weekly use 78%, configured cap weekly<=70'*'Raise a cap'* ]] || { echo 'FAIL: a reached cap is not named'; exit 1; }
+refusal() (
+  die() { echo "$*" >&2; exit 1; }
+  _osrc_accounts() { printf 'hat\t%s/b\n' "$OSRC_HOME"; }
+  OSRC_ACCOUNT="$1"
+  _osrc_account_select
+)
+[[ "$(refusal hat 2>&1 || :)" == *'weekly use 78%, configured cap weekly<=70'*'weekly<=N'* ]] || exit 1
+TEST_CAP='5h<=25'
+[[ "$(refusal hat 2>&1 || :)" == *'5-hour use unknown, configured cap 5h<=25'*'No usage reading'* ]] || exit 1
+printf '{"timestamp":%s000,"five_hour":{"used_percentage":30},"seven_day":{"used_percentage":5}}\n' "$now" > "$OSRC_HOME/b/token-optimizer/rate-limits.json"
+for account in '' hat; do
+  if reason="$(refusal "$account" 2>&1)"; then exit 1; fi
+  [[ "$reason" == *'5-hour use 30%, configured cap 5h<=25'*'5h<=N'* && "$reason" != *weekly* ]] || exit 1
+done
+TEST_CAP='weekly<=70'
 printf '{"timestamp":%s000,"seven_day":{"used_percentage":78}}\n' "$((now + 60))" > "$OSRC_HOME/b/token-optimizer/rate-limits.json"
 if _osrc_account_usage "$OSRC_HOME/b"; then echo 'FAIL: a reading from the future was accepted'; exit 1; fi
-[[ "$(_osrc_account_refusal hat "$OSRC_HOME/b")" == *'No usage reading'* ]] || { echo 'FAIL: a missing reading is not named'; exit 1; }
+[[ "$(refusal hat 2>&1 || :)" == *'No usage reading'* ]] || exit 1
 unset -f date
 printf '{"timestamp":%s000,"seven_day":{"used_percentage":1}}\n' "$now" > "$OSRC_HOME/b/token-optimizer/rate-limits.json"
 printf 'PASS: a reading written this second counts, and a refusal says why\n'
@@ -218,7 +237,7 @@ if /bin/bash "$CLI" --osrc-preflight-internal run -m fable --account work --fore
 grep -q 'spend gate' "$OSRC_HOME/helper"
 printf '{}\n' > "$HOME/.claude/settings.json"
 if /bin/bash "$CLI" --osrc-preflight-internal run -m fable --account hat --cap '5h<=25' --foreground hello >"$OSRC_HOME/forcecap" 2>&1; then exit 1; fi
-grep -q 'configured cap' "$OSRC_HOME/forcecap"
+grep -q '5-hour use 30%, configured cap 5h<=25.*5h<=N' "$OSRC_HOME/forcecap"
 if /bin/bash "$CLI" --osrc-preflight-internal run -m fable --account missing --foreground hello >"$OSRC_HOME/missing" 2>&1; then exit 1; fi
 grep -q 'unknown Claude account' "$OSRC_HOME/missing"
 (cd "$HOME" && OSRC_NO_AUTODETACH=1 /bin/bash "$CLI" run -m fable --account hat --spend-ok --cloud-ack --foreground hello >"$OSRC_HOME/run" 2>&1)

@@ -172,18 +172,20 @@ _osrc_repo_resolve() { # <repo-arg-or-empty>
   return 1
 }
 
-_osrc_lane_fetch_url() { # <lane-json> -> URL git can fetch
-  local t u
+_osrc_lane_fetch_url() { # <lane-json> [source] -> URL git can fetch
+  local t u source="${2-}"
   t="$(jq -r '.transport' "$1")"; u="$(jq -r '.url' "$1")"
+  [ "$#" -ge 2 ] || source="$(jq -r '.head_src // ""' "$1")"
   # the head was read from the lane's local clone (not pushed yet): fetch it from there
-  if [ "$(jq -r '.head_src // ""' "$1")" = local ] && type _osrc_lane_local_repo >/dev/null 2>&1 && u="$(_osrc_lane_local_repo "$1")"; then printf '%s' "$u"; return 0; fi
+  if [ "$source" = local ] && type _osrc_lane_local_repo >/dev/null 2>&1 && u="$(_osrc_lane_local_repo "$1")"; then printf '%s' "$u"; return 0; fi
   if [ "$t" = gh ]; then printf 'https://github.com/%s.git' "$u"; else printf '%s' "$u"; fi
 }
 
 # Fetch the lane branch into a per-lane bare cache; prints the cache dir. rc!=0 on failure.
-_osrc_lane_cache() { # <id> <lane-json>
+_osrc_lane_cache() { # <id> <lane-json> [pending-branch source]
   local c="$OSRC_HOME/remote/$1.git" url b
-  url="$(_osrc_lane_fetch_url "$2")"; b="$(jq -r '.poll_branch // .branch' "$2")"
+  if [ "$#" -eq 4 ]; then url="$(_osrc_lane_fetch_url "$2" "$4")"; b="$3"
+  else url="$(_osrc_lane_fetch_url "$2")"; b="$(jq -r '.poll_branch // .branch' "$2")"; fi
   [ -d "$c" ] || git init -q --bare "$c" 2>/dev/null || return 1
   _osrc_net git --git-dir="$c" fetch -q --no-tags "$url" "+refs/heads/$b:refs/heads/lane" 2>>"$OSRC_HOME/remote/$1.fetch.err" || return 1
   printf '%s' "$c"
@@ -237,6 +239,17 @@ _osrc_lane_poll_ok() { # <lane> <json> <now> <head> <branch> <source>
   fi
 }
 
+# Keep the old head until every lookup for the new tip has succeeded.
+_osrc_lane_evidence_error() {
+  local kind=net
+  [ "$1" != 75 ] || return 75
+  if [ "$transport" = gh ]; then
+    kind="$(_osrc_gh_err_kind "$2")"
+    [ "$kind" != missing ] || kind=net
+  fi
+  _osrc_lane_poll_err "$id" "$f" "$now" "$kind" "$2"
+}
+
 _osrc_lane_poll_locked() { # <id> <json> <now> [background|force]
   local id="$1" f="$2" now="$3" transport branch url prev head="" msg="" err="" out rc=0 kind="" ready=false
   local marker names cache sha7
@@ -287,19 +300,18 @@ _osrc_lane_poll_locked() { # <id> <json> <now> [background|force]
   if type _osrc_lane_local_tip >/dev/null 2>&1 && ltip="$(_osrc_lane_local_tip "$f" "$prim" "$head")"; then
     head="$ltip"; branch="$prim"; transport=git
   fi
-  # A new GitHub head is pending until its tree and RESULT reads have a turn.
-  if [ "$transport" != gh ] || [ -z "$head" ] || [ "$head" = "$prev" ]; then
+  if [ -z "$head" ] || [ "$head" = "$prev" ]; then
     _osrc_lane_poll_ok "$id" "$f" "$now" "$head" "$branch" "${ltip:+local}"
+    return 0
   fi
-  [ -n "$head" ] && [ "$head" != "$prev" ] || return 0
 
   # head moved: find the commit message and READY evidence for the NEW tip
   if [ "$transport" != gh ]; then
-    cache="$(_osrc_lane_cache "$id" "$f")" || { _osrc_lane_poll_err "$id" "$f" "$now" net "fetch of $branch failed: $(tail -1 "$OSRC_HOME/remote/$id.fetch.err" 2>/dev/null)"; return 0; }
-    msg="$(git --git-dir="$cache" log -1 --format=%B "$head" 2>/dev/null)"
+    cache="$(_osrc_lane_cache "$id" "$f" "$branch" "${ltip:+local}")" || { _osrc_lane_poll_err "$id" "$f" "$now" net "fetch of $branch failed: $(tail -1 "$OSRC_HOME/remote/$id.fetch.err" 2>/dev/null)"; return 0; }
+    msg="$(git --git-dir="$cache" log -1 --format=%B "$head" 2>/dev/null)" || { _osrc_lane_evidence_error 1 "cannot read commit"; return; }
     # files the TIP COMMIT added or changed (not the whole tree): a READY file committed once must not
     # make every later push READY. The gh path gets the same list from the commits response (.files).
-    names="$(git --git-dir="$cache" diff-tree --no-commit-id --name-only -r --root "$head" 2>/dev/null)"
+    names="$(git --git-dir="$cache" diff-tree --no-commit-id --name-only -r --root "$head" 2>/dev/null)" || { _osrc_lane_evidence_error 1 "cannot read changed paths"; return; }
   fi
   if _osrc_msg_ready "$msg" "$marker" || grep -qxE "$marker|$id\\.$marker" <<<"$names"; then
     ready=true
@@ -310,8 +322,10 @@ _osrc_lane_poll_locked() { # <id> <json> <now> [background|force]
   local tree=""
   if [ "$ready" != true ] && grep -qxF -e "$id.READY" -e "$id.RESULT" <<<"$names"; then
     if [ "$transport" = gh ]; then
-      tree="$(_osrc_gh_read "$id" "$mode" "$now" "repos/$url/git/trees/$head" --jq '.tree[].path' 2>/dev/null)" || { [ "$?" != 75 ] || return 75; }
-    else tree="$(git --git-dir="$cache" ls-tree --name-only "$head" 2>/dev/null)"; fi
+      tree="$(_osrc_gh_read "$id" "$mode" "$now" "repos/$url/git/trees/$head" --jq '.tree[].path' 2>&1)" || { _osrc_lane_evidence_error "$?" "$tree"; return; }
+    else
+      tree="$(git --git-dir="$cache" ls-tree --name-only "$head" 2>/dev/null)" || { _osrc_lane_evidence_error 1 "cannot read tree"; return; }
+    fi
     grep -qxF "$id.READY" <<<"$tree" && grep -qxF "$id.RESULT" <<<"$tree" && ready=true
   fi
   # A READY head whose RESULT reports a failing rc is a failed lane, not one to review. The RESULT is
@@ -320,12 +334,27 @@ _osrc_lane_poll_locked() { # <id> <json> <now> [background|force]
   local rrc=""
   if [ "$ready" = true ]; then
     if [ "$transport" = gh ]; then
-      rrc="$(_osrc_gh_read "$id" "$mode" "$now" -H 'Accept: application/vnd.github.raw' "repos/$url/contents/$id.RESULT?ref=$head" 2>/dev/null)" || { [ "$?" != 75 ] || return 75; }
-    else rrc="$(git --git-dir="$cache" show "$head:$id.RESULT" 2>/dev/null)"; fi
+      rrc="$(_osrc_gh_read "$id" "$mode" "$now" -H 'Accept: application/vnd.github.raw' "repos/$url/contents/$id.RESULT?ref=$head" 2>"$f.err")" || rc=$?
+      err="$(cat "$f.err" 2>/dev/null)"; rm -f "$f.err"
+      if [ "$rc" != 0 ]; then
+        # A missing-file response cannot override positive evidence at this tip.
+        if [ "$rc" = 75 ] || { [ "$err" != "HTTP 404" ] && [ "$err" != "Not Found" ]; } ||
+           grep -qxF "$id.RESULT" <<<"$tree" ||
+           jq -e --arg file "$id.RESULT" 'any(.files[]?; .filename==$file and .status!="removed")' <<<"$out" >/dev/null; then
+          _osrc_lane_evidence_error "$rc" "$err"; return
+        fi
+        rrc=""
+      fi
+    else
+      tree="$(git --git-dir="$cache" ls-tree --name-only "$head" -- "$id.RESULT" 2>/dev/null)" || { _osrc_lane_evidence_error 1 "cannot locate RESULT"; return; }
+      if [ -n "$tree" ]; then
+        rrc="$(git --git-dir="$cache" show "$head:$id.RESULT" 2>/dev/null)" || { _osrc_lane_evidence_error 1 "cannot read RESULT"; return; }
+      fi
+    fi
     rrc="$(sed -n '2s/^rc=\([0-9][0-9]*\).*/\1/p' <<<"$rrc")"
     if [ -z "$rrc" ] || [ "$rrc" -eq 0 ] 2>/dev/null; then rrc=""; else ready=false; fi
   fi
-  [ "$transport" != gh ] || _osrc_lane_poll_ok "$id" "$f" "$now" "$head" "$branch" ""
+  _osrc_lane_poll_ok "$id" "$f" "$now" "$head" "$branch" "${ltip:+local}"
   sha7="${head:0:7}"
   _osrc_jq_set "$f" --arg head "$head" --arg msg "$(printf '%s' "$msg" | head -1 | cut -c1-160)" \
     --argjson now "$now" --argjson ready "$ready" --arg rrc "$rrc" \
@@ -335,12 +364,12 @@ _osrc_lane_poll_locked() { # <id> <json> <now> [background|force]
   if [ "$ready" = true ]; then
     _osrc_jq_set "$f" --argjson now "$now" --arg head "$head" '.ready_head=$head | .ready_ts=$now'
     _osrc_lane_check_and_enqueue "$id" "$f" "$head" "$now"
-  elif type _osrc_review_item_exists_for_lane >/dev/null 2>&1 \
+  elif [ -z "$rrc" ] && type _osrc_review_item_exists_for_lane >/dev/null 2>&1 \
        && [ "${OSRC_REVIEW_REREVIEW_ANY:-0}" = 1 ] && _osrc_review_item_exists_for_lane "$id"; then
     _osrc_lane_check_and_enqueue "$id" "$f" "$head" "$now"
   else
     # No check runs for a tip that is not READY: a review it already has counts again at once.
-    if type _osrc_review_item_known >/dev/null 2>&1 && _osrc_review_item_known "$id" "$head"; then
+    if [ -z "$rrc" ] && type _osrc_review_item_known >/dev/null 2>&1 && _osrc_review_item_known "$id" "$head"; then
       _osrc_jq_set "$f" --arg h "$head" '.review_due=$h'; _osrc_lane_review_pass "$id" "$f"
     fi
     if ! declare -F osrc_proof_observe >/dev/null; then :

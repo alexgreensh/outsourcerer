@@ -129,7 +129,11 @@ Drives a plan until it is finished or needs you. Each pass ("tick") does two thi
      - **transient** (a claimed worker that never appeared, network, rate limit, 429/5xx): same model, told it was not the work. A second
        transient failure in a row moves to the next model.
      - **model** (unknown model, empty answer, quota, auth, a launch the lane refused): next model.
-     - **too_big** (timeout, wedged, stalled, context or output limit): same model, told to finish and verify the
+     - **fixed_input** (the initial input exceeds the context window) retries only within budget
+       on an allowed fallback with spend approval and a larger known context window. If the
+       requested token count is known, the window must fit it. The task fails when there
+       is no eligible model or no retry left.
+     - **too_big** (timeout, wedged, stalled, growing conversation or output limit): same model, told to finish and verify the
        smallest piece it can and list the rest under OPEN ITEMS.
      - **too_big** twice in a row is held for you to re-plan (split the task, or answer to try once more), even on the
        last attempt. **model** twice in a row is held the same way while retries remain; out of retries it fails.
@@ -162,12 +166,15 @@ Drives a plan until it is finished or needs you. Each pass ("tick") does two thi
      `OSRC_FACTORY_REVIEW_ROUNDS` (default 3) holds the reviewer for the captain and writes a pending record at
      `$OSRC_HOME/plans/<plan>/escalations/<reviewer-tid>-r<round>.json`, one per round. `task release <reviewer> --answer "..."` runs the
      round and stamps the newest record `"approved": true` with the answer. "pending" means not released for a redo.
-   - A launch failure counts as a failed attempt and is retried within the task's `retries`.
+   - A disk refusal before launch returns the task to todo with its attempt restored.
+     Other confirmed resource refusals with no linked job restore the attempt and delay
+     the next launch by 30 seconds, then 60 seconds. A third consecutive refusal holds the task.
+     A missing program fails without automatic retry. Other launch failures use the retry budget.
    - A brief too thin to act on is held before any worker starts, without using an attempt: a task with no prompt
      or title, or a hand-added ship task (not a flow stage) with no spec, no check, no dependency and no captain's
      answer. Release it with the missing detail as the answer.
    - Model: a flow task keeps its stage's model list (`fallback`). At dispatch a model now on the exclude list is
-     skipped for the next allowed one; each retry moves to the next allowed model.
+     skipped for the next allowed one. The failure class determines whether a retry changes models.
    - A decision or land that finishes in a pass frees its dependents in the same pass.
    - Past `--max-minutes`, no new check, land or launch starts.
 
@@ -293,8 +300,10 @@ excluded the task gets no model and the router picks (which also respects the li
   verdicts are ambiguous and hold the reviewer for you. A line containing both PASS and FAIL is ambiguous.
   - FAIL: the build it reviewed (its one ship dependency) goes back in line with the reviewer's reason in its brief
     (and its previous branch to start from), counted against that build's `retries`; then the review runs again.
-  - A reviewer records the build revision in `reviewed_head`. Changing the build's `head_sha`
-    resets that reviewer to todo; an approval of the old revision cannot authorize the new one.
+  - On claim, the reviewer saves each direct ship dependency's commit in `reviewed_heads`,
+    keyed by task id. A single build also gets `review_target` and `reviewed_head`.
+    A changed commit returns the reviewer to todo without spending a review round.
+    Cleaning up a merged branch and worktree leaves the completed review in place.
   - Budget used up (or no single build to redo): the reviewer is held with the commands:
     accept anyway `task done tV --force --plan p`, one more redo `task release tV --answer "<what to fix>" --plan p`
     (your answer goes into the build's brief), or stop `task cancel tV --plan p`.
@@ -325,7 +334,7 @@ all active plans; a plan whose finished marker is newer than its tasks is not ev
 ## Extra task fields (written by flows, kept by the task store)
 
 `hold_after_deps`, `gate`, `land_target`, `require_verdict`, `fallback`, `independent`, `judge`, `judge_family_note`, plus the scheduler's own bookkeeping
-(`verdict_failed`, `reviewed_head`, `prompt_orig`, `attempt_base`, `land_attempts`, `land_started_at`,
+(`verdict_failed`, `reviewed_heads`, `review_target`, `reviewed_head`, `prompt_orig`, `attempt_base`, `land_attempts`, `land_started_at`,
 `land_error`, `land_error_at`, `verifying_at`, `verifying_pid`, `verifying_start`); it reads the task store's
 `claimed_at`, `attempt_token` and `launch_failed` when present. Tasks are created through the task store's
 `_task_new`, in stage order (deps always exist first). See the header of `factory-flow.sh`.

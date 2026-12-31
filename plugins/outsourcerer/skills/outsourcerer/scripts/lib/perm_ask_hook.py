@@ -133,7 +133,47 @@ def commands(text):
     yield words
 
 
+CAT_DOCUMENT = re.compile(
+    r"""[ \t]*(?:/[\w./-]+/)?cat[ \t]*(?:>>?[ \t]*[\w./-]+[ \t]*)?"""
+    r"""<<(-?)[ \t]*(?:'([^'\n]+)'|"([^"\\\n]+)"|\\(\w+))"""
+    r"""[ \t]*(?:>>?[ \t]*[\w./-]+[ \t]*)?(?:#[^\n]*)?\n"""
+)
+
+
+def literal_documents(text):
+    # Only discard complete quoted input to cat. Shell input, pipelines and
+    # expanding documents still need inspection, including substitutions.
+    if "<<" not in text:
+        return text
+    parts = []
+    pos = 0
+    while pos < len(text):
+        header = CAT_DOCUMENT.match(text, pos)
+        if header:
+            tabs, single, double, escaped = header.groups()
+            delimiter = re.escape(single or double or escaped)
+            end = re.compile(r"^" + (r"\t*" if tabs else "") + delimiter + r"$", re.M).search(text, header.end())
+            if end:
+                parts.append("cat\n")
+                pos = end.end() + 1
+                continue
+        # Skip whole quoted words, even across lines. A line inside an argument
+        # cannot introduce a document. Leave ambiguous redirections intact.
+        for token in SHELL.finditer(text, pos):
+            if token[1] and token[0].endswith("\n"):
+                if "<<" in text[pos:token.start()]:
+                    return "".join(parts) + text[pos:]
+                parts.append(text[pos:token.end()])
+                pos = token.end()
+                break
+        else:
+            parts.append(text[pos:])
+            break
+    return "".join(parts)
+
+
 def check(text):
+    text = literal_documents(text)
     # A substitution contributes a word to the outer command. Inspect its body
     # separately, including when double quotes hide it from the outer lexer.
     bodies = []

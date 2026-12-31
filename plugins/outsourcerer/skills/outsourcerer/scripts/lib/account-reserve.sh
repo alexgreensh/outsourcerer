@@ -33,7 +33,7 @@ _osrc_account_rank() {
       }
       if ($2 != "subscription" || reserve == "off") next
       if ("@" $1 == "@" reserve) {
-        held = $1; held_rank = rank; healthy = known && used < 85
+        held = $1; held_rank = rank; healthy = ($3 != "" && $4 != "" && used < 85)
       } else {
         if (!known || used < 90) all_low = 0
         if (better(rank, $4, other_rank, other_week)) {

@@ -33,6 +33,19 @@ _osrc_session_lane() {
 # relaunch exactly like a session start, then relaunch. A refusal dies before the
 # pane is touched.
 _osrc_session_relaunch_gated() {
+  local OSRC_ACCOUNT="" OSRC_ACCOUNT_DIR=""
+  case "$2" in
+    cc|claude)
+      _session_account_restore "$1" || {
+        echo "session relaunch: cannot resolve the original account for $1. The pane is still running." >&2
+        return 1
+      }
+      # Keep the relaunching shell's config out of the billing check.
+      local CLAUDE_CONFIG_DIR="$OSRC_ACCOUNT_DIR"
+      if [ -n "$OSRC_ACCOUNT_DIR" ] && [ "${OSRC_CLAUDE_SESSIONS_DIR:-}" = "$HOME/.claude/sessions" ]; then
+        local OSRC_CLAUDE_SESSIONS_DIR="$OSRC_ACCOUNT_DIR/sessions"
+      fi ;;
+  esac
   [ -n "${OSRC_SPEND_NEXT:-}" ] || OSRC_SPEND_NEXT="$(_osrc_q "$0") --spend-ok session control relaunch"
   _osrc_spend_gate "$(_osrc_session_lane "$2")" "$3" "$2" "session relaunch (a new process; consent covers one command)" || return 1
   _session_control_relaunch "$@"

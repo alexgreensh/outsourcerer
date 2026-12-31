@@ -37,6 +37,8 @@ type -t _session_current_generation >/dev/null || { echo "FAIL: _session_current
 # ---------------------------------------------------------------------------
 # (b) first, with the real registry functions.
 _pid_start_identity() { printf 'Mon Jan 1 00:00:00 2024\n'; }
+tmux() { return 1; }
+OSRC_CC_SPAWN_PROBE_TICKS=0
 SESSION_NAME=gen-test
   [ "$(_session_current_generation gen-test)" = 1 ] && ok "no start record: generation defaults to 1" || bad "default generation is [$(_session_current_generation gen-test)]"
   _session_registry_append start cc opus high started launch "" 3 || bad "could not seed a generation-3 start record"
@@ -48,6 +50,45 @@ SESSION_NAME=gen-test
     || bad "effort record stamped model_generation=$last_gen over a generation-3 session"
 
 # ---------------------------------------------------------------------------
+account_relaunch() (
+  SESSION_NAME=account-test
+  OSRC_ACCOUNT=work; OSRC_ACCOUNT_DIR="$HOME/work account"
+  mkdir -p "$OSRC_ACCOUNT_DIR" "$HOME/other"
+  printf 'work\t%s\n' "$OSRC_ACCOUNT_DIR" > "$OSRC_HOME/claude-accounts"
+  _session_registry_append start cc opus "" started launch || return 1
+  unset OSRC_ACCOUNT OSRC_ACCOUNT_DIR
+  CLAUDE_CONFIG_DIR="$HOME/other"
+  _osrc_spend_gate() { [ "$OSRC_ACCOUNT" = work ] && [ "$OSRC_ACCOUNT_DIR" = "$HOME/work account" ]; }
+  _session_control_relaunch() { echo called >> "$TMUX_LOG"; _session_relaunch_command "$2" "$3" "$4"; }
+  launch="$(_osrc_session_relaunch_gated "$SESSION_NAME" cc opus "")" || return 1
+  [[ "$launch" == *"CLAUDE_CONFIG_DIR=$(_osrc_q "$HOME/work account") claude"* ]] || return 1
+  mkdir -p "$HOME/bin"
+  printf '#!/bin/bash\nprintf "%%s" "$CLAUDE_CONFIG_DIR"\n' > "$HOME/bin/claude"
+  chmod +x "$HOME/bin/claude"
+  [ "$(PATH="$HOME/bin:$PATH" bash -c "$launch")" = "$HOME/work account" ] || return 1
+  _session_registry_append effort cc opus high advisory advisory || return 1
+  _osrc_session_relaunch_gated "$SESSION_NAME" cc opus high >/dev/null || return 1
+  : > "$TMUX_LOG"
+  _osrc_spend_gate() { return 0; }
+  for dir in "$HOME/other" ""; do
+    printf 'work\t%s\n' "$dir" > "$OSRC_HOME/claude-accounts"
+    reason="$(_osrc_session_relaunch_gated "$SESSION_NAME" cc opus "" 2>&1)" && return 1
+    [[ "$reason" == *'original account'*'still running'* ]] && [ ! -s "$TMUX_LOG" ] || return 1
+  done
+  unset CLAUDE_CONFIG_DIR
+  _session_registry_append start cc opus "" started launch || return 1
+  CLAUDE_CONFIG_DIR="$HOME/other"
+  _osrc_spend_gate() { [ -z "$CLAUDE_CONFIG_DIR" ]; }
+  launch="$(_osrc_session_relaunch_gated "$SESSION_NAME" cc opus "")" || return 1
+  [[ "$launch" == *"-u CLAUDE_CONFIG_DIR claude"* ]] || return 1
+  _session_registry_append start cc opus "" started launch || return 1
+  unset CLAUDE_CONFIG_DIR
+  _osrc_spend_gate() { [ "$CLAUDE_CONFIG_DIR" = "$HOME/other" ]; }
+  launch="$(_osrc_session_relaunch_gated "$SESSION_NAME" cc opus "")" || return 1
+  [[ "$launch" == *"CLAUDE_CONFIG_DIR=$(_osrc_q "$HOME/other") claude"* ]]
+)
+account_relaunch && ok "relaunch preserves the account through effort changes and refuses missing or replaced accounts" || bad "account relaunch"
+
 # (a) finalize teardown contract. tmux is shadowed by a function that records every call.
 tmux() { printf '%s\n' "$*" >> "$TMUX_LOG"; return 0; }
 _session_launch_liveness_check() { return 0; }

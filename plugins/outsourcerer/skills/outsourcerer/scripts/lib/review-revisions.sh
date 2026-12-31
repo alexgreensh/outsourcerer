@@ -13,7 +13,7 @@ _review_revisions() {
        elif ($heads | length) == 1 and has("reviewed_head") then
          {(.review_target // ($heads | keys[0])): .reviewed_head}
        else {} end) as $old
-    | {heads:$heads, old:$old, inputs:($inputs | INDEX(.key))}' "$(_plan_dir "$plan")"/tasks/t*.json)" || {
+    | {heads:$heads, old:$old, finished:(.state=="done"), inputs:($inputs | INDEX(.key))}' "$(_plan_dir "$plan")"/tasks/t*.json)" || {
     echo "Cannot read the build commits for review $reviewer in plan $plan."; return 2; }
   rows="$(_ft_jq -c --arg mode "$mode" '
     . as $d | (if $mode == "claim" then .heads else .old end) as $old
@@ -33,7 +33,10 @@ _review_revisions() {
       if [ -n "$wt$br" ]; then
         repo="$(_ft_jq -r '.repo // ""' "$(_plan_dir "$plan")/plan.json")"
         live="$(_land_worker_head "$repo" "$wt" "$br")"
-        if [ -n "$live" ] || ! _ft_jq -e '.landed' <<<"$row" >/dev/null; then now="$live"; fi
+        # Cleanup can remove both sources of a completed review's commit.
+        if [ -n "$live" ]; then now="$live"
+        elif [ "$mode" = check ] && [ ! -e "$wt/.git" ] && _ft_jq -e '.finished' <<<"$data" >/dev/null; then :
+        elif ! _ft_jq -e '.landed' <<<"$row" >/dev/null; then now=""; fi
       fi
     fi
     if [ -z "$old" ] || [ "$old" != "$now" ]; then
@@ -104,13 +107,19 @@ _review_done_current() {
 
 # Force can override a verdict, but cannot approve work the reviewer never saw.
 _review_force_done() (
-  local plan="$1" tid="$2" result="$3" t
+  local plan="$1" tid="$2" result="$3" t repo head=""
   _plan_lock "$plan" || return 1
   trap '_plan_unlock "$plan"' EXIT
   t="$(_task_get "$plan" "$tid")" || return 1
   _review_done_current "$plan" "$tid" "$t" || return 1
+  if _ft_jq -e '.shape=="ship"' <<<"$t" >/dev/null; then
+    repo="$(_ft_jq -r '.repo // ""' "$(_plan_dir "$plan")/plan.json")" || return 1
+    head="$(_land_worker_head "$repo" "$(_ft_jq -r '.worktree // ""' <<<"$t")" "$(_ft_jq -r '.branch // ""' <<<"$t")")"
+  fi
   _OSRC_FORCED_DONE=1 FACTORY_EVENT_NOTE="marked done by hand${result:+: $result}" _task_update "$plan" "$tid" \
-    'if .state == "canceled" then error("canceled") else .state = "done" | (if $r != "" then .result = $r else . end) end' --arg r "$result" \
+    'if .state == "canceled" then error("canceled") else .state = "done"
+     | if $head != "" then .head_sha=$head else . end
+     | if $r != "" then .result=$r else . end end' --arg r "$result" --arg head "$head" \
     || die "$tid could not be marked done (it was canceled meanwhile?). See: outsourcerer task show $tid --plan $plan"
   echo "$tid marked done by hand (no check was run)."
 )

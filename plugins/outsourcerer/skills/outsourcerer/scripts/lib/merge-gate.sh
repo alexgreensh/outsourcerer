@@ -12,6 +12,13 @@ _merge_clean_message() {
 
 _merge_target() {
   local reason
+  # Only the first checkout inspection under the landing lock can undo a
+  # previous sync. Never recover during a preview, crew promotion or final move.
+  if [ "${FUNCNAME[1]:-}" = _land_checkout_of ] && [ -n "${_LAND_LOCK:-}" ] &&
+     [ -z "${_LAND_IWT:-}" ] && [ "${dry:-1}" = 0 ] && [ "${pr:-1}" = 0 ] &&
+     [ -n "${intent:-}" ]; then
+    set -- "$@" --recover "$intent"
+  fi
   reason="$(python3 -I "$_OSRC_FACTORY_DIR/lib/git_target.py" "$@" 2>&1)" && {
     printf '%s' "$reason"; return 0
   }

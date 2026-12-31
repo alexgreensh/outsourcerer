@@ -66,12 +66,15 @@ _land_review_refusal() (
     [$all[] | select((.land_target // "") == $t) | .id] as $lands
     | $all[] | select(.require_verdict == true and ((.deps // []) | index($t)) != null)
     | select((.deps | unique | upstream) as $u | all($lands[]; . as $l | $u | index($l) == null))
-    | [.id, (if .state == "todo" and (has("reviewed_head") or has("reviewed_heads")
-        or has("attempt_base") or (.attempts // 0) > 0) then "started" else .state end)]
+    | [.id, (if .state=="done" or .state=="running" or .state=="verifying" then .state
+        elif has("reviewed_head") or has("reviewed_heads") or has("attempt_base")
+          or (.attempts // 0)>0 or (.attempt_token // "")!="" or (.claimed_at // 0)>0
+          or (.job // "")!="" or ((.jobs // []) | length)>0 then "started"
+        else "unclaimed" end)]
     | @tsv' "$(_plan_dir "$plan")"/tasks/t*.json)" || return 1
   while read -r id state; do
     [ -n "$id" ] || continue
-    if [ "$state" = todo ]; then
+    if [ "$state" = unclaimed ]; then
       [ "$force" = 1 ] && continue
       echo "review $id of $tid has not approved it yet. Run it first (outsourcerer plan run --plan $p), or land without the review: outsourcerer land $tid --plan $p --force"
       return 1

@@ -74,10 +74,18 @@ rc 0 = done, rc 1 = not done. Prints one line: `t3 done: ...` or `t3 not done: .
     - target moved during the land: refuse, nothing changed.
 12. Mark the task `landed=true, landed_sha, landed_into, evidence`, and `state=done` when it is still in a state land may finish (a hold/cancel that slipped in after the last look is kept, with a note); event `landed`.
 
-Before moving refs, land persists `land_intent = {target, verified_head, merged_sha, ts}`.
-A retry reconciles that receipt if the target moved but the final task update was interrupted. It is used only while the worker's branch is still at the commit it records; later commits go through the full gate.
-A flow review records `reviewed_head`; land refuses when it differs from the build's `head_sha`.
-A review that has not started also blocks landing (`--force` lands without it), unless it runs after the land step.
+Before moving refs, land saves `land_intent = {target, verified_head, merged_sha, target_before, ts}`.
+If the checkout synced but the branch stayed at `target_before`, retrying undoes the sync
+only when the index and tracked files still match the saved merge. The merge gate runs again.
+If the branch moved, retrying verifies containment and records the landing. Later worker
+commits go through the full gate. Checked-out reftable branches cannot use the temporary HEAD
+needed to sync files. Landing on a branch with no checkout only updates the ref.
+
+Each review records `reviewed_heads` by direct ship task id. A single input can also use
+`reviewed_head`. Landing checks every input, including sibling builds. A changed commit
+requires fresh approval. Reviews scheduled after the land step do not block it.
+`--force` skips any unclaimed review, including a held or canceled one. Once claimed,
+the review must approve the current commits.
 
 On exits handled by the trap, the integration worktree is removed and the lock released.
 A hard kill can leave artifacts for the next land to reclaim. The worker's worktree and branch
