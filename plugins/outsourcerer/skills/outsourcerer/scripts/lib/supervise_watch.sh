@@ -121,7 +121,7 @@ _sv_watch_rm() { # <path> [sid]
   p="$(cd "$(dirname "$1")" 2>/dev/null && printf '%s/%s' "$(pwd -P)" "$(basename "$1")")" || p="$1"
   id="$(_sv_watch_id "$p")"
   rm -f "$OSRC_HOME/watch/$id.path" "$(_sv_lanes)/state/$id".* 2>/dev/null
-  [ -n "${2:-}" ] && rm -f "$OSRC_HOME/owners/$2/$id" 2>/dev/null
+  [ -n "${2:-}" ] && rm -f "$OSRC_HOME/owners/$2/$id" "$OSRC_HOME/supervise/$2/$id.since" 2>/dev/null
   printf '%s' "$id"
 }
 

@@ -96,6 +96,13 @@ lg_undo_keeps_ignored() {
   rm "$r/conf"
   out="$(undo)" && [ "$(cat "$r/.env" "$r/conf/key" | tr -d '\n')" = oldold ] || { echo "$out"; return 1; }
   ok "undoing a landing never overwrites an ignored file"
+  git -C "$r" reset -q --hard && echo a > "$r/Readme.md" && git -C "$r" add Readme.md &&
+    git -C "$r" update-index --add --cacheinfo "160000,$old,sub" && git -C "$r" commit -qm three || return 1
+  old="$(git -C "$r" rev-parse HEAD)"
+  git -C "$r" mv -f Readme.md README.md && git -C "$r" rm -q --cached sub && git -C "$r" commit -qm four || return 1
+  new="$(git -C "$r" rev-parse HEAD)"; mkdir -p "$r/sub"; echo x > "$r/sub/x"
+  out="$(undo)" && [ "$(ls "$r" | grep -i readme)" = Readme.md ] && [ -f "$r/sub/x" ] || { echo "$out"; return 1; }
+  ok "a name that only changed case, or a submodule folder, is not in the way"
 }
 
 lg_interrupted_sync() {

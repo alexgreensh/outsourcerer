@@ -53,8 +53,15 @@ def common_dir(root):
 
 def refuse_untracked(co, old, new):
     """read-tree overwrites ignored files, so stop when one stands where it would restore a path."""
-    names = git(co, "diff", "--no-renames", "--name-only", "--diff-filter=A", "-z", new, old)
-    for name in filter(None, names.split(b"\0")):
+    def tracked(rel, path):
+        # On a disk that ignores case, a renamed file still answers to its old name.
+        names = git(co, "ls-files", "-z", "--", ":(literal,icase)" + rel).split(b"\0")
+        return any(os.fsdecode(n) == rel or os.path.lexists(p := os.path.join(co, os.fsdecode(n)))
+                   and os.path.samestat(os.lstat(p), os.lstat(path)) for n in names if n)
+
+    changes = git(co, "diff", "--no-renames", "--raw", "--no-abbrev", "--diff-filter=A", "-z", new, old).split(b"\0")
+    for meta, name in zip(changes[::2], changes[1::2]):
+        module = meta.split()[1] == b"160000"   # Git leaves a submodule's folder in place either way
         parts = os.fsdecode(name).split("/")
         for depth in range(1, len(parts) + 1):
             rel = "/".join(parts[:depth])
@@ -62,9 +69,9 @@ def refuse_untracked(co, old, new):
             if not os.path.lexists(path):
                 break
             if os.path.isdir(path) and not os.path.islink(path):
-                if depth < len(parts) or not git(co, "ls-files", "--others", "-z", "--", ":(literal)" + rel):
+                if depth < len(parts) or module or not git(co, "ls-files", "--others", "-z", "--", ":(literal)" + rel):
                     continue
-            elif depth < len(parts) and git(co, "ls-files", "-z", "--", ":(literal)" + rel):
+            elif tracked(rel, path):
                 break
             raise ValueError(f"your file {rel} is in the way of undoing an interrupted landing, move it and retry")
 

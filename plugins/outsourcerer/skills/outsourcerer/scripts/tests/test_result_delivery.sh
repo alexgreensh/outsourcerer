@@ -92,6 +92,20 @@ check "so the next one delivers it" test "$(got late1 "$(wake ivy)")" = 1
 check "and then lets it go" test ! -e "$OSRC_HOME/owners/ivy/late1"
 older=""; _sv_observe late1; _sv_owed_add late1 1; _sv_owed_add late1 2
 check "polling again does not grow the batch" test "$(grep -c . <<< "$older")" = 1
+two="$(printf '5\t10\tdone\tj\tfirst\tn\tdone/j/a/9\n5\t10\tdone\tk\tother\tn\tdone/k/a/9\n5\t12\tdone\tj\tsaved\tn\tdone/j/b/9\n2\t12\tquestion\tj\tq\tn\tz')"
+check "a result whose text was saved late shows once" test "$(_sv_latest_done "$two" | cut -f5 | tr '\n' ' ')" = "other saved q "
+mkdir -p "$OSRC_HOME/supervise/kim"; own kim watch.1
+starts="$(_sv_watch_since "$OSRC_HOME/supervise/kim" kim watch.1 late1)"
+from() { _sv_read_range "$OSRC_HOME/lanes/events.jsonl" 0 - '["watch.1"]' kim "$1"; }
+check "watching from now on still gets new hand-ins" grep -q "alice's file" <<< "$(from "$(jq -c '.["watch.1"] -= 3600' <<< "$starts")")"
+check "but not the ones from before" test -z "$(from "$(jq -c '.["watch.1"] += 3600' <<< "$starts")")"
+sleep 1; own kim watch.1
+check "arming again keeps the start" test "$(_sv_watch_since "$OSRC_HOME/supervise/kim" kim watch.1)" = "$starts"
+own lee late1
+( n=0; _sv_ledger_filter() { n=$((n+1)); [ "$n" -gt 1 ] || printf '%s\n' "$2"; }; _sv_deliver() { return 2; }
+  _sv_latest_done() { [ -e "$OSRC_HOME/polled" ] || printf '%s\n' "$1"; : > "$OSRC_HOME/polled"; }
+  _sv_drop_owned() { [ -z "$first" ] && exit 7; exit 8; }; sleep() { :; }; _sv_main lee 0 ) >/dev/null 2>&1
+check "a batch delivered elsewhere does not keep the wait open" test "$?" = 7
 own erin late1; own frank late1
 check "each owner of a job gets its result" test "$(got late1 "$(wake erin)")$(got late1 "$(wake frank)")" = 11
 check "a named job is reported to whoever asks" test "$(got late1 "$( ( _sv_main grace 1 late1 ) 2>/dev/null)")" = 1

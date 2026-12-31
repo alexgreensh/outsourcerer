@@ -19,6 +19,7 @@ cat > "$TMP/bin/gh" <<'SH'
 case "$*" in
   *matching-refs*) if [ -f "${GH_REFS:-}" ]; then cat "$GH_REFS"; exit 0; fi ;;
   *commits/claude/*) if [ -f "${GH_ALT:-}" ]; then cat "$GH_ALT"; exit 0; fi ;;
+  *contents/*) if [ -f "${GH_ALT:-}" ]; then echo "gh: Not Found (HTTP 404)" >&2; exit 1; fi ;;   # as GitHub answers for a missing file
 esac
 if [ -f "$GH_ERR" ]; then cat "$GH_ERR" >&2; exit 1; fi
 cat "$GH_OUT"

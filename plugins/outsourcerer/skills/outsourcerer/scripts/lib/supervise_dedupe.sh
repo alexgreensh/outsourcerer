@@ -182,6 +182,25 @@ _sv_owed_add() { # <id> <now>: add the row to the caller's batch once, however o
   local row; row="$(_sv_owed_row "$1" "$2")"
   case "$older"$'\n' in *$'\t'"${row##*$'\t'}"$'\n'*) ;; *) older="$older"$'\n'"$row" ;; esac
 }
+_sv_latest_done() { # <rows>: a result seen before and after its text was saved has two ids, show the newest
+  printf '%s\n' "$1" | awk -F '\t' '
+    { row[NR] = $0; key[NR] = $7 ~ /^done\// ? $4 : "" }
+    key[NR] != "" && $2 + 0 >= at[$4] + 0 { at[$4] = $2; last[$4] = NR }
+    END { for (i = 1; i <= NR; i++) if (key[i] == "" || last[key[i]] == i) print row[i] }'
+}
+# A folder's hand-ins count from when this reader began watching it. Saved once: re-arming never moves it.
+_sv_watch_since() { # <state dir> <owner> <target>... -> {"watch.1": epoch}
+  local d="$1" o="$2" id at sep="" out="{"; shift 2
+  for id in "$@"; do
+    case "$id" in watch.*) ;; *) continue ;; esac
+    if [ ! -s "$d/$id.since" ]; then
+      at="$(_mtime "$OSRC_HOME/owners/$o/$id" 2>/dev/null)"
+      printf '%s\n' "$(_sv_num "$at" "$(_sv_now)")" > "$d/$id.since"
+    fi
+    out="$out$sep\"$id\":$(_sv_num "$(cat "$d/$id.since" 2>/dev/null)" 0)"; sep=,
+  done
+  printf '%s}' "$out"
+}
 _sv_drop_owned() { # <sid> <id>...: finished and delivered, so this session no longer owns them
   local sid="$1" id; shift
   for id in "$@"; do

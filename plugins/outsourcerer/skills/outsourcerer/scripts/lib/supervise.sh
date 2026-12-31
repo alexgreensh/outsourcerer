@@ -559,12 +559,12 @@ _sv_remote_poll() { # <src>
 # The targets a waiter reads besides its own rows: its lanes and supervise's own events. Card nags
 # are owner rows only (target `card` is shared by every session, so it is never in the set).
 _sv_target_set() { printf '%s\n' "$@" supervise | jq -R . | jq -cs .; }
-_sv_read_range() { # <file> <from> <to|-> <targets-json> <owner>
+_sv_read_range() { # <file> <from> <to|-> <targets-json> <owner> [watch starts, from _sv_watch_since]
   [ -f "$1" ] || return 0
   { if [ "$3" = - ]; then tail -c +"$(( $2 + 1 ))" "$1"; else tail -c +"$(( $2 + 1 ))" "$1" | head -c "$(( $3 - $2 ))"; fi; } 2>/dev/null \
-  | jq -r --argjson set "$4" --arg all "${_sv_all:-0}" --arg owner "$5" --argjson since "$(( $(_sv_now) - 86400 ))" '
+  | jq -r --argjson set "$4" --arg all "${_sv_all:-0}" --arg owner "$5" --argjson from "${6:-null}" --argjson since "$(( $(_sv_now) - 86400 ))" '
     select(type=="object" and .src != "hub-delivered" and ((.id // "" | tostring | split("/")) as $id
-      | (if $id[0] == "handin" then ($set | index($id[1])) != null   # the folder decides: file names repeat, and a reader may only know the watch
+      | (if $id[0] == "handin" then ($set | index($id[1])) != null and .ts >= ($from[$id[1]] // 0)   # the folder decides: file names repeat, and a reader may only know the watch
           else (.target as $t | $set | index($t)) != null and (.kind != "done" or $id[0] == "done" or (.owner // "") == "" or $owner == "") end) as $mine
       | (.ts >= $since or ($mine and .kind == "done" and .ts >= $since - 518400))   # an uncollected result waits a week
         and ($all == "1" or $mine or ($owner != "" and .owner == $owner))))
@@ -820,7 +820,7 @@ $w" ;;
 _sv_main() { # <sid> <once> [ids...]
   local sid="$1" once="$2"; shift 2
   local explicit="$*" seen="" pend=0 key dir cursor size targets tj now poll settle first="" maxs t0 id out=0 new nl idle_list stopped_list="" asking ansbad=""
-  local scope="${scope:-${sid:+ --session $sid}}" fowner gen cgen older="" real f armed ledger drc newer head rc
+  local scope="${scope:-${sid:+ --session $sid}}" fowner gen cgen starts older="" real f armed ledger drc newer head rc
   key="$(_sv_waiter_key "$sid" "$explicit")"
   dir="$OSRC_HOME/supervise/$key"; mkdir -p "$dir" "$(_sv_lanes)" || exit 1
   ledger="$dir/delivered"   # per orchestrator key: sid-less explicit-id runs get their own
@@ -899,22 +899,22 @@ _sv_main() { # <sid> <once> [ids...]
     ! type _osrc_notify_drain >/dev/null 2>&1 || _osrc_notify_drain tick >/dev/null 2>&1   # what was held or failed to send
     [ -z "$sid" ] || [ "${_sv_all:-0}" = 1 ] || _sv_underused "$sid" "$now"   # EVENT underused (lib/underused.sh)
     seen="$(printf '%s\n' $seen $targets | sort -u | tr '\n' ' ')"   # a target dropped mid-settle still has its event in this batch
-    tj="$(_sv_target_set $seen)"
+    tj="$(_sv_target_set $seen)"; starts="$(_sv_watch_since "$dir" "$sid" $seen)"
     gen="$(_sv_num "$(cat "$(_sv_lanes)/events.gen" 2>/dev/null)" 0)"
     if [ "$cgen" != "$gen" ]; then
       [ "$cgen" = $(( gen - 1 )) ] && older="$older
-$(_sv_read_range "$f.1" "$cursor" - "$tj" "$sid")"
+$(_sv_read_range "$f.1" "$cursor" - "$tj" "$sid" "$starts")"
       cursor=0; cgen="$gen"
     fi
     size="$(wc -c 2>/dev/null < "$f" | tr -d ' ')"; size="$(_sv_num "$size" 0)"
     [ "$cursor" -le "$size" ] || cursor=0
     if [ -e "$dir/replay" ]; then cursor=0; printf '0 %s\n' "$gen" > "$dir/cursor" && rm -f "$dir/replay"; fi   # adopted lanes: their events may predate the cursor
-    new="$(printf '%s\n%s' "$older" "$(_sv_read_range "$f" "$cursor" "$size" "$tj" "$sid")" | grep .)"
-    new="$(_sv_ledger_filter "$ledger" "$new")"   # rows another supervise for this orchestrator already printed
+    new="$(printf '%s\n%s' "$older" "$(_sv_read_range "$f" "$cursor" "$size" "$tj" "$sid" "$starts")" | grep .)"
+    new="$(_sv_ledger_filter "$ledger" "$(_sv_latest_done "$new")")"   # rows another supervise for this orchestrator already printed
     ! type _sv_rows_live >/dev/null 2>&1 || new="$(_sv_rows_live "$new")"   # stopped sessions, answered menus
     case ",${OSRC_SUPERVISE_AUTO:-}," in *,done,*) new="$(_sv_auto_filter "$new" "$dir")" ;; esac
     real="$(printf '%s\n' "$new" | awk -F '\t' '$3 != "approved" && $3 != "nudged"' | grep .)"
-    [ -n "$real" ] || _sv_drop_owned "$sid" $drops
+    [ -n "$real" ] || { first=""; _sv_drop_owned "$sid" $drops; }   # another waiter may have delivered the batch
     if [ -n "$real" ]; then
       [ -n "$first" ] || first="$now"
       # Settle only while some target could still produce an event (working / not yet confirmed).

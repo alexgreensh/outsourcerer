@@ -966,7 +966,7 @@ _osrc_job_billing() { # <job dir> <lane> <model>
   case "$2" in
     cc) [ ! -f "$1/account_dir" ] || OSRC_ACCOUNT_DIR="$(cat "$1/account_dir")" ;;
     dv) if [ -n "${_OSRC_PIN_MODEL:-}" ]; then m="$_OSRC_PIN_MODEL"
-        elif [ "${MODEL_EXPLICIT:-0}" = 1 ]; then m="$(_devin_resolve_model "$m")"
+        elif [ "${MODEL_EXPLICIT:-0}" = 1 ]; then m="$(_devin_resolve_model "${MODEL:-$m}")"   # the word the worker resolved, not our table's id
         else m=""; fi ;;
   esac
   osrc_lane_billing "$2" "$m" 2>/dev/null || printf 'unknown\n'
