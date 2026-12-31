@@ -3,7 +3,7 @@
 . "$(dirname "${BASH_SOURCE[0]}")/lib_scratch.sh" || exit 1
 set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
-root="$(mktemp -d "$TMPDIR/.lane-recovery.XXXXXX")" || exit 1
+root="$(mktemp -d "${TMPDIR%/}/.lane-recovery.XXXXXX")" || exit 1
 trap 'rm -rf "$root"' EXIT
 export OSRC_HOME="$root/state" HOME="$root/home" OSRC_SOURCED=1 OSRC_NOW=1000000
 mkdir -p "$OSRC_HOME/remote" "$HOME" || exit 1
