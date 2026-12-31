@@ -102,6 +102,9 @@ _osrc_free_kb() {
 # done-contracts defer to osrc_done_state when L6's module is loaded.
 _osrc_owner_state() {
   local id="$1" st
+  if [ -d "$OSRC_JOBS/$id/.resume.claim" ] || [ -f "$OSRC_JOBS/$id/worktree-owner" ]; then
+    _cap_cleanup_owner "$id" >/dev/null || { printf ask; return; }
+  fi
   if [ -L "$OSRC_JOBS/$id" ] || [ -L "$OSRC_JOBS/$id/worktree.json" ]; then printf ask; return; fi
   _osrc_foreground_owner "$id" && return 0
   if [ -f "$OSRC_HOME/remote/$id.json" ]; then
@@ -780,6 +783,25 @@ _osrc_cleanup_target_refuses() {
 # SAFE items only; --ack acknowledges the ASK list.
 # =============================================================================
 _cmd_cleanup_target() {
+  case "$1" in ''|.|..|*/*) return 1 ;; esac
+  if [ -f "$OSRC_JOBS/$1/worktree-owner" ] || [ -d "$OSRC_JOBS/$1/.resume.claim" ] ||
+     { [ -f "$OSRC_JOBS/$1/worktree.json" ] && { [ -f "$OSRC_JOBS/$1/tokencap.json" ] || [ -f "$OSRC_JOBS/$1/cashcap.json" ]; }; }; then
+    (
+      local owner guard
+      owner="$(_cap_owner "$1")" || exit 1
+      guard="$OSRC_JOBS/$owner/.cap-cleaning"
+      _osrc_guarded_mutex_acquire "$guard" || exit 1
+      trap '_osrc_guarded_mutex_release "$guard"' EXIT
+      _cap_cleanup_owner "$1" >/dev/null ||
+        { echo "cleanup: $owner has an active or unverified continuation" >&2; exit 1; }
+      _cleanup_target_remove "$owner" "$2"
+    )
+    return $?
+  fi
+  _cleanup_target_remove "$@"
+}
+
+_cleanup_target_remove() {
   local force="$2" target="$1" token tip=""
   case "$target" in ''|.|..|*/*) return 1 ;; esac
   [ ! -L "$OSRC_JOBS/$target" ] && [ ! -L "$OSRC_HOME/loops/$target" ] &&

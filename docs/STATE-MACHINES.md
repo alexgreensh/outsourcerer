@@ -396,9 +396,16 @@ writes `WRAPUP_NOW`. A note, exit, grace expiry or overshoot ends the wait.
 The job parks with exit 3 and `token-cap-parked`. A measured park permits
 one new job via `resume JOB --token-cap N`, carrying forward prior usage.
 If the meter fails, read the wrap-up note and recover usage before resuming.
-The supervisor reserves the plan balance under the task lock until the first
-reading. A confirmed refusal before dispatch releases the resume claim.
-Cancellation and watchdog stops need a final reading too. Unknown usage
+The supervisor reserves capped work under the task lock. Ordinary uncapped
+jobs skip that reservation. Factory resumes always attach under the lock.
+The launcher records the detached process and the supervisor acknowledges
+startup. A live supervisor waiting for a slot keeps the claim. A confirmed
+exit before arming releases it on the launch check or the next resume.
+Once armed, only the new job can resume. Cleanup follows the original
+worktree owner and waits for the last continuation to stop.
+
+Cancellation and watchdog stops need a final reading too. A surviving
+process makes usage unknown even after a total was cached. Unknown usage
 holds new claims until the receipt is repaired.
 
 A job waiting for a slot stays `launching`. When none of our jobs runs and only outside load is in the way, the

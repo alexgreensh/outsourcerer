@@ -38,10 +38,25 @@ _osrc_job_outcome() {
 # _osrc_job_cancel_requested <job-dir> -> 0 once `cancel` was asked for. A marker, not the status word:
 # the worker overwrites the word when it starts, which is how a job canceled while launching ran anyway.
 _osrc_job_cancel_requested() { [ -f "$1/cancel-requested" ]; }
-_osrc_job_mark_canceled() { echo canceled > "$1/status" || return 1; printf 'canceled:operator\n' > "$1/reason" 2>/dev/null || true; }
-# _osrc_job_group_left <job-dir> -> 0 when a live member of the job's process group is left.
+_osrc_job_survivors() {
+  if [ -f "$1/tokencap.json" ]; then
+    : > "$1/kill-survivors-remain"
+    : > "$1/.token-unknown"
+  fi
+  printf 'kill-survivors-remain\n' >> "$1/reason" 2>/dev/null || true
+}
+_osrc_job_mark_canceled() {
+  echo canceled > "$1/status" || return 1
+  printf 'canceled:operator\n' > "$1/reason" 2>/dev/null || true
+  if [ -f "$1/kill-survivors-remain" ]; then printf 'kill-survivors-remain\n' >> "$1/reason"; fi
+}
+# Return 0 for survivors, 1 for an empty group and 2 if we cannot tell.
 _osrc_job_group_left() {
-  ps -axo pgid=,stat= 2>/dev/null | awk -v g="$(tr -d '[:space:]' < "$1/pgid" 2>/dev/null)" '$1 == g && $2 !~ /^Z/ { f = 1 } END { exit !f }'
+  local group rows
+  group="$(tr -d '[:space:]' < "$1/pgid")" || return 2
+  case "$group" in ''|0|1|*[!0-9]*) return 2 ;; esac
+  rows="$(ps -axo pgid=,stat= 2>/dev/null)" && [ -n "$rows" ] || return 2
+  awk -v g="$group" '$1 == g && $2 !~ /^Z/ { f = 1 } END { exit !f }' <<<"$rows"
 }
 
 # _osrc_start_utc <pid> <start-file>: the same start time in UTC, as <start-file>.utc. ps prints it in the caller's
@@ -89,6 +104,7 @@ cmd_cancel() {
   _osrc_disk_resume_rec "$jd/disk-paused" 2>/dev/null   # disk-paused: SIGCONT so the TERM lands and the supervisor reaps
   # Its main process can be gone while a child in its group lives on. Say so; never kill on the number alone.
   if [ -s "$jd/pgid" ] && _osrc_job_group_left "$jd"; then sleep 0.3; _osrc_job_group_left "$jd" && warn=1; fi
+  if [ "$warn" = 1 ] && [ -f "$jd/tokencap.json" ]; then _osrc_job_survivors "$jd"; fi
   now="$(cat "$jd/status" 2>/dev/null)"
   if [ "$ended" = 1 ]; then echo "$id had already ended ($st); its result is unchanged"
   elif [ -n "$pid" ] && _osrc_job_pid_alive "$jd" "$pid"; then
@@ -99,7 +115,7 @@ cmd_cancel() {
   elif ! _osrc_job_mark_canceled "$jd" 2>/dev/null; then
     echo "stopped $id, but its status could not be written ($jd)" >&2; rc=1
   elif [ "$warn" = 1 ]; then warn=0
-    printf 'kill-survivors-remain\n' >> "$jd/reason" 2>/dev/null
+    [ -f "$jd/tokencap.json" ] || printf 'kill-survivors-remain\n' >> "$jd/reason" 2>/dev/null
     echo "canceled $id, but some of its processes are still running (group $(cat "$jd/pgid" 2>/dev/null))" >&2; rc=1
   else echo "canceled $id"; fi
   if [ "$warn" = 1 ]; then

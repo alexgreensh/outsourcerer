@@ -112,14 +112,16 @@ def balance(pd, tasks, current=None, own_task=None):
     for job in ids:
         if not re.fullmatch(r"[\w-]+", job):
             raise ValueError("invalid job id")
+        jd = home / "jobs" / job
+        if (jd / ".token-unknown").exists() or (jd / "kill-survivors-remain").exists():
+            terminal.pop(job, None)
+            waiting.add(job)
+            continue
         if job in terminal:
             known[job] = count(terminal[job])
             continue
-        jd = home / "jobs" / job
         receipt = jd / "tokencap.json"
-        if (jd / ".token-unknown").exists():
-            waiting.add(job)
-        elif receipt.exists():
+        if receipt.exists():
             state = read(receipt)
             if state.get("in_tokens") is None:
                 waiting.add(job)

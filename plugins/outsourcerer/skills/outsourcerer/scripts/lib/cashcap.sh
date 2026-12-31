@@ -137,9 +137,24 @@ _osrc_cashcap_lane_default() {  # <lane> -> usd or rc1
   local f l v; f="$(_osrc_cashcap_file)"
   [ -f "$f" ] || return 1
   while IFS=' ' read -r l v; do
-    [ "$l" = "${1:-}" ] && _osrc_cashcap_num_ok "$v" && { printf '%s' "$v"; return 0; }
+    [ "$l" = "${1:-}" ] || continue
+    _osrc_cashcap_num_ok "$v" || v=invalid
+    printf '%s' "$v"; return 0
   done < "$f"
   return 1
+}
+
+_cash_dispatch() {
+  local state="$1/cashcap.json" lane="$2" standing=""
+  case "$3" in subscription|free) return 0 ;; esac
+  if [ -s "$OSRC_HOME/lane-cash-caps" ]; then
+    [ -r "$OSRC_HOME/lane-cash-caps" ] && [ -n "$lane" ] || return 1
+    standing="$(_osrc_cashcap_lane_default "$lane")" || standing=""
+  fi
+  [ -f "$state" ] || { [ -z "$standing${OSRC_CASH_CAP:-}" ]; return; }
+  _osrc_cashcap_live_meter "$lane" && jq -e --arg lane "$lane" --arg limit "${standing:-0}" '
+    .applied==true and .lane==$lane and .parked==false and (.cap|type=="number" and .>0)
+    and (.source=="flag" or $limit=="0" or .cap<=($limit|tonumber))' "$state" >/dev/null
 }
 
 # osrc_lane_cash_cap [<lane> <usd>|--clear] -> `lane cash-cap` verb; no args lists the defaults.
@@ -486,9 +501,6 @@ osrc_cashcap_resume() (
     token="$(_token_number "$token")" && [ "$token" -gt "$spent" ] || die "resume: use --token-cap above $spent tokens already used"
     local -x OSRC_TOKEN_PLAN=""
     OSRC_TOKEN_PLAN="$(jq -r '.plan // empty' "$state")" || return 1
-    if [ -n "$OSRC_TOKEN_PLAN" ]; then
-      _plan_can_claim "$OSRC_TOKEN_PLAN" || die "resume: check the plan budget first"
-    fi
   else
     [ -f "$jd/cashcap.json" ] && [ "$(_osrc_cashcap_get "$jd" .parked)" = true ] \
       || die "resume: job $id is not parked at a cash cap (only cash-cap parks resume this way)"
@@ -515,11 +527,22 @@ osrc_cashcap_resume() (
   # One resume per parked leg: the carry is this leg's spend, so a second resume would spend the
   # raised cap again on top of the first (5.2 + 3 x 4.8 against $10). mkdir is the atomic claim;
   # .resumed covers legs resumed before the claim existed. A launch that fails releases the claim.
-  [ "$(jq -r .resumed "$state")" = true ] && [ ! -d "$jd/.resume.claim" ] \
+  [ "$(jq -r .resumed "$state")" = true ] \
     && die "resume: job $id was already resumed. Resume the newer leg instead if it parked too ($0 status)."
+  if [ -d "$jd/.resume.claim" ]; then _cap_recover_claim "$jd" || true; fi
+  if [ -n "${OSRC_TOKEN_PLAN:-}" ]; then
+    _plan_can_claim "$OSRC_TOKEN_PLAN" || die "resume: check the plan budget first"
+  fi
   _osrc_atomic_mkdir "$jd/.resume.claim" \
     || die "resume: job $id was already resumed ($(cat "$jd/.resume.claim/at" 2>/dev/null || echo 'in progress')). Resume the newer leg instead if it parked too ($0 status)."
   date '+%Y-%m-%dT%H:%M:%S' > "$jd/.resume.claim/at" 2>/dev/null
+  if [ "$OSRC_WORKTREE" = 1 ]; then
+    local owner
+    if ! owner="$(_cap_owner "$id")" || [ -d "$OSRC_JOBS/$owner/.cap-cleaning.mx" ] || [ ! -f "$OSRC_JOBS/$owner/worktree.json" ]; then
+      rm -f "$jd/.resume.claim/at"; rmdir "$jd/.resume.claim"
+      die "resume: original checkout is being cleaned or is missing"
+    fi
+  fi
   if [ -n "$token" ]; then
     OSRC_TOKEN_CAP="$token" OSRC_TOKEN_CARRY="$spent" OSRC_TOKEN_FROM="$id" \
       "${OSRC_CASHCAP_SELF:-$SCRIPT_PATH}" ${pre[@]+"${pre[@]}"} bg "$verb" ${args[@]+"${args[@]}"} || rc=$?
@@ -532,6 +555,7 @@ osrc_cashcap_resume() (
     local child
     child="$(cat "$jd/.resume.claim/job")"
     if [ ! -f "$jd/.resume.claim/armed" ]; then
+      if _cap_recover_claim "$jd"; then return 1; fi
       case "$(cat "$OSRC_JOBS/$child/status" 2>/dev/null)" in
         failed|canceled) return 1 ;;
       esac

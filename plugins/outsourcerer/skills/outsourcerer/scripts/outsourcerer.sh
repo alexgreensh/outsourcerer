@@ -9555,7 +9555,7 @@ _kill_job() {
     # recurrence is loud instead of silent. The caller's exit code (125/124/3) is
     # unchanged — this is diagnostic, not a new exit path.
     if [ "$_krc" -ne 0 ] && [ -n "$jd" ] && [ -d "$jd" ]; then
-      printf 'kill-survivors-remain\n' >> "$jd/reason" 2>/dev/null || true
+      _osrc_job_survivors "$jd"
     fi
     type _agy_cleanup_job_staged_home >/dev/null 2>&1 && _agy_cleanup_job_staged_home "$jd"
     return "$_krc"
@@ -9874,12 +9874,11 @@ _bg_launch() {
   _osrc_pin_internal_args
   _cap_bind "$id" || return 1
   OSRC_PROVIDER_EXPLICIT="${PROVIDER_EXPLICIT:-0}" OSRC_PROVIDER_ARG="${OSRC_PROVIDER_ARG:-0}" OSRC_SPEND_NEXT="${OSRC_SPEND_NEXT:-}" OSRC_JOB_TOKEN="$OSRC_JOB_TOKEN" nohup "$SCRIPT_PATH" ${_OSRC_PIN_ARGS[@]+"${_OSRC_PIN_ARGS[@]}"} __runjob "$id" "$PROVIDER" "$@" >/dev/null 2>&1 &
-  # Verified supervision arm (SPEC heartbeat-liveness A+B): nothing claims "armed" over a dead
-  # watcher. Everything here goes to STDERR ONLY -- this function runs inside `id=$(_bg_launch ...)`
+  if [ -n "${OSRC_CAP_PARENT:-}" ]; then echo "$!" > "$jd/resume-launch-pid" || return 1; fi
+  # Heartbeat diagnostics go to stderr inside `id=$(_bg_launch ...)`
   # and its stdout is the job-id contract. rc 0 = leader verified live; rc 1 = loud NOT-ARMED
   # (already printed by the helper) plus a durable marker so status keeps surfacing it; rc 2 =
-  # supervision deliberately declined, silent. The launch itself is never failed: the job is
-  # already detached and alive -- the spec requires a loud warning, not a fake failure.
+  # supervision deliberately declined, silent. The job is already detached.
   _heartbeat_arm_verify || _arm_rc=$?
   case "$_arm_rc" in
     0)

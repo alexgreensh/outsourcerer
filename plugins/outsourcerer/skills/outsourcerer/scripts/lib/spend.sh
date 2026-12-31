@@ -552,6 +552,7 @@ _osrc_job_marker_bound() {
 # pickers call this so auto-routing never lands on a metered lane quietly.
 _osrc_lane_spendable() {
   local b; b="$(osrc_lane_billing "${1:-}" "${2:-}" 2>/dev/null)"
+  _dispatch_caps "${1:-}" "$b" || return 1
   case "$b" in subscription|free) return 0 ;; esac
   _osrc_spend_ok "${1:-}" "${2:-}"
 }
@@ -715,21 +716,28 @@ _osrc_event() {  # <kind> <target> <detail> <next> [src]
   printf 'NEXT %s\n' "$next"
 }
 
-# _osrc_spend_gate <lane> <model> <disp> <why> -> the paid-lane gate. Unconditional:
-# callers invoke it on EVERY dispatch path, including when lane resolution came back
-# empty (an unresolvable lane is billing=unknown -> asks, never silently dispatches).
-# rc0 proceed (free/subscription, consented). Dies on refusal; the caller treats any
-# non-zero as "do not dispatch" and invokes the gate BEFORE any side effects.
+# Both the fallback picker and the final dispatch check the supervisor's meters.
+_dispatch_caps() {
+  local lane="$1"
+  [ -n "${OSRC_JOB_DIR:-}" ] || return 0
+  if [ -f "$OSRC_JOB_DIR/cashcap.json" ] || [ -s "$OSRC_HOME/lane-cash-caps" ] || [ -n "${OSRC_CASH_CAP:-}" ]; then
+    _cash_dispatch "$OSRC_JOB_DIR" "$lane" "$2" ||
+      { echo "cash-cap: no matching meter armed for destination $lane. Start a new bg job on that lane." >&2; return 1; }
+  fi
+  if [ -f "$OSRC_JOB_DIR/tokencap.json" ] || [ -s "$OSRC_HOME/lane-token-caps" ]; then
+    _token_dispatch "$OSRC_JOB_DIR" "$lane" ||
+      { echo "token-cap: no matching meter armed for destination $lane. Start a new bg job on that lane." >&2; return 1; }
+  fi
+}
+
+# Check every dispatch before side effects, even when the lane is unknown.
 _osrc_spend_gate() {
   local lane="${1:-}" model="${2:-}" disp="${3:-}" why="${4:-launch}"
-  if [ -n "${OSRC_JOB_DIR:-}" ] && { [ -f "$OSRC_JOB_DIR/tokencap.json" ] || [ -s "$OSRC_HOME/lane-token-caps" ]; }; then
-    _token_dispatch "$OSRC_JOB_DIR" "$lane" ||
-      die "token-cap: no matching meter armed for destination $lane. Start a new bg job on that lane."
-  fi
   local bill; bill="$(osrc_lane_billing "$lane" "$model" "$disp" 2>/dev/null)"
   # Devin bills per model: a caller that cannot name the model it launches (a picker choice)
   # gets no Free default. Launch paths with no -m pass the default id itself (lib/spend-paths.sh).
   case "$lane" in dv|devin) [ -n "$model" ] || bill=unknown ;; esac
+  _dispatch_caps "$lane" "$bill" || die "refusing dispatch without the required cap meter"
   _OSRC_GATE_BILL="$lane|$bill"   # the verdict the banner and receipt repeat (_osrc_gate_paid)
   # unknown is treated as METERED everywhere — cloud sessions included. A hosted
   # session's plan login is proven by the same billing probes as a local launch

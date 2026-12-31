@@ -50,6 +50,88 @@ usage() {
 export OSRC_JOB_VERB=explore
 failures=0
 check_failure() { echo "FAIL $1"; failures=$((failures+1)); }
+(
+  job survivor cx
+  echo '{"final":true,"in_tokens":1,"out_tokens":1}' > "$jd/tokencap.json"
+  echo 123 > "$jd/pgid"
+  : > "$jd/cancel-requested"
+  _osrc_job_group_left() { return 0; }
+  _token_finalize "$jd"
+  _osrc_job_mark_canceled "$jd"
+  [ -f "$jd/.token-unknown" ] && [ -f "$jd/kill-survivors-remain" ] && grep -q kill-survivors-remain "$jd/reason"
+) || check_failure 'finalized with a live process group'
+(
+  job unreadable cx
+  echo '{"final":true}' > "$jd/tokencap.json"
+  echo 123 > "$jd/pgid"
+  ps() { return 1; }
+  _token_finalize "$jd"
+  [ -f "$jd/.token-unknown" ]
+) || check_failure 'treated unreadable group as stopped'
+(
+  job isolated cx
+  echo '{"final":true}' > "$jd/tokencap.json"
+  echo 123 > "$jd/pid"
+  _token_finalize "$jd"
+  [ -f "$jd/.token-unknown" ]
+) || check_failure 'finalized a launched job without a verified group'
+(
+  job hop cx
+  echo 'or 2' > "$OSRC_HOME/lane-cash-caps"
+  osrc_lane_billing() { echo metered; }
+  _osrc_spend_ok() { return 0; }
+  OSRC_JOB_DIR="$jd" OSRC_SPEND_OK=1 _osrc_spend_gate or stub "" failover
+) && check_failure 'paid hop ignored standing cash cap'
+(
+  job paid or
+  osrc_lane_billing() { echo metered; }
+  _osrc_spend_ok() { return 0; }
+  export OSRC_JOB_DIR="$jd"
+  if _osrc_lane_spendable or stub; then exit 1; fi
+  _osrc_cashcap_arm "$jd" -- x explore task || exit 1
+  _osrc_lane_spendable or stub || exit 1
+  echo 'or 1' > "$OSRC_HOME/lane-cash-caps"
+  if _osrc_lane_spendable or stub; then exit 1; fi
+  echo '{"source":"flag","applied":false,"cap":1,"lane":"cx"}' > "$jd/cashcap.json"
+  if _osrc_lane_spendable or stub; then exit 1; fi
+) || check_failure 'paid picker failed to match armed meter'
+rm -f "$OSRC_HOME/lane-cash-caps"
+(
+  job plain cc
+  mkdir -p "$OSRC_HOME/plans/plain"
+  echo '{}' > "$OSRC_HOME/plans/plain/plan.json"
+  echo plain/t1 > "$jd/task_ref"
+  _plan_lock() { return 1; }
+  _token_arm "$jd" x explore task
+) || check_failure 'uncapped task needed plan lock'
+(
+  job queued cx
+  mkdir "$jd/.resume.claim"
+  echo waiting > "$jd/.resume.claim/job"
+  job waiting cx
+  echo launching > "$jd/status"
+  echo "$$" > "$jd/resume-launch-pid"
+  if _cap_recover_claim "$OSRC_JOBS/queued"; then exit 1; fi
+  [ -d "$OSRC_JOBS/queued/.resume.claim" ] || exit 1
+  echo 99999999 > "$jd/resume-launch-pid"
+  _cap_recover_claim "$OSRC_JOBS/queued" || exit 1
+  [ ! -d "$OSRC_JOBS/queued/.resume.claim" ]
+) || check_failure 'launch without supervisor acknowledgment was not recoverable'
+(
+  job pending cx
+  mkdir "$jd/.resume.claim"
+  echo retry > "$jd/.resume.claim/job"
+  echo interrupted/t1 > "$jd/task_ref"
+  job retry cx
+  echo 99999999 > "$jd/resume-started"
+  pd="$OSRC_HOME/plans/interrupted"
+  mkdir -p "$pd/tasks" "$pd/token-legs"
+  echo '{"token_cap":100}' > "$pd/plan.json"
+  echo '{"job":"pending","state":"held"}' > "$pd/tasks/t1.json"
+  : > "$pd/token-legs/retry"
+  _cap_recover_claim "$OSRC_JOBS/pending" || exit 1
+  [ ! -e "$pd/token-legs/retry" ]
+) || check_failure 'dead supervisor left an unarmed reservation'
 job hop cc
 if ( osrc_lane_billing() { echo subscription; }; OSRC_JOB_DIR="$jd" _osrc_spend_gate cx stub "" failover ); then check_failure "unarmed hop"; fi
 echo '{"cap":0,"plan_cap":2000}' > "$jd/tokencap.json"
@@ -152,6 +234,7 @@ if ( OSRC_CASHCAP_SELF="$T/refuse" osrc_cashcap_resume one --token-cap 2k ); the
   check_failure "detached refusal consumed resume"
 fi
 if [ -d "$jd/.resume.claim" ]; then
+  check_failure 'dead supervisor stranded claim'
   ( run_job() { return 1; }; OSRC_CAP_PARENT=one _cap_run_job refusal ) || true
 fi
 [ ! -d "$jd/.resume.claim" ]
@@ -181,7 +264,12 @@ OSRC_TOKEN_CAP=1000 _supervise "$jd" 60 120 45 -- bash "$T/lane" "$thread_id" ||
 [ "$rc" = 3 ]
 [ "$(cat "$jd/status")" = blocked ]
 grep '^token-cap-parked:' "$jd/reason"
-jq -e '.park_trigger=="overshoot" and .used==1200' "$jd/tokencap.json"
+if [ -s "$jd/pgid" ]; then
+  jq -e '.park_trigger=="overshoot" and .used==1200' "$jd/tokencap.json"
+else
+  [ -f "$jd/.token-unknown" ]
+  jq -e '.park_trigger=="overshoot" and .used==null' "$jd/tokencap.json"
+fi
 echo 'PASS supervised overshoot stops the delegate'
 pd="$OSRC_HOME/plans/demo"
 mkdir -p "$pd/tasks"
@@ -229,7 +317,7 @@ jq -e '.terminal.first==550 and .terminal.second==450 and .ledger.receipts.earli
 echo '{"run_id":"earlier","in_tokens":0,"out_tokens":1}' >> "$OSRC_LEDGER"
 if _plan_can_claim demo; then check_failure "missed added ledger receipt"; fi
 jq -e '.ledger.receipts.earlier==1000' "$pd/token-cache.json"
-python3 -I - "$DIR/../lib/tokencap.py" "$pd" <<'PY'
+python3 -I - "$DIR/../lib/tokencap.py" "$pd" <<'PY' || check_failure 'terminal cache'
 import runpy
 import sys
 from pathlib import Path
@@ -243,6 +331,11 @@ def checked(path, *args, **kwargs):
     return original(path, *args, **kwargs)
 Path.open = checked
 assert balance(pd, None) == (2000, [])
+unknown = pd.parent.parent / "jobs/first/.token-unknown"
+unknown.touch()
+if "first" not in balance(pd, None)[1]:
+    print("FAIL cached terminal usage hid unknown marker")
+    sys.exit(1)
 PY
 echo 'PASS ledger additions count once'
 
@@ -254,6 +347,7 @@ echo unfinished > "$T/tree/change"
 pd="$OSRC_HOME/plans/ship"
 mkdir -p "$pd/tasks"
 echo '{"name":"ship","token_cap":2000}' > "$pd/plan.json"
+original="$(git -C "$T/tree" rev-parse HEAD^)"
 for i in 1 2; do
   job old$i cx
   echo "ship/t$i" > "$jd/task_ref"
@@ -261,7 +355,9 @@ for i in 1 2; do
   echo '{"final":true,"in_tokens":100,"out_tokens":0,"used":100,"parked":true,"plan":"ship"}' > "$jd/tokencap.json"
   jq -n --arg p "$T/tree" --arg s "$base" '{path:$p,branch:"cap-test",base_sha:$s,head_sha:$s}' > "$jd/worktree.json"
   jq '{cwd:.path,worktree:.path,branch,base_sha,lane:"cx",verb:"edit"}' "$jd/worktree.json" > "$jd/meta.json"
-  jq -n --arg i "$i" --arg p "$T/tree" '{id:("t"+$i),shape:"ship",job:("old"+$i),jobs:[("old"+$i)],
+  mkdir -p "$(_task_dir ship t$i)"
+  _att_add "$(_att_task_file ship t$i)" 1 previous "$base" 1 4
+  jq -n --arg i "$i" --arg p "$T/tree" --arg b "$original" '{id:("t"+$i),shape:"ship",base_sha:$b,job:("old"+$i),jobs:[("old"+$i)],
     state:"held",hold:{generated:true,reason:"its worker is blocked and needs input (token-cap-parked: usage)"},
     attempt_token:("attempt"+$i),worktree:$p,branch:"cap-test"}' > "$pd/tasks/t$i.json"
   mkdir "$jd/.resume.claim"
@@ -310,6 +406,31 @@ for i in 1 2; do
 done
 echo 'PASS checkout restored, one factory resume attached, other claim released'
 (
+  for i in 1 2; do
+    [ -f "$pd/token-legs/new$i" ] || continue
+    [ "$(cat "$OSRC_JOBS/new$i/worktree-owner")" = "old$i" ] || exit 1
+    [ -s "$OSRC_JOBS/new$i/resume-started" ] || exit 1
+    echo running > "$OSRC_JOBS/new$i/status"
+    _cleanup_target_remove() { echo "$1"; }
+    if cmd_cleanup "old$i" --force || cmd_cleanup "new$i" --force; then exit 1; fi
+    if _cap_cleanup_owner "old$i"; then exit 1; fi
+    echo done > "$OSRC_JOBS/new$i/status"
+    echo 99999999 > "$OSRC_JOBS/new$i/resume-started"
+    [ "$(cmd_cleanup "new$i" --force)" = "old$i" ] || exit 1
+    [ "$(cmd_cleanup "old$i" --force)" = "old$i" ] || exit 1
+    [ "$(_cap_cleanup_owner "new$i")" = "old$i" ] || exit 1
+    mkdir "$OSRC_JOBS/new$i/.resume.claim"
+    echo last > "$OSRC_JOBS/new$i/.resume.claim/job"
+    : > "$OSRC_JOBS/new$i/.resume.claim/armed"
+    job last cx
+    echo "old$i" > "$jd/worktree-owner"
+    echo launching > "$jd/status"
+    if cmd_cleanup "old$i" --force || cmd_cleanup "new$i" --force; then exit 1; fi
+    echo done > "$jd/status"
+    [ "$(cmd_cleanup last --force)" = "old$i" ] || exit 1
+  done
+) || check_failure 'cleanup lost active continuation'
+(
   pd="$OSRC_HOME/plans/cash"
   mkdir -p "$pd/tasks"
   echo '{"name":"cash"}' > "$pd/plan.json"
@@ -333,6 +454,13 @@ echo 'PASS checkout restored, one factory resume attached, other claim released'
   _cap_restore_job "$jd"
   jq --arg p "$PWD" '.cwd=$p' "$old/meta.json" > "$jd/meta.json"
   OSRC_CASH_CAP=5 OSRC_CASHCAP_CARRY=2 OSRC_CASHCAP_RESUME_FROM=dollars _osrc_cashcap_arm "$jd" -- x explore task
+  mkdir -p "$(_task_dir cash t1)"
+  if _cap_attach "$jd" "$old"; then check_failure "accepted unrecorded retry base"; exit 1; fi
+  _att_add "$(_att_task_file cash t1)" 1 previous "$base" 1 4
+  mv "$pd/tasks/t1.json" "$pd/recorded"
+  jq 'del(.base_sha)' "$pd/recorded" > "$pd/tasks/t1.json"
+  if _cap_attach "$jd" "$old"; then check_failure "accepted missing original base"; exit 1; fi
+  mv "$pd/recorded" "$pd/tasks/t1.json"
   _token_arm "$jd" x explore task
   jq -e '.resumed' "$old/cashcap.json"
   jq -e '.state=="running" and .jobs==["dollars","raised"] and .job=="raised"' "$pd/tasks/t1.json"

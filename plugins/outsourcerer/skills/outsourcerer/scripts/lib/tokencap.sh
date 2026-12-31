@@ -79,7 +79,7 @@ _token_check() {
   fi
   have jq && have python3 && [ -r "$_token_dir/tokencap.py" ] && [ -r "${CODEX_HOME:-$HOME/.codex}/sessions" ] ||
     { echo 'token-cap on cx needs jq, python3 and readable Codex sessions' >&2; return 1; }
-  echo ">>> [token-cap] cx job ${_token_limit:-no separate limit}, plan ${pc:-none}. Cached input counts once. Usage arrives after model calls. In-flight calls and polling can overshoot." >&2
+  [ "${3:-}" = probe ] || echo ">>> [token-cap] cx job ${_token_limit:-no separate limit}, plan ${pc:-none}. Cached input counts once. Usage arrives after model calls. In-flight calls and polling can overshoot." >&2
 }
 
 _token_preflight() {
@@ -102,6 +102,12 @@ _token_arm() {
     plan="${ref%%/*}"
   fi
   if [ -n "$plan" ]; then
+    if [ -z "${OSRC_CAP_PARENT:-}${OSRC_TOKEN_CAP:-}${OSRC_TOKEN_PLAN:-}" ]; then
+      local _token_limit _token_plan lane
+      lane="$(jq -r '.lane // ""' "$1/meta.json")" || return 1
+      _token_check "$lane" "$ref" probe || return 1
+      [ -n "$_token_limit$_token_plan" ] || return 0
+    fi
     _plan_name_ok "$plan" && _plan_lock "$plan" || return 1
   fi
   _cap_reserve "$@" || rc=$?
@@ -157,10 +163,22 @@ _token_read() {
   [ "$spent" -lt "$cap" ] || [ "$spent" -ge "$cap" ]
 }
 
+_token_stopped() {
+  [ ! -f "$1/kill-survivors-remain" ] && ! grep -q 'kill-survivors-remain' "$1/reason" 2>/dev/null || return 1
+  if [ -s "$1/pgid" ]; then
+    if _osrc_job_group_left "$1"; then _osrc_job_survivors "$1"; return 1
+    else [ "$?" = 1 ] || return 1; fi
+  elif [ -f "$1/pid" ]; then
+    # The leader alone cannot prove that every descendant stopped.
+    return 1
+  fi
+  return 0
+}
+
 _token_finalize() {
   local scope spent cap
   [ -f "$1/tokencap.json" ] && [ ! -f "$1/.token-unknown" ] || return 0
-  if grep -q 'kill-survivors-remain' "$1/reason" 2>/dev/null; then
+  if ! _token_stopped "$1"; then
     : > "$1/.token-unknown"
   elif ! jq -e '.final==true' "$1/tokencap.json" >/dev/null; then
     _token_read "$1" finish || : > "$1/.token-unknown"
@@ -170,7 +188,7 @@ _token_finalize() {
 
 _token_poll() {
   local jd="$1" pid="$2" op="${3:-poll}" scope spent cap pct why
-  if [ -f "$jd/.token-unknown" ] || ! _token_read "$jd" "$op"; then
+  if [ -f "$jd/.token-unknown" ] || { [ "$op" = finish ] && ! _token_stopped "$jd"; } || ! _token_read "$jd" "$op"; then
     : > "$jd/.token-unknown"
     scope=unknown; spent=0; cap=0
   fi
