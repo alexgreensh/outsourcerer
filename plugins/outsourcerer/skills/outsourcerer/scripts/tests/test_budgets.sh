@@ -64,6 +64,11 @@ if [ "${1:-}" != github ]; then
   printf 'paid\t%s\n' "$HOME/paid" >> "$OSRC_HOME/claude-accounts"
   OSRC_SPEND_OK=1
   expect other 'even approved payment cannot displace another subscription'
+  main_usage='97|97'; other_usage='96|96'
+  expect paid 'spent plans give way to approved payment'
+  main_usage='92|5'; other_usage='96|96'
+  expect other 'a reserve with room is not used up when the rest are spent'
+  main_usage='5|5'; other_usage='20|20'
   mv "$HOME/other" "$HOME/away"
   expect default 'sole subscription before paid route'
   mv "$HOME/away" "$HOME/other"

@@ -46,7 +46,8 @@ def usage(home, tasks):
             continue
         receipts.add(job)
         # An estimate cannot establish remaining cash.
-        charge = amount(row.get("cost_usd"))
+        # Keyless and local rows carry no price and take no cash. A blank price anywhere else is unknown.
+        charge = amount(row.get("cost_usd") or (0 if lane in ("gm", "local") else None))
         if charge is None:
             measured = False
         else:
@@ -120,7 +121,7 @@ def silent(home, plan, tasks):
             marker = home / "jobs" / job / "finding-group"
             try:
                 bound = (not marker.parent.is_symlink() and not marker.is_symlink()
-                         and marker.is_file() and marker.read_text().strip() == group)
+                         and marker.is_file() and marker.read_text(encoding="utf-8").strip() == group)
             except (OSError, UnicodeError):
                 continue
             if bound and job not in posters:
@@ -129,6 +130,7 @@ def silent(home, plan, tasks):
 
 
 def main(op, pd):
+    sys.stdout.reconfigure(encoding="utf-8")
     home = pd.parent.parent
     plan = json.loads((pd / "plan.json").read_bytes())
     if op == "gate":
@@ -143,7 +145,7 @@ def main(op, pd):
             tasks.append(task)
         print(gate(plan, tasks, usage(home, tasks)))
         return
-    tasks = json.load(sys.stdin)
+    tasks = json.load(sys.stdin.buffer)
     missing = silent(home, plan, tasks)
     if op == "finish":
         if missing:

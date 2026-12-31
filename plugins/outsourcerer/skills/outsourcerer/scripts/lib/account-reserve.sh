@@ -21,6 +21,8 @@ _osrc_account_rank() {
       return rank < prior || (rank == prior && weekly != "" &&
              (prior_weekly == "" || weekly+0 < prior_weekly+0))
     }
+    # A spent plan never stands in front of an account that can still take the job.
+    function pick(name, rank) { print (rank >= 2 && best_rank < 2 && best != held ? best : name) }
     BEGIN { best_rank = other_rank = 99; all_low = 1 }
     {
       known = ($3 != "" || $4 != "")
@@ -31,7 +33,7 @@ _osrc_account_rank() {
       }
       if ($2 != "subscription" || reserve == "off") next
       if ("@" $1 == "@" reserve) {
-        held = $1; healthy = known && used < 85
+        held = $1; held_rank = rank; healthy = known && used < 85
       } else {
         if (!known || used < 90) all_low = 0
         if (better(rank, $4, other_rank, other_week)) {
@@ -40,7 +42,7 @@ _osrc_account_rank() {
       }
     }
     END {
-      if (held != "") print (other == "" || (healthy && all_low) ? held : other)
+      if (held != "") { if (other == "" || (healthy && all_low)) pick(held, held_rank); else pick(other, other_rank) }
       else if (best != "") print best
       else exit 1
     }'

@@ -379,6 +379,22 @@ case "$_arm_err" in *NOT-ARMED*) bad "Windows arm printed a false NOT-ARMED: $_a
 _hb_out="$( (unset OSRC_HEARTBEAT_DISABLED; cmd_heartbeat start) 2>&1 )"
 case "$_hb_out" in *"not available on Windows"*"its own supervisor"*) ok "heartbeat start explains the Windows setup" ;; *) bad "heartbeat start on Windows: $_hb_out" ;; esac
 
+# fcntl does not exist on Windows. Imported at the top of a file, it takes the whole feature down there.
+_unix_top() { python3 -I - "$@" <<'PY'
+import ast, sys
+for path in sys.argv[1:]:
+    with open(path, encoding="utf-8") as f: tree = ast.parse(f.read())
+    for n in tree.body:
+        names = [a.name for a in n.names] if isinstance(n, ast.Import) else [n.module] if isinstance(n, ast.ImportFrom) else []
+        if {"fcntl", "pwd", "grp", "resource", "termios"} & set(names): print(f"{path}:{n.lineno}")
+PY
+}
+_libs="$(cd "$(dirname "$SRC")/lib" && pwd)"
+printf 'import os\nimport fcntl\n' > "$TMP/unix-top.py"
+[ -n "$(_unix_top "$TMP/unix-top.py")" ] && ok "the check sees a top-level fcntl import" || bad "the check missed a top-level fcntl import"
+_tops="$(_unix_top "$_libs"/*.py)"
+[ -z "$_tops" ] && ok "no shipped Python imports a Unix-only module at the top" || bad "Unix-only module imported at the top (import it inside the non-Windows branch): $_tops"
+
 echo "---"
 echo "passed=$pass failed=$fail"
 [ "$fail" -eq 0 ]

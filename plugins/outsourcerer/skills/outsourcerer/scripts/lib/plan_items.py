@@ -79,6 +79,8 @@ def check(lines, directory):
 
 if __name__ == "__main__":
     try:
+        sys.stdin.reconfigure(encoding="utf-8")
+        sys.stdout.reconfigure(encoding="utf-8")
         metadata, rows = check(sys.stdin, Path(sys.argv[1]).parent)
         print(json.dumps(metadata))
         sys.stdout.writelines(rows)

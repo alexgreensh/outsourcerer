@@ -34,6 +34,15 @@ expect search 0 'distinctive error' cmd_task search 'distinctive error' --json
 expect missing 1 'uncovered: b' cmd_plan start example list --dry-run
 expect sharing 0 'No shared finding: alpha' cmd_plan status p
 expect usage 0 'cash unknown' cmd_plan status p
+echo '{"run_id":"j1","lane":"gm","verb":"run","cost_usd":""}' > "$OSRC_HOME/ledger.jsonl"
+expect keyless 0 'cash $0' cmd_plan status p
+echo '{"run_id":"j1","lane":"cc","verb":"run","cost_usd":""}' > "$OSRC_HOME/ledger.jsonl"
+expect unpriced 0 'cash unknown' cmd_plan status p
+rm "$OSRC_HOME/ledger.jsonl"
+git worktree add -q "$root/second" 2>/dev/null
+cd "$root/second"
+expect other-checkout 0 'distinctive error' cmd_task search 'distinctive error'
+cd "$root/repo"
 expect cap 0 'cash cap $2' cmd_plan start example plain --cash-cap 2 --dry-run
 
 check() {

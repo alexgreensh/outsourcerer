@@ -4,7 +4,8 @@ unset _plan_options
 
 _task_search() {
   local repo
-  repo="$(git rev-parse --show-toplevel 2>/dev/null)" && repo="$(cd "$repo" && pwd -P)" || repo=""
+  # A plan made in one checkout is found from the others.
+  repo="$(git worktree list --porcelain 2>/dev/null | sed -n 's/^worktree //p')"
   python3 -I "$_plan_records_dir/plan_search.py" "$(_plans_root)" "$repo" "$@"
 }
 

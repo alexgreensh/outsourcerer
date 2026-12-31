@@ -4,6 +4,7 @@ import json
 import os
 import re
 import runpy
+import sys
 from itertools import islice
 from pathlib import Path
 
@@ -23,7 +24,7 @@ def bounded(path, tail=False):
             if len(raw) > MAX_FILE:
                 # Never expose a partial secret assignment across the cut.
                 raw = raw[:MAX_FILE].rpartition(b"\n")[0]
-            return raw.decode("utf8", "replace")
+            return raw.decode("utf8", "ignore")
     except OSError:
         return ""
 
@@ -69,7 +70,7 @@ def search(root, repo, query):
         plan = record(bounded(pd / "plan.json"))
         if plan.get("name") != pd.name:
             continue
-        if repo is not None and (not repo or plan.get("repo") != repo):
+        if repo is not None and plan.get("repo") not in repo:
             continue
         notes = {}
         for raw in bounded(pd / "events.jsonl", tail=True).splitlines():
@@ -110,15 +111,16 @@ def search(root, repo, query):
 def main():
     parser = argparse.ArgumentParser(prog="task search")
     parser.add_argument("root", type=Path)
-    parser.add_argument("project")
+    parser.add_argument("project")   # every checkout of this repo, one per line
     parser.add_argument("words")
     parser.add_argument("--all", action="store_true")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
+    sys.stdout.reconfigure(encoding="utf-8")
     query = args.words.strip().lower()
     if not query:
         parser.error("enter some text to search for")
-    hits = list(search(args.root, None if args.all else args.project, query))
+    hits = list(search(args.root, None if args.all else args.project.split("\n") if args.project else [], query))
     hits.sort(key=lambda x: x[1], reverse=True)
     hits.sort(key=lambda x: x[0])
     rows = [hit[2] for hit in hits[:50]]
