@@ -21,6 +21,8 @@ breaks() {
   local o; o="$(python3 -I "$HERE/state_map.py" "$TMP/map.md" "$TMP/s" 2>&1)" && { bad "$1: not noticed"; return; }
   case "$o" in *"$2"*) ok "$1" ;; *) bad "$1: said '$o'" ;; esac
 }
+fresh; grep -v '_osrc_lane_review_pass' "$MAP" > "$TMP/map.md"
+breaks "a lost review retry is noticed" "remote_check: missing retry after a saved pass"
 fresh; printf 'x() { echo paused > "$jd/status"; }\n' >> "$TMP/s/lib/watchdog.sh"
 breaks "a new job state in the code is noticed" "job: the code writes 'paused'"
 fresh; grep -v '^| interrupted |' "$MAP" > "$TMP/map.md"

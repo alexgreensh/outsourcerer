@@ -62,6 +62,7 @@ _osrc_proof_stop_reason() {
 # lock's descriptor away from the caller. <function> prints its result.
 _osrc_proof_locked() { # <lane> <function> [args]
   local lane="$1" f; shift
+  _osrc_proof_safe "$lane" || return 1
   mkdir -p "$(_osrc_proof_dir "$lane")" 2>/dev/null || return 1
   f="$(_osrc_proof_rounds_file "$lane")"
   ( _state_lock_acquire "$f" || { echo "proof: another run is saving results for $lane; try again" >&2; exit 1; }
@@ -202,6 +203,7 @@ _osrc_proof_branch() { git -C "$1" symbolic-ref -q --short HEAD 2>/dev/null; ret
 # old lane's commits on top of the pin).
 _osrc_proof_lane_check() { # <lane> <dir> [start|force]
   local lane="$1" f d="" b="" sha="" lk="" ended="" top br why="" fix
+  _osrc_proof_safe "$lane" || return 1
   f="$(_osrc_proof_dir "$lane")/base.json"
   top="$(_osrc_proof_top "$2")"; br="$(_osrc_proof_branch "$2")"
   if [ -f "$f" ]; then
@@ -243,7 +245,7 @@ _osrc_proof_lane_check() { # <lane> <dir> [start|force]
 }
 
 _osrc_proof_clear_lane() {
-  rm -f "$(_osrc_proof_dir "$1")"/{base.json,proof.json,rounds.json,needs-you.json,SENDBACK.md,blocked.json} 2>/dev/null
+  _osrc_lane_cleanup proof "$1"
 }
 
 # The checkout continues the lane that pinned <sha> on <branch>: same branch, the old lane had moved past
@@ -497,7 +499,7 @@ cmd_proof() {
       echo "--- relay this to lane '$1' ---"; cat "$(_osrc_proof_dir "$1")/SENDBACK.md" ;;
     reset) _osrc_proof_id_ok "${1:-}" || die "proof reset <lane>"
       ! _osrc_proof_in_lane || die "proof reset is a person's call: run it from the orchestrator, not inside a lane session"
-      _osrc_proof_note_pass "$1" && rm -f "$(_osrc_proof_dir "$1")/needs-you.json" && echo "proof rounds reset for $1" ;;
+      _osrc_proof_note_pass "$1" && _osrc_lane_cleanup reset "$1" && echo "proof rounds reset for $1" ;;
     base) _osrc_proof_base_cmd "$@" ;;
     require) mkdir -p "$(_osrc_proof_root)"
       case "${1:-}" in on) : > "$(_osrc_proof_root)/require"; echo "proof required on every .DONE hand-in" ;;
@@ -781,6 +783,7 @@ osrc_proof_handin() { # <lane> <fingerprint>
 # ---- remote lanes (lib/remote.sh): the orchestrator proves a cloud lane's READY sha itself --------------
 osrc_proof_remote_register() {
   local d; d="$(_osrc_proof_dir "$1")"
+  _osrc_proof_safe "$1" || return 1
   [ -d "$d" ] || return 0
   _osrc_proof_locked "$1" _osrc_proof_clear_lane "$1"
 }
@@ -928,7 +931,7 @@ osrc_proof_hub_lane() { # <lane-json> [id] -> lane json + {proof:{stamp,method,o
   if [ -n "${_OSRC_HUB_MEMO:-}" ] && [ -f "$_OSRC_HUB_MEMO/rneeds/.indexed" ]; then
     [ -f "$_OSRC_HUB_MEMO/rneeds/$id.json" ] && IFS= read -r r 2>/dev/null < "$_OSRC_HUB_MEMO/rneeds/$id.json"
   else
-    r="$(cat "$OSRC_HOME"/review/items/"$id"-*.json 2>/dev/null | jq -cs --arg l "$id" '[.[] | select(.lane == $l and .state == "needs-you")] | .[0] // empty | {item:.id, why:("unusable verdict twice: " + (.invalid_why // .invalid_first_line // ""))}' 2>/dev/null)"
+    r="$(_osrc_review_items json 2>/dev/null | jq -cs --arg l "$id" '[.[] | select(.lane == $l and .state == "needs-you")] | .[0] // empty | {item:.id, why:("unusable verdict twice: " + (.invalid_why // .invalid_first_line // ""))}' 2>/dev/null)"
   fi
   [ -z "$r" ] || l="$(jq -c --argjson r "$r" '. + {reviewNeedsYou:$r}' <<<"$l" 2>/dev/null || printf '%s' "$l")"
   _osrc_proof_used "$id" || { printf '%s' "$l"; return 0; }

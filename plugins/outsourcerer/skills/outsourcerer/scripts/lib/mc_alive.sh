@@ -291,6 +291,7 @@ osrc_mc_alerts() {
       [ -f "$f" ] || continue
       id="$(jq -r 'select(.state == "queued" and .acked != true) | .lane // empty' "$f" 2>/dev/null)"; [ -n "$id" ] || continue
       [ -e "$OSRC_HOME/owners/$slug/$id" ] || continue
+      _osrc_review_current "$f" "$id" || continue
       since="$(_sv_num "$(jq -r '.enq_ts // 0' "$f" 2>/dev/null)" 0)"
       [ "$since" -gt 0 ] && [ $(( now - since )) -ge "$un" ] || continue
       a="$(jq -c --arg l "$id" --argjson s "$since" '. + [{kind:"unreviewed", lane:$l, since:$s, text:"READY, no review started"}]' <<<"$a")"

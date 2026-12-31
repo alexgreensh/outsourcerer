@@ -178,7 +178,7 @@ out="$(
 )"; rc=$?
 [ "$rc" -eq 0 ] && { _t3b_pipe="$(grep -c '^LIT:' "$FAKE_TMUX/rv.sent")" && grep -q '^1$' <<<"$_t3b_pipe"; } && ok "idle reviewer + queue: review next sends exactly one line" || bad "next did not send once rc=$rc out=$out"
 first_item="$(jq -r 'select(.state=="inflight") | .id' "$OSRC_HOME"/review/items/*.json)"
-grep -q "Review request $first_item: read $OSRC_HOME/review/$first_item.md" "$FAKE_TMUX/rv.sent" && grep -q "$first_item.VERDICT" "$FAKE_TMUX/rv.sent" \
+grep -q "Review request $first_item: read $OSRC_HOME/review/$first_item.md" "$FAKE_TMUX/rv.sent" && grep -q "$(_osrc_review_verdict_path "$first_item")" "$FAKE_TMUX/rv.sent" \
   && ok "the instruction points at the brief file and names the VERDICT path" || bad "instruction text wrong: $(cat "$FAKE_TMUX/rv.sent")"
 b="$OSRC_HOME/review/$first_item.md"
 line="$(grep '^Review family:' <<<"$out")"
@@ -208,11 +208,11 @@ grep -q '^NEXT OUTSOURCERER_TMUX=rv osrc session read' <<<"$ev" && ok "NEXT read
 
 # ---- 6. verdict file -> done event, lane done ------------------------------------------------------
 lane1="$(jq -r .lane "$OSRC_HOME/review/items/$first_item.json")"; head1="$(jq -r .head "$OSRC_HOME/review/items/$first_item.json")"
-printf 'VERDICT: MERGE\nLooks fine, no findings.\n' > "$OSRC_HOME/review/$first_item.VERDICT"; tick 1
+printf 'VERDICT: MERGE\nLooks fine, no findings.\n' > "$(_osrc_review_verdict_path "$first_item")"; tick 1
 ev="$(events)"
 grep -q "^EVENT done $lane1 [0-9]* VERDICT MERGE ${head1:0:7}" <<<"$ev" && ok "verdict file appears: EVENT done with the verdict in the detail" || bad "no verdict event: $ev"
 it="$OSRC_HOME/review/items/$first_item.json"
-[ "$(jq -r .verdict "$it")" = MERGE ] && [ "$(jq -r .sha_reviewed "$it")" = "$head1" ] && [ "$(jq -r .sha_at_ready "$it")" = "$head1" ] && [ "$(jq -r .findings "$it")" = "$OSRC_HOME/review/$first_item.VERDICT" ] \
+[ "$(jq -r .verdict "$it")" = MERGE ] && [ "$(jq -r .sha_reviewed "$it")" = "$head1" ] && [ "$(jq -r .sha_at_ready "$it")" = "$head1" ] && [ "$(jq -r .findings "$it")" = "$(_osrc_review_verdict_path "$first_item")" ] \
   && ok "verdict contract: sha_at_ready, sha_reviewed, verdict, findings path recorded" || bad "verdict record incomplete: $(jq -c . "$it")"
 [ "$(osrc_remote_state "$lane1")" = done ] && ok "MERGE verdict on the READY head: lane state done" || bad "lane state after MERGE: $(osrc_remote_state "$lane1")"
 [ -z "$(git -C "$REMOTE" log --oneline main | grep -i merge)" ] && ok "nothing was merged automatically" || bad "something merged"
@@ -312,12 +312,12 @@ h5a="$(push cloud/v5 "READY a")"; tick 1; events >/dev/null; h5b="$(push cloud/v
 # ---- 12. verdicts: CHANGES send-back, invalid first line ----------------------------------------------
 cd "$TMP"
 it2="$(jq -r 'select(.state=="queued") | .id' "$OSRC_HOME"/review/items/*.json | head -1)"; jq --arg i "$it2" '.state="inflight" | .sent_ts=1' "$OSRC_HOME/review/items/$it2.json" > "$TMP/x.json" && mv "$TMP/x.json" "$OSRC_HOME/review/items/$it2.json"
-printf 'VERDICT: CHANGES must-fix=1 nit=0 pre-existing=0\n1. a.sh:10 missing quote\n' > "$OSRC_HOME/review/$it2.VERDICT"; tick 1; ev="$(events)"
+printf 'VERDICT: CHANGES must-fix=1 nit=0 pre-existing=0\n1. a.sh:10 missing quote\n' > "$(_osrc_review_verdict_path "$it2")"; tick 1; ev="$(events)"
 grep -q "VERDICT CHANGES" <<<"$ev" && grep -q "^NEXT osrc review sendback $it2" <<<"$ev" && ok "CHANGES verdict: NEXT is review sendback" || bad "CHANGES NEXT wrong: $ev"
 sb="$(cmd_review sendback "$it2")"; sha7="$(jq -r '.head[0:7]' "$OSRC_HOME/review/items/$it2.json")"
 [ -f "$OSRC_HOME/review/REVIEW-$it2.md" ] && grep -q 'missing quote' "$OSRC_HOME/review/REVIEW-$it2.md" && grep -q 'relay this to lane' <<<"$sb" && ok "send-back writes REVIEW-<lane>-<sha7>.md and prints a relay message" || bad "send-back wrong: $sb"
 it3="$(jq -r 'select(.state=="queued") | .id' "$OSRC_HOME"/review/items/*.json | head -1)"; jq '.state="inflight" | .sent_ts=1' "$OSRC_HOME/review/items/$it3.json" > "$TMP/x.json" && mv "$TMP/x.json" "$OSRC_HOME/review/items/$it3.json"
-printf 'looks good to me\n' > "$OSRC_HOME/review/$it3.VERDICT"; tick 100; ev="$(OSRC_VERDICT_SETTLE_SECS=0 events)"
+printf 'looks good to me\n' > "$(_osrc_review_verdict_path "$it3")"; tick 100; ev="$(OSRC_VERDICT_SETTLE_SECS=0 events)"
 grep -q '^EVENT question ' <<<"$ev" && ok "verdict file without a stated VERDICT: first line: EVENT question (back to the reviewer)" || bad "invalid verdict not flagged: $ev"
 
 cmd_review requeue "$it3" >/dev/null && [ "$(jq -r .state "$OSRC_HOME/review/items/$it3.json")" = queued ] && ok "review requeue returns a stuck in-flight item to the queue" || bad "requeue failed"
@@ -367,7 +367,7 @@ cmd_lane add del --branch cloud/del --repo "$REMOTE" >/dev/null; push cloud/del 
 git -C "$REMOTE" branch -q -D cloud/del; tick 1; ev="$(events)"
 grep -q '^EVENT failed del .*deleted' <<<"$ev" && [ "$(osrc_remote_state del)" = failed ] && ok "branch deleted after being seen: EVENT failed, state failed" || bad "deleted branch: $ev"
 dhead="$(jq -r .head "$OSRC_HOME/remote/del.json")"; di="$OSRC_HOME/review/items/del-${dhead:0:7}.json"; cp "$OSRC_HOME/remote/del.json" "$TMP/del.json"
-jq -n --arg h "$dhead" '{id:"del",lane:"del",head:$h,state:"verdict",verdict:"MERGE",stale:false,review_scope:"full",review_scope_head:$h,base:"main"}' > "$di"
+jq -n --arg h "$dhead" --arg reg "$(jq -r .registration "$TMP/del.json")" '{registration:$reg,id:"del",lane:"del",head:$h,state:"verdict",verdict:"MERGE",stale:false,review_scope:"full",review_scope_head:$h,base:"main"}' > "$di"
 [ "$(osrc_remote_state del)" = failed ] && ok "approved, then deleted without a merge: still failed" || bad "an approval was taken for a merge"
 pr_state() (
   _osrc_hub_gh_slug() { echo o/r; }
@@ -417,7 +417,7 @@ grep -q "^EVENT unreviewed dd .*no review item" <<<"$ev" && grep -q "^NEXT osrc 
 # ---- 19. finding 2: a lane sent CHANGES gets a stall clock -------------------------------------------------------
 cmd_lane add chg --branch cloud/chg --repo "$REMOTE" >/dev/null; hc="$(push cloud/chg "READY: v1")"; tick 1; events >/dev/null
 jq '.state="inflight" | .sent_ts=1' "$OSRC_HOME/review/items/chg-${hc:0:7}.json" > "$TMP/x.json" && mv "$TMP/x.json" "$OSRC_HOME/review/items/chg-${hc:0:7}.json"
-printf 'VERDICT: CHANGES must-fix=1 nit=0 pre-existing=0\n1. fix it\n' > "$OSRC_HOME/review/chg-${hc:0:7}.VERDICT"; tick 1; events >/dev/null
+printf 'VERDICT: CHANGES must-fix=1 nit=0 pre-existing=0\n1. fix it\n' > "$(_osrc_review_verdict_path "chg-${hc:0:7}")"; tick 1; events >/dev/null
 [ "$(osrc_remote_state chg)" = live ] && ok "READY head with a CHANGES verdict: lane is live (the ball is back with it)" || bad "CHANGES state: $(osrc_remote_state chg)"
 cmd_review ack "chg-${hc:0:7}" >/dev/null; tick 6000; ev="$(events)"
 grep -q '^EVENT stalled chg ' <<<"$ev" && ok "CHANGES then silence past OSRC_REMOTE_STALL: EVENT stalled (clock starts at the verdict)" || bad "no stall after CHANGES: $ev"
@@ -486,7 +486,10 @@ cmd_lane rm busy >/dev/null; bt=$SECONDS; wait "$brun"
 
 # ---- 24c. an old check never answers for the lane that replaced it --------------------------------------------------
 blog="$OSRC_HOME/remote/busy-${bhead:0:7}.check.log" brc="$OSRC_HOME/remote/busy-${bhead:0:7}.rc"
-bf="$OSRC_HOME/remote/busy.json"; swap() { jq -n --arg h "$bhead" '{head:$h,check:{head:$h,state:"running",rc:null,ts:1,log:"",pid:'"$$"',run:"new-1"}}' > "$bf"; }
+bf="$OSRC_HOME/remote/busy.json"; swap() {
+  jq -n --arg h "$bhead" --arg start "$(TZ=UTC0 _pid_start_identity "$$")" --argjson pid "$$" \
+    '{head:$h,check:{head:$h,state:"running",rc:null,ts:1,log:"",pid:$pid,pid_start:$start,run:"new-1"}}' > "$bf"
+}
 jq -n --arg h "$bhead" '{head:$h,check:{head:$h,state:"running",run:"old-1"}}' > "$bf"
 mkdir -p "$OSRC_HOME/remote/checks/busy"
 ( _osrc_run_timeout() { swap; }; osrc_proof_remote_run() { swap; }; _osrc_lane_check_run busy "$bcache" "$bhead" true "$blog" "$brc" old-1 "" )

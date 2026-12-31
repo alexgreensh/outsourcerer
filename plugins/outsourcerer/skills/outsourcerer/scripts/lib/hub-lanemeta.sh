@@ -74,6 +74,7 @@ _osrc_hub_landed() {
   fi
   [ "$(jq -r '.landed // false' "$OSRC_HOME/remote/$1.json" 2>/dev/null)" = true ] && return 0
   for f in "$OSRC_HOME/review/items/$1"-*.json; do
+    _osrc_review_current "$f" "$1" || continue
     [ -f "$f" ] && jq -e --arg l "$1" --arg h "${2:-}" '.lane == $l and .state == "closed" and .closed_reason == "merged" and ($h == "" or .head == $h)' "$f" >/dev/null 2>&1 && return 0
   done
   return 1

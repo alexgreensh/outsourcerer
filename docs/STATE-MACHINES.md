@@ -865,6 +865,13 @@ The default cache lifetime is 60 seconds. A missing or damaged cache supplies no
 
 State: `$OSRC_HOME/review/items/<lane>-<sha7>.json`. One in flight, ever.
 
+The lane, full head and registration identify the review. An item without a
+registration counts only for a lane or branch without one. A new registration
+ignores older items even if removal stopped after deleting the lane record.
+Publication replaces an obsolete item or empty reservation atomically. The
+reviewer writes `<item>.<registration>.VERDICT` for registered lanes and
+`<item>.VERDICT` otherwise, so late verdicts stay with the original review.
+
 <!-- machine: review; files: lib/review.sh; start: queued; final: closed superseded dropped -->
 
 | From | Event | To | Code |
@@ -873,9 +880,9 @@ State: `$OSRC_HOME/review/items/<lane>-<sha7>.json`. One in flight, ever.
 | queued | the lane pushed a newer head | superseded | `_osrc_review_supersede` |
 | queued | the head already merged | closed | `_osrc_review_item_merged` |
 | queued | `review drop` | dropped | `cmd_review` |
-| inflight | a readable verdict on the whole change | verdict | `_osrc_review_ingest` |
-| inflight | MERGE on part of the change: a full round is due | queued | `_osrc_review_ingest` |
-| inflight | two unreadable verdicts | needs-you | `_osrc_review_ingest` |
+| inflight | a readable verdict on the whole change | verdict | `_osrc_review_ingest_locked` |
+| inflight | MERGE on part of the change: a full round is due | queued | `_osrc_review_ingest_locked` |
+| inflight | two unreadable verdicts | needs-you | `_osrc_review_ingest_locked` |
 | inflight | the reviewer is gone: `review rotate`, then `review requeue --force` | queued | `cmd_review` |
 | needs-you | `review requeue` | queued | `cmd_review` |
 | needs-you | the head already merged | closed | `_osrc_review_sweep_merged` |
@@ -932,10 +939,15 @@ that record, without the network.
 ## Remote check
 
 Registration, removal and polling through review enqueue all hold the lane lock.
+When the recorded owner is provably dead, the mutex reaper retires the empty
+lock directory immediately under its guard. Only an ownerless directory uses
+the age limit (over 300 seconds by default). A linked parent or target blocks
+check removal or proof reset before the lane is retired.
 A new lane has `check: null` until its first check. Each check has its own checkout,
 log and result under `remote/checks/<id>/`.
 The run name includes the registration. Only pre-existing lanes without a registration
-read the old head-based result, until their next check starts. A lost pid leaves room for a late
+read the old head-based result, until their next check starts. A recorded pid
+must match its saved UTC start time. If no pid was saved, allow a late
 result for the check timeout (default 900 seconds) plus 60 seconds. Expiry records a failure
 without signaling or relaunching an unidentified process. Only a current passing head queues review.
 
@@ -949,10 +961,12 @@ without signaling or relaunching an unidentified process. Only a current passing
 | running | Another run can only publish to its own result path | running | `_osrc_lane_check_result` |
 | running | A new READY push starts a separate check, retiring the previous run | running | `_osrc_lane_check_start` |
 | running | Pass, failure, timeout, canceled runner or invalid result | done | `_osrc_lane_check_collect` |
+| running | No result and the recorded pid is gone, reused or has no matching start time, record 125 | done | `_osrc_lane_check_collect` |
 | running | Crash before pid saved, missing result past grace or damaged timestamp without pid | done | `_osrc_lane_check_collect` |
 | running | Removed before setup or proof publication, ownership check fails | absent | `_osrc_lane_owns_check` |
 | running | Removed during execution, the runner sees its folder gone and stops its own group | absent | `_osrc_lane_check_run` |
 | done | `lane rm` | absent | `_osrc_lane_rm` |
+| done | Poll repairs a missing review after a current pass, even while network polling is throttled. Only an existing item earns a queued event | done | `_osrc_lane_review_pass` |
 | done | Retry on a new READY head | running | `_osrc_lane_check_start` |
 
 ## Sent job

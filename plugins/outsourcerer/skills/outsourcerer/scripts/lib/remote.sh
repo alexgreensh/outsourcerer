@@ -43,7 +43,7 @@ _osrc_jq_set() {
 # Tiny mkdir lock with stale breaking (a crashed poller must not wedge a lane forever).
 _osrc_lock() { # <dir> -> 0 acquired
   local d="$1" age rc=1
-  _osrc_guarded_mutex_acquire "$d" || return 1
+  _osrc_guarded_mutex_acquire "$d" lane || return 1
   if _osrc_atomic_mkdir "$d"; then rc=0
   else
     age=$(( $(date +%s) - $(stat -c %Y "$d" 2>/dev/null || stat -f %m "$d" 2>/dev/null || echo 0) ))
@@ -415,7 +415,7 @@ _osrc_lane_check_start() { # <id> <json> <head> <now> <command>
     reg="$(_osrc_lane_token)" && _osrc_jq_set "$f" --arg r "$reg" '.registration=$r' || return 1
   fi
   dir="$OSRC_HOME/remote/checks/$id"
-  if ! run="$(_osrc_lane_token)" || ! mkdir -p "$dir" || ! cache="$(_osrc_lane_cache "$id" "$f")"; then
+  if ! _osrc_checks_safe "$id" || ! run="$(_osrc_lane_token)" || ! mkdir -p "$dir" || ! cache="$(_osrc_lane_cache "$id" "$f")"; then
     ! declare -F osrc_proof_observe >/dev/null || osrc_proof_observe ready "$id" "" "$head" "" 125
     _osrc_jq_set "$f" --arg h "$head" --argjson now "$now" '.check={head:$h,state:"done",rc:125,ts:$now,log:"",pid:0,why:"could not prepare the branch for the check"}'
     return 0
@@ -424,8 +424,11 @@ _osrc_lane_check_start() { # <id> <json> <head> <now> <command>
   _osrc_jq_set "$f" --arg h "$head" --argjson now "$now" --arg log "$log" --arg run "$run" \
     '.check={head:$h,state:"running",rc:null,ts:$now,log:$log,pid:0,why:"",run:$run}' || return 1
   ( trap '' HUP; _osrc_lane_check_run "$id" "$cache" "$head" "$check" "$log" "$rcfile" "$run" "$reg" ) </dev/null >/dev/null 2>&1 &
-  pid=$!; disown 2>/dev/null || true
-  _osrc_jq_set "$f" --argjson pid "$pid" '.check.pid=$pid'
+  pid=$!
+  local start
+  start="$(TZ=UTC0 _pid_start_identity "$pid" 2>/dev/null)" || start=""
+  disown 2>/dev/null || true
+  _osrc_jq_set "$f" --argjson pid "$pid" --arg start "$start" '.check.pid=$pid | .check.pid_start=$start'
 }
 
 _osrc_lane_owns_check() { # <lane> <registration> <run>
@@ -439,12 +442,14 @@ _osrc_lane_check_run() { # <id> <cache> <head> <command> <log> <rcfile> <run> <r
   local _PR_REGISTRATION="$8" _PR_RUN="$run"
   _osrc_lane_owns_check "$id" "$8" "$run" || return 0
   wt="$OSRC_HOME/remote/checks/$id/$run"
+  _osrc_checks_safe "$id" "$wt" || return 125
   if git --git-dir="$cache" worktree add -q --detach "$wt" "$head" >"$log" 2>&1; then
     own="$(ls -di "$wt" 2>/dev/null)"
     if ! _osrc_lane_owns_check "$id" "$8" "$run"; then rc=125
     elif type osrc_proof_remote_run >/dev/null 2>&1; then osrc_proof_remote_run "$id" "$wt" "$head" "$check" "$log" "$cache" || rc=$?
     else _osrc_run_timeout "${OSRC_CHECK_TIMEOUT:-900}" "$wt" "$check" >>"$log" 2>&1 || rc=$?; fi
     # `lane rm` took the folder: no result to leave, and one there now belongs to a newer check of the same lane
+    _osrc_checks_safe "$id" "$wt" || return 125
     [ -n "$own" ] && [ "$(ls -di "$wt" 2>/dev/null)" = "$own" ] || { [ -e "$wt" ] || rm -f "$log"; return 0; }
     git --git-dir="$cache" worktree remove --force "$wt" >/dev/null 2>&1 || rm -rf "$wt"
   else
@@ -464,7 +469,11 @@ _osrc_lane_check_result() { # <rcfile> <run> -> sets the caller's rc; rc 1 when 
 
 _osrc_lane_check_collect() { # <id> <json> <now>   (called under the lane lock)
   local id="$1" f="$2" head sha7 rcfile rc="" pid run by=""
-  [ "$(jq -r '.check.state // ""' "$f")" = running ] || return 0
+  case "$(jq -r '.check.state // ""' "$f")" in
+    running) ;;
+    done) _osrc_lane_review_pass "$id" "$f"; return ;;
+    *) return 0 ;;
+  esac
   head="$(jq -r '.check.head' "$f")"; sha7="${head:0:7}"; pid="$(jq -r '.check.pid // 0' "$f")"; run="$(jq -r '.check.run // ""' "$f")"
   if jq -e '.registration != null' "$f" >/dev/null; then rcfile="$OSRC_HOME/remote/checks/$id/$run.rc"
   else rcfile="$OSRC_HOME/remote/$id-$sha7.rc"; fi
@@ -472,7 +481,11 @@ _osrc_lane_check_collect() { # <id> <json> <now>   (called under the lane lock)
     # runner gone without a result (killed, reaped by a sandbox)? say so instead of waiting forever
     local why="check runner died before writing a result" limit="${OSRC_CHECK_TIMEOUT:-900}"
     if [ "$pid" -gt 0 ] 2>/dev/null; then
-      kill -0 "$pid" 2>/dev/null && return 0
+      local start live
+      start="$(jq -r '.check.pid_start // ""' "$f")"
+      if [ -n "$start" ] && kill -0 "$pid" 2>/dev/null &&
+         live="$(TZ=UTC0 _pid_start_identity "$pid" 2>/dev/null)" && [ "$live" = "$start" ]; then return 0; fi
+      why="check runner died or changed identity before writing a result"
     else
       # The poller may have died between publishing running and linking the child.
       case "$limit" in ''|*[!0-9]*) limit=900 ;; esac
@@ -490,10 +503,18 @@ _osrc_lane_check_collect() { # <id> <json> <now>   (called under the lane lock)
   case "$rc" in ''|*[!0-9]*) rc=125 ;; esac
   _osrc_jq_set "$f" --argjson rc "$rc" '.check.state="done" | .check.rc=$rc' || return 1
   [ "$rc" -eq 0 ] || ! type osrc_proof_sendback >/dev/null 2>&1 || OSRC_PROOF_NO_SEND=1 osrc_proof_sendback "$id" "proof failed on ${sha7}: $(osrc_proof_stamp "$id")" "remote:$head" counted
-  # only a check on the CURRENT head may enqueue; a lane that has pushed since moved on
-  if [ "$rc" -eq 0 ] && [ "$(jq -r '.head' "$f")" = "$head" ] && type _osrc_review_enqueue >/dev/null 2>&1; then
-    _osrc_review_enqueue "$id" "$head" "$(jq -r '.brief // ""' "$f")" auto >/dev/null 2>&1 || true
-  fi
+  [ "$rc" -ne 0 ] || _osrc_lane_review_pass "$id" "$f"
+}
+
+# The durable pass is the retry record. Only a missing item needs repair.
+_osrc_lane_review_pass() {
+  local head
+  declare -F _osrc_review_enqueue >/dev/null || return 0
+  head="$(jq -er 'select(.check.state=="done" and .check.rc==0 and .head==.check.head
+    and .branch_deleted!=true and (.result_rc // "")=="" and .proof_back!=.head)
+    | .head | strings | select(length>0)' "$2")" || return 0
+  [ -z "$(_osrc_review_item_state "$1" "$head")" ] || return 0
+  _osrc_review_enqueue "$1" "$head" "$(jq -r '.brief // ""' "$2")" auto >/dev/null 2>&1 || true
 }
 
 # ---- state + events ----------------------------------------------------------------------------
@@ -508,14 +529,14 @@ _OSRC_RR_DEF='def c: (if type == "string" then . else tojson end) | gsub("[\t\n\
 _OSRC_RR_ROW='[(.head // ""), (.err_count // 0), (.err_kind // ""), (.branch_deleted // false), (.check.head // ""), (.check.state // ""),
      (.check.rc // 0), (.proof_back // ""), (.head_ready // false), (.ready_head // ""), (.poll_branch // .branch // ""),
      (.head_msg // ""), (.seen_branch // false), (.created_ts // 0), (.last_poll_ts // 0), (.last_push_ts // .created_ts // 0),
-     (.session_ref // ""), (.result_rc // "")] | map(c) | join("\u001f")'
+     (.session_ref // ""), (.result_rc // ""), (.registration // "")] | map(c) | join("\u001f")'
 _osrc_remote_rec() { # <json>
   local l; IFS= read -r l < <(jq -r "$_OSRC_RR_DEF $_OSRC_RR_ROW" "$1" 2>/dev/null) || return 1
   _osrc_remote_rec_set "$l"
 }
 _osrc_remote_rec_set() { # <one \037-separated record line>
   IFS=$'\037' read -r _RR_head _RR_errn _RR_errk _RR_del _RR_chead _RR_cstate _RR_crc _RR_proofb _RR_hready _RR_readyh \
-    _RR_pbranch _RR_msg _RR_seen _RR_created _RR_lastpoll _RR_lastpush _RR_ref _RR_rrc <<<"$1"
+    _RR_pbranch _RR_msg _RR_seen _RR_created _RR_lastpoll _RR_lastpush _RR_ref _RR_rrc _RR_registration <<<"$1"
   _RR_errn="${_RR_errn:-0}"; _RR_crc="${_RR_crc:-0}"
   case "$_RR_created" in ''|*[!0-9]*) _RR_created=0 ;; esac; case "$_RR_lastpush" in ''|*[!0-9]*) _RR_lastpush="$_RR_created" ;; esac
 }
@@ -561,7 +582,9 @@ osrc_remote_events() {
     _osrc_remote_rec_or_say "$id" "$f" "$renotify" || continue
     # Throttled and no check result to collect: the poll would only take and drop its lock.
     case "$_RR_lastpoll" in ''|*[!0-9]*) _RR_lastpoll=0 ;; esac
-    if [ $(( now - _RR_lastpoll )) -lt "${OSRC_REMOTE_POLL_SECS:-60}" ] && [ "$_RR_cstate" != running ]; then :
+    if [ $(( now - _RR_lastpoll )) -lt "${OSRC_REMOTE_POLL_SECS:-60}" ] && [ "$_RR_cstate" != running ] &&
+       { [ "$_RR_cstate" != done ] || [ "$_RR_crc" != 0 ] || [ "$_RR_chead" != "$_RR_head" ] ||
+         [ -n "$(_osrc_review_item_state "$id" "$_RR_head")" ]; }; then :
     else _osrc_lane_poll "$id" || true; _osrc_remote_rec_or_say "$id" "$f" "$renotify" || continue; fi
     head="$_RR_head"; sha7="${head:0:7}"
     # poll trouble: auth / rate limit / lost cwd at once, anything else after N consecutive failures;
@@ -575,7 +598,7 @@ osrc_remote_events() {
     fi
     if [ -n "$head" ] && [ "$_RR_chead" = "$head" ] && [ "$_RR_cstate" = done ] \
        && [ "$_RR_crc" != 0 ] && _osrc_ev_due "$id" "checkfail:$head" "$renotify"; then
-      _osrc_emit failed "$id" "done-when check failed on $sha7 (rc=$_RR_crc$(jq -r '.check.why // "" | if . == "" then "" else ", " + . end' "$f")), no review spent; log $(jq -r '.check.log' "$f")$(type osrc_proof_remote_note >/dev/null 2>&1 && osrc_proof_remote_note "$id")" "$(nx=""; ! type osrc_proof_remote_next >/dev/null 2>&1 || nx="$(osrc_proof_remote_next "$id")"; [ -n "$nx" ] && printf '%s' "$nx" || printf 'tail -40 %s' "$(_osrc_q "$(jq -r '.check.log' "$f")")")"
+      _osrc_emit failed "$id" "done-when check failed on $sha7 (rc=$_RR_crc$(jq -r '.check.why // "" | if . == "" then "" else ", " + . end' "$f")), no review spent$(type osrc_proof_remote_note >/dev/null 2>&1 && osrc_proof_remote_note "$id"); log $(jq -r '.check.log' "$f")" "$(nx=""; ! type osrc_proof_remote_next >/dev/null 2>&1 || nx="$(osrc_proof_remote_next "$id")"; [ -n "$nx" ] && printf '%s' "$nx" || printf 'tail -40 %s' "$(_osrc_q "$(jq -r '.check.log' "$f")")")"
     fi
     if [ -n "$head" ] && [ -n "$_RR_rrc" ] && _osrc_ev_due "$id" "resultrc:$head" 0; then
       _osrc_emit failed "$id" "READY $sha7 on $_RR_pbranch, but its $id.RESULT reports rc=$_RR_rrc: not queued for review" "$(_osrc_self) lane show $id"
@@ -584,14 +607,14 @@ osrc_remote_events() {
       _osrc_emit failed "$id" "READY $sha7 not reviewed: $(osrc_proof_gate "$id" "$head")$(osrc_proof_remote_note "$id")" "$(osrc_proof_remote_next "$id")"
     fi
     st="$(_osrc_remote_state_rec "$id")"
-    if [ "$st" = ready ] && [ "$_RR_readyh" = "$head" ] && _osrc_ev_due "$id" "ready:$head" 0; then
-      _osrc_emit done "$id" "READY $sha7 on $_RR_pbranch: $_RR_msg (queued for review)" "$(_osrc_next_for_ready)"
-    fi
     # backstop: READY with no live review item for this head (removed and re-added lane, dropped or
     # lost item) is the "sat READY for hours" class. Say so instead of staying quiet.
     if [ "$st" = ready ] && [ -n "$head" ] && type _osrc_review_item_state >/dev/null 2>&1; then
       case "$(_osrc_review_item_state "$id" "$head")" in
-        queued|inflight|verdict|closed) ;;
+        queued|inflight|verdict|closed)
+          if [ "$_RR_readyh" = "$head" ] && _osrc_ev_due "$id" "ready:$head:$_RR_registration" 0; then
+            _osrc_emit done "$id" "READY $sha7 on $_RR_pbranch: $_RR_msg (queued for review)" "$(_osrc_next_for_ready)"
+          fi ;;
         *) if _osrc_ev_due "$id" "noitem:$head" "$renotify"; then
              _osrc_emit unreviewed "$id" "READY $sha7 has no review item queued, in flight or finished" "$(_osrc_review_requeue_cmd "$id" "$head")"
            fi ;;
@@ -798,10 +821,12 @@ _osrc_lane_rm() {
   [ -n "$id" ] || die "lane rm <id>"
   _osrc_id_ok "$id" || die "bad lane id"
   local lk="$OSRC_HOME/remote/$id.lock" pending='^[0-9a-f]{7}\.rc\.[0-9]+-[0-9]+$'
+  _osrc_checks_safe "$id" || die "cannot safely remove checks for '$id'"
   _osrc_lock "$lk" || die "lane '$id' is busy, try again"
   [ -f "$(_osrc_lane_json "$id")" ] || { _osrc_unlock "$lk"; die "no lane '$id'"; }
+  _osrc_lane_cleanup checks "$id" || { _osrc_unlock "$lk"; die "cannot safely remove checks for '$id'"; }
   rm -f "$(_osrc_lane_json "$id")" || { _osrc_unlock "$lk"; die "cannot remove lane '$id'"; }
-  rm -rf "$OSRC_HOME/remote/checks/$id" "$OSRC_HOME/remote/$id.git" "$OSRC_HOME/remote/.ev/$id"
+  rm -rf "$OSRC_HOME/remote/$id.git" "$OSRC_HOME/remote/.ev/$id"
   rm -rf "$OSRC_HOME/cloud/$id.verify.git"   # the done check's scratch clone (lib/cloudrun.sh), ~70 MB
   rm -f "$OSRC_HOME/cloud/$id.done.sh"; ! type osrc_done_clear >/dev/null 2>&1 || { osrc_done_clear "$id" || echo "lane $id: done contract not cleared" >&2; }   # else a later done read re-clones it
   # exactly <id>-<sha7>: a bare "$id-*" glob would also hit lane "$id-other"
