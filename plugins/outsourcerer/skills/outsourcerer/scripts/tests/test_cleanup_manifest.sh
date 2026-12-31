@@ -406,7 +406,7 @@ bm() { OSRC_SOURCED=1 bash -c '. "'"$SRC"'" >/dev/null 2>&1; _osrc_branch_merged
 [ "$(bm "$BR" outsourcerer/wt-lo)" = "rc=1" ] \
   && ok "base held only by the worktree branch is not preservation (#84)" || bad "local-only base counted as preserved"
 # A remote-tracking ref holding the base makes the shortcut valid again.
-git -C "$BR" update-ref refs/remotes/origin/feat "$FEAT"
+git init -q --bare "$TMP/br-remote" && git -C "$BR" remote add origin "$TMP/br-remote" && git -C "$BR" push -q origin "$FEAT:refs/heads/feat"
 [ "$(bm "$BR" outsourcerer/wt-lo)" = "rc=0" ] \
   && ok "base held by a remote-tracking ref still preserves the branch" || bad "remote-held base not accepted"
 # Branch with a commit past the remote-held base is not preserved.
@@ -448,7 +448,7 @@ jq -cn --arg p "$R4/.outsourcerer/worktrees/job-lo" --arg b outsourcerer/job-lo 
 lo="$(run cleanup job-lo 2>&1)"; lorc=$?
 [ "$lorc" != "0" ] && grep -q 'only ref' <<<"$lo" && git -C "$R4" rev-parse --verify -q refs/heads/outsourcerer/job-lo >/dev/null \
   && ok "cleanup <id> refuses to drop the only ref to a local-only base (#84)" || bad "legacy cleanup dropped or mis-reported (rc=$lorc): $lo"
-git -C "$R4" update-ref refs/remotes/origin/feat "$F4"
+git init -q --bare "$TMP/r4-remote" && git -C "$R4" remote add origin "$TMP/r4-remote" && git -C "$R4" push -q origin "$F4:refs/heads/feat"
 lo2="$(run cleanup job-lo 2>&1)"; lo2rc=$?
 [ "$lo2rc" = "0" ] && ! git -C "$R4" rev-parse --verify -q refs/heads/outsourcerer/job-lo >/dev/null \
   && ok "cleanup <id> removes it once a remote-tracking ref holds the base" || bad "legacy cleanup still refuses (rc=$lo2rc): $lo2"

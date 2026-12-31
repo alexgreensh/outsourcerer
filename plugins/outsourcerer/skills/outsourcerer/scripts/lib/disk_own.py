@@ -107,7 +107,8 @@ def check_scope(home, path, record, found, problems, watched):
     worktree = discovery.absolute(record["worktree"])
     if worktree not in path.parents:
         raise ValueError("outside recorded worktree")
-    if any("claim" in found.get(p, {}) for p in path.parents):
+    above = {str(p).casefold() for p in path.parents}
+    if any("claim" in source and str(other).casefold() in above for other, source in found.items()):
         raise ValueError("inside another claim")
     owner = record["until"][4:]
     if verified_worktree(home, owner, worktree, found, problems) != record["worktree_identity"]:
@@ -119,6 +120,8 @@ def check_scope(home, path, record, found, problems, watched):
     _, tip, target = claims.branch_tips(repo, "outsourcerer/" + owner)
     if not claims.ancestor(repo, tip, target) or claims.git(worktree, "rev-parse", "HEAD") != tip:
         raise ValueError("automatic output requires a merged branch")
+    if claims.git(worktree, "status", "--porcelain", "--untracked-files=normal", strict=True):
+        raise ValueError("the worktree has uncommitted work")
 
 
 if __name__ == "__main__":

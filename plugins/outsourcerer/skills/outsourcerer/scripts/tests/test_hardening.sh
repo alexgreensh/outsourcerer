@@ -91,7 +91,7 @@ mkdir -p "$old_done" "$old_running" "$recent_done"
 echo done > "$old_done/status"
 echo running > "$old_running/status"
 echo done > "$recent_done/status"
-touch -t 202001010000 "$old_done"
+touch -t 202001010000 "$old_done/status" "$old_done"   # age counts from the end of the job, not from its folder
 touch -t 202001010000 "$old_running"
 out=$(cmd_gc --older-than 1 2>&1)
 if [ ! -d "$old_done" ]; then ok "gc removed old completed dir" ; else bad "gc did not remove old completed dir"; fi

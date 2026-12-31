@@ -784,10 +784,11 @@ _cmd_cleanup_target() {
   case "$target" in ''|.|..|*/*) return 1 ;; esac
   [ ! -L "$OSRC_JOBS/$target" ] && [ ! -L "$OSRC_HOME/loops/$target" ] &&
     [ ! -L "$OSRC_HOME/isolated/$target" ] && [ ! -L "$OSRC_HOME/fanout/$target" ] || return 1
-  if [ "$force" != 1 ] && [ "$(_osrc_foreground_owner "$target")" = live ]; then
+  local gd; gd="$(_fanout_dir "$target")"
+  # A fanout is checked member by member below, so one unfinished member does not hold the others.
+  if [ "$force" != 1 ] && [ ! -f "$gd/members.tsv" ] && [ "$(_osrc_foreground_owner "$target")" = live ]; then
     echo "cleanup: $target still active or resumable" >&2; return 1
   fi
-  local gd; gd="$(_fanout_dir "$target")"
   if [ -f "$gd/members.tsv" ]; then       # a fanout gid -> clean each member
     # Each member in its own subshell: one member's die must not skip the rest or the summary.
     local jid label n=0 kept=""; while IFS="$(printf '\t')" read -r jid label; do

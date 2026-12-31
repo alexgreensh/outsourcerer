@@ -96,6 +96,31 @@ class DiskSafety(unittest.TestCase):
         self.git("update-ref", "refs/remotes/origin/main", "HEAD")
         self.assertEqual(self.shell('_timeout() { return 124; }; ' + check, self.repo), "yes")
 
+    def test_deleted_remote_branch(self):
+        """A tracking ref under another name proves nothing once the remote branch is gone."""
+        self.lane()
+        remote = self.base / "remote"
+        self.git("init", "-q", "--bare", str(remote))
+        self.git("remote", "add", "origin", str(remote))
+        self.git("push", "-q", "origin", "outsourcerer/lane:refs/heads/feat")
+        self.git("fetch", "-q", "origin")
+        check = '_osrc_branch_merged "$1" outsourcerer/lane && echo yes || echo no'
+        self.assertEqual(self.shell(check, self.repo), "yes")
+        self.git("-C", str(remote), "update-ref", "-d", "refs/heads/feat")
+        self.assertEqual(self.shell(check, self.repo), "no")
+
+    def test_mount_names(self):
+        tree, path = sweep.tree, Path("/Volumes/shared/proj/target")
+        listing = b"/dev/disk1 on / (apfs, local)\n//h/s on /Volumes/Shared (smbfs, nodev)\n"
+        answer = subprocess.CompletedProcess([], 0, listing, b"")
+        with patch.object(tree.sys, "platform", "darwin"), patch.object(tree, "run", return_value=answer):
+            with self.assertRaises(ValueError):
+                tree.check_mounts(path)
+            tree.check_mounts(path, any_type=True)
+            with self.assertRaises(ValueError):
+                tree.check_mounts(Path("/Volumes"), any_type=True)
+            tree.check_mounts(Path("/Users/x/target"))
+
     def test_automatic_claim(self):
         self.lane()
         out = self.wt / "target"

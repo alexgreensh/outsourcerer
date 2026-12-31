@@ -81,9 +81,10 @@ def open_parent(path):
         os.close(fd)
 
 
-def check_mounts(path):
+def check_mounts(path, *, any_type=False):
     # A Linux bind mount can have the same device number as its parent.
-    local = False
+    # The deepest mount above the folder holds it. The last one listed at a path is on top.
+    local, depth = any_type, -1
     if sys.platform == "linux":
         with open("/proc/self/mountinfo", "rb") as mounts:
             for line in mounts:
@@ -95,30 +96,29 @@ def check_mounts(path):
                 mount = Path(os.fsdecode(name))
                 if mount == path or path in mount.parents:
                     raise ValueError("contains a mount point")
-                if mount in path.parents:
-                    fs = fields[fields.index(b"-", 6) + 1]
-                    if fs not in (b"ext2", b"ext3", b"ext4", b"xfs", b"btrfs", b"f2fs",
-                                  b"tmpfs", b"ramfs", b"overlay", b"zfs", b"bcachefs"):
-                        raise ValueError("shared or unknown filesystem")
-                    local = True
+                if not any_type and mount in path.parents and len(mount.parts) >= depth:
+                    depth = len(mount.parts)
+                    local = fields[fields.index(b"-", 6) + 1] in (
+                        b"ext2", b"ext3", b"ext4", b"xfs", b"btrfs", b"f2fs",
+                        b"tmpfs", b"ramfs", b"overlay", b"zfs", b"bcachefs")
     elif sys.platform == "darwin":
         result = run(["/sbin/mount"], capture_output=True, timeout=claims.remaining())
         if result.returncode or result.stderr:
             raise ValueError("cannot verify volumes")
+        folded = Path(str(path).casefold())  # volume names ignore case on most Macs
         for line in os.fsdecode(result.stdout).splitlines():
             source, sep, flags = line.rpartition(" (")
             if not sep or " on " not in source or not flags.endswith(")"):
                 raise ValueError("cannot verify volume")
-            mount = Path(source.split(" on ", 1)[1])
-            if mount == path or path in mount.parents:
+            mount = Path(source.split(" on ", 1)[1].casefold())
+            if mount == folded or folded in mount.parents:
                 raise ValueError("contains a mount point")
-            if mount in path.parents:
+            if not any_type and mount in folded.parents and len(mount.parts) >= depth:
+                depth = len(mount.parts)
                 options = flags[:-1].split(", ")
-                if "local" not in options or options[0] not in ("apfs", "hfs", "exfat", "msdos"):
-                    raise ValueError("shared or unknown filesystem")
-                local = True
+                local = "local" in options and options[0] in ("apfs", "hfs", "exfat", "msdos")
     if not local:
-        raise ValueError("no verified local volume")
+        raise ValueError("shared or unknown filesystem")
 
 
 def check_owner(info):

@@ -100,8 +100,8 @@ def ignored_output(repo, path, files):
     return "Git ignores every file and tracks none"
 
 
-def no_open_files(path):
-    result = subprocess.run(["lsof", "-nP", "+D", str(path)], timeout=min(1, claims.remaining()),
+def no_open_files(path, limit=1):
+    result = subprocess.run(["lsof", "-nP", "+D", str(path)], timeout=min(limit, claims.remaining()),
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     if result.stderr or result.returncode not in (0, 1):
         raise ValueError("could not verify open files")
@@ -156,7 +156,7 @@ def check_open_files(path, identity, observed):
     if identity[1] in opened or any(item[0] in opened for item in observed.entries.values()):
         raise ValueError("files open under this folder")
     if direct_check:
-        no_open_files(path)
+        no_open_files(path, 8)
 
 
 def adopt(home, path, until):

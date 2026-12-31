@@ -40,11 +40,12 @@ def holds(home, path, *, records=True):
     discovery.watched(home, problems)
     problems.check_root(path)
     problems.check_record(path)
-    if problems.journals or None in problems.manifest:
-        raise ValueError("unverified claim or manifest")
+    # A line with no readable path could name any worktree: check_record holds those. Other items keep their own line.
+    if problems.journals:
+        raise ValueError("unverified claim")
     protected = discovery.Protection()
     for other in problems.manifest:
-        if path in other.parents:
+        if other and path in other.parents:
             raise ValueError("damaged record below target")
     info = discovery.metadata(path)
     for other, source in found.items():
@@ -69,7 +70,7 @@ def pin(raw):
 
 
 def inspect(path, info, *, worktree=False):
-    tree.check_mounts(path)
+    tree.check_mounts(path, any_type=True)  # network homes were always cleaned; only a mount inside stops it
     tree.check_owner(info)
     newest = info.st_mtime_ns
     entries = {}

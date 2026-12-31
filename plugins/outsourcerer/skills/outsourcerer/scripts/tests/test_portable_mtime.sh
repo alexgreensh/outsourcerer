@@ -4,12 +4,18 @@
 osrc_test_sandbox || { echo "FAIL: sandbox" >&2; exit 1; }
 set -eu
 HERE="$(cd "$(dirname "$0")" && pwd)"
+_OSRC_FACTORY_DIR="$HERE/.."
+. "$HERE/../lib/cleanup_guard.sh"
 . "$HERE/../lib/cleanup.sh"
 . "$HERE/../lib/supervise_watch.sh"
 . "$HERE/../lib/hub.sh"
 mkdir -p "$OSRC_HOME/fixture" "$OSRC_HOME/hub/projects"
 printf test > "$OSRC_HOME/fixture/L1.DONE"
 printf '{}\n' > "$OSRC_HOME/hub/projects/example.json"
+# The newest file decides, whichever stat the machine has.
+TZ=UTC0 touch -t 202001010000 "$OSRC_HOME/fixture/L1.DONE"
+TZ=UTC0 touch -t 201901010000 "$OSRC_HOME/fixture"
+[ "$(_osrc_path_newest_mtime "$OSRC_HOME/fixture")" = 1577836800 ] || { echo "FAIL: newest time in a folder"; exit 1; }
 stat() {
   if [ "$1" = -c ]; then
     [ "$TEST_STAT" = gnu ] || return 1
@@ -21,11 +27,10 @@ stat() {
   fi
 }
 for TEST_STAT in gnu bsd; do
-  [ "$(_osrc_path_newest_mtime "$OSRC_HOME/fixture")" = 12345 ] || { echo "FAIL: $TEST_STAT cleanup"; exit 1; }
   case "$(_sv_fp "$OSRC_HOME/fixture/L1.DONE")" in
     L1.DONE:12345:4:*) ;;
     *) echo "FAIL: $TEST_STAT fingerprint"; exit 1 ;;
   esac
   [ -n "$(_osrc_hub_project_mtime example)" ] || { echo "FAIL: $TEST_STAT hub timestamp"; exit 1; }
-  echo "PASS: $TEST_STAT cleanup, watch fingerprint and hub timestamp"
+  echo "PASS: $TEST_STAT watch fingerprint and hub timestamp"
 done

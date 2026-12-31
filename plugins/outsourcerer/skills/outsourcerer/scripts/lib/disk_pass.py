@@ -442,7 +442,8 @@ def inspect_one(home, path, observed):
     source = found.get(path, {})
     if "claim" not in source:
         raise ValueError("claim unavailable, inspect disk scan warnings")
-    if any(path in other.parents for other in found):
+    name = str(path).casefold()  # macOS and Windows reach one folder under several spellings
+    if any(name in (str(p).casefold() for p in other.parents) for other in found):
         source["nested"] = True
     with claims.journal(home, path, False) as stream:
         record = source["claim"]
