@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Unit checks for result delivery, task clocks and diagnostic excerpts.
-source "$(dirname "$0")/lib_scratch.sh" || exit 1
+. "$(dirname "${BASH_SOURCE[0]}")/lib_scratch.sh" || exit 1
 cd "$(dirname "$0")/.." || exit 1
 OSRC_HOME="$(mktemp -d "${TMPDIR%/}/result.XXXXXXXX")" || exit 1
 export OSRC_HOME
