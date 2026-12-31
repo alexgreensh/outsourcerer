@@ -4,27 +4,47 @@ All notable changes to the Outsourcerer plugin are documented here.
 
 ## 0.23.0
 
+Mission Control tells you the truth about your fleet, work is no longer cut off early, and cleanup deletes nothing on its own until you turn it on.
+
+**Mission Control shows what is true now**
+
+- **Questions come first.** The page opens with what only you can answer. Stopped work has its own list with a plain reason for each and when it stopped. Earlier answers fold under their question, and long link lists sit in the details.
 - **Mission Control follows the session, not the last report.** Unfinished work stops showing as running once its session ended. A day later its questions stop counting and the card moves to Shipped and ended, and after a week it leaves. The day gives you time to reopen a session that crashed. A permission prompt only you can clear keeps its card until it is cleared. A question also folds an hour after you wrote in that session's chat, unless it asked again. A session that starts new work after shipping gets its own card.
 - **One count of what needs you.** The headline, the sidebar, the tab and the cards show the same number, and only questions a person can answer are in it. Work that asked its own lead session shows as stuck.
 - **A branch with no push or review verdict for a day shows as parked** and no longer counts as working. A branch deleted after its merge is done, not failed. An approved job whose pull request was squash-merged reads Merged. An approval alone does not count as a merge, and neither does a merged pull request that carried different commits or went to another branch.
-- **Removing a lane stops its running check** and leaves no result behind. Adding the lane again starts a fresh check that an older one cannot answer for. A check that finishes while its lane is busy waits and saves its result. A canceled proof no longer prints the previous pass.
+
+**Work starts, finishes and is not cut off**
+
+- **`session start "<task>"` sends the task.** It waits for the prompt box, sends once and confirms. If the session asks something first, the command fails and says the task is not in it. If a menu opens at that moment, the task is kept and goes in once the menu closes, and the command says not to send it again. It used to drop the task without a word. On Windows the task is still sent separately, and the command says so and exits with 1.
+- **Sessions start on a slow or busy computer.** A program your shell runs while it reads its startup files is no longer taken for the engine, so a healthy session is not closed at launch or soon after. A slow start gets up to 25 more seconds while something is still running.
+- **A stopped session stays stopped**, even when the check that repairs a slow start runs at the same moment.
+- **A session tmux refuses to create says why** instead of reporting that another start won.
+- **Long Gemini reviews finish.** A background job gets 30 minutes to answer instead of 5. `OSRC_AGY_PRINT_TIMEOUT` still sets its own limit. A `research` job on any engine is no longer stopped because it wrote no file, and a quiet Gemini edit job gets the full stall window on every Gemini lane. Gemini and Devin jobs, which stay silent while they think, are no longer called stalled after a few minutes.
+- **A background job no longer waits forever on a busy computer.** When no other job is running and only load is in the way, one starts after ten minutes.
 - **Windows: ending a loop step no longer stops Mission Control**, and a step never replaces one that is running. Helpers that other work shares are not started inside a step there; the next command outside the loop starts them.
+
+**Checks and reviews survive a crash**
+
+- **Lanes recover from a crash.** If Mission Control or a poll dies between saving a passed check and queueing its review, the next poll queues it. A lane lock left by a dead process is released sooner, and its proof can run again. A review of a removed lane no longer counts for a new lane with the same name.
+- **Removing a lane stops its running check** and leaves no result behind. Adding the lane again starts a fresh check that an older one cannot answer for. A check that finishes while its lane is busy waits and saves its result. A canceled proof no longer prints the previous pass.
+- **Lane cleanup refuses links** in its own check and proof folders, so it never removes files somewhere else.
+
+**Workers share what they learn**
+
 - **Related workers can share checked facts automatically** in a plan or a fanout task list. Independent opinions and reviews stay separate. Use `--no-share-findings` for unrelated work, or `plan share <plan> off` to stop new posts mid-run. Workers are asked to post what failed as well as what worked, to read before anything long or costly and again before they finish, and to say what they did not check. Status shows how many findings were posted and read.
+- **Shared findings turn away more secrets**, including passwords given as a flag and tokens set as variables.
+
+**Safer cleanup**
+
 - **Automatic disk cleanup is off until you turn it on.** Installing or updating never turns it on, and neither does a background job. Type `disk sweep own` to let it remove Outsourcerer's own finished output, or `disk sweep on` to include folders you claimed. `disk sweep` alone only shows what would go. An existing choice survives updates.
 - **Cleanup checks more before it deletes.** A branch counts as merged only when a remote still holds its commits. Loops you can resume, open files, `.DO-NOT-DELETE`, your keep list, claims, nested repositories, network folders and folders swapped during the check all stop it. Freeing space under pressure, the sweep and `cleanup --apply` follow the same rules and take turns.
 - **Finished lanes** can give back clean, merged worktrees after seven days once the sweep is on. If the job record is gone, `disk sweep` keeps the worktree and points to `cleanup`.
 - **Disk status** runs checks together, prints free space first and names unfinished checks within about 10 seconds. A listing timeout leaves the pressure monitor running.
-- **Sessions start on a slow or busy computer.** A program your shell runs while it reads its startup files is no longer taken for the engine, so a healthy session is not closed at launch or soon after. A slow start gets up to 25 more seconds while something is still running.
-- **A session tmux refuses to create says why** instead of reporting that another start won.
-- **`session start "<task>"` sends the task.** It waits for the prompt box, sends once and confirms. If the session asks something first, the command fails and says the task is not in it. If a menu opens at that moment, the task is kept and goes in once the menu closes, and the command says not to send it again. It used to drop the task without a word. On Windows the task is still sent separately, and the command says so and exits with 1.
-- **A stopped session stays stopped**, even when the check that repairs a slow start runs at the same moment.
-- **Long Gemini reviews finish.** A background job gets 30 minutes to answer instead of 5. `OSRC_AGY_PRINT_TIMEOUT` still sets its own limit. A `research` job on any engine is no longer stopped because it wrote no file, and a quiet Gemini edit job gets the full stall window on every Gemini lane. Gemini and Devin jobs, which stay silent while they think, are no longer called stalled after a few minutes.
-- **A background job no longer waits forever on a busy computer.** When no other job is running and only load is in the way, one starts after ten minutes.
-- **Lanes recover from a crash.** If Mission Control or a poll dies between saving a passed check and queueing its review, the next poll queues it. A lane lock left by a dead process is released sooner, and its proof can run again. A review of a removed lane no longer counts for a new lane with the same name.
-- **Lane cleanup refuses links** in its own check and proof folders, so it never removes files somewhere else.
-- **Asking for help never sends anything.** `lane msg --help` used to send the word "--help" to every session, and `session send --help` typed it into yours. Both now print their usage. `exclude add` no longer accepts a flag as a model name.
-- **Shared findings turn away more secrets**, including passwords given as a flag and tokens set as variables.
+
+**Fewer interruptions**
+
 - **Quieter.** A job that a running `supervise` covers is no longer reported as unwatched, and the suggestion to split one lane is made once, not every half hour.
+- **Asking for help never sends anything.** `lane msg --help` used to send the word "--help" to every session, and `session send --help` typed it into yours. Both now print their usage. `exclude add` no longer accepts a flag as a model name.
 
 ## 0.22.1
 

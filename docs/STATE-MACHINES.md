@@ -389,6 +389,9 @@ One delegated run. State: `$OSRC_JOBS/<id>/status`. Words and readers: `lib/job_
 
 An ended job never changes. Trying again is a new job.
 
+A job waiting for a slot stays `launching`. When none of our jobs runs and only outside load is in the way, the
+first in line starts after ten minutes (`lib/job_slots.sh`). `cancel` ends the wait.
+
 ## Difference cards
 
 The assignment stays in the saved prompt or plan task. Coverage is derived per attempt.
