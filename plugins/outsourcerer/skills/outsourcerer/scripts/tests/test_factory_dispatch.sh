@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Exercise the real task store and scheduler with an isolated, local launch stub.
-. "$(dirname "$0")/lib_scratch.sh" || exit 1
+. "$(dirname "${BASH_SOURCE[0]}")/lib_scratch.sh" || exit 1
 cd "$(dirname "$0")/.." || exit 1
 export OSRC_JOBS_FORCE=1
 scratch="$(mktemp -d "${TMPDIR%/}/dispatch.XXXXXXXX")" || exit 1

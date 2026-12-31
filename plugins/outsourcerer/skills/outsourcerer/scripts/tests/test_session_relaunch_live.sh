@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Starts and relaunches sessions through the real command on a private tmux server, with a stand-in
 # engine that records how it was started. Command strings that look right can still fail in tmux or env.
-. "$(dirname "$0")/lib_scratch.sh" || exit 1
+. "$(dirname "${BASH_SOURCE[0]}")/lib_scratch.sh" || exit 1
 set -u
 unset CDPATH
 HERE="$(cd "$(dirname "$0")" && pwd -P)"; OSRC="$HERE/../outsourcerer.sh"
