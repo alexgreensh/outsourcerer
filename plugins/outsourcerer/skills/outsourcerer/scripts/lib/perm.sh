@@ -629,7 +629,9 @@ _session_cc_resume_id() {
     if _session_cc_uuid_valid "$sid"; then printf '%s\n' "$sid"; return 0
     elif [ -n "$sid" ]; then echo "session resume: ignoring live claude session id '$sid' (not a UUID; the id shape may have changed)" >&2; fi
   fi
-  sid="$(_state_jsonl_read "$OSRC_SESSION_REGISTRY" 2>/dev/null | jq -r --arg id "$pane" 'select(.event=="start" and .session_id==$id) | .cc_session_id // empty' | tail -1)"
+  sid="$(_state_jsonl_read "$OSRC_SESSION_REGISTRY" 2>/dev/null | jq -r --arg id "$pane" '
+    select(.session_id==$id and (.event=="start" or (.event=="effort" and .cc_account!=null)))
+    | .cc_session_id // ""' | tail -1)"
   if _session_cc_uuid_valid "$sid"; then printf '%s\n' "$sid"
   elif [ -n "$sid" ]; then echo "session resume: ignoring registry cc_session_id '$sid' (not a UUID; the id shape may have changed)" >&2; fi
 }
@@ -656,6 +658,8 @@ _session_relaunch_cc() {
   fi
   suffix="$(osrc_perm_string_suffix cc "${PERM_PROFILE:-default}")" || return 1
   printf 'env -u CLAUDECODE -u CLAUDE_CODE_ENTRYPOINT -u CLAUDE_CODE_SESSION_ID -u CLAUDE_CODE_CHILD_SESSION -u CLAUDE_CODE_EXECPATH'
+  if [ -n "${OSRC_ACCOUNT_DIR:-}" ]; then printf ' CLAUDE_CONFIG_DIR=%s' "$(_osrc_q "$OSRC_ACCOUNT_DIR")"
+  else printf ' -u CLAUDE_CONFIG_DIR'; fi
   [ -z "$tokens" ] || printf ' MAX_THINKING_TOKENS=%q' "$tokens"
   printf ' claude'
   [ -z "$1" ] || printf ' --model %s' "$(_osrc_q "$1")"

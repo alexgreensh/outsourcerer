@@ -1,4 +1,5 @@
 """Move a named branch at a known tip, keeping its checkout in sync."""
+import json
 import os
 from pathlib import Path
 import shutil
@@ -50,13 +51,20 @@ def common_dir(root):
     return os.path.join(root, os.fsdecode(path))
 
 
-def sync_checkout(co, old, new, hooks):
+def sync_checkout(co, old, new, hooks, undo=False):
     # Give Git a private detached HEAD but the real index and files. This keeps
     # merge's ignored-file protection without letting merge choose a branch.
     index = git(co, "rev-parse", "--git-path", "index").rstrip(b"\n")
     gitdir = Path(os.fsdecode(git(co, "rev-parse", "--absolute-git-dir").rstrip(b"\n")))
     if any((gitdir / name).exists() for name in ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD")):
         raise ValueError("checkout has an unfinished Git operation")
+    if undo:
+        # A two-tree merge refuses to overwrite local edits and untracked paths.
+        if git(co, "write-tree").strip() != git(co, "rev-parse", new + "^{tree}").strip():
+            raise ValueError("index changed during landing recovery")
+        git(co, "diff", "--quiet", "--no-ext-diff", "--ignore-submodules=none")
+        git(co, "-c", "core.hooksPath=" + hooks, "read-tree", "-u", "-m", new, old)
+        return
     with tempfile.TemporaryDirectory(dir=hooks) as scratch:
         Path(scratch, "HEAD").write_text(old + "\n", encoding="ascii")
         # These belong to one checkout, so Git looks for them beside HEAD.
@@ -73,11 +81,13 @@ def sync_checkout(co, old, new, hooks):
                               env=env, stdout=subprocess.DEVNULL)
 
 
-def advance(root, ref, co, old, new, hooks, message):
+def advance(root, ref, co, old, new, hooks, message, undo=False):
     wd = co or root
     hooks = os.path.abspath(hooks)
     if co and not os.path.samefile(common_dir(root), common_dir(co)):
         raise ValueError("checkout belongs to another repository")
+    if co and git(co, "rev-parse", "--show-ref-format").strip() == b"reftable":
+        raise ValueError("cannot sync a checked-out reftable branch because Git ignores the temporary HEAD file")
     git(wd, "merge-base", "--is-ancestor", old, new)
     # Prepare locks the named ref at old. An update from its own worktree also
     # locks HEAD for the reflog. Re-read both while the transaction is open.
@@ -96,10 +106,34 @@ def advance(root, ref, co, old, new, hooks, message):
             if (git(co, "symbolic-ref", "--no-recurse", "-q", "HEAD").rstrip(b"\n") != os.fsencode(ref)
                     or git(co, "rev-parse", "HEAD").strip() != old.encode()):
                 raise ValueError("checkout changed branch or commit")
-            sync_checkout(co, old, new, hooks)
+            sync_checkout(co, old, new, hooks, undo)
+        if undo:
+            # Closing the prepared transaction releases both locks without moving the ref.
+            return
         result, _ = proc.communicate(b"commit\n")
         if proc.returncode or result != b"commit: ok\n":
             raise ValueError("ref commit failed, inspect the checkout and index before retrying")
+
+
+def recover_sync(root, branch, ref, receipt):
+    """Undo a complete file sync left behind before the branch transaction committed."""
+    if receipt.get("target") != branch:
+        return
+    old, new, head = (receipt.get(key, "") for key in ("target_before", "merged_sha", "verified_head"))
+    if not all(isinstance(sha, str) and len(sha) in (40, 64) and
+               all(c in "0123456789abcdef" for c in sha) for sha in (old, new, head)):
+        return
+    co = checkout(root, ref)
+    if not co or git(co, "rev-parse", ref).strip() != old.encode():
+        return
+    if not git(co, "diff", "--cached", "--name-only", "-z", old):
+        return
+    if git(co, "rev-list", "--parents", "-1", new).split() != [new.encode(), old.encode(), head.encode()]:
+        raise ValueError("saved merge does not match the landing receipt")
+    if git(co, "write-tree").strip() != git(co, "rev-parse", new + "^{tree}").strip():
+        raise ValueError("staged files differ from the interrupted landing, inspect the index before retrying")
+    with tempfile.TemporaryDirectory(dir=common_dir(co)) as hooks:
+        advance(root, ref, co, old, new, hooks, "recover interrupted landing", undo=True)
 
 
 if __name__ == "__main__":
@@ -107,6 +141,9 @@ if __name__ == "__main__":
     ref = "refs/heads/" + branch
     try:
         git(root, "check-ref-format", ref)
+        if move[:1] == ["--recover"]:
+            recover_sync(root, branch, ref, json.loads(move[1]))
+            move = []
         if move:
             advance(root, ref, *move)
         else:

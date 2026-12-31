@@ -127,5 +127,36 @@ missing_input() {
   [[ "$out" == *"$b"*"current missing"* ]] && is_state "$single" held
 }
 check 'a missing build head prevents dispatch' missing_input
+
+forced_build() {
+  local repo="$root/build" build reviewer sha
+  git init -q "$repo" && git -C "$repo" -c user.name=test -c user.email=t@example.org commit -qm work --allow-empty || return 1
+  sha="$(git -C "$repo" rev-parse HEAD)" || return 1
+  build="$(_task_new p '{"title":"manual","shape":"ship"}')" || return 1
+  _task_update p "$build" '.state="failed" | .worktree=$w | .branch="work"' --arg w "$repo" || return 1
+  cmd_task done "$build" --plan p --force || return 1
+  reviewer="$(review "$build")" && cmd_task done "$reviewer" --plan p || return 1
+  _task_get p "$reviewer" | jq -e --arg sha "$sha" '.reviewed_head==$sha' >/dev/null || return 1
+  mv "$repo" "$root/archived" && _ff_reconcile p && is_state "$reviewer" done || return 1
+  mv "$root/archived" "$repo" && git -C "$repo" -c user.name=test -c user.email=t@example.org commit -qm next --allow-empty || return 1
+  _ff_reconcile p && is_state "$reviewer" todo
+}
+check 'manual completion pins the build, cleanup keeps approval, new work reopens it' forced_build
+
+unclaimed() {
+  local state id input
+  input="$(_task_new p '{"title":"ready","shape":"ship"}')" || return 1
+  _task_update p "$input" '.state="done" | .head_sha="aaa111"' || return 1
+  id="$(_task_new p "$(jq -nc --arg a "$input" '{title:"check",deps:[$a]}')")" || return 1
+  for state in held canceled failed; do
+    _task_update p "$id" '.state=$s | .require_verdict=true | .attempts=0' --arg s "$state" || return 1
+    _land_review_refusal p "$input" aaa111 0 >/dev/null && return 1
+    _land_review_refusal p "$input" aaa111 1 || return 1
+    _task_update p "$id" '.attempts=1' || return 1
+    _land_review_refusal p "$input" aaa111 1 >/dev/null && return 1
+  done
+  return 0
+}
+check 'force skips only unclaimed reviews regardless of stop reason' unclaimed
 echo "$pass passed, $fail failed"
 [ "$fail" = 0 ]

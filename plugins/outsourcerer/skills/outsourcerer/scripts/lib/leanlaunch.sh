@@ -8,7 +8,11 @@ _session_launch_cc() {
   have claude || die "claude not on PATH (needed for a claude session)"
   [ "$MODEL_EXPLICIT" = "1" ] && _session_assert_model_pinnable cc claude --help
   SESSION_LAUNCH=("env" "-u" "CLAUDECODE" "-u" "CLAUDE_CODE_ENTRYPOINT" "-u" "CLAUDE_CODE_SESSION_ID" "-u" "CLAUDE_CODE_CHILD_SESSION" "-u" "CLAUDE_CODE_EXECPATH")
-  [ -n "${OSRC_ACCOUNT_DIR:-}" ] && SESSION_LAUNCH+=("CLAUDE_CONFIG_DIR=$OSRC_ACCOUNT_DIR")
+  if [ -n "${OSRC_ACCOUNT_DIR:-${CLAUDE_CONFIG_DIR:-}}" ]; then
+    SESSION_LAUNCH+=("CLAUDE_CONFIG_DIR=${OSRC_ACCOUNT_DIR:-$CLAUDE_CONFIG_DIR}")
+  else
+    SESSION_LAUNCH+=("-u" "CLAUDE_CONFIG_DIR")
+  fi
   [ -n "$EFFORT" ] && SESSION_LAUNCH+=("MAX_THINKING_TOKENS=$(_effort_thinking_tokens "$EFFORT")")
   SESSION_LAUNCH+=("claude")
   if [ -n "${_main_launch_name:-}" ]; then
@@ -18,6 +22,35 @@ _session_launch_cc() {
   local _ccflag; _ccflag="$(_cc_effort_flag "${EFFORT:-}")"
   if [ -n "$_ccflag" ] && _session_cc_effort_supported; then SESSION_LAUNCH+=("--effort" "$_ccflag"); fi
   _session_cc_mcp_flags
+}
+
+# Registry compaction keeps the latest event, including effort changes.
+_session_account_record() {
+  if [ "$event" = start ]; then
+    local dir="${OSRC_ACCOUNT_DIR:-${CLAUDE_CONFIG_DIR:-}}"
+    case "$dir" in ""|/*|[a-zA-Z]:[\\/]*) ;; *) dir="$PWD/$dir" ;; esac
+    record="$(jq -c --arg name "${OSRC_ACCOUNT:-default}" \
+      --arg dir "$dir" \
+      '.cc_account={name:$name,dir:$dir}' <<<"$record")" || return 1
+  else
+    record="$(jq -c --argjson prior "$previous" \
+      '.cc_account=$prior.cc_account | .mcp_mode=$prior.mcp_mode' <<<"$record")" || return 1
+  fi
+}
+
+_session_account_restore() {
+  local saved dir
+  saved="$(_session_registry_last_event "$1" | jq -ce 'select(.event=="start" or .event=="effort")
+    | .cc_account | select(type=="object")')" || return 1
+  OSRC_ACCOUNT="$(jq -er '.name | strings' <<<"$saved")" || return 1
+  _osrc_account_name_valid "$OSRC_ACCOUNT" || return 1
+  OSRC_ACCOUNT_DIR="$(jq -er '.dir | strings | select(test("[[:cntrl:]]") | not)' <<<"$saved")" || return 1
+  if [ "$OSRC_ACCOUNT" = default ] && [ -z "$OSRC_ACCOUNT_DIR" ]; then return 0; fi
+  [ -d "$OSRC_ACCOUNT_DIR" ] || return 1
+  # Default can inherit a caller-supplied config. A named account must still resolve there.
+  if [ "$OSRC_ACCOUNT" != default ]; then
+    dir="$(_osrc_account_dir "$OSRC_ACCOUNT")" && [ "$dir" = "$OSRC_ACCOUNT_DIR" ] || return 1
+  fi
 }
 
 # _session_mcp_mode -> lean|full, the mode this shell's environment asks for (as _session_cc_mcp_flags

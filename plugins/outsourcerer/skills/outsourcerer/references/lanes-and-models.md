@@ -539,10 +539,14 @@ Removing that account clears the setting too.
 
 New automatic Claude lanes use another eligible subscription first. The protected
 account can run a lane if it is the only eligible subscription, or if it has **more
-than 15% left** and every alternative has **10% or less**. The tighter available
-five-hour or weekly reading decides. A missing reading cannot prove either threshold
-or satisfy a cap on that window. Protection never authorizes payment.
+than 15% left** in both the five-hour and weekly windows and every alternative has
+**10% or less** in at least one window. The protected account needs both readings to
+qualify for this preference. A missing reading cannot satisfy a cap on that window.
+Protection never authorizes payment.
 `--account <name>` overrides the order. Billing and cap checks still apply.
+
+Relaunch and effort changes reuse the session's original account and configuration directory.
+If the saved account is missing or points elsewhere, the pane keeps running unchanged.
 
 ## Plan limits and cross-harness failover
 

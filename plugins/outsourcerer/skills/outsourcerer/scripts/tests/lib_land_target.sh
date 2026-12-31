@@ -6,6 +6,10 @@ lg_target() {
   cat > "$TMP/bin/git" <<'GIT'
 #!/usr/bin/env bash
 case "$FAULT:$*" in
+  synced:*"merge -q --ff-only"*)
+    "$REAL_GIT" "$@" && touch "$MARK.synced"
+    exit 2 ;;
+  reftable:*"rev-parse --show-ref-format"*) echo reftable; exit 0 ;;
   switch:*"diff "*"--diff-filter=A"*)
     if [ "$2" = "$LAND_REPO" ] && [ -f "$MARK" ]; then
       "$REAL_GIT" -C "$2" checkout -q side || exit 2
@@ -52,6 +56,7 @@ GIT
   out="$(drv cmd_plan_auto status p)"
   [[ "$out" = *"land t83"* && "$out" != *"rebase"* ]] && ok "empty legacy conflict cannot suggest rebase" || bad "legacy advice ($out)"
   echo '{"mode":"off"}' > "$PD/auto.json"
+  lg_interrupted_sync || bad "interrupted checkout recovery"
   git -C "$REPO" branch release
   out="$(drv cmd_land t84 --into release 2>&1)"; rc=$?
   [ "$rc" = 0 ] && git -C "$REPO" cat-file -e release:t84.txt && [ "$before" = "$(git -C "$REPO" rev-parse main)" ] \
@@ -70,4 +75,31 @@ GIT
   echo '{"mode":"check"}' > "$PD/auto.json"
   out="$(drv cmd_plan_auto status p)"
   [[ "$out" = *" rebase main && "*" land t87 --plan p"* ]] && ok "confirmed conflict keeps the plan-specific rebase" || bad "conflict advice ($out)"
+}
+
+lg_interrupted_sync() {
+  local old out merged
+  old="$(git -C "$REPO" rev-parse main)" || return 1
+  mk_task t88 ship true; commit_in t88 sync.txt verified
+  out="$(PATH="$TMP/bin:$orig" MARK="$TMP/t88" FAULT=reftable drv cmd_land t88 2>&1)" && return 1
+  [[ "$out" == *reftable*"temporary HEAD"* ]] && [ ! -e "$REPO/sync.txt" ] &&
+    [ "$(git -C "$REPO" rev-parse main)" = "$old" ] || { echo "$out"; return 1; }
+  ok "checked-out reftable target explains why sync is unavailable"
+  out="$(PATH="$TMP/bin:$orig" MARK="$TMP/t88" FAULT=synced drv cmd_land t88 2>&1)" && return 1
+  merged="$(tfield t88 .land_intent.merged_sha)"
+  [ -f "$TMP/t88.synced" ] && [ "$(git -C "$REPO" rev-parse main)" = "$old" ] &&
+    git -C "$REPO" diff --cached --quiet "$merged" || { echo "$out"; return 1; }
+  echo edited > "$REPO/sync.txt"
+  out="$(drv cmd_land t88 2>&1)" && return 1
+  [ "$(cat "$REPO/sync.txt")" = edited ] && [ "$(git -C "$REPO" rev-parse main)" = "$old" ] || return 1
+  git -C "$REPO" add sync.txt
+  out="$(drv cmd_land t88 2>&1)" && return 1
+  [ "$(git -C "$REPO" show :sync.txt)" = edited ] || return 1
+  ok "interrupted landing keeps later unstaged and staged edits"
+  git -C "$REPO" checkout "$merged" -- sync.txt || return 1
+  out="$(drv cmd_land t88 2>&1)" || { echo "$out"; return 1; }
+  [ "$(tfield t88 .landed)" = true ] && [ "$(git -C "$REPO" show main:sync.txt)" = verified ] &&
+    [ -z "$(git -C "$REPO" status --porcelain -uno)" ] || return 1
+  ok "a complete sync with no ref move rolls back and lands on retry"
+  before="$(git -C "$REPO" rev-parse main)"
 }

@@ -87,7 +87,7 @@ accepted before or after the `plan`, `task`, `land` and `flow` subcommands.
 | `task add "<title>" [options]` | Add a task; prints its id (`t1`, `t2`, ... allocated under the plan lock). |
 | `task ls [--state s] [--json]` | Table: ID, STATE (derived: `ready`/`blocked` for waiting tasks), SHAPE, AFTER, JOB, TITLE. `--state` matches stored or derived state. |
 | `task show <tid> [--json]` | Every field, the task's file folder, the last events. `--json` prints the raw task. |
-| `task ready` | Ready tasks (`tid<TAB>title`), shallowest in the dependency graph first, then by id. |
+| `task ready` | Prints `tid<TAB>title<TAB>reason` for ready tasks whose launch delay has expired. Tasks created at least 30 minutes ago come first, oldest first. The rest sort by how many distinct downstream tasks they unblock, highest first, then oldest first. Numeric task id breaks ties. |
 | `task start <tid>` | Claim and launch one ready task as a background job; prints the job id. Refuses if the task is held, blocked (names the blocker), or already underway. A brief too thin to act on (no prompt or title; a hand-added ship task with no spec, check, dependency or captain's answer) is held instead, without using an attempt. |
 | `task brief <tid>` | Build and print the brief a worker would get (also saved to `tasks/<tid>/brief.md`). |
 | `task hold <tid> --reason "question" [--until "when"] [--default "answer"] [--risk label]` | Park a todo, failed, verifying or held task for a decision. A matching accepted rule answers immediately. Otherwise the heartbeat wakes you. A default needs a deadline such as `+30m`, `+2h`, `+1d` or `2026-10-24T09:00Z`. Only safe holds can use it. See [Answer rules](#answer-rules). |
@@ -224,7 +224,12 @@ dependency not done. A failed or canceled dependency keeps its dependents blocke
    `base_sha` before the job starts. A ship task in a plan without a repo is refused (fails
    closed rather than editing your checkout).
 4. Records the job id on the task and writes `task_ref` (`plan/tid`) into the job folder.
-   A launch that fails marks the task failed with the reason (details in `tasks/<tid>/launch.log`).
+   A disk refusal before launch restores the attempt. Other confirmed resource refusals with no job
+   restore the attempt and delay launch by 30 seconds, then 60 seconds. The third holds the task.
+   Other launch failures record the reason and details in `tasks/<tid>/launch.log`.
+
+`task done --force` records a ship task's current worktree commit or, if the worktree is gone,
+its branch tip. A review needs a recorded commit for each build before it can start.
 
 ## The brief (context handoff)
 

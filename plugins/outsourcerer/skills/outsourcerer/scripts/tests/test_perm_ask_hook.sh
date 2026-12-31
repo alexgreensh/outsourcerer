@@ -18,6 +18,15 @@ ASK sort -uo f
 ASK fd -Hx rm
 ASK git grep -nO
 ASK tail -qf
+RUN cat <<'DOC'\ntail -qf log\n$(sort -uo f)\nDOC
+RUN cat <<"END" > notes.txt\ntail -qf log\nEND
+RUN cat <<\END\ntail -qf log\nEND
+RUN cat <<-'END'\n	tail -qf log\n	END
+ASK cat <<'DOC'\ntext\nDOC\ntail -qf log
+ASK cat <<DOC\n$(tail -qf log)\nDOC
+ASK bash <<'DOC'\ntail -qf log\nDOC
+ASK cat <<'DOC' | sh\ntail -qf log\nDOC
+ASK echo "cat <<'DOC'"\ntail -qf log\nDOC
 ASK tree -ao file
 ASK FOO=bar command env -i LC_ALL=C nohup time sort -uo f
 ASK git -C 'a b' -c color.ui=false grep -nO

@@ -15180,8 +15180,7 @@ _session_control_relaunch() { # <pane> <provider> <model> <effort>
     echo "relaunch sent but the pane PID did not change; the delegate may not have restarted." >&2
     return 1
   fi
-  gen="$(_state_jsonl_read "$OSRC_SESSION_REGISTRY" 2>/dev/null | jq -r --arg id "$pane" 'select(.event=="start" and .session_id==$id) | .model_generation // 1' | tail -1)"
-  case "$gen" in ''|*[!0-9]*) gen=1 ;; esac
+  gen="$(_session_current_generation "$pane")"
   gen=$((gen + 1))
   _session_launch_finalize "$pane" "$prov" "$model" "$effort" "$launch" "$gen" 1 || return 1
   printf 'receipt: relaunch applied to %s (provider=%s, model=%s, effort=%s). New pane PID %s (was %s).\n' "$pane" "$prov" "$model" "${effort:-none}" "$pid_after" "$pid_before"
@@ -15409,10 +15408,7 @@ _session_registry_append() { # <event> <provider> <model> <effort> <state> <rece
   [ -n "$resolved" ] || resolved="$(_session_resolved_model "$provider" "$model")" || return 1
   case "$generation" in ''|*[!0-9]*) return 1 ;; esac
   if [ "$event" = start ]; then
-    # The session's --perm profile is part of its launch contract: `session control
-    # relaunch` / effort relaunch rebuild the command and must reproduce it, so it is
-    # recorded on every start event (default when the session was launched without
-    # --perm, which is every pre-perm-profile record too — they simply lack the field).
+    # Relaunch reproduces the recorded permissions, connectors and account.
     case "${PERM_PROFILE:-default}" in safe|default) perm_profile="${PERM_PROFILE:-default}" ;; *) perm_profile="default" ;; esac; case "$provider" in cc|claude) mcp_mode="$(_session_mcp_mode 2>/dev/null)" ;; esac
     pid="$(tmux display-message -p -t "$SESSION_NAME" '#{pane_pid}' 2>/dev/null)" || pid=""
     [ -n "$pid" ] && pid_start="$(_pid_start_identity "$pid" 2>/dev/null)" || pid_start=""
@@ -15447,6 +15443,7 @@ _session_registry_append() { # <event> <provider> <model> <effort> <state> <rece
          cwd: ([.[] | .cwd // empty] | last // ""),
          cc_session_id: ([.[] | .cc_session_id // empty] | last // ""),
          cc_pid: ([.[] | .cc_pid // empty] | last // ""),
+         cc_account:last.cc_account, mcp_mode:last.mcp_mode,
          main: last.main, perm_profile: ([.[] | .perm_profile // empty] | last // "")}')" || return 1
     pid="$(printf '%s' "$previous" | jq -r '.pid // empty')"
     pid_start="$(printf '%s' "$previous" | jq -r '.pid_start // empty')"
@@ -15462,6 +15459,7 @@ _session_registry_append() { # <event> <provider> <model> <effort> <state> <rece
   record="$(jq -cn --arg grant "$_KEYCARD" --arg event "$event" --arg session_id "$SESSION_NAME" --arg provider "$provider" \
     --arg model "$model" --arg resolved_model "$resolved" --arg effort "$effort" --arg state "$state" --arg receipt "$receipt" --arg pid "$pid" --arg pid_start "$pid_start" --arg engine_pid "$engine_pid" --arg engine_pid_start "$engine_pid_start" --arg cc_session_id "$cc_session_id" --arg cc_pid "$cc_pid" --arg cwd "$physical_cwd" --arg ts "$now" --arg perm_profile "$perm_profile" --arg mcp_mode "$mcp_mode" --argjson generation "$generation" \
     '{schema_version:"1",event:$event,env_grant:$grant,session_id:$session_id,provider:$provider,model:$model,requested_model:$model,resolved_model:$resolved_model,model_generation:$generation,effort:$effort,state:$state,receipt:$receipt,perm_profile:(if $perm_profile=="" then null else $perm_profile end),mcp_mode:(if $mcp_mode=="" then null else $mcp_mode end),endpoint:("tmux:" + $session_id),harness_pid:(if $pid=="" then null else $pid end),pid_start:(if $pid_start=="" then null else $pid_start end),engine_pid:(if $engine_pid=="" then null else $engine_pid end),engine_pid_start:(if $engine_pid_start=="" then null else $engine_pid_start end),cc_session_id:(if $cc_session_id=="" then null else $cc_session_id end),cc_pid:(if $cc_pid=="" then null else ($cc_pid|tonumber) end),cwd:(if $cwd=="" then null else $cwd end),owner:"managed",ts:$ts}')" || return 1
+  case "$provider" in cc|claude) _session_account_record || return 1 ;; esac
   if [ -n "${_main_launch_name:-}" ] || [ "$event" != start ]; then _main_registry_fields || return 1; fi
   if [ "$event" = start ] && [ -n "${_hop_from:-}" ]; then _osrc_limit_started "$_hop_from" "$SESSION_NAME" "$record" || :; fi
   if [ "$lock_held" = 1 ]; then _state_append_locked "$OSRC_SESSION_REGISTRY" "$record"

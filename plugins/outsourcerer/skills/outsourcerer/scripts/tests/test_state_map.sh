@@ -24,6 +24,14 @@ breaks() {
 }
 fresh; grep -v '_osrc_lane_review_pass' "$MAP" > "$TMP/map.md"
 breaks "a lost review retry is noticed" "remote_check: missing retry after a saved pass"
+fresh; grep -v 'recover_sync' "$MAP" > "$TMP/map.md"
+breaks "a missing checkout recovery is noticed" "landing: missing land_intent -> pending in recover_sync"
+refs="$S/../references"
+grep -qF 'tid<TAB>title<TAB>reason' "$refs/factory-tasks-cli.md" &&
+  grep -qF 'fixed_input' "$refs/factory-flow-cli.md" &&
+  grep -qF '30 seconds, then 60 seconds' "$refs/factory-flow-cli.md" &&
+  grep -qF 'reviewed_heads' "$refs/factory-land-cli.md" &&
+  ok "CLI contracts include ready order, resource delays, input limits and review inputs" || bad "stale factory CLI reference"
 fresh; printf 'x() { echo paused > "$jd/status"; }\n' >> "$TMP/s/lib/watchdog.sh"
 breaks "a new job state in the code is noticed" "job: the code writes 'paused'"
 fresh; grep -v '^| interrupted |' "$MAP" > "$TMP/map.md"

@@ -386,11 +386,12 @@ _session_current_generation() { # <session-id>
   printf '%s' "$gen"
 }
 
-# Read a session's latest start record: "provider<TAB>model<TAB>effort<TAB>generation<TAB>perm_profile".
+# An effort event can be the only surviving record after registry compaction.
 # Field 5 (perm_profile) is "default" for records written before perm profiles or without --perm.
 _session_record() { # <session-id>
   _state_jsonl_read "$OSRC_SESSION_REGISTRY" 2>/dev/null | jq -r --arg id "$1" \
-    'select(.event=="start" and .session_id==$id) | [.provider, .model, .effort, (.model_generation|tostring), (.perm_profile // "default"), (.mcp_mode // "")] | @tsv' | tail -1
+    'select(.session_id==$id and (.event=="start" or (.event=="effort" and .cc_account!=null)))
+     | [.provider, .model, .effort, (.model_generation|tostring), (.perm_profile // "default"), (.mcp_mode // "")] | @tsv' | tail -1
 }
 
 # Validate session name before any path construction, tmux, or rm use.

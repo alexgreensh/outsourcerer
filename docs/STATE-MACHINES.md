@@ -600,6 +600,7 @@ account cannot compete. Explicit selection still goes through the usual checks.
 | protected | Replace the selected name | protected | `reserve` |
 | protected | Disable protection or remove that name | off | `reserve` |
 | protected | Invalid name or failed replacement keeps the previous file | protected | `cmd_accounts` |
+| protected | Prefer the sole eligible subscription, or the reserve with over 15% left in both windows when every alternative has at most 10% left in one | protected | `_osrc_account_rank` |
 
 ## Plan allowance
 
@@ -877,6 +878,8 @@ same list to resume. The scheduler returns 3 when only the hold prevents launch.
 | verifying | PASS or FAIL refers to missing or changed work | todo | `_review_current_locked` |
 | verifying | manual verdict refers to missing or changed work | todo | `_review_manual_current` |
 | done | a reviewed commit changed or was never recorded | todo | `_review_reconcile_locked` |
+| done | completed review still matches the saved build after branch and worktree cleanup | done | `_review_revisions` |
+| failed | force completion records the available build commit | done | `_review_force_done` |
 | verifying | the check fails with retries left | todo | `_ff_verify` |
 | verifying | the check fails, no retries left | failed | `_ff_fail_or_retry` |
 | verifying | the check needs a person | held | `_ff_hold` |
@@ -912,7 +915,8 @@ The record is an audit trail with no expiry. Task cancellation leaves the reques
 
 Each attempt checks the worker head and current reviews before merging under the repository lock.
 Landing checks every commit in each applicable review again after the queue wait and before
-publication. A missing or changed commit blocks even a forced land of a reviewed build.
+publication. Force skips only reviews with no claim, including held and canceled reviews.
+A missing approval or changed commit blocks even a forced land once a review starts.
 A dry run leaves the target untouched. Retry with the original task or job. Check the target
 and PR list first if publication succeeded but the receipt is missing.
 
@@ -944,6 +948,7 @@ only removes a branch after confirming no checkout uses it.
 | pending | Publish review request | pr_opened | `_land_run` |
 | pending | Persist verified head and target before changing the branch | land_intent | `_land_run` |
 | land_intent | Fast-forward or prove containment after a crash | landed | `_land_run` |
+| land_intent | Files synced but branch still at the old tip, undo the exact saved merge and repeat the gate | pending | `recover_sync` |
 | land_intent | Target or attempt changed, refuse and recheck on retry | pending | `_land_assert_current` |
 | land_intent | Named ref, checkout or expected tip cannot be verified during the transaction | pending | `advance` |
 | landed | Resume after crash by verifying receipt ancestry | landed | `_land_run` |
@@ -1071,6 +1076,7 @@ that record, without the network.
 | From | Event | To | Code |
 |---|---|---|---|
 | live | the tip is READY and its check passed | ready | `_osrc_remote_state_rec` |
+| live | tree or RESULT read failed, keep the previous head for the next poll | live | `_osrc_lane_evidence_error` |
 | live | branch deleted without a merge (an approval alone is not one), failing check, or a failing result | failed | `_osrc_remote_state_rec` |
 | ready | a push that is not READY, CHANGES, or sent back for proof | live | `_osrc_remote_state_rec` |
 | ready | MERGE or BLOCK, or the head already landed | done | `_osrc_remote_state_rec` |
@@ -1200,6 +1206,9 @@ Advisory effort records do not prove a new engine started.
 | started | Pane runs nothing after the retries, tear down | ended | `_session_launch_cleanup` |
 | started | Effort recorded without relaunch | advisory | `_session_registry_append` |
 | started | Effort relaunch | running | `_session_registry_append` |
+| started | Original account unavailable, leave the pane running | started | `_osrc_session_relaunch_gated` |
+| running | Original account unavailable, leave the pane running | running | `_osrc_session_relaunch_gated` |
+| advisory | Original account unavailable, leave the pane running | advisory | `_osrc_session_relaunch_gated` |
 | advisory | Relaunch takes effect | running | `_session_registry_append` |
 | running | Advisory effort update | advisory | `_session_registry_append` |
 | started | Cancel or close | ended | `_session_registry_end` |
