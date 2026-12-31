@@ -823,12 +823,13 @@ build commits identify a result. Warnings leave task and plan states unchanged.
 
 State: `$OSRC_HOME/plans/<plan>/tasks/<tid>.json`. Every change goes through `_task_update` under the plan lock.
 
-<!-- machine: task; files: factory-tasks.sh factory-flow.sh factory-land.sh lib/factory-parallel.sh lib/factory-dispatch.sh lib/rules.sh; start: todo; final: done -->
+<!-- machine: task; files: factory-tasks.sh factory-flow.sh factory-land.sh lib/factory-parallel.sh lib/factory-dispatch.sh lib/review-revisions.sh lib/rules.sh; start: todo; final: done -->
 
 | From | Event | To | Code |
 |---|---|---|---|
-| todo | claimed for launch | running | `_task_claim_locked` |
+| todo | claim for launch, recording every ship input for a reviewer | running | `_task_claim_locked` |
 | todo | still waiting after a resource refusal | todo | `_task_launch_due` |
+| todo | a review input has no matching commit | held | `_review_hold_claim` |
 | todo | needs a person first, or `task hold` | held | `_task_claim_locked` |
 | todo | a question answered by its default | done | `_ff_dispatch` |
 | held | Deadline default unless explicitly marked person-only | todo | `_ff_apply_defaults` |
@@ -848,6 +849,9 @@ State: `$OSRC_HOME/plans/<plan>/tasks/<tid>.json`. Every change goes through `_t
 | running | fixed input too large, no eligible larger model or no tries left | failed | `_ff_fail_or_retry` |
 | running | failed with retries left, or its launcher died | todo | `_ff_fail_or_retry` |
 | verifying | the check passes | done | `_ff_verify` |
+| verifying | PASS or FAIL refers to missing or changed work | todo | `_review_current_locked` |
+| verifying | manual verdict refers to missing or changed work | todo | `_review_manual_current` |
+| done | a reviewed commit changed or was never recorded | todo | `_review_reconcile_locked` |
 | verifying | the check fails with retries left | todo | `_ff_verify` |
 | verifying | the check fails, no retries left | failed | `_ff_fail_or_retry` |
 | verifying | the check needs a person | held | `_ff_hold` |
@@ -860,7 +864,9 @@ State: `$OSRC_HOME/plans/<plan>/tasks/<tid>.json`. Every change goes through `_t
 
 - A dead checker: `verifying` keeps its owner's pid and start time; `_ff_reconcile` takes it over once that
   process is gone or the claim is stale.
-- `done` is reopened only for a review whose build moved to a new revision (`_ff_reconcile`).
+- Reviewers record `reviewed_heads` by direct ship task when claimed. A stale verdict reopens only
+  the reviewer and spends no redo round. A legacy `reviewed_head` covers one ship input only.
+  An older review with no recorded commit stays done once its build has landed.
 
 ## Review escalation
 
@@ -880,6 +886,8 @@ The record is an audit trail with no expiry. Task cancellation leaves the reques
 ## Landing evidence
 
 Each attempt checks the worker head and current reviews before merging under the repository lock.
+Landing checks every commit in each applicable review again after the queue wait and before
+publication. A missing or changed commit blocks even a forced land of a reviewed build.
 A dry run leaves the target untouched. Retry with the original task or job. Check the target
 and PR list first if publication succeeded but the receipt is missing.
 

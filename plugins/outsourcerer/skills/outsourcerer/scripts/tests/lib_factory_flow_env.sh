@@ -131,6 +131,12 @@ _task_bg_launch() {
 _factory_done_check() {
   echo "$1/$2" >> "$TMP/donechecks"
   if [ -f "$TMP/donefail-$2" ]; then echo "no commits beyond base"; return 1; fi
+  if _task_get "$1" "$2" | jq -e '.shape=="ship"' >/dev/null; then
+    local branch
+    branch="$(_task_get "$1" "$2" | jq -r '.branch // ""')"
+    [ -z "$branch" ] || git -C "$REPO" branch "$branch" HEAD 2>/dev/null || git -C "$REPO" rev-parse --verify "$branch" >/dev/null || return 1
+    _task_update "$1" "$2" '.head_sha=$head' --arg head "$(git -C "$REPO" rev-parse HEAD)" || return 1
+  fi
   echo "done: job finished"; return 0
 }
 cmd_land() { echo "$1" >> "$TMP/landed"; echo "$*" >> "$TMP/landargs"; [ -f "$TMP/landfail-$1" ] && { echo "merge breaks check"; return 1; }; _task_update "$3" "$1" '.landed = true' >/dev/null; echo "landed $1"; return 0; }

@@ -40,7 +40,7 @@
 #   attempt_base (number)   -- attempts already used before a re-review started (its own budget restarts).
 #   land_error (string)     -- an --auto-land that failed; the task stays done and the captain is told.
 #   verifying_at/_pid/_start -- checker ownership; age or proven death permits takeover.
-#   reviewed_head           -- the build commit this reviewer was dispatched to inspect.
+#   reviewed_heads          -- each direct ship input and its commit at claim time.
 #   auto_land_pending       -- durable intent recorded together with completion, replayed on restart.
 #   claimed_at              -- (task store, when present) when the task was claimed for dispatch.
 # bash 3.2 compatible: no associative arrays, no mapfile, no ${x,,}.
@@ -250,12 +250,6 @@ _ff_guard() {
     [.state, (.job // ""), (.attempt_token // ""), (.verifying_token // ""),
      (.verifying_pid // ""), (.verifying_start // ""), (.verifying_at // "")]
     | "([.state, (.job // \"\"), (.attempt_token // \"\"), (.verifying_token // \"\"), (.verifying_pid // \"\"), (.verifying_start // \"\"), (.verifying_at // \"\")] == " + tojson + ")"'
-}
-
-_ff_review_target() {
-  printf '%s' "$2" | _ff_jq -r --argjson deps "$(printf '%s' "$1" | _ff_jq -c '.deps // []')" '
-    [.[] | select(.shape == "ship" and (.id as $id | $deps | index($id)) != null) | .id]
-    | if length == 1 then .[0] else "" end'
 }
 
 # Recovery is idempotent and does not overwrite a cancellation or another external change.
@@ -520,20 +514,7 @@ _ff_verify() {
     job="$(printf '%s' "$t" | _ff_jq -r '.job // ""')"
     _ff_verdict "$job"
     case "$_FF_VERDICT" in
-      pass)
-        local target current reviewed
-        target="$(_ff_review_target "$t" "$(_task_list "$plan")")"
-        if [ -n "$target" ] && printf '%s' "$t" | _ff_jq -e 'has("reviewed_head")' >/dev/null; then
-          current="$(_task_get "$plan" "$target" | _ff_jq -r '.head_sha // ""')"
-          reviewed="$(printf '%s' "$t" | _ff_jq -r '.reviewed_head // ""')"
-          if [ "$current" != "$reviewed" ]; then
-            _task_update "$plan" "$tid" "if ($guard) then .state = \"todo\" | .job = \"\"
-              | .result = \"build changed during review; review again\"
-              | del(.verifying_at, .verifying_pid, .verifying_start, .verifying_token)
-              | .attempt_base = ([(.attempts // 0), ((.jobs // []) | length)] | max) else error(\"moved\") end" >/dev/null 2>&1
-            return 0
-          fi
-        fi ;;
+      pass) ;;
       fail)
         _task_update "$plan" "$tid" "if ($guard) then .evidence = \$e else error(\"moved\") end" --arg e "$ev" >/dev/null 2>&1
         _ff_review_failed "$plan" "$tid" "$tasks" "" "$expected"
@@ -547,6 +528,9 @@ _ff_verify() {
   fi
   _plan_lock "$plan" || return 1
   if ! _task_get "$plan" "$tid" | _ff_jq -e "$guard" >/dev/null; then _plan_unlock "$plan"; return 0; fi
+  if _ff_jq -e '.require_verdict == true' <<<"$t" >/dev/null && ! _review_current_locked "$plan" "$tid"; then
+    _plan_unlock "$plan"; return 0
+  fi
   declare -F _task_finish_from_output >/dev/null 2>&1 && _task_finish_from_output "$plan" "$tid"
   FACTORY_EVENT_NOTE="$out" _task_update "$plan" "$tid" "if ($guard) | not then error(\"moved\") else . end
       | .state = \"done\" | del(.verifying_at, .verifying_pid, .verifying_start, .verifying_token)
@@ -596,7 +580,7 @@ _ff_auto_land() {
   local plan="$1" tid="$2" out rc st
   declare -F cmd_land >/dev/null 2>&1 || { printf '  %s: landing is not available in this build; update, then: %s\n' "$tid" "$(_ff_cmd "$plan" land "$tid")"; return 1; }
   out="$( _ff_run_land "$plan" "$tid" "$(_ff_land_setup "$plan" "$tid" "$tid")" 2>&1 )"; rc=$?
-  out="$(printf '%s' "$out" | tail -3 | tr '\n' ' ' | sed 's/^ERROR: //' | cut -c1-200)"
+  out="$(printf '%s' "$out" | tail -3 | tr '\n' ' ' | sed 's/^ERROR: //' | cut -c1-600)"
   if [ "$rc" -eq 0 ]; then
     _task_update "$plan" "$tid" 'del(.land_error, .land_error_at, .auto_land_pending) | .auto_land_complete = true' >/dev/null 2>&1
     printf '  %s: landed\n' "$tid"; return 0
@@ -620,7 +604,7 @@ _ff_land_stage() {
     return 0
   fi
   out="$( _ff_run_land "$plan" "$target" "$(_ff_land_setup "$plan" "$lt" "$target")" 2>&1 )"; rc=$?
-  out="$(printf '%s' "$out" | tail -3 | tr '\n' ' ' | sed 's/^ERROR: //' | cut -c1-200)"
+  out="$(printf '%s' "$out" | tail -3 | tr '\n' ' ' | sed 's/^ERROR: //' | cut -c1-600)"
   # A land step is done only when its target really merged, or when the target asked for branch/pr delivery.
   if [ "$rc" -eq 0 ] && ! _task_get "$plan" "$target" | _ff_jq -e '(.landed // false) or ((.deliver // "local") != "local")' >/dev/null 2>&1; then
     rc=1; out="land finished but $target is not recorded as landed: $out"
@@ -671,28 +655,16 @@ _ff_land_stage_recover() {
 # Deadline decisions live in lib/factory-parallel.sh.
 
 _ff_reconcile() {   # <plan>
-  local plan="$1" tasks tid t st job grace age now vstale vpid j tok guard me ident vtoken old target head reviewed receipt w br base rc
+  local plan="$1" tasks tid t st job grace age now vstale vpid j tok guard me ident vtoken old receipt w br base rc
   _plan_lock "$plan" || return 1
   if [ -f "$(_plan_dir "$plan")/flow-expansion.json" ]; then
     echo "plan $plan has an incomplete flow expansion; rerun outsourcerer flow run $(_ff_jq -r .flow "$(_plan_dir "$plan")/flow-expansion.json") --plan $plan with the original variables to replace it" >&2
     _plan_unlock "$plan"; return 1
   fi
   _ff_pair_recover "$plan" || { _plan_unlock "$plan"; return 1; }
+  _review_reconcile_locked "$plan" || { _plan_unlock "$plan"; return 1; }
   _plan_unlock "$plan"
   _ff_apply_defaults "$plan"
-  tasks="$(_task_list "$plan")" || return 1
-  # Invalidate an approval before any dependent land step is dispatched.
-  for tid in $(printf '%s' "$tasks" | _ff_jq -r '.[] | select(.state == "done" and .require_verdict == true and has("reviewed_head")) | .id'); do
-    t="$(_task_get "$plan" "$tid")" || continue
-    target="$(_ff_review_target "$t" "$tasks")"; [ -n "$target" ] || continue
-    head="$(_task_get "$plan" "$target" | _ff_jq -r '.head_sha // ""')"
-    reviewed="$(printf '%s' "$t" | _ff_jq -r '.reviewed_head // ""')"
-    if [ "$reviewed" != "$head" ]; then
-      guard="$(_ff_guard "$t")"
-      _task_update "$plan" "$tid" "if ($guard) then .state = \"todo\" | .job = \"\" | .evidence = \"\" | .result = \"build revision changed; review again\"
-        | .attempt_base = ([(.attempts // 0), ((.jobs // []) | length)] | max) else error(\"moved\") end" >/dev/null 2>&1
-    fi
-  done
   tasks="$(_task_list "$plan")" || return 1
   _factory_self_pid "$(_plan_dir "$plan")"; me="$_FACTORY_SELF_PID"
   ident="$(_pid_start_identity "$me" 2>/dev/null)"

@@ -19,6 +19,8 @@ All notable changes to the Outsourcerer plugin are documented here.
 - **Landing and crew report a conflict only when Git lists unmerged files.** Other failures show Git's message with credentials removed. The plan only suggests a rebase for confirmed conflicts.
 - **Plan status warns when finished builds clash.** On supported Git versions, supervise reports each new clash once with both tasks, commits and affected files.
 
+- **A review covers every build it checked.** If any commit changes or is missing, landing stops and tells you which build needs a fresh review. Older reviews with a matching single commit still count.
+- **Starting a reviewer by hand records the commits immediately.** A late PASS or FAIL can no longer approve a replacement build or send it back for edits.
 - **A Claude session starts with `--perm safe` again.** Its permission list is longer than tmux accepts in one command, so the session never opened. A long launch command now goes through a private file that removes itself. (#101)
 - **Relaunching a Claude session brings it back.** The old process was stopped and the new one could not start. The new command is now prepared first, and if that fails the running session stays open. (#101)
 - **A session started without an effort level can relaunch.** It was refused with no reason. It now comes back with the same settings it started with, on Claude and Codex. An unknown effort is refused and named.

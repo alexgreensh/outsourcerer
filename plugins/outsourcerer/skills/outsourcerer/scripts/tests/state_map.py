@@ -232,6 +232,13 @@ def check(doc, scripts):
                 problems.append("task: resource refusals need both delayed retry and hold")
         if name == "sweep" and start != "off":
             problems.append("sweep: a missing switch must start off")
+        if name == "task":
+            for state, handler in (("verifying", "_review_current_locked"),
+                                   ("verifying", "_review_manual_current"),
+                                   ("done", "_review_reconcile_locked")):
+                if not any(src == state and dst == "todo" and owner.strip("`") == handler
+                           for src, _, dst, owner in table):
+                    problems.append(f"task: missing stale review transition from {state} in {handler}")
         # A crash after saving a pass leaves the check in the same state.
         # Reachability alone cannot detect a missing recovery transition.
         if name == "remote_check" and not any(

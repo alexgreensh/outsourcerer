@@ -52,30 +52,40 @@ _land_commit_leftovers() {
   return 0
 }
 
-# _land_reviews_current <plan> <tid> <head> <force> -> dies unless every review of <tid> allows <head>.
-# A started review is bound to the commit it was given (reviewed_head) and must have approved this one.
-# A review that has not started blocks too, unless forced. Finished reviews from older plans carry no
-# reviewed_head and still count; a review that runs after the land step never blocks it.
-_land_reviews_current() {
-  local plan="$1" tid="$2" head="$3" force="$4" row p
+# Every pre-publication check reads a consistent plan, including after the queue wait.
+_land_review_refusal() (
+  local plan="$1" tid="$2" head="$3" force="$4" rows id state p
   p="$(_osrc_q "$plan")"
-  row="$(_fl_jq -rs --arg t "$tid" --arg h "$head" --arg force "$force" '
+  _plan_lock "$plan" || return 1
+  trap '_plan_unlock "$plan"' EXIT
+  rows="$(_fl_jq -rs --arg t "$tid" '
     . as $all
     | def upstream: . as $s
         | ([$all[] | select(.id as $i | $s | index($i) != null) | (.deps // [])[]] + $s | unique) as $n
         | if $n == $s then $s else ($n | upstream) end;
     [$all[] | select((.land_target // "") == $t) | .id] as $lands
-    | [$all[] | select(.require_verdict == true and ((.deps // []) | index($t)) != null)
-       | if has("reviewed_head") then
-           (if .reviewed_head != $h or .state != "done" then "stale \(.id)" else empty end)
-         elif .state == "done" or $force == "1" then empty
-         elif ((.deps | unique | upstream) as $u | any($lands[]; . as $l | $u | index($l) != null)) then empty
-         else "waiting \(.id)" end]
-    | .[0] // ""' "$(_plan_dir "$plan")"/tasks/t*.json 2>/dev/null)" \
-    || die "land: could not read the tasks of plan $plan to check the reviews of $tid; see: outsourcerer task ls --plan $p"
-  case "$row" in
-    stale\ *) die "land: review ${row#* } does not approve revision ${head:0:12}; run outsourcerer plan run --plan $p before outsourcerer land $tid --plan $p" ;;
-    waiting\ *) die "land: review ${row#* } of $tid has not approved it yet. Run it first (outsourcerer plan run --plan $p), or land without the review: outsourcerer land $tid --plan $p --force" ;;
-  esac
+    | $all[] | select(.require_verdict == true and ((.deps // []) | index($t)) != null)
+    | select((.deps | unique | upstream) as $u | all($lands[]; . as $l | $u | index($l) == null))
+    | [.id, (if .state == "todo" and (has("reviewed_head") or has("reviewed_heads")
+        or has("attempt_base") or (.attempts // 0) > 0) then "started" else .state end)]
+    | @tsv' "$(_plan_dir "$plan")"/tasks/t*.json)" || return 1
+  while read -r id state; do
+    [ -n "$id" ] || continue
+    if [ "$state" = todo ]; then
+      [ "$force" = 1 ] && continue
+      echo "review $id of $tid has not approved it yet. Run it first (outsourcerer plan run --plan $p), or land without the review: outsourcerer land $tid --plan $p --force"
+      return 1
+    fi
+    _review_revisions "$plan" "$id" check "$tid" "$head" || return 1
+    if [ "$state" != done ]; then
+      echo "review $id does not approve revision $head of $tid yet. Run outsourcerer plan run --plan $p"
+      return 1
+    fi
+  done <<<"$rows"
   return 0
+)
+
+_land_reviews_current() {
+  local why
+  why="$(_land_review_refusal "$@")" || die "land: ${why:-could not check the reviews of $1/$2}"
 }
