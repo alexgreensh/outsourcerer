@@ -1,8 +1,12 @@
 # Direct mail changes both lanes' reply expectations. Take tracking locks in byte
 # order, each in its own shell because the state lock uses one file descriptor.
 _ol_direct_write() {
-  local LC_ALL=C first="$1" second="$2" rc=0
+  local LC_ALL=C first="$1" second="$2" rc=0 stopped_engine=""
   [ "$first" != "$second" ] || { _ol_msg_write "$@"; return; }
+  # Renewal may wait for the registry. Never make either lane wait behind it.
+  if [ ! -d "$OSRC_JOBS/$1" ] && [ ! -f "$OSRC_HOME/remote/$1.json" ]; then
+    stopped_engine="$(_ol_stopped_engine "$1" 2>/dev/null)" || stopped_engine=""
+  fi
   if [[ "$first" > "$second" ]]; then first="$2"; second="$1"; fi
   _mkdir_private "$OSRC_HOME/msgs" || return 1
   _state_lock_acquire "$OSRC_HOME/msgs/$first.tracking" || return 1
@@ -53,7 +57,7 @@ _ol_direct_locked() {
   done
   sender="$(_ol_run_key "$from" create)" || sender=""
   peer="$(_ol_run_key "$to" create)" || peer=""
-  state="$(_ol_reply_state "$to" 2>/dev/null)" || state=""
+  state="$(_ol_reply_state "$to" "$stopped_engine" 2>/dev/null)" || state=""
   seq="$(_ol_msg_write "$@")" || return 1
   printf '%s' "$seq"
   case "$state" in
@@ -107,7 +111,7 @@ _ol_reply_state() {
     st="$(_osrc_remote_state_rec "$id")"
     case "$st" in done|failed|ready) printf '%s' "$st" ;; esac
   else
-    _ol_session_reply_state "$id"
+    _ol_session_reply_state "$@"
   fi
 }
 
@@ -165,6 +169,17 @@ _ol_session_ending() {
   case "$status" in stopped|failed) printf '%s' "$status" ;; *) return 1 ;; esac
 }
 
+_ol_engine_key() {
+  printf '%s\037' "$session" "$endpoint" "$harness" "$started" "$engine" "$engine_start"
+}
+
+_ol_stopped_engine() {
+  local session_rows="" session_loaded="" session generation status endpoint harness started engine engine_start
+  _ol_session_snapshot
+  _ol_session_row "$1" && [ "$status" = probe ] || return 1
+  [ "$(_ol_session_reply_state "$1")" = stopped ] && _ol_engine_key
+}
+
 _ol_session_reply_state() {
   local id="$1" pid gone="" lane key session generation status endpoint harness started engine engine_start
   # An owner may have resumed with a new pid. A live row wins over stale rows.
@@ -182,10 +197,15 @@ _ol_session_reply_state() {
       probe)
         pid="${engine:-$harness}"
         case "$pid" in ''|invalid) return 1 ;; esac
-        # A denied process probe is not proof of death.
-        kill -0 "$pid" 2>/dev/null || _devin_pid_gone "$pid" || return 1
         gone=""
-        _session_engine_stopped "$session" "$endpoint" "$harness" "$started" "$engine" "$engine_start" && gone=stopped ;;
+        if [ "$#" -gt 1 ]; then
+          # A direct send has a fresh snapshot under lock. Discard stale probes.
+          [ "$2" = "$(_ol_engine_key)" ] && gone=stopped
+        else
+          # A denied process probe is not proof of death.
+          kill -0 "$pid" 2>/dev/null || _devin_pid_gone "$pid" || return 1
+          _session_engine_stopped "$session" "$endpoint" "$harness" "$started" "$engine" "$engine_start" && gone=stopped
+        fi ;;
       *) gone="" ;;
     esac
   fi

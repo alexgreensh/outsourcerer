@@ -218,6 +218,24 @@ _session_engine_stopped() { # <session> <endpoint> <harness pid and start> <engi
   [ "$?" -eq 1 ]
 }
 
+# Both readers use the first launch of this harness, even after several compactions.
+_SESSION_LAUNCH_JQ='
+  def launch_time:
+    last as $live | [.[] |
+      select((.harness_pid|tostring)==($live.harness_pid|tostring) and (.pid_start // "")==($live.pid_start // "")) |
+      .launch_ts // (select(.event=="start" and (.renewed // false | not)) | .ts)
+    ] | first;'
+
+_session_compact_rows() {
+  jq -cs "$_SESSION_LAUNCH_JQ"'
+    to_entries | group_by(.value.session_id) | map(
+      sort_by(.value.ts // "", .key) | last.key as $last
+      | (map(.value) | launch_time) as $launch
+      | .[] | select(.key==$last or .value.event=="end")
+      | if .key==$last and .value.event!="end" and $launch then .value.launch_ts=$launch else . end
+      | [.key,.key==$last,.value]) | sort[] | .[1:]'
+}
+
 # Return 1 for no replacement, 2 when the check must be retried.
 _session_engine_renew() { # <session> <endpoint> <harness-pid> <harness-start> [observed engine pid and start]
   local rc=0
@@ -228,14 +246,21 @@ _session_engine_renew() { # <session> <endpoint> <harness-pid> <harness-start> [
   return "$rc"
 }
 _session_engine_renew_locked() {
-  local rec pid start name
-  rec="$(jq -cs --arg id "$1" --arg pid "$3" --arg ps "$4" --arg engine "${5:-}" --arg started "${6:-}" --arg count "$#" '
+  local rec pid start name rows tail_byte
+  rows="$(_state_jsonl_read "$OSRC_SESSION_REGISTRY" 2>/dev/null)" || return 2
+  # A subsequent renewal or end must not append to a torn record.
+  tail_byte="$(tail -c 1 "$OSRC_SESSION_REGISTRY")" || return 2
+  if [ -n "$tail_byte" ]; then
+    _state_file_rewrite_locked "$OSRC_SESSION_REGISTRY" "$rows" || return 2
+  fi
+  rec="$(jq -cs --arg id "$1" --arg pid "$3" --arg ps "$4" --arg engine "${5:-}" --arg started "${6:-}" --arg count "$#" "$_SESSION_LAUNCH_JQ"'
     [.[] | select(.session_id == $id)] | sort_by(.ts // "")
-    | ([.[] | select(.event == "start" and (.harness_pid|tostring) == $pid and (.renewed // false | not))] | first) as $first | last
+    | launch_time as $launch | last
     | if . == null or .event == "end" or ((.harness_pid // "")|tostring) != $pid or (.pid_start // "") != $ps
          or ($count=="6" and (((.engine_pid // "")|tostring)!=$engine or (.engine_pid_start // "")!=$started))
       then error("session changed") else . end
-    | select($first != null and (now - ($first.ts | fromdateiso8601)) < 600)' "$OSRC_SESSION_REGISTRY" 2>/dev/null)" || return 2
+    | select($launch != null and (now - ($launch | fromdateiso8601)) < 600)
+    | .launch_ts=$launch' <<< "$rows" 2>/dev/null)" || return 2
   [ -n "$rec" ] && _session_harness_alive "$3" "$4" || return 1
   pid="$(_session_engine_pid "${2#tmux:}" "$3")" || return $?
   name="$(jq -r '.provider // ""' <<<"$rec")" || return 2

@@ -98,6 +98,36 @@ dead_pid="$(osrc_test_dead_pid)"   # provably dead (lib_scratch.sh)
 ) && ok "reap writes crash-reap for a dead harness and leaves a live one alone (idempotent)" \
   || bad "reap did not correctly end a dead harness / spare a live one"
 
+(
+  set --
+  . "$SRC" >/dev/null 2>&1
+  printf '{"event":"start","session_id":"torn","harness_pid":%s,"ts":"2020-01-01T00:00:00Z"}\n{"event":' "$dead_pid" > "$OSRC_SESSION_REGISTRY"
+  _session_registry_reap_dead
+  jq -es 'last | .session_id=="torn" and .receipt=="crash-reap"' "$OSRC_SESSION_REGISTRY" >/dev/null
+) && ok "reap survives a truncated final record" || bad "truncated tail blocked cleanup"
+
+(
+  set --
+  . "$SRC" >/dev/null 2>&1
+  printf '{"event":"start","session_id":"partial","harness_pid":1,"ts":"2020-01-01T00:00:00Z"}\n' > "$OSRC_SESSION_REGISTRY"
+  _state_jsonl_read() { cat "$1"; return 1; }
+  rc=0
+  _session_engine_renew_locked partial tmux:partial 1 "" || rc=$?
+  [ "$rc" = 2 ]
+) && ok "retry a failed registry read" || bad "partial read treated as proof of death"
+
+(
+  set --
+  . "$SRC" >/dev/null 2>&1
+  jq -cn --argjson pid "$$" '{event:"start",session_id:"expired",provider:"cx",harness_pid:$pid,ts:"2020-01-01T00:00:00Z"}
+    | ., (.renewed=true | .ts=(now|todateiso8601))' > "$OSRC_SESSION_REGISTRY"
+  OSRC_REGISTRY_COMPACT_LINES=1 _session_registry_compact || exit 1
+  _session_engine_pid() { return 2; }
+  rc=0
+  _session_engine_renew expired tmux:expired "$$" "" || rc=$?
+  [ "$rc" = 1 ] && jq -e '.launch_ts=="2020-01-01T00:00:00Z"' "$OSRC_SESSION_REGISTRY" >/dev/null
+) && ok "renewal cannot restart the 600-second window" || bad "lost the launch time after renewal"
+
 # F4: the pane_pid is the shell, not the delegate engine. If the engine child exits while that shell
 # remains alive, supervision must use the recorded engine identity and append crash-reap.
 (

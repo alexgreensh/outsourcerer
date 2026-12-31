@@ -1439,7 +1439,9 @@ Canceling the source job does not retract a queued event.
 Each reader has a cursor per mailbox. Appenders lock the box and drains lock the reader.
 An absent or nonnumeric cursor starts at zero. Damaged message lines are skipped.
 
-Direct sends lock reply tracking in byte order before locking the destination mailbox.
+Direct sends check the engine before taking either tracking lock. They lock
+reply tracking in byte order and check the session and engine identities again
+before using the result. Then they lock the destination mailbox.
 They never take a reader cursor. Failed delivery returns nonzero.
 `msgs/<sender>.await/p-<recipient>.pending` records one outstanding question per pair.
 The inbox derives notices from current evidence. It acknowledges them after printing.
@@ -1450,7 +1452,8 @@ The inbox retires questions from previous sender jobs. Before replacing the
 registry, compaction saves session endings in `msgs/session-ends.json`, keyed by
 session, harness pid and start time. Only a matching pending generation can use
 a receipt. This covers sends still in progress and names already reused.
-The engine identity takes priority over the pane shell. A failed renewal check
+The engine identity takes priority over the pane shell. Compaction keeps the
+original launch time for the 600-second renewal window. A failed renewal check
 keeps the question open for another poll.
 
 <!-- machine: inbox; files: lib/lanemsg.sh lib/lane_replies.sh; start: absent; final: read; derived: absent unread awaiting paused notice -->

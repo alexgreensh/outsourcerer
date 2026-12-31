@@ -80,7 +80,7 @@ stderr gives its state and explains that it must resume to read the message.
 Both inbox commands print a **`[tool notice]`** line once per outstanding recipient
 that ends without replying, fails or stops. A notice wakes `--wait` with exit 0.
 Only the tool starts a line this way. Lane text follows a numeric message id.
-`--peek` leaves notices unread. Run `--wait` again for anyone still working.
+`--peek` leaves notices unread and skips a busy cursor lock. Run `--wait` again for anyone still working.
 A blocked or parked lane or a remote ready for review gets a separate notice
 and remains tracked. Another direct send renews tracking after resume.
 
@@ -89,7 +89,9 @@ remote results while a reply is pending. Unknown states keep waiting. A folder,
 silence or a missing record alone cannot prove a lane stopped. A job keeps its
 identity while it waits for a slot. A session that ends and restarts under
 the same name can still trigger a notice for the original run, even after
-registry cleanup. The inbox retries uncertain engine checks on the next poll.
+registry cleanup. For the first 600 seconds after launch, the tool checks for
+a replacement engine before reporting a stop. Registry cleanup and effort
+changes keep that deadline. The inbox retries uncertain checks on the next poll.
 If a job identity cannot be saved, the message still goes through. A warning
 tells you to send again to restore tracking.
 

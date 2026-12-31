@@ -15577,9 +15577,8 @@ _session_registry_compact() {
   fi
   _state_lock_acquire "$OSRC_SESSION_REGISTRY" || return 1
   local compacted rc=0
-  compacted="$(_state_jsonl_read "$OSRC_SESSION_REGISTRY" 2>/dev/null | jq -cs '
-    to_entries | group_by(.value.session_id) | map(max_by(.value.ts // "", .key).key as $last
-    | .[] | select(.key==$last or .value.event=="end") | [.key,.key==$last,.value]) | sort[] | .[1:]' 2>/dev/null | _osrc_folder compact-sessions)" || rc=1
+  compacted="$(_state_jsonl_read "$OSRC_SESSION_REGISTRY" 2>/dev/null |
+    _session_compact_rows 2>/dev/null | _osrc_folder compact-sessions)" || rc=1
   [ "$rc" -eq 0 ] || { _state_lock_release "$OSRC_SESSION_REGISTRY"; return 1; }
   _state_file_rewrite_locked "$OSRC_SESSION_REGISTRY" "$compacted" || rc=1
   _state_lock_release "$OSRC_SESSION_REGISTRY"

@@ -386,7 +386,7 @@ osrc_lane_inbox() {
   "$touch" "$self"
   if [ "$wait" = 0 ]; then
     _ol_inbox_drain "$self" "$kind" "$peek"; rc=$?
-    [ "$rc" -ne 2 ] || { printf 'lane inbox: busy reading mail or reply tracking, try again\n' >&2; return 1; }
+    [ "$rc" -ne 2 ] || { printf 'lane inbox: busy reading mail or reply tracking, retry or use --peek to read without marking mail read\n' >&2; return 1; }
     [ "$rc" -ne 3 ] || return 1
     [ "$rc" -eq 0 ] || { _ol_inbox_header "$self" && printf '(no unread lane messages)\n' || return 1; }
     return 0

@@ -229,8 +229,28 @@ printf '{"event":"start","session_id":"restart","harness_pid":99999998,"engine_p
 have_out "$(ask osrc_lane_inbox --peek)" "restart failed" "original crash before name reuse"
 OSRC_REGISTRY_COMPACT_LINES=1 _session_registry_compact || bad "compact reused name"
 have_out "$(ask osrc_lane_inbox)" "restart failed" "original crash survives reuse and compaction"
+(
+  export OSRC_SESSION_REGISTRY="$TMP/changed.jsonl"
+  printf '{"event":"start","session_id":"changed","harness_pid":%s,"engine_pid":99999999}\n' "$$" > "$OSRC_SESSION_REGISTRY"
+  _session_engine_renew() {
+    printf '{"event":"start","session_id":"changed","harness_pid":%s,"engine_pid":%s}\n' "$$" "$$" >> "$OSRC_SESSION_REGISTRY"
+    return 1
+  }
+  ask osrc_lane_msg changed question >/dev/null 2>"$TMP/changed.err" &&
+    [ "$(wc -l < "$OSRC_SESSION_REGISTRY")" -eq 2 ] && ! grep -q 'has ended' "$TMP/changed.err"
+) && ok "discard a stale engine probe" || bad "send failed to recheck the engine identity"
 printf '{"event":"start","session_id":"busy","provider":"cx","harness_pid":%s,"engine_pid":99999999,"ts":"%s"}\n' "$$" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$OSRC_SESSION_REGISTRY"
-send_question busy
+(
+  eval "$(declare -f _state_lock_acquire | sed '1s/_state_lock_acquire/real_acquire/')"
+  _state_lock_acquire() {
+    case "$1" in
+      *.tracking) touch "$TMP/tracking" ;;
+      "$OSRC_SESSION_REGISTRY") [ -f "$TMP/tracking" ] && exit 2; touch "$TMP/probed"; return 1 ;;
+    esac
+    real_acquire "$@"
+  }
+  send_question busy && [ -f "$TMP/probed" ] && [ -f "$TMP/tracking" ]
+) && ok "probe before taking tracking locks" || bad "send waited on the registry under tracking locks"
 answer="$(
   eval "$(declare -f _state_lock_acquire | sed '1s/_state_lock_acquire/real_acquire/')"
   _state_lock_acquire() { [ "$1" != "$OSRC_SESSION_REGISTRY" ] && real_acquire "$@"; }
@@ -238,6 +258,9 @@ answer="$(
 )"
 hasnt "$answer" "busy stopped" "renewal lock timeout cannot prove death"
 [ -f "$OSRC_HOME/msgs/asking.await/p-busy.pending" ] && ok "retry uncertain renewal" || bad "lost busy question"
+jq -c 'select(.session_id=="busy") | .event="effort"' "$OSRC_SESSION_REGISTRY" > "$TMP/effort"
+cat "$TMP/effort" >> "$OSRC_SESSION_REGISTRY"
+OSRC_REGISTRY_COMPACT_LINES=1 _session_registry_compact || bad "compact effort update"
 answer="$(
   _session_engine_pid() { printf '%s\n' "$$"; }
   _session_pid_runs() { return 0; }
@@ -246,7 +269,7 @@ answer="$(
   ask osrc_lane_inbox
 )"
 [ -f "$TMP/renewal-attempt" ] && ok "attempted engine renewal" || bad "renewal fixture missed live engine"
-hasnt "$answer" "busy stopped" "failed renewal write cannot prove death"
+hasnt "$answer" "busy stopped" "failed renewal after compacted effort cannot prove death"
 printf '{"event":"end","state":"ended","session_id":"busy","harness_pid":%s,"ts":"2027-01-01T00:00:01Z"}\n' "$$" >> "$OSRC_SESSION_REGISTRY"
 have_out "$(ask osrc_lane_inbox)" "busy stopped" "retry after lock timeout"
 for name in compacted engine renewing reused; do
