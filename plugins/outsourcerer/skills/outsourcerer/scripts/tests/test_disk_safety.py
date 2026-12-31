@@ -15,9 +15,10 @@ import disk_pass as sweep
 import disk_sweep as claims
 
 
+@unittest.skipIf(os.name == "nt", "the removal checks need POSIX directory handles")
 class DiskSafety(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory(dir=Path.cwd())
+        tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.base = Path(tmp.name).resolve()
         self.home = self.base / "state"

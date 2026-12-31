@@ -66,4 +66,3 @@ $hint"
   echo "PASS: ordered disk status in ${elapsed}s, monitor still responding"
 )
 python3 -I "$scripts/tests/disk_sweep_cases.py" "$PWD"
-python3 -I "$scripts/tests/test_disk_safety.py"
