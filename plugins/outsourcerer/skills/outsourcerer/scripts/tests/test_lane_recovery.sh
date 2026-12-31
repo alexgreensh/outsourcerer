@@ -181,6 +181,11 @@ hand_queued() { # a tip that is not READY, reviewed by hand, comes back
   # A drop waits its turn: refused while the queue is held, kept afterwards.
   if ( _osrc_lock() { return 1; }; cmd_review drop "demo-${a:0:7}" ) >/dev/null 2>&1; then return 1; fi
   jq -e '.state=="queued"' "$item" >/dev/null || return 1
+  # The lane was replaced while the drop waited: the new review stays.
+  if ( _osrc_lock() { _osrc_jq_set "$item" '.registration="second"'; }; _osrc_unlock() { :; }
+       cmd_review drop "demo-${a:0:7}" ) >/dev/null 2>&1; then return 1; fi
+  jq -e '.state=="queued"' "$item" >/dev/null || return 1
+  _osrc_jq_set "$item" '.registration="first"'
   cmd_review drop "demo-${a:0:7}" >/dev/null && _osrc_lane_review_pass demo "$f"
   jq -e '.state=="dropped"' "$item" >/dev/null
 }

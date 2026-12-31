@@ -657,11 +657,15 @@ cmd_review() {
 }
 
 _osrc_review_drop() { # under the queue lock: a review being queued again must not overwrite the drop
-  local i rc=0 lk="$OSRC_HOME/review/.next.lock"
+  local i p was rc=0 lk="$OSRC_HOME/review/.next.lock" who='[.registration // "", .head]'
   i="$(_osrc_review_resolve "${1:-}")" || die "no such review item"
+  p="$(_osrc_rv_item "$i")"; was="$(jq -c "$who" "$p")"
   _osrc_lock "$lk" || die "the review queue is busy, $i was not dropped: run review drop $i again"
-  _osrc_jq_set "$(_osrc_rv_item "$i")" '.state="dropped"' || rc=1
+  # the lane may have been removed and added again while this waited: that review is another one
+  if [ "$(jq -c "$who" "$p" 2>/dev/null)" != "$was" ]; then rc=2
+  else _osrc_jq_set "$p" '.state="dropped"' || rc=1; fi
   _osrc_unlock "$lk"
+  [ "$rc" != 2 ] || die "$i was replaced by a newer review meanwhile, nothing was dropped"
   [ "$rc" = 0 ] && echo "dropped $i"
 }
 
