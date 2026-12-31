@@ -961,7 +961,8 @@ without signaling or relaunching an unidentified process. Only a current passing
 | running | Another run can only publish to its own result path | running | `_osrc_lane_check_result` |
 | running | A new READY push starts a separate check, retiring the previous run | running | `_osrc_lane_check_start` |
 | running | Pass, failure, timeout, canceled runner or invalid result | done | `_osrc_lane_check_collect` |
-| running | No result and the recorded pid is gone, reused or has no matching start time, record 125 | done | `_osrc_lane_check_collect` |
+| running | No result and the recorded pid is gone or reused, record 125 | done | `_osrc_lane_check_collect` |
+| running | No result and no start time to compare: wait for the time limit plus a minute, then record 125 | done | `_osrc_lane_check_collect` |
 | running | Crash before pid saved, missing result past grace or damaged timestamp without pid | done | `_osrc_lane_check_collect` |
 | running | Removed before setup or proof publication, ownership check fails | absent | `_osrc_lane_owns_check` |
 | running | Removed during execution, the runner sees its folder gone and stops its own group | absent | `_osrc_lane_check_run` |

@@ -94,9 +94,21 @@ runner_match() {
   _osrc_jq_set "$f" --argjson pid "$$" --arg birth "$birth" '.check |= (.state="running"|.pid=$pid|.pid_start=$birth|del(.rc))'
   _osrc_lane_check_collect demo "$f" "$OSRC_NOW"
   jq -e '.check.state=="running"' "$f" >/dev/null || return 1
-  _osrc_jq_set "$f" 'del(.check.pid_start)'
+  # A start time nobody can read (Git Bash, an older record) waits for the time limit, then ends.
+  _osrc_jq_set "$f" --argjson now "$OSRC_NOW" 'del(.check.pid_start)|.check.ts=$now'
   _osrc_lane_check_collect demo "$f" "$OSRC_NOW"
+  jq -e '.check.state=="running"' "$f" >/dev/null || return 1
+  _osrc_lane_check_collect demo "$f" "$((OSRC_NOW + ${OSRC_CHECK_TIMEOUT:-900} + 61))"
   jq -e '.check.state=="done" and .check.rc==125' "$f" >/dev/null
+}
+linked_home() {
+  local real="$OSRC_HOME" rc=0
+  mkdir -p "$real/remote/checks/demo" "$real.d"
+  ln -s "$real" "$real.d/home"
+  OSRC_HOME="$real.d/home"
+  { _osrc_checks_safe demo && _osrc_lane_cleanup checks demo && [ ! -e "$real/remote/checks/demo" ]; } || rc=1
+  OSRC_HOME="$real"
+  return "$rc"
 }
 prior_review() {
   fixture prior
@@ -173,7 +185,8 @@ check_case 'refuse linked proof target before reset' linked_proof
 check_case 'refuse linked checks and dangling proof file' linked_targets
 check_case 'refuse linked proof parent' proof_parent
 check_case 'reused runner pid ends without a result' runner_reused
-check_case 'a live pid requires a matching start time' runner_match
+check_case 'a live pid ends on a different start time, or at the limit without one' runner_match
+check_case 'a linked state home still works' linked_home
 check_case 're-registration rejects old merge and can queue the same head' prior_review
 check_case 'an old merge sweep cannot close the replacement review' replace_during_sweep
 check_case 'unregistered evidence counts only on an unregistered lane' legacy

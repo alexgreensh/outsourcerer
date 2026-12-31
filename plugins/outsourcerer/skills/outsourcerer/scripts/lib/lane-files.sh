@@ -2,7 +2,7 @@
 # Check before taking locks or creating files, including dangling links.
 _osrc_lane_paths() {
   local path
-  for path in "$OSRC_HOME" "$@"; do
+  for path in "$@"; do   # the state home itself may be a link (another disk)
     if [ -L "$path" ]; then
       echo "lane: refusing linked path $path" >&2
       return 1
@@ -50,7 +50,7 @@ def enter(name):
             os.close(fd)
 
 try:
-    enter(home)
+    os.chdir(home)
     if action == "checks":
         enter("remote")
         enter("checks")

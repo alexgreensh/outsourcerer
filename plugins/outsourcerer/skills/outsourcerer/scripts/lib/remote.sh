@@ -480,19 +480,24 @@ _osrc_lane_check_collect() { # <id> <json> <now>   (called under the lane lock)
   _osrc_lane_check_result "$rcfile" "$run" || {
     # runner gone without a result (killed, reaped by a sandbox)? say so instead of waiting forever
     local why="check runner died before writing a result" limit="${OSRC_CHECK_TIMEOUT:-900}"
+    local start="" live="" grace=1
     if [ "$pid" -gt 0 ] 2>/dev/null; then
-      local start live
       start="$(jq -r '.check.pid_start // ""' "$f")"
-      if [ -n "$start" ] && kill -0 "$pid" 2>/dev/null &&
-         live="$(TZ=UTC0 _pid_start_identity "$pid" 2>/dev/null)" && [ "$live" = "$start" ]; then return 0; fi
+      if kill -0 "$pid" 2>/dev/null; then
+        live="$(TZ=UTC0 _pid_start_identity "$pid" 2>/dev/null)" || live=""
+        if [ -n "$start" ] && [ "$live" = "$start" ]; then return 0; fi
+        if [ -n "$start" ] && [ -n "$live" ]; then grace=0; fi
+      else grace=0; fi
       why="check runner died or changed identity before writing a result"
-    else
-      # The poller may have died between publishing running and linking the child.
+    fi
+    if [ "$grace" = 1 ]; then
+      # No pid: the poller may have died between publishing running and linking the child.
+      # No start time to compare (Git Bash, or a check begun by an older version): trust the pid until the time limit.
       case "$limit" in ''|*[!0-9]*) limit=900 ;; esac
       if jq -e --arg now "$3" --arg limit "$limit" '
         .check.ts | numbers | select(. <= ($now|tonumber))
         | . + ($limit|tonumber) + 60 > ($now|tonumber)' "$f" >/dev/null; then return 0; fi
-      why="check runner pid missing and no result recorded"
+      why="check runner could not be confirmed and recorded no result"
     fi
     if ! _osrc_lane_check_result "$rcfile" "$run"; then
       _osrc_jq_set "$f" --arg why "$why" '.check.state="done" | .check.rc=125 | .check.why=$why'
