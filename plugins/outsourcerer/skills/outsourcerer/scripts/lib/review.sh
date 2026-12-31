@@ -162,8 +162,9 @@ _osrc_review_publish() {
     [ "$src" != auto ] || _osrc_review_settled "$lane" "$head" || _osrc_jq_set "$f" '.stale=false | .stale_by=""'
     return 1
   fi
-  # A replaced review keeps what it still owed: a full round, and who asked for it.
-  ! _osrc_review_current "$f" "$lane" "$head" || again="$(jq -c 'select(.state=="superseded") | {source} + (if .needs_final==true then {needs_final:true} else {} end)' "$f")"
+  # A replaced review keeps what it still owed: a full round, who asked for it, and the brief they gave.
+  ! _osrc_review_current "$f" "$lane" "$head" || again="$(jq -c --arg new "$([ "$src" = auto ] || printf '%s' "$brief")" 'select(.state=="superseded") | {source}
+    + (if .source=="manual" and (.brief // "")!="" and $new=="" then {brief} else {} end) + (if .needs_final==true then {needs_final:true} else {} end)' "$f")"
   [ -n "$again" ] || again='{}'
   _osrc_review_item_exists_for_lane "$lane" && rer=true   # before we create our own file
   lf="$(_osrc_lane_json "$lane")"; now="$(_osrc_now)"
@@ -647,12 +648,21 @@ cmd_review() {
     show) _osrc_review_show "${1:-}" ;;
     ack) local i; i="$(_osrc_review_resolve "${1:-}")" || die "no such review item"; _osrc_jq_set "$(_osrc_rv_item "$i")" '.acked=true' && echo "acked $i" ;;
     requeue) _osrc_review_requeue "$@" ;;
-    drop) local i; i="$(_osrc_review_resolve "${1:-}")" || die "no such review item"; _osrc_jq_set "$(_osrc_rv_item "$i")" '.state="dropped"' && echo "dropped $i" ;;
+    drop) _osrc_review_drop "${1:-}" ;;
     sendback) _osrc_review_sendback "${1:-}" ;;
     rotate) _osrc_review_rotate ;;
     events) osrc_review_events ;;
     *) die "review: queue add <lane-or-branch> [--brief F] | queue ls | reviewer [<tmux-session> [--replace]] | next [--force] | show|ack|requeue|drop|sendback <item> | rotate | events" ;;
   esac
+}
+
+_osrc_review_drop() { # under the queue lock: a review being queued again must not overwrite the drop
+  local i rc=0 lk="$OSRC_HOME/review/.next.lock"
+  i="$(_osrc_review_resolve "${1:-}")" || die "no such review item"
+  _osrc_lock "$lk" || die "the review queue is busy, $i was not dropped: run review drop $i again"
+  _osrc_jq_set "$(_osrc_rv_item "$i")" '.state="dropped"' || rc=1
+  _osrc_unlock "$lk"
+  [ "$rc" = 0 ] && echo "dropped $i"
 }
 
 _osrc_review_queue_add() {

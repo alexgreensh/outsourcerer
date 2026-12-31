@@ -164,7 +164,7 @@ hand_queued() { # a tip that is not READY, reviewed by hand, comes back
   a="$(save one)" && b="$(save two)" && git -C "$repo" reset -q --hard "$a" || return 1
   item="$OSRC_HOME/review/items/demo-${a:0:7}.json"; mkdir -p "${item%/*}"
   _osrc_jq_set "$f" --arg h "$a" --arg u "$repo" '.check=null|.head=$h|.url=$u|.transport="git"|.head_ready=false|.ready_head=""'
-  _osrc_review_enqueue demo "$a" "" manual || return 1
+  _osrc_review_enqueue demo "$a" /custom.md manual || return 1
   for busy in 1 0; do
     git -C "$repo" reset -q --hard "$b" && _osrc_lane_poll demo force
     jq -e '.state=="superseded"' "$item" >/dev/null || return 1
@@ -176,8 +176,13 @@ hand_queued() { # a tip that is not READY, reviewed by hand, comes back
     fi
     _osrc_lane_poll demo force
     jq -e --arg h "$a" '.head==$h and .head_ready==false' "$f" >/dev/null || return 1
-    jq -e '.state=="queued" and .needs_final and .source=="manual" and (.stale|not)' "$item" >/dev/null || return 1
+    jq -e '.state=="queued" and .needs_final and .source=="manual" and .brief=="/custom.md" and (.stale|not)' "$item" >/dev/null || return 1
   done
+  # A drop waits its turn: refused while the queue is held, kept afterwards.
+  if ( _osrc_lock() { return 1; }; cmd_review drop "demo-${a:0:7}" ) >/dev/null 2>&1; then return 1; fi
+  jq -e '.state=="queued"' "$item" >/dev/null || return 1
+  cmd_review drop "demo-${a:0:7}" >/dev/null && _osrc_lane_review_pass demo "$f"
+  jq -e '.state=="dropped"' "$item" >/dev/null
 }
 came_back() {
   fixture back
