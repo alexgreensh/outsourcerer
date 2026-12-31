@@ -2,6 +2,7 @@
 # test_lanemsg.sh — L12 lane messages + team score. Fully sandboxed: temp HOME, temp OSRC_HOME,
 # stubbed claude/devin/codex/tmux/ps, restricted PATH, ambient CLAUDE_*/OSRC_*/TMUX* scrubbed.
 # No real delegation, no tmux server, no ~/.outsourcerer. Run: nice -n 19 bash test_lanemsg.sh
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"

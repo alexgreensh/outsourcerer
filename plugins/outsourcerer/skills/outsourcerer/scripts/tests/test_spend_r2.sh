@@ -7,6 +7,7 @@
 #   F8  after consent the receipt says billed as paid, and no "[free-tier]" banner.
 #   F16 model aliases route case-insensitively; a case-variant of a Free Devin id says "did you mean".
 #   F5' factory: `task add --spend-ok -m X` consents exactly X for that task's dispatch.
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SRC="$HERE/../outsourcerer.sh"

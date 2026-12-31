@@ -1,7 +1,13 @@
 #!/usr/bin/env bash
 # Guard test suites against inheriting a developer's HOME when they use the engine.
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
+# Every suite starts from the shared settings: a busy machine or its owner's settings never decide a result.
+loose="$(grep -LE '^[[:space:]]*(\.|source) .*(lib_scratch|clean_env)\.sh' "${1:-$HERE}"/test_*.sh)"
+if [ -n "$loose" ]; then
+  echo "FAIL: suites without the shared settings (first line: . \"\$(dirname \"\${BASH_SOURCE[0]}\")/clean_env.sh\" || exit 1):"; echo "$loose"; exit 1
+fi
 if ! command -v python3 >/dev/null 2>&1; then
   echo "FAIL: python3 is required for the test HOME guard"
   exit 1

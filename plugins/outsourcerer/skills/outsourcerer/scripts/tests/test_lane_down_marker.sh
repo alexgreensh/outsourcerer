@@ -4,6 +4,7 @@
 # TTL, keyed by LANE (not model), expired markers self-purge value-matched. These primitives are
 # inert until a dispatch gate consults them (see the PR's wiring proposal) — this test pins the
 # primitive contract so the wiring can be reviewed/added safely.
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"

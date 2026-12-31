@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # GNU stat -f succeeds with filesystem data, so the GNU file query must run first.
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib_sandbox.sh" || { echo "FAIL: sandbox library" >&2; exit 1; }
 osrc_test_sandbox || { echo "FAIL: sandbox" >&2; exit 1; }
 set -eu

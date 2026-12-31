@@ -12,6 +12,7 @@
 #   (f) doctor: says "Devin plan: Free, glm-5.2 / swe-2-high need Pro; using swe-2-flash", records it,
 #       and clears it when the Pro probe answers (an upgrade is noticed).
 # Stub devin only; no real account.
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"

@@ -17,6 +17,7 @@
 # witness line per second OUTSIDE the cwd (a test suite's temp files). The witnesses prove the
 # process was alive and working past the no-write bound; the watchdog cannot see them, exactly as
 # it cannot see the reporter's temp files.
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"

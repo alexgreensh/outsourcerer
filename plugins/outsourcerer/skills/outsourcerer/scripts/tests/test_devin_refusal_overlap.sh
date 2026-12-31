@@ -10,6 +10,7 @@
 #       does NOT print the rate-limit block; a rate-limit refusal parks dv until the stated reset and
 #       does NOT print the plan-tier note;
 #   (d) the probe classifier keeps them apart, and `done?` still records completed_unverified.
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"

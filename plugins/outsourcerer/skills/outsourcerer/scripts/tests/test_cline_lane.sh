@@ -13,6 +13,7 @@
 #   2. BEHAVIORAL checks (dispatch via fake-bin/cline): actually invoke delegate_cline with a fake
 #      cline stub on PATH and assert the flags it received match the tier's contract. This catches
 #      regressions a static grep cannot (e.g. a flag renamed in the dispatch line but not in a comment).
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"

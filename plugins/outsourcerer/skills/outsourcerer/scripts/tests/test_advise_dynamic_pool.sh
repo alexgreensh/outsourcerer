@@ -9,6 +9,7 @@
 # The benchmark cache is keyed by OpenRouter permaslugs (e.g. z-ai/glm-5.2-...), so discovery
 # uses OpenRouter-form ids from models.json; Devin catalog uids do NOT match bench and are not
 # enumerated. Fixtures use real id forms so the id/bench matching is exercised for real.
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"

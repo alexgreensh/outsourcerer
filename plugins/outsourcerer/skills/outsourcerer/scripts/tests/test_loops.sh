@@ -2,6 +2,7 @@
 # test_loops.sh — the built-in `loop verify` primitive: bounded delegate->external-check->retry,
 # terminating into exactly one honest state (success/blocked/max_turns), with a stall guard.
 # The delegate is mocked (SCRIPT_PATH override) so no real cloud call is made.
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

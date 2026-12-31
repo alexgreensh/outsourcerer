@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Unit checks for a stale export, a durable override and a manual refresh.
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -eu
 _T_DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$(dirname "$0")/../lib"

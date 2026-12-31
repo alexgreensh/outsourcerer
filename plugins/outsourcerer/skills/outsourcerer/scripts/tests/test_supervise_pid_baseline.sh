@@ -18,6 +18,7 @@
 #
 # Scenario B pins the other direction: a REAL pid reuse (live read returns a different,
 # valid lstart than the recorded baseline) must still kill the job as interrupted:pid-reuse.
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"

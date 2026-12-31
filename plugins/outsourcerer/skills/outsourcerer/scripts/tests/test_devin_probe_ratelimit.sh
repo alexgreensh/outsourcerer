@@ -7,6 +7,7 @@
 # other verdicts unchanged; (b) doctor line + dv parked for Devin's stated window, keep-longer
 # honoured, estimate labeled; (c) sibling probe hit by the rate limit parks only for the rate
 # limit's window, never confirms the plan quota; a plan-quota probe refusal still confirms.
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # macOS bash 3.2 ends $( ) at the first unmatched ")", so an unbalanced case pattern inside one
 # breaks only when that line runs, and bash -n stays quiet.
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -uo pipefail
 if ! command -v python3 >/dev/null 2>&1; then echo "SKIP: python3 is required"; exit 0; fi
 S="$(cd "$(dirname "$0")/.." && pwd -P)"

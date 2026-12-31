@@ -11,6 +11,7 @@
 #     OSRC_CLAUDE_USER_CONFIG (this patch). Fail-closed: nonzero return on setup failure.
 #   - the retired gemini-cli text vehicle is refused; Antigravity is the only Gemini text vehicle.
 # Interactive session/TUI paths are OUT OF SCOPE (a human can answer prompts there).
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -u
 DIR="$(cd "$(dirname "$0")/.." && pwd)"
 ENGINE="$DIR/outsourcerer.sh"

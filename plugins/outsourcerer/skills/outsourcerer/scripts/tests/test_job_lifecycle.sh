@@ -4,6 +4,7 @@
 # a detached worker that never comes up must NOT become a status=running job with a ~56-year age that
 # no watcher reaps. It must become `failed` (stillborn) with a sane age and a reason, and it must stay
 # VISIBLE in `status --json` (never silently dropped for lacking meta.json).
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

@@ -3,6 +3,7 @@
 # command in the CURRENT shell so a shell-function delegate's side effects survive (CI 43747039353),
 # (3) keep stdout clean and the command's rc, (4) strip OSRC_JOB_DIR (L7), (5) stream stderr live, and
 # (6) use nothing Windows Git Bash lacks (no FIFO). Pure bash, no engines.
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT

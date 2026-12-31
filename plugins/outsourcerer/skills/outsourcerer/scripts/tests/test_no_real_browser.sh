@@ -14,6 +14,7 @@
 #      `open -a <browser>`, xdg-open, or AppleScript `open location`.
 #   3. `hub serve` in a test must pass --no-open (or the file sets OSRC_HUB_NO_OPEN=1).
 # Usage: test_no_real_browser.sh [dir]  (default: the scripts/ dir, fixtures excluded)
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -uo pipefail
 if ! command -v python3 >/dev/null 2>&1; then
   echo "FAIL: python3 is required for the no-real-browser guard"

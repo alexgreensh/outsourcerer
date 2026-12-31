@@ -86,6 +86,6 @@ def clashes(pd, tasks):
 
 if __name__ == "__main__":
     try:
-        print(json.dumps(clashes(Path(sys.argv[1]), json.load(sys.stdin))))
+        print(json.dumps(clashes(Path(sys.argv[1]), json.load(sys.stdin.buffer))))
     except (OSError, ValueError, KeyError, TypeError, NotImplementedError):
         print("[]")

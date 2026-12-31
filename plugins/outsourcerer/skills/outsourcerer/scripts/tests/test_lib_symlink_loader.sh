@@ -3,6 +3,7 @@
 # is reached through a symlink (a PATH launcher), both executed and sourced. SCRIPT_DIR is the
 # symlink's dir, so the first loader line finds no lib/; the second (real-path) loader line must.
 # A miss here is silent in production: the function is just undefined at first use.
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SRC="$HERE/../outsourcerer.sh"

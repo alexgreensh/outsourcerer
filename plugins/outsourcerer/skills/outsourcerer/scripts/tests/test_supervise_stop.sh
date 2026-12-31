@@ -2,6 +2,7 @@
 # test_supervise_stop.sh — `supervise --stop` ends this session's running waiters and nothing else:
 # found by their pid files, never the caller or its parents, and the stopped waiter exits 0 with a
 # "stopped" line instead of a re-arm prompt.
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"

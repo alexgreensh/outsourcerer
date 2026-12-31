@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # test_verdict.sh — a check's result becomes learning (lib/verdict.sh): the exit-code map, loops,
 # task checks, the history fold, and advise acting on it. Offline; the delegate is a mock.
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"; SRC="$HERE/../outsourcerer.sh"
 command -v jq >/dev/null 2>&1 || { echo "SKIP: jq missing"; exit 0; }

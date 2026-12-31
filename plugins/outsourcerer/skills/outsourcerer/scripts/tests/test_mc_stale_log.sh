@@ -3,6 +3,7 @@
 # truncated the log only once the subshell ran, so the poll could read a DEAD hub's old URL and
 # report Mission Control up before the new server existed (serve.json still missing). Seen as the
 # test_release_0175 restart flake. mc must empty the log first and print only the new hub's URL.
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 SRC="$PWD/outsourcerer.sh"

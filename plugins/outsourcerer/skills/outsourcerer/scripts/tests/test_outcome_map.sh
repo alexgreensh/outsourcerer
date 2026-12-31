@@ -5,6 +5,7 @@
 #       refusal, cancel race, and the older proxy_tls/empty-output refinements
 #   (c) run_job's outcome tail (_record_job_outcome) on fixture job dirs: the recorded row
 #   (d) interactive sessions: one row per run at stop or done, never two
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"

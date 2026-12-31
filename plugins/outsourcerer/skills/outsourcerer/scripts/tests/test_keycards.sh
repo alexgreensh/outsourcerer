@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Offline. Only the fake engine observes the environment, and writes names only.
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -uo pipefail
 D="$(cd "$(dirname "$0")" && pwd)"
 . "$D/lib_sandbox.sh" || { echo "FAIL: sandbox library" >&2; exit 1; }

@@ -5,6 +5,7 @@
 # lib/devin-free.sh and test_devin_free_guard went red in all three release runs.)
 # Every such extraction must find the function in the file it names, unless the same test also
 # extracts that function from another file where it does exist (an explicit fallback).
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 cd "$(dirname "$0")/.." || exit 1
 d="$(mktemp -d)"; export HOME="$d"; trap 'rm -rf "$d"' EXIT
 python3 -I - >"$d/out" <<'EOF'

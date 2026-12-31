@@ -4,6 +4,7 @@
 # fake session URL; git runs against a LOCAL bare repo standing in for the remote (no network).
 # Every OSRC_* state dir is a scratch mktemp dir, cleaned by trap. tmux runs only on a private
 # -L server (claude --cloud needs a terminal); the default socket is never touched.
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"

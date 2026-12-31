@@ -4,6 +4,7 @@
 # of the allocator, so the chosen pid can turn live mid-test. That made test_devin_free_guard flake
 # on macOS CI ("got ''", run 43751567057). Use osrc_test_dead_pid from lib_scratch.sh instead:
 # a child the test forked and reaped is provably dead until the pid counter wraps.
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="${1:-$HERE}"

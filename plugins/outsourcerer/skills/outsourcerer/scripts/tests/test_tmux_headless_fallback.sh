@@ -2,6 +2,7 @@
 # test_tmux_headless_fallback.sh — issue #35: a tmux-ABSENT host must not refuse to run. A slow-lane
 # auto-detach falls back to the supervised headless bg path (and recommends installing tmux), instead
 # of dying. OSRC_REQUIRE_TMUX=1 restores the strict "install tmux or fail" behavior.
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"

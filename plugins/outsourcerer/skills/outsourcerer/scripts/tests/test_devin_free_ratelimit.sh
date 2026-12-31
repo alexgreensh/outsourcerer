@@ -12,6 +12,7 @@
 # reason rate_limited keyed on the block's own marker line, and post-hoc classify keys on that
 # marker or Devin's actual refusal line, never quoted prose; (f) an exit-0 `done?` job records
 # completed_unverified; (g) delegate()'s real failure branch fires end-to-end on a stub devin.
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"

@@ -7,6 +7,7 @@
 # the error into out.log and set status=failed. A caller therefore moves on from work that never ran, and
 # the only record lives in a job nobody reads. A wrong quoting pattern can emit a whole run of these,
 # every one launched from a literal, unexpanded variable.
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"

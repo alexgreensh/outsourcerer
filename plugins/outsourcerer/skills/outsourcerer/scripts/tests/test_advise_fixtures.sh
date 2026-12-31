@@ -6,6 +6,7 @@
 # Covers: rows.jsonl build, unmatched reporting (Copilot Fusion), date-suffixed
 # model normalization (DeepSeek V4.1 Flash 1017 / Qwen3.8-Max-0902), cost=0
 # (Muse Spark), the factors join, and the B2 quality/cost/sources output lines.
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"

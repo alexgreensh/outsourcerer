@@ -2,6 +2,7 @@
 # test_no_silent_escalation.sh — U2 conformance: no silent acceptEdits->bypassPermissions
 # or sandbox->unsandboxed downgrade. Exercises the primitives OFFLINE (no real delegation).
 # Run: bash test_no_silent_escalation.sh
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"

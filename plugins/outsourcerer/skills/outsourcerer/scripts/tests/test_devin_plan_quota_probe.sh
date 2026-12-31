@@ -9,6 +9,7 @@
 # refused; (d) a fake devin that refuses the probe too -> lane DOWN for Devin's stated window with the
 # recorded reason; (e) an unreachable probe -> only the short transport window, never the quota window;
 # (f) the "do NOT retry them" wording is gone from every user-facing line.
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"

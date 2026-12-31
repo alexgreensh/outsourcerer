@@ -89,6 +89,7 @@ def main(path, operation, *args):
         records = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         records = {}
+    sys.stdout.reconfigure(encoding="utf-8")
     if operation == "show":
         reminders(live(records, int(args[0])), int(args[0]), *args[1:])
         return
@@ -97,6 +98,7 @@ def main(path, operation, *args):
         return
     if operation == "remember":
         records = live(records, clock())
+        sys.stdin.reconfigure(encoding="utf-8")
         remember(records, sys.stdin)
     else:
         change(records, operation, args[0])

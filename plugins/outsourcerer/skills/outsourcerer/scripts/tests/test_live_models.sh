@@ -2,6 +2,7 @@
 # test_live_models.sh: names that must not be pinned to a version read the live catalogs. gemini-flash*
 # and gemini-neon, `glm`, the Devin free label and health probe, the shipped flows and the default
 # `loop escalate` ladder. Hermetic: own HOME and OSRC_HOME, stub agy and devin, no network.
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 SRC="$SCRIPT_DIR/../outsourcerer.sh"

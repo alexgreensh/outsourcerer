@@ -5,6 +5,7 @@
 # Static scan. A named home ("$H3", "$PACAT/osrc") must have its own <home>/disk-policy write; a
 # helper-parameter home ($1, $h, ...) needs the file to write disk settings somewhere. Bg preflight
 # dry runs (--osrc-preflight-internal) skip the disk gate and are exempt. Arg: dir to scan (self-test).
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 command -v python3 >/dev/null 2>&1 || { echo "FAIL: python3 is required"; exit 1; }

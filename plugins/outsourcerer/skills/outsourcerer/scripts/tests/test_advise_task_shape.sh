@@ -5,6 +5,7 @@
 # in the table with Devin's real ids; the lighter variant (glm-5.3-flash-high) is preferred over
 # glm-5.3-high at effort <= high but NOT at effort max; a hard pure-reasoning prompt STILL picks kimi.
 # All OFFLINE: a seeded benchmark cache, refresh stubbed, conservation off.
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"

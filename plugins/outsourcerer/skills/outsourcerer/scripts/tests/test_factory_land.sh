@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # test_factory_land.sh -- done contract (_factory_done_check) + merge gate (`land`), Track C of 0.14.
 # Real temp git repos, no network, no model calls. A fake `gh` stands in for --pr.
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -uo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"

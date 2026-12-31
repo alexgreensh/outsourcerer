@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Session launch requires positive evidence that the selected CLI provides an interactive prompt.
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"

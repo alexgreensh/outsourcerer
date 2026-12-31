@@ -5,6 +5,7 @@
 # (quality-first); a cost-unknown BYOK lane never wins on cost; the OSRC_ADVISE_ROUTER=0 hatch keeps
 # the ranked lane. Fixtures use real OpenRouter/Devin id forms so the cross-provider identity match
 # is exercised for real, not a hand-matched synthetic pair.
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 TESTS_DIR="$SCRIPT_DIR"   # sourcing outsourcerer.sh re-points SCRIPT_DIR at scripts/; keep ours

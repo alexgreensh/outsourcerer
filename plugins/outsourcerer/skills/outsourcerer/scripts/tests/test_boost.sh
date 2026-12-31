@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # test_boost.sh -- `boost` picks words that fit the prompt, calls nothing, and never loses the rewriting rules.
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"; W="$HERE/../lib/boost-words.txt"
 export HOME="$(mktemp -d)"; trap 'rm -rf "$HOME"' EXIT

@@ -5,6 +5,7 @@
 # Scans every .py the plugin ships and the Python embedded in shipped shell
 # (`python3 -c '...'` and `python3 - <<'TAG'` heredocs). tests/ is excluded.
 # Usage: bash test_python_utf8.sh [plugin-root]   (default: this plugin)
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if ! command -v python3 >/dev/null 2>&1; then
   printf 'SKIP: python3 is required for the UTF-8 decode gate\n'; exit 0

@@ -16,6 +16,7 @@
 #
 # The MSYS behaviour is simulated with a mkdir stub rather than described, so these assertions
 # fail on a POSIX box when the defect is present.
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"

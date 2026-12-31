@@ -272,7 +272,7 @@ out="$(sup --session S --once)"
 grep -q '^EVENT done L1.DONE [0-9]* hand-in L1.DONE rewritten (re-hand-in)' <<<"$out" && ok "an existing DONE rewritten -> EVENT done (file names unchanged)" || no "rewritten DONE missed: [$out]"
 grep -q '^NEXT cat [^;|&]*/out/L1-REPORT\.md$' <<<"$out" && ok "its NEXT reads the lane's report" || no "DONE NEXT: [$out]"
 out="$(sup --session S --once)"; rc=$?
-[ "$rc" = 1 ] && [ -z "$out" ] && ok "the same hand-in never fires twice" || no "repeat fired: rc=$rc [$out]"
+[ "$rc" = 1 ] && [ -z "$(grep -v '^PENDING L1.DONE finished' <<<"$out")" ] && ok "the same hand-in never fires twice; unread, it is only a reminder" || no "repeat fired: rc=$rc [$out]"
 printf 'sha1111\n' > "$W/out/L1.DONE"; sup --session S --once >/dev/null
 touch -r "$W/out/L1.DONE" "$TMP/ref40"; printf 'sha2222\n' > "$W/out/L1.DONE"; touch -m -r "$TMP/ref40" "$W/out/L1.DONE"
 out="$(sup --session S --once)"

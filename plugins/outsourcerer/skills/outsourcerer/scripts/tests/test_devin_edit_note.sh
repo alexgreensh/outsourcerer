@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Verify the edit prompt permits scoped checks and preserves the task's ledger classification.
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -uo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"

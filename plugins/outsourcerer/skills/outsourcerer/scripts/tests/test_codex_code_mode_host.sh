@@ -16,6 +16,7 @@
 #   (d) delegate_cxnative passes -c features.code_mode_host=false when binary is absent.
 #   (e) The interactive tmux/winpty session lanes pass the flag (the key bug: no --ignore-user-config).
 #   (f) Structural: every call site uses the bidirectional pattern (no old single-direction pattern).
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"

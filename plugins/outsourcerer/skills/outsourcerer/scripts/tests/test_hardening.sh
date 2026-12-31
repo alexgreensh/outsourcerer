@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # test_hardening.sh — U3 conformance: shell-injection prevention, no full ~/.env sourcing,
 # secret-bearing temp file cleanup, and private job dirs. Run: bash test_hardening.sh
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"

@@ -12,6 +12,7 @@
 #   (e) Structural: `have tmux || die` gate present in source (tmux-unavailable die-loudly check).
 #
 # Uses FAKES — never a live model call, never a real tmux session.
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -u
 DIR="$(cd "$(dirname "$0")/.." && pwd)"
 ENGINE="$DIR/outsourcerer.sh"

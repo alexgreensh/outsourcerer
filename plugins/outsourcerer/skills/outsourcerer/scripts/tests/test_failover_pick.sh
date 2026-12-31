@@ -10,6 +10,7 @@
 # (d) no ready harness -> the honest "every lane you have is at its limit or absent" STOP line naming the
 # soonest reset and any cash lane that would need consent; (e) route_delegate wires the hop on BOTH
 # dispatch paths.
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"

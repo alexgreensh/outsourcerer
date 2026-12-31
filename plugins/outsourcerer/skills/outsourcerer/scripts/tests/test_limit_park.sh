@@ -10,6 +10,7 @@
 #      launches it once, in the session's cwd, owned by the same orchestrator; a short backoff waits
 #   4. paid-lane consent: when only a cash lane could take the work, nothing is picked or launched
 #   5. through _sv_observe: the event carries the park and the move command
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"; SRC="$SCRIPT_DIR/../outsourcerer.sh"
 FX="$SCRIPT_DIR/fixtures/screen"; SFX="$SCRIPT_DIR/fixtures/supervise"

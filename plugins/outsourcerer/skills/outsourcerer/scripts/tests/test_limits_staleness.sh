@@ -5,6 +5,7 @@
 # Incident: Mission Control showed ChatGPT at 28% left "updated 21:54" (a three-hour-old live probe) while
 # the session log, read by `brief`, said 4% left. The page never took the newer reading and never
 # said the number was old. Work was routed to a plan that had no room.
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SRC="$HERE/../outsourcerer.sh"

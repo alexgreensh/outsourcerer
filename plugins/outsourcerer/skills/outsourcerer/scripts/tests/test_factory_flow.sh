@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # test_factory_flow.sh -- Track D: the `plan run` scheduler and `flow` expansion.
 # Fixtures and shims: lib_factory_flow_env.sh. The parallel-plan checks are test_factory_flow_l5.sh.
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 . "$(dirname "${BASH_SOURCE[0]}")/lib_sigint.sh" && _osrc_sigint_restore "$@"   # started in the background: INT is ignored
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib_factory_flow_env.sh" || exit 1

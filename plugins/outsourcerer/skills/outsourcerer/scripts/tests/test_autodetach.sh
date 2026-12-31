@@ -13,6 +13,7 @@
 #   4. STATUS/RESULT/WATCH + NONZERO EXIT: drive a fake job through the real bg machinery
 #      (run_job/_supervise) with a nonzero fake child exit; assert status/result report the real exit.
 # Uses FAKES — never a live model call.
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -u
 DIR="$(cd "$(dirname "$0")/.." && pwd)"
 ENGINE="$DIR/outsourcerer.sh"

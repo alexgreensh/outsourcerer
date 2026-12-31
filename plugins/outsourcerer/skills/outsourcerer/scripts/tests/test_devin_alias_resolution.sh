@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Regression: every documented cross-lane alias accepted by the Devin provider must
 # reach `devin --model` as a real Devin model id, never as the raw alias.
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -uo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"

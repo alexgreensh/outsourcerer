@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Damage either pause receipt and check the process itself after recovery.
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 root="$(mktemp -d)" || exit 1

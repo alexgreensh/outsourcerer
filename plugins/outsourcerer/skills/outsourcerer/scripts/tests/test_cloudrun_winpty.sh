@@ -6,6 +6,7 @@
 # and a fake `winpty` on PATH that records its argv and cwd, marks the child as having a terminal
 # (FAKE_TTY=1), and execs it. The stub claude refuses --cloud without FAKE_TTY, exactly like the
 # real one refuses without a TTY. OFFLINE ONLY; every path is a scratch mktemp dir.
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"

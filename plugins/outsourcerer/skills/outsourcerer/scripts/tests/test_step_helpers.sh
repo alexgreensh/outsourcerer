@@ -2,6 +2,7 @@
 # A loop step ends with everything it started. On Windows nothing can leave its group, so helpers that
 # other work shares (Mission Control, plan driver, disk pass, watcher) must not start inside one.
 # Runs on macOS, Linux and Windows Git Bash.
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/lib_sandbox.sh" || { echo "FAIL: sandbox library" >&2; exit 1; }

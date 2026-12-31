@@ -2,6 +2,7 @@
 # End to end through the real CLI: plan new -> scout + ship tasks -> plan run --auto-land.
 # A fake droid stands in for the model: scouts print a spec, ship workers commit in their worktree.
 # Proves the pieces fit: dispatch, worktree isolation, context handoff, done contract, merge gate.
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -uo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"

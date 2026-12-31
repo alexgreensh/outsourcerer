@@ -45,16 +45,16 @@ def observe(task, old, tasks, directory, now):
 
 def evaluate(directory, now, limit):
     path = directory / "task-clocks.json"
-    tasks = {t["id"]: t for t in json.load(sys.stdin)}
+    tasks = {t["id"]: t for t in json.load(sys.stdin.buffer)}
     try:
-        previous = json.loads(path.read_text())
+        previous = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         previous = {}
     clocks = {key: observe(t, previous.get(key, {}), tasks, directory, now)
               for key, t in tasks.items()}
     if clocks != previous:
         temp = path.with_suffix(".%s.new" % os.getpid())
-        temp.write_text(json.dumps(clocks) + "\n")
+        temp.write_text(json.dumps(clocks) + "\n", encoding="utf-8")
         os.replace(temp, path)
     due = [key for key, t in tasks.items() if t.get("derived") == "ready"
            and now - clocks[key]["ready_since"] >= limit]

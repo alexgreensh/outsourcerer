@@ -7,6 +7,7 @@
 # dir, the off switch, a local lane and a trusted lane all leave the gate exactly as before; (3) the job
 # receipt makes `cleanup <id>` work; (4) end to end: `delegate` with a fake devin starts on the first try
 # in the isolated tree; (5) the gate's refusal names the way out when the file is gitignored.
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -uo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"

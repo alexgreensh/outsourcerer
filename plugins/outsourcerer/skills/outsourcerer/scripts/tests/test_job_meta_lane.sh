@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # A bg job on a model with no alias-table row (a new gpt-6-* id) runs on its native lane by family
 # inference; its meta.json must record that lane (cx), not the OpenRouter cash lane (or).
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"; SRC="$HERE/../outsourcerer.sh"
 command -v jq >/dev/null 2>&1 || { echo "SKIP: jq missing"; exit 0; }

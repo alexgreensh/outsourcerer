@@ -3,6 +3,7 @@
 # test_job_state.sh -- one meaning per job state (lib/job_state.sh), and the cancel transition:
 # a job canceled while it launches never starts, a finished job keeps its result, and History, the
 # disk policy and "sessions now" read every state the same way.
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; SRC="$HERE/../outsourcerer.sh"
 command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not installed"; exit 0; }

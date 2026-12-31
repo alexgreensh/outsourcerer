@@ -10,6 +10,7 @@
 # The direction of the error is what makes it dangerous. Usage only rises within a window, so a stale
 # reading is a FLOOR and always OVERSTATES remaining headroom, which is precisely how work gets routed
 # to a lane that is already exhausted.
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"

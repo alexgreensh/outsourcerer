@@ -2,6 +2,7 @@
 # Inside $(...), bash 3.2 forks a subshell before running `sh`, so `$(sh -c 'echo $PPID')`
 # names that short-lived subshell, not the calling shell. Bash 5 skips the extra fork, so the
 # mistake only shows on a Mac. `$(exec sh -c 'echo $PPID')` names the caller in both.
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"

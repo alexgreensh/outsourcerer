@@ -2,6 +2,7 @@
 # test_swarm.sh — swarm hygiene (lib/swarm.sh): discoveries default to `all`, independent candidate
 # stages cannot message their siblings until the judge starts, judges prefer another model family.
 # Sandboxed: temp HOME + OSRC_HOME, stubbed tmux, no delegate runs. Run: nice -n 10 bash test_swarm.sh
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -uo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"

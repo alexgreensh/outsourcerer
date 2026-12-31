@@ -6,6 +6,7 @@
 #   H5: the limit hop (a fresh agent in the session's cwd) and the watcher's auto `continue` (the stopped
 #       agent itself) never both drive one worktree. Whichever acts first owns the stop; the other stands
 #       down, checked at both entry points (_osrc_limit_hop and _ws_limits).
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"; SRC="$SCRIPT_DIR/../outsourcerer.sh"
 FX="$SCRIPT_DIR/fixtures/screen"

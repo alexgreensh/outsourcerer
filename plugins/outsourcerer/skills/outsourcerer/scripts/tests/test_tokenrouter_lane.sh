@@ -19,6 +19,7 @@
 #      with OSRC_TOKENROUTER_URL pointed at a stub server and assert the request it received matches
 #      the contract (model verbatim, Bearer auth, streaming parse). This catches regressions a static
 #      grep cannot (e.g. a renamed endpoint or a key leaked into process args).
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"

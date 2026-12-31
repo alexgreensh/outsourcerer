@@ -16,6 +16,7 @@
 #   - with the catalog unreachable, an explicit id passes through and a bare alias still resolves;
 #   - models.local cannot smuggle shell (charset gate);
 #   - no dispatch/probe site names a dated Gemini id (source-level guard so it cannot creep back).
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"

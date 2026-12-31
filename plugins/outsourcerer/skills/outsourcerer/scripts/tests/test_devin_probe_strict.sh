@@ -4,6 +4,7 @@
 # rule is swe-2-high / swe-2-flash-high). The free LABEL never fires on a glob or bare alias, and both Free-set builders share one
 # freshness rule and one catalog parse per catalog mtime (torture-room security F1, pattern F1/F5,
 # performance F2/F3). Hermetic: own OSRC_HOME, no devin on PATH unless a stub is installed.
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 SRC="$SCRIPT_DIR/../outsourcerer.sh"

@@ -3,6 +3,7 @@
 # pay-per-use cash, a benchmark feed missing the usual index is scored on the next real one, lanes
 # that bill per use are not called a plan, and `estimate` prices Opus from the cached catalog.
 # Offline: seeded caches, refreshers stubbed.
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -uo pipefail
 DIR="$(cd "$(dirname "$0")" && pwd)"
 command -v jq >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1 || { echo "SKIP: jq and python3 needed"; exit 0; }

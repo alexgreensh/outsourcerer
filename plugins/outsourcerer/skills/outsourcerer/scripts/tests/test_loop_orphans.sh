@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Real signals and fake delegates only. Python starts Bash with SIGINT enabled.
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/lib_sandbox.sh" || { echo "FAIL: sandbox library" >&2; exit 1; }

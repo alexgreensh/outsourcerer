@@ -11,6 +11,7 @@
 # Two enforcement points, because either alone leaves a hole: filtering advise stops auto-selection
 # from RECOMMENDING a denied model but does nothing about `-m <denied>`, and gating dispatch alone
 # would let advise keep recommending a model that then dies at the gate.
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"

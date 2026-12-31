@@ -3,6 +3,7 @@
 # CLI). Guards the lane-brickers: object-shape parse, family/variant union, oz box-table strip,
 # empty-cache poisoning (must fail OPEN, not brick every model), and the pipefail/SIGPIPE
 # false-negative in _catalog_contains.
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"

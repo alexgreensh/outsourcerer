@@ -5,6 +5,7 @@
 # stuck). Ends in success/blocked/max_turns/max_time like every loop, with per-tier receipts that
 # make the saving visible: a cheap pass never touches the expensive model.
 # The delegate is mocked (SCRIPT_PATH override) so no real cloud call is made.
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

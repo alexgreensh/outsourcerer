@@ -3,6 +3,7 @@
 # Exercises: task classification, benchmark lookup, scoring, recommendation logic,
 # graceful degradation (no benchmark data), JSON output, flag parsing.
 # All OFFLINE (no network, no real delegation). Run: bash test_advise.sh
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"

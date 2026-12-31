@@ -18,6 +18,7 @@
 # reaches every member regardless of reparenting, since PGID membership does not change
 # when a process is re-parented. SIGKILL on the group cannot be caught, so a grandchild
 # that ignored SIGTERM still dies.
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"

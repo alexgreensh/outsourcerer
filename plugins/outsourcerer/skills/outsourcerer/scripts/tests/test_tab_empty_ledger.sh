@@ -5,6 +5,7 @@
 # yields "0\n0" and the arithmetic that follows dies with "0\n0: arithmetic syntax error". The
 # `[ -f ledger ]` guard does not help: the file exists, it is just zero length, which is the normal
 # state between install and the first recorded run.
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 SRC="$SCRIPT_DIR/../outsourcerer.sh"

@@ -2,8 +2,8 @@
 # Unit checks for result delivery, task clocks and diagnostic excerpts.
 . "$(dirname "${BASH_SOURCE[0]}")/lib_scratch.sh" || exit 1
 cd "$(dirname "$0")/.." || exit 1
-OSRC_HOME="$(mktemp -d "${TMPDIR%/}/result.XXXXXXXX")" || exit 1
-export OSRC_HOME
+result_root="$(mktemp -d "${TMPDIR%/}/result.XXXXXXXX")" || exit 1
+export OSRC_HOME="$result_root"
 trap 'rm -rf -- "$OSRC_HOME"' EXIT
 SCRIPT_PATH="$PWD/outsourcerer.sh"
 _OSRC_FACTORY_DIR="$PWD"

@@ -8,6 +8,7 @@
 # classifier returns the dedicated plan-upgrade-required verdict without stealing the existing
 # verdicts; (c) both dispatch chains and the doctor case check the plan-tier family BEFORE the quota
 # families, so the tier message is never swallowed by a quota branch.
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"

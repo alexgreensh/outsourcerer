@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib_fake_clis.sh" || { echo "FAIL: fake CLI library" >&2; exit 1; }
 osrc_fake_clis || { echo "FAIL: fake CLIs" >&2; exit 1; }
 export HOME="$OSRC_TEST_ROOT/h"   # the sandbox home, never the real one

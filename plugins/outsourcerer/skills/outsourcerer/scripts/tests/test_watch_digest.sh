@@ -5,6 +5,7 @@
 #   3) emit exactly ONE terminal digest and never double it with a periodic one (Sol review).
 # Built from the pain it fixes: a watched job that goes dark for its whole running phase reads as a
 # hang; and an unvalidated interval either errors under set -u or emits every single poll.
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"

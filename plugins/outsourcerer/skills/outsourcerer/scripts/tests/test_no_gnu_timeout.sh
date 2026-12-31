@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # macOS ships no `timeout` command, so a suite that calls it skips the wait it guards
 # and races the rest of its checks. Tests and scripts bound a command with perl alarm.
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"

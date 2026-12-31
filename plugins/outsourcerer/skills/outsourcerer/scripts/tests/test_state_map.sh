@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # test_state_map.sh -- docs/STATE-MACHINES.md and the code name the same states, and every state that is
 # not final has a way out. Each rule is also broken on purpose in a copy, to prove it still bites.
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 S="$HERE/.."; MAP="$HERE/../../../../../../docs/STATE-MACHINES.md"
@@ -31,7 +32,7 @@ fresh; grep -v '^| review | A merged' "$MAP" > "$TMP/map.md"
 breaks "a shown state that can outlive its session is noticed" "review: nothing says what happens when its session ends"
 fresh; sed 's/`_loop_claim`/`_loop_grab`/' "$MAP" > "$TMP/map.md"
 breaks "a renamed function is noticed" "names '_loop_grab'"
-fresh; sed 's/^| todo | claimed for launch | running .*/&\
+fresh; sed 's/^| todo | [^|]* | running | `_task_claim_locked`.*/&\
 | todo | waits | parked | `_ff_hold` |\
 | parked | goes on | todo | `_ff_hold` |/' "$MAP" > "$TMP/map.md"
 breaks "a state only the map has is noticed" "task: the map has 'parked'"

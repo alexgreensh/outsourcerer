@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Offline. Keep real card writes, relay checks, waiter selection and delivery. Stub unrelated probes.
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -eu
 here="$(cd "$(dirname "$0")" && pwd)"
 python3 -I -B - "$here/../lib" <<'PY'

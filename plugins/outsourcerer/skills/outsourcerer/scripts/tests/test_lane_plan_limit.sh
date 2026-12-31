@@ -12,6 +12,7 @@
 # block; (e) the after-run hook fires only on a failed run (or a headless is_error:true result) AND a
 # match; (f) the per-lane jobs meter counts a lane's ledger rows and the brief/status meter iterates
 # every plan lane; (g) structurally, every plan-lane delegate calls the hook.
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"

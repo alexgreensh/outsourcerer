@@ -3,6 +3,7 @@
 # (_perm_denials, _printmode_needle, _last_marker) on inline fixture logs, each independently.
 # The built-in needles stay fragmented in source (self-trip defense); this only READS them.
 # Authored directly (the Devin lane kept getting SIGTERM'd on this tests-only item).
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SCRIPT="$HERE/../outsourcerer.sh"

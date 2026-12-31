@@ -8,6 +8,7 @@
 #   - answer moves the cursor with arrows then Enter,
 #   - clear sends ESC, a pause, then ^U (back to back they read as one Alt-^U key),
 #   - an npm shim (`codex` next to `codex.cmd`) is resolved to the .cmd winpty can start.
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"

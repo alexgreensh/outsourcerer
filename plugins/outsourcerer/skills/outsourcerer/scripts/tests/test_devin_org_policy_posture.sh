@@ -10,6 +10,7 @@
 #
 # The guard must stay SHARP both ways: the detector must fire on the real refusal AND must NOT fire
 # on an unrelated failure (a Connection/TLS error, or a delegate merely reading about the policy).
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"

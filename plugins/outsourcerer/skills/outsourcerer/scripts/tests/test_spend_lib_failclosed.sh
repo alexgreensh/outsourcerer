@@ -3,6 +3,7 @@
 # plugin update) must REFUSE launches, never skip the gate (torture-room arch F2, spend part). The
 # lib loader proves every spend lib loaded whole (end-of-file sentinels); otherwise each gate entry
 # point becomes a refusal. Runs on a private copy of the scripts; a stub devin logs any launch.
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$SCRIPT_DIR/.."

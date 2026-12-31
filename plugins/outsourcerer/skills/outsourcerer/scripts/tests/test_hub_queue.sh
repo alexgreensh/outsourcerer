@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # test_hub_queue.sh -- Mission Control's question queue: which board entries are questions (lib/hub_board.sh),
 # one shared "waiting on you" rule, folds that stay put, and names and release text that say what they are.
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"; LIB="$HERE/../lib"; AS="$LIB/hub-assets"; PAGE="$LIB/hub.html"
 export HOME="$(mktemp -d)"; trap 'rm -rf "$HOME"' EXIT

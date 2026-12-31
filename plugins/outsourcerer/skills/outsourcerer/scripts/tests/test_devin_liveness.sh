@@ -16,6 +16,7 @@
 #
 # The FS-progress fallback cannot cover this: read-only verbs (explore/research) write no
 # files by design, which is exactly the long-and-quiet case.
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"

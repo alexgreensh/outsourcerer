@@ -10,6 +10,7 @@
 #   2. The accepted levels are PER MODEL: pro takes low|high with no medium, flash takes low|medium|high.
 # And the lane was listed as ready because the binary printed a version, while every real request
 # timed out — which is how work gets routed somewhere that cannot serve it.
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -uo pipefail
 
 # Isolate from the very env vars this feature reads: OSRC_AGY_{FLASH,PRO}_DEFAULT repin the bare-family
