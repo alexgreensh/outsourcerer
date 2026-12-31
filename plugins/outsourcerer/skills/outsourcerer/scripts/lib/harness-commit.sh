@@ -3,6 +3,8 @@ _osrc_harness_commit() (
   local wt job="$2" record repo dir scratch lock path rc
   wt="$(cd "$1" && pwd -P)" || return 1
   case "$job" in ''|*[!A-Za-z0-9._-]*) return 1 ;; esac
+  # A resumed job works in the original job's checkout, so that job's record vouches for it.
+  if type _cap_owner >/dev/null 2>&1; then job="$(_cap_owner "$job")" || return 1; fi
   record="${OSRC_JOBS:?}/$job/worktree.json"
   repo="${wt%/.outsourcerer/worktrees/*}"
   [ "$wt" = "$repo/.outsourcerer/worktrees/$job" ] || return 1
@@ -34,8 +36,10 @@ _osrc_harness_commit() (
   git -C "$wt" diff --cached --no-renames --name-only --diff-filter=ACMRT -z > "$scratch/paths" || return 1
   while IFS= read -r -d '' path; do
     case "${path##*/}" in
-      *.example|*.sample|*.template|*.dist) ;;
-      .env|.env.*|credentials|id_rsa|id_ed25519|id_ecdsa|id_dsa|*.pem|*.key|*.p12|*.pfx) return 1 ;;
+      *.example|*.sample|*.template|*.dist|example.env|sample.env|*.example.env) ;;
+      .env|.env.*|*.env|.envrc|.npmrc|.yarnrc.yml|.netrc|_netrc|.pypirc|.git-credentials|.htpasswd) return 1 ;;
+      credentials|credentials.json|token.json|secrets.json|secrets.yml|secrets.yaml|client_secret*.json|service-account*.json|kubeconfig) return 1 ;;
+      id_rsa|id_ed25519|id_ecdsa|id_dsa|*.pem|*.key|*.p12|*.pfx|*.jks|*.keystore) return 1 ;;
     esac
   done < "$scratch/paths"
   git -C "$wt" diff --cached --text --no-ext-diff --no-textconv --no-color > "$scratch/diff" || return 1

@@ -672,8 +672,12 @@ if (
 ) || [ "$(git -C "$HC" rev-parse HEAD)" != "$base" ] || [ "$(cksum < "$idx")" != "$before" ]; then
   bad "failed diff write allowed harness commit or altered index"
 else ok "harness fails closed when diff cannot be written"; fi
-for path in .env private.key ordinary.txt; do
-  if [ "$path" = ordinary.txt ]; then printf 'ghp_%024d\n' 0 > "$HC/$path"; else echo fixture > "$HC/$path"; fi
+for path in .env private.key .npmrc .netrc client_secret_1.json ordinary.txt package.txt; do
+  case "$path" in
+    ordinary.txt) printf 'ghp_%024d\n' 0 > "$HC/$path" ;;
+    package.txt) printf 'npm_%036d\n' 0 > "$HC/$path" ;;
+    *) echo fixture > "$HC/$path" ;;
+  esac
   if hc_commit || [ "$(git -C "$HC" rev-parse HEAD)" != "$base" ] || [ "$(cksum < "$idx")" != "$before" ]; then
     bad "unsafe $path altered the commit or index"
   else ok "refused $path before touching HEAD or index"; fi
@@ -690,6 +694,10 @@ if hc_commit && [ ! -e "$HC/hook-ran" ] && [ -z "$(git -C "$HC" status --porcela
     grep -qx work <<<"$(git -C "$HC" show HEAD:f.txt)"; then ok "committed safely with checkout hooks disabled"
 else bad "harness commit or hook isolation"; fi
 hc_commit && bad "committed clean checkout" || ok "clean checkout skipped"
+mkdir -p "$ST/jobs/j-hc2"; printf 'j-hc\n' > "$ST/jobs/j-hc2/worktree-owner"
+echo more > "$HC/resumed.txt"
+if drv _osrc_harness_commit "$HC" j-hc2 && [ -z "$(git -C "$HC" status --porcelain)" ]; then ok "a resumed job's leftovers are committed in the original checkout"
+else bad "resumed job: work left uncommitted"; fi
 
 # A plan can run from a linked checkout, where .git is a file and the job's git dir is in the shared one.
 LK="$TMP/linked-parent"

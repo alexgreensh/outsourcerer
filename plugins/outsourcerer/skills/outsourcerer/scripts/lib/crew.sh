@@ -52,9 +52,9 @@ _crew_scan_staged() {
 }
 # Live-secret VALUE shapes (never variable NAMES: code that reads OPENROUTER_API_KEY or
 # AWS_SECRET_ACCESS_KEY from the environment is not a leak). OpenAI/Anthropic sk-, Stripe live
-# sk_live_/rk_live_, GitHub ghp_/github_pat_, Slack xox*/xapp-, AWS AKIA, Google AIza, PEM keys.
+# sk_live_/rk_live_, GitHub ghp_/github_pat_, npm, PyPI, Slack xox*/xapp-, AWS AKIA, Google AIza, PEM keys.
 # Shared with the factory merge gate (factory-land.sh scans base..head with the same patterns).
-OSRC_SECRET_VALUES_ALT='sk-[A-Za-z0-9_-]{20,}|sk_live_[A-Za-z0-9]{16,}|rk_live_[A-Za-z0-9]{16,}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[bpoas]-[A-Za-z0-9-]{10,}|xapp-[0-9]+-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|-----BEGIN [A-Z ]*PRIVATE KEY-----'
+OSRC_SECRET_VALUES_ALT='sk-[A-Za-z0-9_-]{20,}|sk_live_[A-Za-z0-9]{16,}|rk_live_[A-Za-z0-9]{16,}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[bpoas]-[A-Za-z0-9-]{10,}|xapp-[0-9]+-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|npm_[A-Za-z0-9]{36}|pypi-AgEIcHlwaS5vcmc[A-Za-z0-9_-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----'
 # A value anywhere in text (not glued to a preceding letter or digit, so "task-..." is not "sk-...").
 OSRC_SECRET_VALUE_ERE="(^|[^A-Za-z0-9])($OSRC_SECRET_VALUES_ALT)"
 # A value on an ADDED line of a unified diff ("+..."; removed and context lines never match).

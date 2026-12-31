@@ -26,6 +26,7 @@ A worker that asked a question now hears when no answer is coming, and a Codex j
 - **Resuming a capped job uses its original checkout**, and factory tasks follow the new job. This covers dollar caps too.
 - **A standing dollar or token cap holds when a job hops to another lane.** A hop that cannot be metered is refused.
 - **A sandboxed worker's finished files are committed when the plan runs from a linked Git worktree.** The plan used to see no commits and run the whole task again.
+- **That commit refuses more credential files** such as `.npmrc`, `.netrc` and client secret files, and the secret scan now knows npm and PyPI tokens.
 
 **Known limits**
 

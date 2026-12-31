@@ -42,7 +42,7 @@ rc 0 = done, rc 1 = not done. Prints one line: `t3 done: ...` or `t3 not done: .
 4. at least one commit in `base..HEAD`. A retry that starts from an earlier attempt's commit also needs a commit of its own when no check is set (uncommitted work is committed for it first, or refused when that is unsafe); a passing check can vouch for the earlier commits
 5. no uncommitted changes to tracked files (untracked files are ignored)
 6. HEAD is on a named branch (`refs/heads/*` contains it), not only a detached HEAD
-7. no live secret added in the newly introduced commits: added (`+`) lines are scanned for key VALUES (`sk-…`, Stripe `sk_live_`/`rk_live_`, `ghp_`, `github_pat_`, Slack `xox?-`/`xapp-`, AWS `AKIA…`, Google `AIza…`, PEM private keys). Naming a variable such as `OPENROUTER_API_KEY` is allowed. Adding a secret then deleting it in a later commit still blocks delivery; remove it from the introduced history. An unreadable diff fails closed
+7. no live secret added in the newly introduced commits: added (`+`) lines are scanned for key VALUES (`sk-…`, Stripe `sk_live_`/`rk_live_`, `ghp_`, `github_pat_`, Slack `xox?-`/`xapp-`, AWS `AKIA…`, Google `AIza…`, npm `npm_…`, PyPI `pypi-…`, PEM private keys). Naming a variable such as `OPENROUTER_API_KEY` is allowed. Adding a secret then deleting it in a later commit still blocks delivery; remove it from the introduced history. An unreadable diff fails closed
 8. the check, if set, passes in the worktree (bounded by `OSRC_CHECK_TIMEOUT`, default 300s; 124 = timed out, 125 = could not start)
 9. HEAD and tracked contents remain unchanged after the check; passing against a tree the check rewrote is refused
 
