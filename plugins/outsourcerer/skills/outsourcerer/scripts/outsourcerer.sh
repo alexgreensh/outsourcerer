@@ -17824,4 +17824,4 @@ main() {
   esac
   return $_cmd_rc
 }
-[ "${OSRC_SOURCED:-}" = "1" ] || { main "$@"; _main_rc=$?; [ "${BASH_SOURCE[0]}" != "$0" ] || exit "$_main_rc"; return "$_main_rc"; }   # one read: a file replaced while a watcher runs is never read again
+[ "${OSRC_SOURCED:-}" = "1" ] || { main "$@"; _main_rc=$?; return "$_main_rc" 2>/dev/null || exit "$_main_rc"; }   # one read: a file replaced while a watcher runs is never read again
