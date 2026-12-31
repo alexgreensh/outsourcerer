@@ -2,7 +2,7 @@
 
 All notable changes to the Outsourcerer plugin are documented here.
 
-## Unreleased
+## 0.24.0
 
 Finished work reaches you and stays until you deal with it, an approval covers exactly the code that was read, and a plan can stop at a cash limit.
 
@@ -10,13 +10,17 @@ Finished work reaches you and stays until you deal with it, an approval covers e
 
 - **Supervise shows every finished result, not only the newest per worker.** If printing fails, the batch waits for the next `supervise`.
 - **A finished result stays on the list until you handle it.** A short reminder returns when you re-arm. Read it and then review, retry, land or cancel it, or use `supervise --ack <id>`. Reminders stop two hours after you read a result, or after a week if nobody does.
-- **A worker that stops with a question shows the question.** The alert used to blame a permission wall.
+- **Results wait for you.** One that finished days ago, or before you took over a session, still arrives. Two sessions watching one folder each get it.
+- **A worker that stops with a question shows the question**, as its own `question` event. The alert used to blame a permission wall.
+- **A read-only worker that only announced itself has failed.** It used to count as finished. A failed job shows the refusal that stopped it.
 - **`task search "words"` finds past work in this repository**, from any of its checkouts, with a masked excerpt and the path to the evidence. `--all` searches every local plan, `--json` is for scripts.
 
 **Plans that notice what is missing**
 
 - **Check that every item has a worker.** Declare `items:` and `covers=` in the task list. Missing and unknown items stop the start, repeated ones are named, and status counts covered and finished items.
 - **`plan start --cash-cap N` holds new launches at the plan's limit.** A capped plan runs one worker at a time and waits for its price. A running worker can finish above the cap.
+- **`plan cost <plan> <job> <dollars>` records a price no lane reported**, so a capped plan can go on. `plan start` names the lanes that may need it.
+- **New items cannot be added to a task that already started.** Put them on a new task.
 - **Plan status shows jobs, cash and weekly limit use together.** What was not measured reads as unknown.
 - **The next free slot goes to the task that unblocks the most work.** Older tasks win ties and take priority after 30 minutes. `task ready` explains the order.
 - **Finished builds that clash are reported before you land them**, once per clash, with both tasks, commits and files. Needs a recent Git.
@@ -26,7 +30,8 @@ Finished work reaches you and stays until you deal with it, an approval covers e
 
 **Approvals and landing**
 
-- **A review covers every build it checked.** If a commit changes or is missing, landing stops and names the build that needs a fresh review. A reviewer started by hand records its commits at once, so a late verdict cannot approve or reject a replacement build. Older reviews with a matching single commit still count.
+- **A review covers every build it checked.** If a commit changes or is missing, landing stops and names the build that needs a fresh review. A reviewer started by hand records its commits at once, so a late verdict cannot approve or reject a replacement build. Older reviews with a matching single commit still count, and a finished review stays finished after its branch is merged and removed.
+- **A landing cut short by a crash is undone by the next one.** Your own edits are never touched.
 - **Landing and crew only move the branch you meant.** A checkout that switches branches at the same commit stops the update. Landing also stops when Git cannot verify the worktrees.
 - **Crew leaves a switched worker checkout alone**, and keeps the worker branch if another checkout uses it or Git cannot tell.
 - **A conflict is only called a conflict when Git lists unmerged files.** Other failures show Git's own message with credentials removed.
@@ -34,11 +39,11 @@ Finished work reaches you and stays until you deal with it, an approval covers e
 **Workers start, or say why not**
 
 - **A launch that fails for lack of process slots, memory or open files keeps its try.** It waits 30 seconds, then 60. The third refusal puts the task on hold.
-- **A request too long for the model gets a larger approved fallback or a clear stop.** Paid models still need consent. A full conversation can restart on the same model.
+- **A request too long for the model gets a larger approved fallback or a clear stop.** Paid models still need consent. A full conversation can restart on the same model. `task retry <task> -m <model>` picks another one yourself.
 - **A missing plan base stops the worker before launch** and names the branch. Only a plan without a named base can start from HEAD.
 - **Report-only tasks refuse write access.** A flow stage with `edit` or `yolo` and no shape gets its own worktree.
 - **A Claude session starts with `--perm safe` again.** Its permission list is longer than tmux accepts in one command, so the session never opened. (#101)
-- **Relaunching a Claude session brings it back.** The new command is prepared first, and if that fails the running session stays open. (#101)
+- **Relaunching a Claude session brings it back.** The new command is prepared first, and if that fails the running session stays open. (#101) It also returns on the Claude account it started with.
 - **A session started without an effort level can relaunch**, on Claude and Codex. An unknown effort is refused and named.
 - **A worker that only reads about a blocked prompt is no longer stopped as blocked.**
 
@@ -46,7 +51,7 @@ Finished work reaches you and stays until you deal with it, an approval covers e
 
 - **Keep your main Claude account in reserve** with `accounts protect <name>`. Automatic lanes use it only when it is the sole eligible subscription, or when it has more than 15% left and every other one has 10% or less.
 - **A usage reading written this second counts.** It looked like it came from the future, so a session under its cap was refused at random. A refusal now shows the usage, the cap, and which one stopped it.
-- **GitHub watchers share one allowance and keep some calls for you.** Busy lanes wait their turn and resume after the reset.
+- **GitHub watchers share one allowance and keep some calls for you.** Busy lanes wait their turn and resume after the reset. An outage or an expired sign-in is reported, and a result that could not be read is read again.
 
 **Safety**
 
