@@ -1,0 +1,92 @@
+"""Keep one small record per unhandled revision under the waiter's delivery lock."""
+import hashlib
+import json
+import os
+import shlex
+import sys
+from pathlib import Path
+
+
+def remember(records, rows):
+    current = {r["target"]: k for k, r in records.items() if r["current"]}
+    for row in rows:
+        if not row.strip():
+            continue
+        _, timestamp, kind, target, _, command, revision = row.rstrip("\n").split("\t", 6)
+        if kind != "done" or target in ("all", "supervise"):
+            continue
+        key = hashlib.sha256((target + "\0" + revision).encode()).hexdigest()[:20]
+        if key not in records:
+            # A later read addresses only the newest revision. Handling it
+            # must not make an older revision current again.
+            previous = current.get(target)
+            if previous:
+                records[previous]["current"] = False
+            current[target] = key
+            records[key] = dict(target=target, ts=int(timestamp), state="pending", current=True,
+                                command=command if command != "-" and len(command) <= 300 else "")
+
+
+def latest(records, target):
+    return next((k for k, r in records.items() if r["current"] and r["target"] == target), "")
+
+
+def change(records, operation, key):
+    if operation == "ack":
+        if key not in records:
+            matches = [k for k, r in records.items() if r["target"] == key]
+            if len(matches) != 1:
+                sys.exit("Use the --ack id from one pending result." if matches
+                         else "No matching pending result for this session.")
+            key = matches[0]
+        del records[key]
+    elif key in records:
+        if operation == "read":
+            records[key]["state"] = "read"
+        elif operation == "handled" and records[key]["state"] == "read":
+            del records[key]
+
+
+def reminders(records, now, script, scope, ids):
+    command = shlex.quote(script) + " supervise" + scope
+    if ids:
+        command += " " + " ".join(map(shlex.quote, ids.split()))
+    ordered = sorted(reversed(list(records)), key=lambda k: records[k]["ts"], reverse=True)
+    recent = [k for k in ordered if records[k]["ts"] >= now - 86400]
+    older = len(ordered) - len(recent)
+    for key in recent[:3]:
+        item = records[key]
+        summary = item["state"] if item["current"] else "earlier revision"
+        follow = f' · {item["command"]}' if item["current"] and item["command"] else ""
+        print(f'PENDING {item["target"]} finished ({summary}){follow} · {command} --ack {key}')
+    rest = len(recent) - 3
+    if older or rest > 0:
+        counts = [f"{rest} more"] if rest > 0 else []
+        if older:
+            key = ordered[len(recent)]
+            counts.append(f'{older} older, latest {records[key]["target"]} · {command} --ack {key}')
+        print("PENDING " + ", ".join(counts))
+
+
+def main(path, operation, *args):
+    try:
+        records = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        records = {}
+    if operation == "show":
+        reminders(records, int(args[0]), *args[1:])
+        return
+    if operation == "latest":
+        print(latest(records, args[0]))
+        return
+    if operation == "remember":
+        remember(records, sys.stdin)
+    else:
+        change(records, operation, args[0])
+    temp = path.with_suffix(".%s.new" % os.getpid())
+    temp.write_text(json.dumps(records) + "\n", encoding="utf-8")
+    os.replace(temp, path)
+
+
+if __name__ == "__main__":
+    main(Path(sys.argv[1]), *sys.argv[2:])

@@ -4,6 +4,11 @@ All notable changes to the Outsourcerer plugin are documented here.
 
 ## Unreleased
 
+- **Supervise shows every finished revision in a batch.** If printing fails, the batch stays available for the next waiter.
+- **Finished results stay visible until handled.** A short reminder returns when you re-arm. Use `supervise --ack <id>` or read the result and then review, retry, land or cancel it.
+- **Each ready task gets its own waiting time.** Work on another task and repeated failed launches no longer delay the warning.
+- **Diagnostic excerpts and shared findings use the same credential rules.** Both catch passwords given as a separate command argument.
+
 - **A Claude session starts with `--perm safe` again.** Its permission list is longer than tmux accepts in one command, so the session never opened. A long launch command now goes through a private file that removes itself. (#101)
 - **Relaunching a Claude session brings it back.** The old process was stopped and the new one could not start. The new command is now prepared first, and if that fails the running session stays open. (#101)
 - **A session started without an effort level can relaunch.** It was refused with no reason. It now comes back with the same settings it started with, on Claude and Codex. An unknown effort is refused and named.

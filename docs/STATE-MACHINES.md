@@ -409,6 +409,42 @@ An ended attempt keeps its own result even when a retry starts.
 | fixed | collect a completed answer | covered | `_fanout_collect` |
 | fixed | launch failure, timeout, cancellation or missing answer | uncovered | `_fanout_collect` |
 
+## Finished results
+
+Each waiter keeps its own pending revisions. The event id distinguishes separate hand-ins
+even in the same second. Only replaceable progress can share a line. A successful batch
+records its receipts before the cursor moves. A write failure keeps the cursor in place.
+On re-arm, show up to three summaries from the last 24 hours, with one line for overflow
+and older results. There is no expiry for an unhandled result.
+
+<!-- machine: result; files: lib/pending_results.py lib/supervise_dedupe.sh; start: unseen; final: handled; derived: unseen -->
+
+| From | Event | To | Code |
+|---|---|---|---|
+| unseen | Output fails or waiter dies before saving, replay the log | unseen | `_sv_deliver` |
+| unseen | After printing, save the finished revision before its receipt | pending | `remember` |
+| pending | Receipt fails, retry the batch | pending | `_sv_deliver` |
+| pending | Interrupted or re-armed, show a short reminder | pending | `reminders` |
+| pending | Result read succeeds | read | `change` |
+| pending | Acknowledge one revision | handled | `change` |
+| read | Re-armed or follow-on action fails | read | `reminders` |
+| read | Acknowledge or successfully review, retry, land or cancel | handled | `change` |
+
+## Task wait times
+
+Each plan stores the last progress time and reason per task in `task-clocks.json`.
+The warning uses that task's ready time and `OSRC_PLAN_STUCK_SECS` (default 300 seconds
+with a driver). A ready task is reported immediately in check mode or without a driver.
+
+<!-- machine: task_clock; files: lib/plan_clocks.py; start: inactive; final: inactive -->
+
+| From | Event | To | Code |
+|---|---|---|---|
+| inactive | Dependencies met and ready for work | waiting | `observe` |
+| waiting | Sibling changes or a launch fails without a worker | waiting | `observe` |
+| waiting | Warning due for this task | waiting | `evaluate` |
+| waiting | Worker recorded or task no longer eligible | inactive | `observe` |
+
 ## Shared findings
 
 The plan stores its choice before launch. Each job gets its own binding. A change
@@ -1983,6 +2019,7 @@ behind it ends or never comes back. The checker requires a row for each.
 | fleet_main | The opening is closed | `_main_reconcile` |
 | registry | The row is closed | `_session_registry_append` |
 | job | Processes gone with no ending | `_reconcile_status` |
+| result | Keep unread and read revisions until the owner handles them | `reminders` |
 | task | A dead checker or launcher is taken over | `_ff_reconcile` |
 | review | A merged or replaced head closes the item | `_osrc_review_sweep_merged` |
 | lane | A deleted branch settles it; after a day without a push it shows as parked and no longer counts as working | `_osrc_remote_state_rec` |

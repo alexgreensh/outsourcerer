@@ -154,10 +154,11 @@ EOF_NEED
   done <<EOF_RUN
 $(printf '%s' "$v" | _ff_jq -r '.[] | select(.state == "running" and (.job // "") != "") | .id + "\u001f" + .job')
 EOF_RUN
-  if [ "$active" = 0 ] && [ "$ready" -gt 0 ]; then
-    age=$(( now - $(_pa_changed "$pd") ))
-    if [ "$mode" = check ] || [ "$age" -ge "$lim" ]; then
-      id="$(printf '%s' "$v" | _ff_jq -r '[.[] | select(.derived == "ready") | .id] | .[0:6] | join(",")')"
+  [ "$mode" != check ] || lim=0
+  id="$(printf '%s' "$v" | python3 -I "$_OSRC_FACTORY_DIR/lib/plan_clocks.py" "$pd" "$now" "$lim")" ||
+    _pa_item plan failed "cannot track task progress" "$s plan show $q"
+  if [ "$ready" -gt 0 ]; then
+    if [ -n "$id" ]; then
       if [ "$mode" = check ]; then _pa_item "$id" idle "ready, not started: this plan's tasks were started by hand" "$s plan run $q --once$opts"
       else _pa_item "$id" stalled "ready, not started$(_pa_why "$pd" "$on" "$mode")" "$s plan run $q --once$opts"; fi
     fi

@@ -175,6 +175,11 @@ _sv_ledger_filter() { # <ledger> <rows>: drop rows (prio ts kind target detail n
 _sv_ledger_add() { # <ledger> <rows>: record row ids, prune entries older than 24 h
   local f="$1" since; [ -n "$2" ] || return 0
   mkdir -p "${f%/*}" 2>/dev/null || return 1
+  # Both the watcher and supervise commit here, under the same receipt lock.
+  # A crash before this save leaves the event replayable from the original log.
+  if [[ "$2" == *$'\tdone\t'* ]]; then
+    _sv_ledger_filter "$f" "$2" | _sv_pending "${f%/*}" remember || return 1
+  fi
   since=$(( $(_sv_now) - 86400 ))
   { [ ! -f "$f" ] || cat "$f"
     printf '%s\n' "$2" | awk -F '\t' 'NF { print $2 FS $7 }'
@@ -186,13 +191,13 @@ _sv_ledger_add() { # <ledger> <rows>: record row ids, prune entries older than 2
 }
 
 # Deliver <rows> once: under the ledger's lock, drop what another supervise already printed, print
-# $_SV_HEAD (if set) and the rest (batch = one EVENT/NEXT pair per target, highest priority then
-# newest; all = every row), record them, release. With $_SV_DIR set, a newer live supervise for that
+# $_SV_HEAD (if set) and the rest (batch merges replaceable progress only), then record the
+# filtered batch. With $_SV_DIR set, a newer live supervise for that
 # key takes the delivery instead.
 #   rc 0 printed | 1 nothing left to print (delivered elsewhere) | 2 ledger lock busy: printed
-#   nothing, the caller must keep its cursor | 3 superseded: printed nothing
+#   nothing, the caller must keep its cursor | 3 superseded | 4 delivery failed, keep cursor
 _sv_deliver() { # <ledger> <rows> <batch|all>
-  local l="$1.lock" rows i=0 tab rc=0; tab="$(printf '\t')"
+  local l="$1.lock" rows i=0 rc=0
   mkdir -p "${1%/*}" 2>/dev/null
   until _sv_lock_try "$l" "$(_sv_num "${OSRC_SUPERVISE_LEDGER_STALE:-}" 30)"; do i=$((i + 1)); [ "$i" -lt 50 ] || return 2; sleep 0.1; done
   if [ -n "${_SV_DIR:-}" ] && _sv_superseded "$_SV_DIR" >/dev/null; then _sv_lock_rel "$l"; return 3; fi
@@ -202,20 +207,27 @@ _sv_deliver() { # <ledger> <rows> <batch|all>
     _sv_lock_rel "$l"
     return "$rc"
   fi
-  rows="$(_sv_ledger_filter "$1" "$2")"
+  rows="$(_sv_ledger_filter "$1" "$2")" || { _sv_lock_rel "$l"; return 4; }
   # batch: only a real (non-informational) row is worth a wake; `approved` rows ride along with one
   if [ -z "$rows" ] || { [ "$3" = batch ] && [ -z "$(printf '%s\n' "$rows" | awk -F '\t' 'NF && $3 != "approved"')" ]; }; then
     _sv_lock_rel "$l"; return 1
   fi
-  if [ "$3" = batch ]; then rows="$(printf '%s\n' "$rows" | sort -t "$tab" -k1,1n -k2,2nr | awk -F '\t' '!seen[$4]++')"; fi
-  [ -z "${_SV_HEAD:-}" ] || printf '%s\n' "$_SV_HEAD"
-  printf '%s\n' "$rows" | while IFS="$tab" read -r _p ts kind tgt detail next _id; do
+  _sv_print_rows "$rows" "$3" && _sv_ledger_add "$1" "$rows" || rc=4
+  _sv_lock_rel "$l"
+  return "$rc"
+}
+
+_sv_print_rows() {
+  local rows="$1" tab _p ts kind tgt detail next _id; tab="$(printf '\t')"
+  if [ "$2" = batch ]; then
+    rows="$(printf '%s\n' "$rows" | sort -s -t "$tab" -k1,1n -k2,2nr |
+      awk -F '\t' '$3 !~ /^(idle|drift|underused|nudged|approved)$/ || !seen[$4,$3]++')" || return 1
+  fi
+  [ -z "${_SV_HEAD:-}" ] || printf '%s\n' "$_SV_HEAD" || return 1
+  while IFS="$tab" read -r _p ts kind tgt detail next _id; do
     if [ "$kind" = question ] && [ "${tgt#plan.}" != "$tgt" ] && [ -e "$OSRC_HOME/rules.sqlite" ] && declare -F _rules_event >/dev/null; then
       detail="$detail$(_rules_event "$tgt" "$next" "$detail")"
     fi
-    printf 'EVENT %s %s %s %s\nNEXT %s\n' "$kind" "$tgt" "$ts" "$detail" "$next"
-  done
-  _sv_ledger_add "$1" "$2"
-  _sv_lock_rel "$l"
-  return 0
+    printf 'EVENT %s %s %s %s\nNEXT %s\n' "$kind" "$tgt" "$ts" "$detail" "$next" || return 1
+  done <<< "$rows"
 }
