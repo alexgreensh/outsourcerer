@@ -8,6 +8,9 @@ All notable changes to the Outsourcerer plugin are documented here.
 - **Relaunching a Claude session brings it back.** The old process was stopped and the new one could not start. The new command is now prepared first, and if that fails the running session stays open. (#101)
 - **A session started without an effort level can relaunch.** It was refused with no reason. It now comes back with the same settings it started with, on Claude and Codex. An unknown effort is refused and named.
 - **A worker that reads about a blocked prompt is no longer stopped as blocked.** The check for a stuck Devin run also matched text that Codex or Claude had only read in a file.
+- **A usage reading written this second counts.** It looked like it came from the future, so a session under its cap was refused at random. A refusal now shows the usage, the cap, and which one stopped it.
+- **A worker that stops with a question shows the question.** The alert blamed a permission wall.
+- **Safe mode asks about risky flags hidden in a short group.** `tail -qf` and `fd -Hx` now ask first, as `tail -f` and `fd -x` already did.
 
 ## 0.23.0
 

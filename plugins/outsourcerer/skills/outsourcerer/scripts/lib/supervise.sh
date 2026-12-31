@@ -314,6 +314,7 @@ _sv_observe() { # <id> <now> [src] [owner]
     case "$st" in
       done|'done?') SV_K=done; SV_D="job finished ($st)"; SV_DROP=1 ;;
       blocked|permission-blocked) SV_K=approval; SV_D="headless job ended $st: it hit a permission wall"; SV_DROP=1
+        [ "$st" != blocked ] || SV_D="job stopped with a question: $(head -c 200 "$OSRC_JOBS/$id/reason" 2>/dev/null | tr '\n' ' ')"
         case "$(head -c 15 "$OSRC_JOBS/$id/reason" 2>/dev/null)" in cash-cap-parked) SV_K=limit; SV_D="job parked at its cash cap: $(head -c 160 "$OSRC_JOBS/$id/reason" | tr '\n' ' ')" ;; esac ;;
       failed|wedged|timeout|interrupted|canceled) SV_K=failed; SV_D="job $st: $(head -c 120 "$OSRC_JOBS/$id/reason" 2>/dev/null | tr '\n' ' ')"; SV_DROP=1 ;;
       'stalled?'|no-progress-writes)

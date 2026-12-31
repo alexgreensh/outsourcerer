@@ -105,6 +105,19 @@ printf '{"timestamp":%s000,"five_hour":{"used_percentage":1}}\n' "$now" > "$OSRC
 printf '{"timestamp":%s000,"seven_day":{"used_percentage":1}}\n' "$now" > "$OSRC_HOME/b/token-optimizer/rate-limits.json"
 TEST_CAP='5h<=25'; export TEST_CAP
 [ "$(printf '%s\n' "$accounts" | _osrc_account_choose)" = a ]
+TEST_CAP='weekly<=80'; export TEST_CAP
+clock=$now; date() { printf '%s\n' "$clock"; }
+printf '{"timestamp":%s999,"seven_day":{"used_percentage":78}}\n' "$now" > "$OSRC_HOME/b/token-optimizer/rate-limits.json"
+[ "$(_osrc_account_usage "$OSRC_HOME/b")" = '|78' ] || { echo 'FAIL: a reading written this second was ignored'; exit 1; }
+[ "$(printf 'hat\t%s\n' "$OSRC_HOME/b" | _osrc_account_choose allow-metered)" = hat ]
+TEST_CAP='weekly<=70'
+[[ "$(_osrc_account_refusal hat "$OSRC_HOME/b")" == *'weekly use 78%, configured cap weekly<=70'*'Raise a cap'* ]] || { echo 'FAIL: a reached cap is not named'; exit 1; }
+printf '{"timestamp":%s000,"seven_day":{"used_percentage":78}}\n' "$((now + 60))" > "$OSRC_HOME/b/token-optimizer/rate-limits.json"
+if _osrc_account_usage "$OSRC_HOME/b"; then echo 'FAIL: a reading from the future was accepted'; exit 1; fi
+[[ "$(_osrc_account_refusal hat "$OSRC_HOME/b")" == *'No usage reading'* ]] || { echo 'FAIL: a missing reading is not named'; exit 1; }
+unset -f date
+printf '{"timestamp":%s000,"seven_day":{"used_percentage":1}}\n' "$now" > "$OSRC_HOME/b/token-optimizer/rate-limits.json"
+printf 'PASS: a reading written this second counts, and a refusal says why\n'
 TEST_CAP=''; export TEST_CAP
 unset OSRC_SPEND_OK
 CLI="$ROOT/outsourcerer.sh"

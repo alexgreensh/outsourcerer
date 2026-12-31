@@ -16,6 +16,7 @@ T=plugins/outsourcerer/skills/outsourcerer/scripts/tests
 # misses them (S2 changed supervise_watch.sh, remote.sh and done.sh and test_supervise never ran).
 _extra_suites() { # <basename> -> suite names
   case "$1" in
+    perm.sh|perm_ask_hook.py) echo test_perm_ask_hook ;;
     supervise_watch.sh|remote.sh|done.sh|lane_life.sh|owner_state.sh|supervise_dedupe.sh) echo test_supervise test_supervise_dedupe test_supervise_lock test_stall ;;
     stall.sh|supervise.sh|approver.sh|menu.sh) echo test_stall test_supervise test_supervise_dedupe ;;
     loop_guard.py|loop_ladder.py|loop_ladder.sh|loop_meta.sh|loop_runtime.sh) echo test_loops test_loop_orphans test_loop_resume test_loop_escalate ;;

@@ -162,10 +162,21 @@ _osrc_account_select() {
   dir="$(_osrc_account_dir "$name")" || die "unknown Claude account: $name"
   [ "$name" = default ] || [ -d "$dir" ] || die "Claude account directory does not exist: $dir"
   if _osrc_account_has_caps; then
-    printf '%s\t%s\n' "$name" "$dir" | _osrc_account_choose allow-metered >/dev/null || die "Claude account $name has unknown usage or is at a configured cap"
+    printf '%s\t%s\n' "$name" "$dir" | _osrc_account_choose allow-metered >/dev/null || die "$(_osrc_account_refusal "$name" "$dir")"
   fi
   OSRC_ACCOUNT="$name"; OSRC_ACCOUNT_DIR="$dir"
   [ "$name" != default ] || OSRC_ACCOUNT_DIR=""
+}
+
+# Say which it is: a cap that was reached, or a reading that is missing.
+_osrc_account_refusal() {
+  local usage c5 c7
+  usage="$(_osrc_account_usage "$2")" || usage='|'
+  c5="${usage%%|*}"; c7="${usage#*|}"
+  printf 'Claude account %s cannot start: 5-hour use %s, weekly use %s, configured cap %s. ' "$1" \
+    "${c5:-unknown}${c5:+%}" "${c7:-unknown}${c7:+%}" "$(_osrc_cap_specs_for cc | tr '\n' ' ' | sed 's/ *$//')"
+  if [ -z "$c5$c7" ]; then printf 'No usage reading from the last 10 minutes: send any message in a Claude Code session, then retry'
+  else printf 'Raise a cap with: lane cap cc "weekly<=N"'; fi
 }
 
 _osrc_account_has_caps() {
@@ -197,7 +208,8 @@ $raw
 EOF
   case "$ts" in ''|*[!0-9]*) continue ;; esac
   now="$(date +%s)" || return 1
-  [ "$ts" -le $((now * 1000)) ] && [ $((now * 1000 - ts)) -le 600000 ] || continue
+  # `now` is whole seconds and ts is milliseconds: a reading written this second is up to 999 ms "ahead".
+  [ "$ts" -le $(((now + 5) * 1000)) ] && [ $((now * 1000 - ts)) -le 600000 ] || continue
   c5="$(_window_pct "$c5" "$r5" 2>/dev/null)" || c5=""
   c7="$(_window_pct "$c7" "$r7" 2>/dev/null)" || c7=""
   [ -n "$c5$c7" ] || continue
