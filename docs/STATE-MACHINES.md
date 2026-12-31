@@ -415,7 +415,9 @@ Each waiter keeps its own pending revisions. The event id distinguishes separate
 even in the same second. Only replaceable progress can share a line. A successful batch
 records its receipts before the cursor moves. A write failure keeps the cursor in place.
 On re-arm, show up to three summaries from the last 24 hours, with one line for overflow
-and older results. There is no expiry for an unhandled result.
+and older results. An unread result is reminded for a week, a read one for two hours; the job
+keeps its own output either way. Whether a reader is owed a result comes from the job and that
+reader's receipts, never from the age or owner of a log row.
 
 <!-- machine: result; files: lib/pending_results.py lib/supervise_dedupe.sh; start: unseen; final: handled; derived: unseen -->
 
@@ -425,6 +427,8 @@ and older results. There is no expiry for an unhandled result.
 | unseen | After printing, save the finished revision before its receipt | pending | `remember` |
 | pending | Receipt fails, retry the batch | pending | `_sv_deliver` |
 | pending | Interrupted or re-armed, show a short reminder | pending | `reminders` |
+| pending | Another session adopts the lanes | pending | `adopt` |
+| pending | Reviewed or landed, for a lane with no result to open | handled | `change` |
 | pending | Result read succeeds | read | `change` |
 | pending | Acknowledge one revision | handled | `change` |
 | pending | Nobody read it for a week | handled | `live` |
@@ -1038,7 +1042,9 @@ and books its call before releasing the lock. A crash can lose a booked call.
 | fresh | Refresh fails | retry | `refresh` |
 | fresh | GitHub rate limits a read | retry | `main` |
 | retry | New reading after a minute or reset, whichever comes first | fresh | `refresh` |
-| retry | Probe still fails | retry | `refresh` |
+| retry | Probe still fails, permit one diagnostic turn per interval unless the reserve is reached | retry | `take` |
+| missing | Server has no limits, let every lane poll | retry | `refresh` |
+| retry | GitHub just refused a read, wait out the minute | retry | `take` |
 
 ## GitHub poll order
 
@@ -2114,7 +2120,7 @@ behind it ends or never comes back. The checker requires a row for each.
 | fleet_main | The opening is closed | `_main_reconcile` |
 | registry | The row is closed | `_session_registry_append` |
 | job | Processes gone with no ending | `_reconcile_status` |
-| result | Keep unread and read revisions until the owner handles them | `reminders` |
+| result | The owner handles it, a week passes unread, or two hours pass after reading | `live` |
 | task | A dead checker or launcher is taken over | `_ff_reconcile` |
 | review | A merged or replaced head closes the item | `_osrc_review_sweep_merged` |
 | lane | A deleted branch settles it; after a day without a push it shows as parked and no longer counts as working | `_osrc_remote_state_rec` |

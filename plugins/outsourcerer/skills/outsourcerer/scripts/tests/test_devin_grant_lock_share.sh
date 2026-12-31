@@ -316,6 +316,15 @@ printf '%s: line 2339: %s/.outsourcerer-grants.lock.d.mx/pid: No such file or di
 v="$(_classify_job jc-diag)"
 case "$v" in REUSE-OUTPUT*) bad "an engine shell diagnostic was classified as a deliverable ($v)" ;;
   *) ok "any engine shell diagnostic (<path>/outsourcerer.sh: line N: ...) is not a deliverable ($v)" ;; esac
+mkjob jc-refused
+printf 'exit-nonzero:rc=1\n' > "$JOBS/jc-refused/reason"; echo 1 > "$JOBS/jc-refused/exit"
+printf 'ERROR: Claude account default is at a configured cap\n' | tee "$JOBS/jc-refused/last.txt" > "$JOBS/jc-refused/out.log"
+v="$(_classify_job jc-refused)"
+case "$v" in REUSE-OUTPUT*) bad "our own refusal was classified as a deliverable ($v)" ;;
+  *) ok "our own refusal is not a deliverable ($v)" ;; esac
+v="$(cmd_explain jc-refused 2>&1)"
+grep -q '^error: *Claude account default is at a configured cap' <<<"$v" && ! grep -q 'No such file' <<<"$v" \
+  && ok "explain shows the refusal" || bad "explain hid the refusal: $v"
 mkjob jc-real
 printf 'stall-kill\n' > "$JOBS/jc-real/reason"
 printf 'Here is the finished audit: three stale references fixed in README.md.\n' >> "$JOBS/jc-real/last.txt"

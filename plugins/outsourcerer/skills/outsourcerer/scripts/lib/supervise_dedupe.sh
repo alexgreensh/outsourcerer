@@ -165,6 +165,19 @@ _sv_superseded_exit() { # <newer-pid>
 # ---- delivered ledger ("<ts>\t<row id>" lines) -------------------------------------------------
 _sv_stall_id() { printf 'stall/%s/%s' "$1" "$2"; }
 
+# One id per finished revision, the same for every reader: what it returned and when that run ended.
+_sv_done_id() { # <id>, after _sv_observe set SV_H
+  local f at=""
+  for f in "$OSRC_JOBS/$1/exit" "$OSRC_HOME/autodetach/$1.rc"; do [ ! -f "$f" ] || at="$(_mtime "$f" 2>/dev/null)"; done
+  [ ! -f "$OSRC_HOME/remote/$1.json" ] || at="$(jq -r '"\(.registration // "")-\(.head // "")"' "$OSRC_HOME/remote/$1.json" 2>/dev/null | tr -d '\n\t')"
+  printf 'done/%s/%s/%s' "$1" "$SV_H" "$at"
+}
+# The shared log says a result exists; the reader's ledger says whether this reader got it. So a
+# finished target always offers its row, and the ledger drops it when it was already delivered.
+_sv_owed_row() { # <id> <now>
+  printf '5\t%s\tdone\t%s\t%s\t%s\t%s' "$2" "$1" "$(printf '%s' "$SV_D" | tr '\t\n\r' '   ')" "$(_sv_next done "$1" | tr '\t\n\r' '   ')" "$(_sv_done_id "$1")"
+}
+
 _sv_ledger_filter() { # <ledger> <rows>: drop rows (prio ts kind target detail next id) already delivered
   [ -n "$2" ] || return 0
   if [ -s "$1" ]; then
@@ -221,7 +234,10 @@ _sv_print_rows() {
   local rows="$1" tab _p ts kind tgt detail next _id; tab="$(printf '\t')"
   if [ "$2" = batch ]; then
     rows="$(printf '%s\n' "$rows" | sort -s -t "$tab" -k1,1n -k2,2nr |
-      awk -F '\t' '$3 !~ /^(idle|drift|underused|nudged|approved)$/ || !seen[$4,$3]++')" || return 1
+      awk -F '\t' '{ d = $5; sub(/^still unresolved, waiting [0-9]+m: /, "", d) }
+        $3 ~ /^(idle|drift|underused|nudged|approved)$/ { d = "" }   # only the newest matters
+        $3 == "done" { d = $7 }                                      # every finished revision counts
+        !seen[$4,$3,d]++')" || return 1
   fi
   [ -z "${_SV_HEAD:-}" ] || printf '%s\n' "$_SV_HEAD" || return 1
   while IFS="$tab" read -r _p ts kind tgt detail next _id; do

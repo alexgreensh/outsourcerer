@@ -40,6 +40,21 @@ def remember(records, rows):
             current[target] = key
             records[key] = dict(target=target, ts=int(timestamp), state="pending", current=True,
                                 command=command if command != "-" and len(command) <= 300 else "")
+            if not (Path(os.environ.get("OSRC_JOBS") or "jobs") / target).is_dir():
+                records[key]["direct"] = True   # `result` cannot open it, so acting on it is enough
+
+
+def adopt(records, path, only):
+    """Take over another session's unhandled results. Returns what stays with it."""
+    theirs = load(path)
+    for key, record in list(theirs.items()):
+        if only and record["target"] != only:
+            continue
+        del theirs[key]
+        if key not in records:
+            record["current"] = record["current"] and not latest(records, record["target"])
+            records[key] = record
+    return theirs
 
 
 def latest(records, target):
@@ -59,7 +74,7 @@ def change(records, operation, key):
         if operation == "read":
             records[key]["state"] = "read"
             records[key]["read_at"] = clock()
-        elif operation == "handled" and records[key]["state"] == "read":
+        elif operation == "handled" and (records[key]["state"] == "read" or records[key].get("direct")):
             del records[key]
 
 
@@ -84,12 +99,38 @@ def reminders(records, now, script, scope, ids):
         print("PENDING " + ", ".join(counts))
 
 
-def main(path, operation, *args):
+def load(path):
     try:
         records = json.loads(path.read_text(encoding="utf-8"))
+        if all(isinstance(r["target"], str) and isinstance(r["command"], str) and type(r["ts"]) is int
+               and type(r["current"]) is bool
+               and (r["state"] == "pending" or r["state"] == "read" and type(r["read_at"]) is int)
+               for r in records.values()):
+            return records
     except FileNotFoundError:
-        records = {}
-    sys.stdout.reconfigure(encoding="utf-8")
+        return {}
+    except (ValueError, AttributeError, KeyError, TypeError, RecursionError):
+        pass
+    # Finished jobs keep their own output. A broken reminder list must not stop the watch.
+    aside = path.with_suffix(".damaged")
+    try:
+        os.replace(path, aside)
+    except FileNotFoundError:
+        pass   # another reader moved it first
+    print(f"[outsourcerer] The list of unread results was damaged. Starting a new one; the old file is {aside}",
+          file=sys.stderr)
+    return {}
+
+
+def save(path, records):
+    temp = path.with_suffix(".%s.new" % os.getpid())
+    temp.write_text(json.dumps(records) + "\n", encoding="utf-8")
+    os.replace(temp, path)
+
+
+def main(path, operation, *args):
+    records = load(path)
+    sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     if operation == "show":
         reminders(live(records, int(args[0])), int(args[0]), *args[1:])
         return
@@ -100,11 +141,14 @@ def main(path, operation, *args):
         records = live(records, clock())
         sys.stdin.reconfigure(encoding="utf-8")
         remember(records, sys.stdin)
+    elif operation == "adopt":
+        theirs = adopt(records, Path(args[0]), args[1])
+        save(path, records)   # ours first: a crash here leaves a duplicate, never a loss
+        save(Path(args[0]), theirs)
+        return
     else:
         change(records, operation, args[0])
-    temp = path.with_suffix(".%s.new" % os.getpid())
-    temp.write_text(json.dumps(records) + "\n", encoding="utf-8")
-    os.replace(temp, path)
+    save(path, records)
 
 
 if __name__ == "__main__":

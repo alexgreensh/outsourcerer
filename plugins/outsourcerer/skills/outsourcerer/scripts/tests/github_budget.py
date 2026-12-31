@@ -100,6 +100,34 @@ class Allowance(unittest.TestCase):
         self.sample(5000, 12000)
         self.assertTrue(self.turn("lane001", 10060))
 
+    def test_outage_and_expired_sign_in_stay_visible(self):
+        self.sample(4000, 13600)
+        self.assertTrue(self.turn("lane000", 10000))
+        with patch.object(budget, "probe", return_value=None):
+            polls = [now for now in range(10300, 13600, 60) if self.turn("lane000", now)]
+        self.assertGreater(len(polls), 45)   # about one try a minute, never silence
+        self.assertTrue(self.turn("lane000", 13620))
+
+    def test_outage_does_not_spend_the_reserve(self):
+        self.sample(50, 13600)
+        self.assertFalse(self.turn("lane000", 10000))
+        with patch.object(budget, "probe", return_value=None):
+            self.assertFalse(any(self.turn("lane000", now) for now in range(10300, 13500, 60)))
+
+    def test_server_without_limits_serves_every_lane(self):
+        with patch.object(budget, "gh", return_value=(1, b"", b"gh: Not Found (HTTP 404)")):
+            for now in range(10000, 10300, 60):
+                self.assertTrue(all(self.turn(lane, now) for lane in self.lanes[:20]))
+
+    def test_rate_limit_reply_pauses_background_calls(self):
+        self.sample(4000, 13600)
+        self.assertTrue(self.turn("lane000", 10000))
+        data = self.record()
+        data.update(slots=0, retry=10060, next=10060, cool=10060)
+        self.path.write_text(json.dumps(data))
+        self.assertFalse(self.turn("lane000", 10030))
+        self.assertTrue(self.turn("lane000", 10070))
+
     def test_identity_is_local_and_opaque(self):
         with patch.dict(os.environ, GH_TOKEN="different"):
             self.assertNotEqual(self.path, budget.record_path(self.home, 1))

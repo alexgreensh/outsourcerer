@@ -184,7 +184,7 @@ _sv_observe_watch() { # <id> <src> <owner>
     esac
     [ -s "$st" ] && d="$d rewritten (re-hand-in)" || d="$d written"
     d="$d; fp ${fp#*:}"
-    _sv_append "$k" "$b" "$d" "$nx" "$2" "$3" && printf '%s\n' "$fp" > "$st"
+    _sv_append "$k" "$b" "$d" "$nx" "$2" "$3" "handin/$id/$fp" && printf '%s\n' "$fp" > "$st"
   done
   return 0
 }

@@ -129,6 +129,8 @@ cmd_adopt() {
   done <<EOF
 $(_handover_owner_files "$odir")
 EOF
+  _sv_pending_adopt "$old" "$new" "${_adopt_only:-}" \
+    || echo "adopt: could not bring over the unread results of '$old'. Run the same command again" >&2
   rmdir "$odir" 2>/dev/null || true   # only succeeds when nothing (e.g. .stop-blocks) remains
   echo "adopt: moved $moved target(s) from '$old' to '$new'" >&2
   [ "$dup" -gt 0 ] && echo "adopt: dropped $dup duplicate marker(s) already owned by '$new':${dups# }" >&2

@@ -160,12 +160,12 @@ _supervise_run() {
   if declare -F _osrc_cashcap_arm >/dev/null; then _osrc_cashcap_arm "$jd" -- "$@" || _ccr="${_OSRC_CC_REFUSED:-the cash cap could not be armed}"
   elif [ -n "${OSRC_CASH_CAP:-}" ] || [ -s "${OSRC_HOME:-/nonexistent}/lane-cash-caps" ]; then _ccr="lib/cashcap.sh is not loaded, so the cash cap cannot be enforced; reinstall outsourcerer"; fi
   if [ -n "$_ccr" ]; then
-    echo failed > "$jd/status"; printf 'cash-cap-refused: %s\n' "$_ccr" > "$jd/reason" 2>/dev/null || true; echo 1 > "$jd/exit"
+    printf 'cash-cap-refused: %s\n' "$_ccr" > "$jd/reason" 2>/dev/null || true; echo failed > "$jd/status"; echo 1 > "$jd/exit"
     printf '>>> [cash-cap] job %s refused before launch: %s\n' "${jd##*/}" "$_ccr" >&2; return 1
   fi
   if [ -f "$jd/team.json" ]; then
     if ! _team_arm "$jd"; then
-      echo failed > "$jd/status"; echo team-policy-refused > "$jd/reason"; echo 1 > "$jd/exit"; return 1
+      echo team-policy-refused > "$jd/reason"; echo failed > "$jd/status"; echo 1 > "$jd/exit"; return 1
     fi
     set -- python3 -I "$_OSRC_FACTORY_DIR/lib/team_guard.py" serve "$jd" "$@"
   fi
@@ -213,7 +213,7 @@ _supervise_run() {
     _kill_job "$jd" "$pid"; wait "$pid" 2>/dev/null; _osrc_job_mark_canceled "$jd"; echo 130 > "$jd/exit"; return 130
   fi
   # Signal trap: kill the delegate tree if the supervisor is signaled.
-  trap '_kill_job "$jd" "$pid"; _osrc_slots_release "$jd"; echo interrupted > "$jd/status"; printf "interrupted:signal\n" > "$jd/reason" 2>/dev/null || true; exit 130' TERM INT
+  trap '_kill_job "$jd" "$pid"; _osrc_slots_release "$jd"; printf "interrupted:signal\n" > "$jd/reason" 2>/dev/null || true; echo interrupted > "$jd/status"; exit 130' TERM INT
   if [ -f "$jd/t3-job" ]; then
     trap '_kill_job "$jd" "$pid"; _osrc_slots_release "$jd"; printf "T3 watcher interrupted. Use resume %s.\n" "${jd##*/}" > "$jd/progress"; exit 130' TERM INT
   fi
@@ -282,7 +282,7 @@ _supervise_run() {
     [ -n "$_live_stime" ] && [ -z "$_stime" ] && { _stime="$_live_stime"; _osrc_start_utc "$pid" "$jd/pid_start"; printf '%s\n' "$_stime" > "$jd/pid_start" 2>/dev/null || true; }
     if [ -n "$_live_stime" ] && [ "$_live_stime" != "$_stime" ]; then
       echo "[outsourcerer] WARN: PID $pid reused by another process, treating job as dead" >&2
-      echo interrupted > "$jd/status"; printf 'interrupted:pid-reuse\n' > "$jd/reason" 2>/dev/null || true; echo 130 > "$jd/exit"; return 130
+      printf 'interrupted:pid-reuse\n' > "$jd/reason" 2>/dev/null || true; echo interrupted > "$jd/status"; echo 130 > "$jd/exit"; return 130
     fi
     sleep "${OSRC_POLL:-10}"
     # The delegate can FINISH during that sleep. The loop condition is only re-tested at the top, so
@@ -374,8 +374,8 @@ _supervise_run() {
         | tr -d '\r' \
         | awk 'NF { last = $0 } END { print last }')"
       if [ -n "$_tp_last" ] && printf '%s\n' "$_tp_last" | grep -aqiE "^[[:space:]]*([?>*-][[:space:]]+)?$(_agy_trust_prompt_needle)"; then
-        echo "permission-blocked" > "$jd/status"
         printf 'permission-blocked:agy-trust-prompt\n' > "$jd/reason" 2>/dev/null || true
+        echo "permission-blocked" > "$jd/status"
         echo "[outsourcerer] ABORT job $(basename "$jd"): agy prompted to trust the workspace in headless mode — a headless delegate cannot answer an interactive trust prompt. Pre-trust the workspace via --settings trustedWorkspaces (or unset OSRC_AGY_NO_TRUST)." >&2
         _kill_job "$jd" "$pid"; echo 3 > "$jd/exit"; return 3
       fi
@@ -383,8 +383,8 @@ _supervise_run() {
     if [ "$initialized" = "0" ] && [ $(( now - ni0 )) -ge "$noinit" ]; then
       local _noinit_reason
       _noinit_reason="no-init: delegate never started after $(( now - ni_start ))s (likely a hung SessionStart hook cold-start or parked lane) — retry, or run as a session to watch it boot"
-      echo wedged > "$jd/status"
       printf '%s\n' "$_noinit_reason" > "$jd/reason" 2>/dev/null || true
+      echo wedged > "$jd/status"
       echo "[outsourcerer] job $(basename "$jd"): $_noinit_reason" >&2
       _kill_job "$jd" "$pid"; echo 125 > "$jd/exit"; return 125
     fi
@@ -419,8 +419,8 @@ _supervise_run() {
     if [ "$write_expecting" = "1" ] && [ "$nowrite_kill" -gt 0 ] && [ "$age" -ge "$nowrite_kill" ] \
        && [ "$age" -ge "$nowrite_secs" ] \
        && ! _job_made_writes "$jd" "$_jcwd"; then
-      echo wedged > "$jd/status"
       printf 'no-progress-writes-timeout:%ss\n' "$age" > "$jd/reason" 2>/dev/null || true
+      echo wedged > "$jd/status"
       echo "[outsourcerer] job $(basename "$jd") stayed alive for ${age}s with ZERO file writes on a write-expecting verb ($verb); stopped at the OSRC_NOPROGRESS_KILL_SECS=${nowrite_kill}s bound. Re-run with a tighter write target or a different model." >&2
       _kill_job "$jd" "$pid"; echo 125 > "$jd/exit"; return 125
     fi
@@ -433,8 +433,8 @@ _supervise_run() {
     if [ "$writes_due" = "1" ] && [ "$idle" -ge "$nww_kill" ] && { [ "$_quiet" = 0 ] || [ "$nww_kill" -lt "$kill_after" ]; } \
        && { [ "$(cat "$jd/status" 2>/dev/null)" = "exploring?" ] || [ "$(cat "$jd/status" 2>/dev/null)" = "no-progress-writes" ]; } \
        && ! _job_made_writes "$jd" "$_jcwd"; then
-      echo wedged > "$jd/status"
       printf 'exploring-timeout\n' > "$jd/reason" 2>/dev/null || true
+      echo wedged > "$jd/status"
       echo "[outsourcerer] job $(basename "$jd") stayed in exploring? for ${nww_kill}s with ZERO file writes and no output growth; stopped as stalled. Re-run with a tighter write target if more exploration is genuinely needed." >&2
       _kill_job "$jd" "$pid"; echo 125 > "$jd/exit"; return 125
     fi
@@ -445,8 +445,8 @@ _supervise_run() {
     if [ "$mutating" = "1" ] && [ "${OSRC_PERM_ABORT:-3}" -gt 0 ] && [ "$(cat "$jd/status" 2>/dev/null)" != "permission-blocked" ]; then
       local _pd; _pd="$(_perm_denials "$jd/out.log")"; _pd="${_pd:-0}"
       if [ "$_pd" -ge "${OSRC_PERM_ABORT:-3}" ]; then
-        echo "permission-blocked" > "$jd/status"
         printf 'permission-blocked:denials=%s\n' "$_pd" > "$jd/reason" 2>/dev/null || true
+        echo "permission-blocked" > "$jd/status"
         echo "[outsourcerer] ABORT job $(basename "$jd"): $_pd permission/sandbox denials — the delegate is walled off (a protected path or sandbox that can't be auto-approved headless). Re-run with 'yolo' (bypassPermissions), from a different cwd, or with the right sandbox/--add-dir." >&2
         _kill_job "$jd" "$pid"; echo 3 > "$jd/exit"; return 3
       fi
@@ -478,14 +478,14 @@ _supervise_run() {
     # (still in place) reaps the hang instead — slower, but correct.
     if [ "${OSRC_NO_PRINTMODE_ABORT:-0}" != "1" ] && [ "$(cat "$jd/status" 2>/dev/null)" != "permission-blocked" ]; then
       if _printmode_rejected "$jd/out.log" "${OSRC_PRINTMODE_TAIL:-25}"; then
-        echo "permission-blocked" > "$jd/status"
         printf 'permission-blocked:print-mode-hang\n' > "$jd/reason" 2>/dev/null || true
+        echo "permission-blocked" > "$jd/status"
         echo "[outsourcerer] ABORT job $(basename "$jd"): devin print-mode rejected a tool exec that requires confirmation — a headless delegate cannot prompt, so it will hang silently. Re-run with 'yolo' (bypassPermissions), or restructure the prompt so the delegate ends on a file write (move validation/commit/PR creation to the orchestrator)." >&2
         _kill_job "$jd" "$pid"; echo 3 > "$jd/exit"; return 3
       fi
     fi
     if [ $(( now - t0 )) -ge "$hard" ]; then
-      echo timeout > "$jd/status"; printf 'hard-timeout:%ss\n' "$hard" > "$jd/reason" 2>/dev/null || true; _kill_job "$jd" "$pid"; echo 124 > "$jd/exit"; return 124
+      printf 'hard-timeout:%ss\n' "$hard" > "$jd/reason" 2>/dev/null || true; echo timeout > "$jd/status"; _kill_job "$jd" "$pid"; echo 124 > "$jd/exit"; return 124
     fi
     # Before declaring a stall, look for progress the LOG cannot show. A delegate that prints nothing
     # while writing files is working, and killing it is the failure this watchdog causes rather than
@@ -604,10 +604,10 @@ _supervise_finish() {
   if _osrc_job_cancel_requested "$jd"; then _osrc_job_mark_canceled "$jd"; return "$rc"; fi
   [ "$(cat "$jd/status" 2>/dev/null)" = canceled ] && return "$rc"
   if [ -f "$jd/team.json" ] && [ "$(jq -r .state "$jd/team.json")" = expired ]; then
-    echo timeout > "$jd/status"; echo team-deadline > "$jd/reason"; echo 124 > "$jd/exit"; return 124
+    echo team-deadline > "$jd/reason"; echo timeout > "$jd/status"; echo 124 > "$jd/exit"; return 124
   fi
   if [ "$rc" != 0 ] && [ -f "$jd/t3-let-go" ]; then
-    echo failed > "$jd/status"; echo 't3-let-go: unconfirmed, may still be running in T3' > "$jd/reason"; return "$rc"
+    echo 't3-let-go: unconfirmed, may still be running in T3' > "$jd/reason"; echo failed > "$jd/status"; return "$rc"
   fi
   # The delegate stopped on its own after a cash-cap wrap-up request: that is a park, not a finish.
   if declare -F _osrc_cashcap_finish >/dev/null && _osrc_cashcap_finish "$jd"; then return 3; fi
@@ -615,9 +615,9 @@ _supervise_finish() {
   # lines. Use the identical content test as the stall path: those lines begin with `>>> ` and do
   # not constitute a delegate result. This must run before marker/exit-code classification so an
   # empty rc=0 cannot masquerade as done? and an empty nonzero cannot hide its actual cause.
-  if ! grep -aqv '^>>> ' "$jd/out.log" 2>/dev/null; then
-    echo failed > "$jd/status"
+  if ! grep -aqv '^>>> ' "$jd/out.log" 2>/dev/null || { [ "$rc" = 0 ] && _job_no_reply "$jd"; }; then
     printf 'empty-output\n' > "$jd/reason" 2>/dev/null || true
+    echo failed > "$jd/status"
     echo "[outsourcerer] job $(basename "$jd") exited without any delegate output beyond launcher/disclosure lines; marking it failed (empty-output). Do not treat this as a result." >&2
     [ "$rc" -eq 0 ] && rc=1
     echo "$rc" > "$jd/exit"
@@ -631,12 +631,11 @@ _supervise_finish() {
   # sentence, so a delegate that finishes and then echoes that reminder would be graded on the echo and
   # its completed work reported as blocked. Same class as the print-mode and truncation scans: a
   # signature matched anywhere in a log is one the delegate can forge just by quoting it.
-  local last terminal
+  local last terminal _long
   terminal="$(_job_marker "$jd" terminal)"
   last="${terminal#OSRC::}"; last="OSRC::${last%%[!A-Z_]*}"
   case "$last" in
     OSRC::BLOCKED|OSRC::NEED_INPUT)
-      echo blocked > "$jd/status"
       # Persist the delegate's own blocked/need-input text (the bit after the marker) so a bare
       # `blocked` verdict carries its reason. Bounded + best-effort: fall back to a marker token
       # if no trailing text is extractable. The reason file is private to the job dir (600).
@@ -644,6 +643,7 @@ _supervise_finish() {
       _btxt="$(printf '%s\n' "$terminal" | sed -E 's/^[^[:space:]]+[[:space:]]*//' | cut -c1-200)"
       [ -n "$_btxt" ] || _btxt='blocked:delegate-marker'
       printf '%s\n' "$_btxt" > "$jd/reason" 2>/dev/null || true
+      echo blocked > "$jd/status"   # after its reason: a reader who sees the state finds the question
       return 3 ;;
   esac
   # DEVIN NON-INTERACTIVE REJECT (post-exit). A current devin CLI that rejects a tool call needing
@@ -673,8 +673,8 @@ _supervise_finish() {
   if [ "$rc" -eq 0 ] && [ "$last" != "OSRC::DONE" ] && [ "${OSRC_NO_PRINTMODE_ABORT:-0}" != "1" ] \
      && { [ "$_jlane" = "dv" ] || [ "$_jlane" = "devin" ]; } \
      && grep -aqF "$(_noninteractive_reject_needle)" <<<"$_pm_scan"; then
-    echo "permission-blocked" > "$jd/status"
     printf 'permission-blocked:noninteractive-reject\n' > "$jd/reason" 2>/dev/null || true
+    echo "permission-blocked" > "$jd/status"
     echo "[outsourcerer] job $(basename "$jd"): devin rejected a tool call that needs confirmation and ended the run (non-interactive mode). Work before that point may have landed; the step it was attempting did not run. Run that step yourself, re-run with 'yolo', or use 'session' when the delegate must run tests." >&2
     echo 3 > "$jd/exit"
     return 3
@@ -688,20 +688,34 @@ _supervise_finish() {
   # Same capture-then-match: a 15-line tail of long log lines can still exceed the pipe buffer,
   # and `tail | grep -q` would then miss a real token-limit cut via producer SIGPIPE (141).
   if [ "$rc" -ne 0 ] && grep -aqiE 'response truncated|max output token limit|finish_reason.*length' <<<"$(tail -n 15 "$jd/out.log" 2>/dev/null)"; then
-    echo failed > "$jd/status"
     printf 'output-token-limit\n' > "$jd/reason" 2>/dev/null || true
+    echo failed > "$jd/status"
     echo "[outsourcerer] job $(basename "$jd") hit the model's OUTPUT-TOKEN limit — the answer in out.log is CUT SHORT, not complete. Do not treat it as the result. Re-run split into smaller batches, or tell the delegate to WRITE ITS FINDINGS TO A FILE and end with a short summary instead of printing everything — in that case also ask it to print a periodic 'OSRC::PROGRESS <step>' line, or a long silent run looks identical to a hang and gets stopped." >&2
     return "$rc"
   fi
   if [ "$rc" -ne 0 ]; then
+    _long=""; ! declare -F _task_fixed_input >/dev/null || ! _task_fixed_input "$(tail -n 3 "$jd/out.log" 2>/dev/null | tr '[:upper:]' '[:lower:]')" || _long=" context_length_exceeded"
+    printf 'exit-nonzero:rc=%s%s\n' "$rc" "$_long" > "$jd/reason" 2>/dev/null || true
     echo failed > "$jd/status"
-    printf 'exit-nonzero:rc=%s\n' "$rc" > "$jd/reason" 2>/dev/null || true
     return "$rc"
   elif [ "$last" = "OSRC::DONE" ]; then echo done > "$jd/status"; return 0
   else
-    echo "done?" > "$jd/status"
     printf 'exited-0-without-OSRC-DONE\n' > "$jd/reason" 2>/dev/null || true
+    echo "done?" > "$jd/status"
     echo "[outsourcerer] WARN: delegate exited 0 without OSRC::DONE, verify before trusting" >&2
     return 2
   fi
+}
+
+# A read-only job is its reply. True when the log holds only our notices and progress lines.
+# An edit can finish quietly with its work on disk, so it is never judged here.
+_job_no_reply() { # <job dir>
+  case "$(jq -r '.verb // ""' "$1/meta.json" 2>/dev/null)" in run|explore|research) ;; *) return 1 ;; esac
+  ! grep -aqvE '^(>>> |\[(outsourcerer|keycard)\] |    tier=|OSRC::PROGRESS|[[:space:]]*$)' "$1/out.log" 2>/dev/null
+}
+
+# The last line of a failed job, when it is Outsourcerer's own refusal. Empty for anything else.
+_job_error() { # <job dir>
+  [ -f "$1/exit" ] && [ "$(head -c 4 "$1/exit")" != 0 ] || return 0
+  tail -c 2000 "$1/out.log" 2>/dev/null | awk 'NF { l = $0 } END { if (sub(/^ERROR: /, "", l)) print l }'
 }

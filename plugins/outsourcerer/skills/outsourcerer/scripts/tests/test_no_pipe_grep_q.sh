@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Quiet grep can close a pipe early and make its producer fail under pipefail.
-. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 set -uo pipefail
 if ! command -v python3 >/dev/null 2>&1; then
   printf "SKIP: python3 is required for the quiet-grep guard\n"
   exit 0
 fi
+. "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 HERE="$(cd "$(dirname "$0")" && pwd)"
 python3 - "${1:-$HERE}" <<'PY'
 import pathlib,re,shlex,sys

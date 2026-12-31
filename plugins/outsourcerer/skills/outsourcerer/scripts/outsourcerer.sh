@@ -10452,7 +10452,7 @@ _worktree_setup() {
   wt="$root/.outsourcerer/worktrees/$id"; br="outsourcerer/$id"
   _osrc_git_exclude_state "$root"
   # A pinned commit can disappear between dispatch and worktree creation.
-  base="$(git -C "$root" rev-parse --verify -q --end-of-options "${OSRC_WORKTREE_BASE:-HEAD}^{commit}" 2>/dev/null)" || {
+  base=""; case "${OSRC_WORKTREE_BASE:-}" in -*) ;; *) base="$(git -C "$root" rev-parse --verify -q "${OSRC_WORKTREE_BASE:-HEAD}^{commit}" 2>/dev/null)" ;; esac; [ -n "$base" ] || {
     echo "[outsourcerer] cannot find worktree base '${OSRC_WORKTREE_BASE:-HEAD}' in $root." >&2
     return 1
   }
@@ -11009,8 +11009,8 @@ _classify_job() {
       | grep -avE '^[^[:space:]]*outsourcerer\.sh: line [0-9]+: ' \
       | grep -avE '^[^[:space:]].*: line [0-9]+: +[0-9]+ (Terminated|Killed|Hangup|Interrupt|Quit|Abort trap|Segmentation fault|Bus error|Illegal instruction|Floating point exception|Trace/BPT trap|Broken pipe|Alarm clock|User defined signal [12]|Exit [0-9]+|Done)(: [0-9]+)?([[:space:]]|$)' \
       | grep -avF '>>> [devin] waiting for the Devin skills-home grant lock' \
-      | grep -avF 'ERROR: --with: another Devin dispatch has held the skills-home grant lock')"
-    case "$(head -n1 "$jd/reason" 2>/dev/null)" in no-init:*) _last_body="" ;; esac
+      | grep -av '^ERROR: ')"   # our own refusal (die), never a reply
+    case "$(head -n1 "$jd/reason" 2>/dev/null)" in no-init:*|empty-output) _last_body="" ;; esac
     if [ -n "$_last_body" ] && ! _confident_fail "$_last_body" >/dev/null 2>&1; then
       printf 'REUSE-OUTPUT\tfalse-stall:deliverable'; return 0
     fi
@@ -11170,8 +11170,8 @@ cmd_explain() {
   local reason error
   # reason/error are DELEGATE-controlled text (a blocked delegate's own words are persisted), so
   # run them through the secret redactor before printing — an injected key must not leak via explain.
-  reason="$(_explain_redact < "$jd/reason" 2>/dev/null || printf '')"
-  error="$(_explain_redact < "$jd/error" 2>/dev/null || printf '')"
+  reason="$(cat "$jd/reason" 2>/dev/null | _explain_redact || printf '')"
+  error="$(_job_error "$jd" | _explain_redact || printf '')"
   local last; last="$(_job_marker "$jd" terminal | sed -E 's/^(OSRC::[A-Z_]+).*/\1/')"
   local verdict; verdict="$(_classify_job "$id" 2>/dev/null || printf '')"
   printf 'job:       %s\n' "$id"

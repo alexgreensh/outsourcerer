@@ -106,6 +106,24 @@ cp "$jd/out.log" "$jd/last.txt"
   && ok "review job: classify agrees (REUSE-OUTPUT completed-unverified)" \
   || bad "review job: classify said '$(_classify_job review)'"
 
+# --- a request too long for the model says so, or a retry repeats it on the same model ---
+jd="$(newjob toolong)"; printf '{"verb":"edit"}\n' > "$jd/meta.json"
+OSRC_POLL=1 _supervise "$jd" 30 60 120 -- bash -c 'echo working; echo "API error 400: context_length_exceeded"; exit 1' >/dev/null 2>&1
+r="$(cat "$jd/reason")"
+[ "$r" = "exit-nonzero:rc=1 context_length_exceeded" ] && _task_fixed_input "$r" && ok "too-long request keeps its cause" || bad "too-long request reason: $r"
+jd="$(newjob plainfail)"; printf '{"verb":"edit"}\n' > "$jd/meta.json"
+OSRC_POLL=1 _supervise "$jd" 30 60 120 -- bash -c 'echo "context_length_exceeded is handled in api.py"; echo a; echo b; echo "tests failed"; exit 1' >/dev/null 2>&1
+[ "$(cat "$jd/reason")" = "exit-nonzero:rc=1" ] && ok "a job that only mentions the error is not blamed on it" || bad "plain failure reason: $(cat "$jd/reason")"
+
+# --- a reviewer that only announced itself returned nothing; a quiet edit may still have worked ---
+for v in explore edit; do
+  jd="$(newjob "quiet-$v")"; printf '{"verb":"%s"}\n' "$v" > "$jd/meta.json"
+  OSRC_POLL=1 _supervise "$jd" 30 60 120 -- bash -c 'printf "%s\n" ">>> [route] x" "    tier=frontier, x" "[outsourcerer] MCP servers: none" "OSRC::PROGRESS#1 Reading the brief" "[keycard] withheld X"' >/dev/null 2>&1
+  cp "$jd/out.log" "$jd/last.txt"; echo "$v $(cat "$jd/status") $(cat "$jd/reason") $(_classify_job "quiet-$v" | cut -f1)"
+done > "$FIXTURE/quiet"
+grep -q '^explore failed empty-output REAL-FAIL$' "$FIXTURE/quiet" && ok "read-only job with no reply: failed, empty-output" || bad "read-only job with no reply: $(cat "$FIXTURE/quiet")"
+grep -q '^edit done? exited-0-without-OSRC-DONE' "$FIXTURE/quiet" && ok "quiet edit stays done?" || bad "quiet edit: $(cat "$FIXTURE/quiet")"
+
 # --- recorded job 2: edit landed, then devin refused the verification exec and exited 0. The
 # warning is replayed on STDERR, where devin writes it, to prove it reaches out.log. ---
 W="$FIXTURE/work"; mkdir -p "$W"

@@ -61,9 +61,9 @@ def valid(rate, now):
 
 
 def probe(now, timeout):
-    rc, out, _ = gh(["api", "rate_limit"], min(3, timeout))
+    rc, out, err = gh(["api", "rate_limit"], min(3, timeout))
     if rc:
-        return None
+        return {} if rc != 124 and b"HTTP 404" in err else None   # {}: this server has no limit
     try:
         data = json.loads(out)
         rate = data.get("rate") or data["resources"]["core"]
@@ -83,6 +83,7 @@ def load(path, now):
                 and all(type(data.get(k)) is int and data[k] >= 0
                         for k in ("read_at", "next", "slots", "retry", "remaining", "reset", "limit"))
                 and data["read_at"] <= now + 5 and data["retry"] <= now + RETRY + 5
+                and type(data.get("cool", 0)) is int and data.get("cool", 0) <= now + RETRY + 5
                 and (valid(data, data["read_at"]) or data["limit"] == data["remaining"] == 0)):
             return data
     except (FileNotFoundError, ValueError, RecursionError):
@@ -90,17 +91,20 @@ def load(path, now):
     return dict(queue={}, read_at=0, next=0, slots=0, retry=0, limit=0, remaining=0, reset=0)
 
 
-def refresh(data, now, timeout):
+def refresh(data, now, timeout, interval):
     if now < data["retry"]:
         return
     if not data["retry"] and valid(data, now) and now - data["read_at"] < TTL:
         return
     rate = probe(now, timeout)
+    data["open"] = rate == {}
     if not rate:
         data["retry"] = now + RETRY
         if valid(data, now):
             data["retry"] = min(data["retry"], data["reset"])
         data["slots"] = 0
+        # A long gap planned from the last reading must not delay finding out what broke.
+        data["next"] = min(data["next"], now + interval)
         return
     # A routine refresh must not bring forward a sparse turn in the same window.
     if rate["reset"] != data["reset"] or rate["remaining"] > data["remaining"]:
@@ -117,15 +121,22 @@ def take(data, lane, mode, now, interval):
             # Updating a timestamp in place keeps insertion order across JSON writes.
             queue[lane] = now
             if next(iter(queue)) != lane:
-                return False
-        if not data["limit"]:
-            # One diagnostic turn per poll interval keeps auth and transport
-            # errors visible when the endpoint has never supplied a reading.
+                if not data.get("open"):
+                    return False
+        if now < data.get("cool", 0):
+            return False
+        if data.get("open"):
+            queue.pop(lane, None)   # no limit to share, so nobody waits
+            return True
+        spent = valid(data, now) and data["remaining"] <= max(1, (data["limit"] + 99) // 100)
+        if not data["limit"] or (data["retry"] and not spent):
+            # One diagnostic turn per poll interval keeps auth and transport errors
+            # visible when the endpoint gives no reading, or has stopped giving one.
             if now >= data["next"]:
                 data.update(slots=1, next=now + interval)
         else:
             free = data["remaining"] - max(1, (data["limit"] + 99) // 100)
-            if free <= 0 or not valid(data, now) or data["retry"]:
+            if free <= 0 or not valid(data, now):
                 return False
             if now >= data["next"]:
                 # Share calls evenly across the remaining poll intervals. With
@@ -148,7 +159,7 @@ def admit(path, lane, mode, now, interval, timeout):
     with locked(path):
         data = load(path, now)
         if mode != "interactive":
-            refresh(data, now, timeout)
+            refresh(data, now, timeout, interval)
             queue = data["queue"]
             while queue:
                 first = next(iter(queue))
@@ -193,7 +204,7 @@ def main(home, lane, mode, clock, period, bound, *args):
                 retry = now + RETRY
                 if valid(data, now):
                     retry = min(retry, data["reset"])
-                data.update(slots=0, retry=retry, next=retry)
+                data.update(slots=0, retry=retry, next=retry, cool=retry)
                 replace(path, json.dumps(data))
             if mode == "follow":
                 return DEFER

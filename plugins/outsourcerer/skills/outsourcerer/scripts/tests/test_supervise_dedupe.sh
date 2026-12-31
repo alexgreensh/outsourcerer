@@ -199,7 +199,7 @@ got="$( OSRC_SOURCED=1; . "$SRC" >/dev/null 2>&1
   echo blocked > "$jd/status"; echo 'May I change the old test?' > "$jd/reason"; _sv_observe q 1000 test S; echo "$SV_K|$SV_D"
   echo permission-blocked > "$jd/status"; _sv_observe q 1001 test S; echo "$SV_K|$SV_D"
   echo blocked > "$jd/status"; echo 'cash-cap-parked: $5 spent' > "$jd/reason"; _sv_observe q 1002 test S; echo "$SV_K|$SV_D" )"
-grep -q '^approval|job stopped with a question: May I change the old test?' <<<"$got" && grep -q '^approval|.*permission-blocked: it hit a permission wall' <<<"$got" \
+grep -q '^question|job stopped with a question: May I change the old test?' <<<"$got" && grep -q '^approval|.*permission-blocked: it hit a permission wall' <<<"$got" \
   && grep -q '^limit|job parked at its cash cap' <<<"$got" && ok "a stopped job shows its question, a refused one its wall, a parked one its cap" || no "job question: [$got]"
 
 fresh stall-rearm

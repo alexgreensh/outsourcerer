@@ -316,9 +316,10 @@ _sv_observe() { # <id> <now> [src] [owner]
       done|'done?') SV_K=done; SV_D="job finished ($st)"; SV_DROP=1
         [ ! -s "$OSRC_JOBS/$id/last.txt" ] || SV_H="$(cksum < "$OSRC_JOBS/$id/last.txt" | awk '{print $1 "." $2}')" ;;
       blocked|permission-blocked) SV_K=approval; SV_D="headless job ended $st: it hit a permission wall"; SV_DROP=1
-        [ "$st" != blocked ] || SV_D="job stopped with a question: $(head -c 200 "$OSRC_JOBS/$id/reason" 2>/dev/null | tr '\n' ' ')"
+        [ "$st" != blocked ] || { SV_K=question; SV_D="job stopped with a question: $(head -c 200 "$OSRC_JOBS/$id/reason" 2>/dev/null | tr '\n' ' ')"; }
         case "$(head -c 15 "$OSRC_JOBS/$id/reason" 2>/dev/null)" in cash-cap-parked) SV_K=limit; SV_D="job parked at its cash cap: $(head -c 160 "$OSRC_JOBS/$id/reason" | tr '\n' ' ')" ;; esac ;;
-      failed|wedged|timeout|interrupted|canceled) SV_K=failed; SV_D="job $st: $(head -c 120 "$OSRC_JOBS/$id/reason" 2>/dev/null | tr '\n' ' ')"; SV_DROP=1 ;;
+      failed|wedged|timeout|interrupted|canceled) SV_K=failed; SV_D="$(_job_error "$OSRC_JOBS/$id" 2>/dev/null | _explain_redact 2>/dev/null | head -c 200 | tr '\n' ' ')"
+        SV_D="job $st: $(head -c 120 "$OSRC_JOBS/$id/reason" 2>/dev/null | tr '\n' ' ')$SV_D"; SV_DROP=1 ;;
       'stalled?'|no-progress-writes)
         SV_STALL_START="$(stat -c %Y "$OSRC_JOBS/$id/status" 2>/dev/null || stat -f%m "$OSRC_JOBS/$id/status")"
         SV_K=stalled; SV_D="job reports $st"; SV_OUT=1 ;;
@@ -492,7 +493,7 @@ _sv_emit() { # <id> <now> <src> [owner]
     detail="still unresolved, waiting $(( (now - first) / 60 ))m: $SV_D"
   else _sv_first_seen "$id" "$key" "$now" >/dev/null; detail="$SV_D"; fi
   local delivery_id=""
-  if [ "$SV_K" = stalled ]; then delivery_id="$(_sv_stall_id "$id" "${SV_STALL_START:-$SVS_CHANGED}")"; fi
+  case "$SV_K" in stalled) delivery_id="$(_sv_stall_id "$id" "${SV_STALL_START:-$SVS_CHANGED}")" ;; done) delivery_id="$(_sv_done_id "$id")" ;; esac
   _sv_append "$SV_K" "$id" "$detail" "${SV_NX:-$(_sv_next "$SV_K" "$id")}" "$3" "${4:-}" "$delivery_id" || return 1
   SVS_LK="${SV_HA:-$key}"; SVS_LT="$now"; _sv_state_write "$id"   # SV_HA: the event a not-landed stands for
 }
@@ -543,7 +544,7 @@ _sv_remote_poll() { # <src>
             done ;;
           esac
           delivery_id=""
-          [ "$kind" != stalled ] || delivery_id="$(_sv_stall_id "$tgt" "$_ts")"
+          case "$kind" in stalled) delivery_id="$(_sv_stall_id "$tgt" "$_ts")" ;; done) delivery_id="done/$tgt/${key#done:}" ;; esac
           _sv_append "$kind" "$tgt" "$detail" "$next" "$1" "$owner" "$delivery_id" && { SVS_LK="$key"; SVS_LT="$now"; _sv_state_write "remote.$tgt"; }
         fi
         _sv_target_unlock "remote.$tgt"
@@ -562,8 +563,11 @@ _sv_read_range() { # <file> <from> <to|-> <targets-json> <owner>
   [ -f "$1" ] || return 0
   { if [ "$3" = - ]; then tail -c +"$(( $2 + 1 ))" "$1"; else tail -c +"$(( $2 + 1 ))" "$1" | head -c "$(( $3 - $2 ))"; fi; } 2>/dev/null \
   | jq -r --argjson set "$4" --arg all "${_sv_all:-0}" --arg owner "$5" --argjson since "$(( $(_sv_now) - 86400 ))" '
-    select(type=="object" and .src != "hub-delivered" and .ts >= $since and ($all == "1" or ($owner != "" and .owner == $owner)
-      or ((.kind != "done" or (.owner // "") == "" or $owner == "") and (.target as $t | $set | index($t)))))
+    select(type=="object" and .src != "hub-delivered" and ((.id // "" | tostring | split("/")) as $id
+      | ((.target as $t | $set | index($t)) and (if $id[0] == "handin" then ($set | index($id[1]))   # same file name, other folder
+          else .kind != "done" or $id[0] == "done" or (.owner // "") == "" or $owner == "" end)) as $mine
+      | (.ts >= $since or ($mine and .kind == "done" and .ts >= $since - 518400))   # an uncollected result waits a week
+        and ($all == "1" or $mine or ($owner != "" and .owner == $owner))))
     | ({approval:1,"approval-not-landed":1,"composer-blocked":1,question:2,failed:3,"poll-failed":3,limit:4,"disk-paused":4,done:5,idle:6,stalled:7,unreviewed:8,drift:9,"watcher-lost":10,approved:11}[.kind] // 12) as $p
     | def f: (. // "" | tostring | gsub("[\t\n\r]";" ")) | if . == "" then "-" else . end;
       [($p|tostring), (.ts|tostring), (.kind|f), (.target|f), (.detail|f), (.next|f),
@@ -880,6 +884,8 @@ _sv_main() { # <sid> <once> [ids...]
     out="$asking"; pend=0; idle_list=""; stopped_list=""
     for id in $targets; do
       _sv_observe_emit "$id" "$now" supervise "$sid" || { SV_DROP=0; SV_OUT=1; SV_PEND=1; }
+      [ "$SV_K" != done ] || [ "${_sv_all:-0}" = 1 ] || older="$older
+$(_sv_owed_row "$id" "$now")"   # owed by the job's own state, whoever logged it and when
       [ "$SV_OUT" = 1 ] && out=1
       [ "$SV_PEND" = 1 ] && pend=1
       [ "$SV_K" = idle ] && idle_list="$idle_list $id"
@@ -898,11 +904,13 @@ _sv_main() { # <sid> <once> [ids...]
     tj="$(_sv_target_set $seen)"
     gen="$(_sv_num "$(cat "$(_sv_lanes)/events.gen" 2>/dev/null)" 0)"
     if [ "$cgen" != "$gen" ]; then
-      [ "$cgen" = $(( gen - 1 )) ] && older="$older$(_sv_read_range "$f.1" "$cursor" - "$tj" "$sid")"
+      [ "$cgen" = $(( gen - 1 )) ] && older="$older
+$(_sv_read_range "$f.1" "$cursor" - "$tj" "$sid")"
       cursor=0; cgen="$gen"
     fi
     size="$(wc -c 2>/dev/null < "$f" | tr -d ' ')"; size="$(_sv_num "$size" 0)"
     [ "$cursor" -le "$size" ] || cursor=0
+    if [ -e "$dir/replay" ]; then rm -f "$dir/replay"; cursor=0; fi   # adopted lanes: their events may predate the cursor
     new="$(printf '%s\n%s' "$older" "$(_sv_read_range "$f" "$cursor" "$size" "$tj" "$sid")" | grep .)"
     new="$(_sv_ledger_filter "$ledger" "$new")"   # rows another supervise for this orchestrator already printed
     ! type _sv_rows_live >/dev/null 2>&1 || new="$(_sv_rows_live "$new")"   # stopped sessions, answered menus

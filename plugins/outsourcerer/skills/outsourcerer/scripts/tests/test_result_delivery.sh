@@ -7,7 +7,9 @@ export OSRC_HOME="$result_root"
 trap 'rm -rf -- "$OSRC_HOME"' EXIT
 SCRIPT_PATH="$PWD/outsourcerer.sh"
 _OSRC_FACTORY_DIR="$PWD"
+export OSRC_JOBS="$OSRC_HOME/jobs"
 export OSRC_JOBS_FORCE=1
+mkdir -p "$OSRC_JOBS/build" "$OSRC_JOBS/concurrent" "$OSRC_JOBS/queue"   # jobs with a result to open
 source lib/atomic-claim.sh
 source lib/handover.sh
 source lib/pending_results.sh
@@ -15,6 +17,10 @@ source lib/handin_local.sh
 source lib/supervise.sh
 source lib/supervise_dedupe.sh
 source lib/plan-auto.sh
+source lib/limits.sh
+source lib/lane_life.sh
+source lib/stall.sh
+_reconcile_status() { cat "$OSRC_JOBS/$1/status"; }
 passed=0 failed=0
 check() {
   local label="$1"; shift
@@ -62,6 +68,43 @@ check "restart reminds with a command" grep -q 'job .*supervise .*--ack ' <<< "$
 check "no repeat of report text" test -z "$(grep 'finished report' <<< "$again")"
 check "include the result command" grep -q 'result job' <<< "$again"
 check "other owner sees no result" test -z "$(wake bob | grep 'job ')"
+_sv_append done same.DONE "alice's file" "cat a" test alice "handin/watch.1/same.DONE:1"
+seen_by() { _sv_read_range "$OSRC_HOME/lanes/events.jsonl" 0 - "$1" bob; }
+check "a second watcher of the folder gets the hand-in" grep -q "alice's file" <<< "$(seen_by '["same.DONE","watch.1"]')"
+check "the same file name in another folder stays private" test -z "$(seen_by '["same.DONE","watch.2"]')"
+
+# What a reader is owed comes from the job, whatever happened to the log row.
+mkdir -p "$OSRC_JOBS/late1" "$OSRC_HOME/owners/dave"
+echo done > "$OSRC_JOBS/late1/status"; echo 0 > "$OSRC_JOBS/late1/exit"; echo report > "$OSRC_JOBS/late1/last.txt"; : > "$OSRC_JOBS/late1/out.log"
+own() { mkdir -p "$OSRC_HOME/owners/$1"; : > "$OSRC_HOME/owners/$1/$2"; }
+got() { grep -c "^EVENT done $1 " <<< "$2"; }
+own dave late1; _sv_observe_emit late1 $((now-200000)) beacon dave
+check "a result nobody collected for two days is delivered" test "$(got late1 "$(wake dave)")" = 1
+check "and delivered once" test "$(got late1 "$(own dave late1; wake dave)")" = 0
+own erin late1; own frank late1
+check "each owner of a job gets its result" test "$(got late1 "$(wake erin)")$(got late1 "$(wake frank)")" = 11
+check "a named job is reported to whoever asks" test "$(got late1 "$( ( _sv_main grace 1 late1 ) 2>/dev/null)")" = 1
+# Takeover: the new session was already past the log row, and the old one left a result unread.
+own old late1; mkdir -p "$OSRC_HOME/supervise/old"
+_sv_append done lane9 "ready for review" "review next" test old "done/lane9/abc"
+_sv_append done read9 "unread" "result read9" test old "done/read9/abc"
+( _sv_main old 1 ) >/dev/null 2>&1; own old late1
+wake heir >/dev/null
+( die() { echo "$*" >&2; exit 1; }; CLAUDE_CODE_SESSION_ID=heir cmd_adopt old ) >/dev/null 2>&1
+check "takeover delivers the finished job" test "$(got late1 "$(wake heir)")" = 1
+check "takeover brings the unread results" grep -q read9 "$OSRC_HOME/supervise/heir/pending.json"
+check "and leaves none behind" test "$(cat "$OSRC_HOME/supervise/old/pending.json")" = '{}'
+# A lane without a result to open is settled by acting on it.
+_sv_pending "$OSRC_HOME/supervise/heir" handled "$(_sv_pending "$OSRC_HOME/supervise/heir" latest lane9)"
+check "reviewing a remote lane clears it" test -z "$(_sv_pending "$OSRC_HOME/supervise/heir" latest lane9)"
+_sv_pending "$OSRC_HOME/supervise/heir" handled "$(_sv_pending "$OSRC_HOME/supervise/heir" latest late1)"
+check "a job's result must be read first" test -n "$(_sv_pending "$OSRC_HOME/supervise/heir" latest late1)"
+echo '{"cut' > "$OSRC_HOME/supervise/heir/pending.json"
+check "a damaged list does not stop the watch" test -z "$(wake heir | grep 'internal error')"
+check "the damaged list is kept aside" test -f "$OSRC_HOME/supervise/heir/pending.damaged"
+again=$(printf '3\t10\tfailed\tj\tjob failed\tn\ta\n3\t20\tfailed\tj\tstill unresolved, waiting 20m: job failed\tn\tb\n2\t30\tquestion\tp\tone\tn\tc\n2\t31\tquestion\tp\ttwo\tn\td\n')
+check "repeats merge, different questions do not" test "$(_sv_print_rows "$again" batch | grep -c ^EVENT)" = 3
+
 check "same target cannot leak another owner's result" test -z "$(_sv_read_range "$OSRC_HOME/lanes/events.jsonl" 0 - '["job"]' bob)"
 if CLAUDE_CODE_SESSION_ID=bob cmd_supervise --session alice --ack job 2>/dev/null; then
   check "side waiter cannot acknowledge owner's result" false
@@ -148,6 +191,31 @@ OSRC_NOW=$now _sv_pending "$OSRC_HOME/supervise/unit" read "$(_sv_pending "$OSRC
 check "a result just read still reminds" grep -q '^PENDING job5 finished (read)' <<< "$(OSRC_NOW=$((now+3600)) wake unit)"
 check "a read result stops after two hours" test -z "$(OSRC_NOW=$((now+7200)) wake unit | grep 'job5 ')"
 unset CLAUDE_CODE_SESSION_ID
+
+# The background watcher shows every revision that its receipt will cover.
+(
+  source lib/watchsvc.sh
+  _ws_channel() { return 1; }
+  _ws_failed() { :; }
+  mkdir -p "$OSRC_HOME/ws"; _ws_start unit "$OSRC_HOME/ws" "$rows"
+)
+check "a wake lists both revisions" test "$(cat "$OSRC_HOME"/ws/wake-*.txt | grep -c '^EVENT done build')" = 2
+
+# Ordinary text stays readable; credentials do not.
+masked() { printf '%s\n' "$1" | python3 lib/secret_rules.py; }
+kept() { [ "$(masked "$1")" = "$1" ]; }
+hidden() { ! grep -Fq "$2" <<< "$(masked "$1")"; }
+for text in 'Fixed task-12345678 today' 'risk-assessment01 is done' 'pass: 12 fail: 0' 'tests pass locally'; do
+  check "readable: $text" kept "$text"
+done
+check "a real key is masked" hidden 'key sk-000000000000000000' 0000000000
+check "a key after an underscore is masked" hidden 'MY_sk-000000000000000000' 0000000000
+check "a password value is masked" hidden 'pass=hunter2secret' hunter2secret
+check "a password flag is masked" hidden 'login --password swordfish' swordfish
+check "a very long line is scanned quickly" python3 -c '
+import subprocess, sys
+for line in ("--" + "a-" * 16000, "a" * 32000, "a+" * 16000):
+    subprocess.run([sys.executable, "lib/secret_rules.py"], input=line.encode(), stdout=subprocess.DEVNULL, check=True, timeout=20)'
 
 # Use the real entry point with a terminal job and isolated state. No worker,
 # service refresh, reviewer session or network is needed.

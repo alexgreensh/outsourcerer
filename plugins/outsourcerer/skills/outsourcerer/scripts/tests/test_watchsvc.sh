@@ -226,7 +226,8 @@ printf '{"session_id":"sess5"}' | OSRC_HOME="$TMP/broken-home-$$" "$SRC" stop-gu
 [ "$rc" = 0 ] && ok "guard on a missing home exits 0 (never traps the user)" || no "guard rc $rc"
 
 echo "=== watcher run: single instance, stamps, a loop without its lock exits ==="
-fresh 6; OSRC_WATCH_INTERVAL=1 "$SRC" watcher run >/dev/null 2>&1 & d=$!; PIDS="$PIDS $d"; sleep 1.5
+fresh 6; OSRC_WATCH_INTERVAL=1 "$SRC" watcher run >/dev/null 2>&1 & d=$!; PIDS="$PIDS $d"
+i=0; while [ ! -f "$OSRC_HOME/watchsvc/alive" ] && [ "$i" -lt 100 ]; do sleep 0.2; i=$((i+1)); done
 [ -f "$OSRC_HOME/watchsvc/alive" ] && ok "daemon ticks and stamps" || no "no stamp"
 grep -q 'already running' <<<"$("$SRC" watcher run 2>&1)" && ok "a second run exits (single instance)" || no "second instance ran"
 mkdir -p "$TMP/nops"; printf '#!/bin/sh\ncase " $* " in *" -o "*) exit 1 ;; esac\nexec %s "$@"\n' "$(command -v ps)" > "$TMP/nops/ps"; chmod +x "$TMP/nops/ps"

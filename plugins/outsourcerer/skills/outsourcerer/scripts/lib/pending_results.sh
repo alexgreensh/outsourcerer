@@ -2,7 +2,24 @@
 # Reads see one atomic snapshot. All writers share the waiter's receipt lock.
 _sv_pending() { # <dir> <operation> [args]
   local file="$1/pending.json"; shift
-  python3 -I -X utf8 "$_OSRC_FACTORY_DIR/lib/pending_results.py" "$file" "$@"
+  OSRC_JOBS="$OSRC_JOBS" python3 -I -X utf8 "$_OSRC_FACTORY_DIR/lib/pending_results.py" "$file" "$@"
+}
+
+# A takeover brings the old session's unread results along, and has the new one's waiter reread the
+# log: what the lanes said before the takeover was never delivered to it.
+_sv_pending_adopt() { # <old session> <new session> [only this target]
+  local from="$OSRC_HOME/supervise/$1" to="$OSRC_HOME/supervise/$2" rc=0 i=0
+  mkdir -p "$to" && : > "$to/replay" || return 1
+  [ -s "$from/pending.json" ] || return 0
+  until _sv_lock_try "$to/delivered.lock" 30; do i=$((i+1)); [ "$i" -lt 50 ] || return 1; sleep 0.1; done
+  i=0
+  until _sv_lock_try "$from/delivered.lock" 30; do
+    i=$((i+1)); [ "$i" -lt 50 ] || { _sv_lock_rel "$to/delivered.lock"; return 1; }
+    sleep 0.1
+  done
+  _sv_pending "$to" adopt "$from/pending.json" "${3:-}" || rc=1
+  _sv_lock_rel "$from/delivered.lock"; _sv_lock_rel "$to/delivered.lock"
+  return "$rc"
 }
 
 _sv_pending_update() {
@@ -66,9 +83,9 @@ _sv_result_command() { # <operation> <command> [args]
     if [ -n "$target" ]; then key="$(_sv_pending "$dir" latest "$target")"
     elif [ "$op" = review ] && [ "${1:-}" = next ]; then
       # Plain review next chooses under its own queue lock. Only the item
-      # actually sent can settle a revision that had already been read.
+      # actually sent can settle a revision that was read, or that has no result to open.
       candidates="$(_osrc_review_items json | jq -cs --slurpfile pending "$dir/pending.json" '
-        ($pending[0] | to_entries | map(select(.value.current and .value.state=="read")
+        ($pending[0] | to_entries | map(select(.value.current and (.value.state=="read" or .value.direct))
           | {key:.value.target,value:.key}) | from_entries) as $read |
         map(select(.state=="queued" and $read[.lane])
           | {key:([.id,.lane,.head,.registration]|tojson),value:$read[.lane]}) | from_entries')"

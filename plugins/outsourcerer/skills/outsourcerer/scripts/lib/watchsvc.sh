@@ -172,13 +172,12 @@ _ws_owner() { # <sid>
   _ws_start "$sid" "$s" "$rows"
 }
 
-# The wake: EVENT/NEXT lines (one per target, highest priority first, as supervise prints them) in
+# The wake: EVENT/NEXT lines (highest priority first, exactly as supervise prints them) in
 # a file, and a one-line message pointing at it (a tmux composer cannot take newlines).
 _ws_start() { # <sid> <dir> <rows>
-  local sid="$1" s="$2" rows="$3" ch w n kinds tab; tab="$(printf '\t')"
+  local sid="$1" s="$2" rows="$3" ch w n kinds
   w="$s/wake-$(_sv_now).txt"
-  printf '%s\n' "$rows" | sort -t "$tab" -k1,1n -k2,2nr | awk -F '\t' '!seen[$4]++' \
-    | while IFS="$tab" read -r _p ts kind tgt detail next _id; do printf 'EVENT %s %s %s %s\nNEXT %s\n' "$kind" "$tgt" "$ts" "$detail" "$next"; done > "$w"
+  _sv_print_rows "$rows" batch > "$w"   # what the wake shows is what the ledger records
   ls -1t "$s"/wake-*.txt 2>/dev/null | tail -n +21 | while IFS= read -r f; do rm -f "$f"; done
   n="$(grep -c '^EVENT ' "$w")"; kinds="$(awk '/^EVENT /{printf "%s%s:%s", sep, $2, $3; sep=" "}' "$w" | cut -c1-200)"
   printf '[outsourcerer] watcher: %s event(s) on lanes you own (%s). Read %s for the exact NEXT command of each and act on them. The watcher keeps watching; nothing to re-arm.' \
@@ -211,7 +210,9 @@ _ws_settle() { # <sid> <dir>: finish an in-flight delivery once its result is in
     # The ledger is shared with supervise: without its lock, try again next tick rather than race it.
     l="$OSRC_HOME/supervise/$sid/delivered"; mkdir -p "${l%/*}" 2>/dev/null
     until _sv_lock_try "$l.lock" 30; do i=$((i + 1)); [ "$i" -lt 50 ] || return 0; sleep 0.1; done
-    _sv_ledger_add "$l" "$(cat "$s/rows" 2>/dev/null)"; _sv_lock_rel "$l.lock"
+    _sv_ledger_add "$l" "$(cat "$s/rows" 2>/dev/null)" || rc=save
+    _sv_lock_rel "$l.lock"
+    [ "$rc" != save ] || return 0   # sent but not recorded: save it next tick, never send it twice
   fi
   rm -f "$s/inflight" "$s/rc"
   if [ "$rc" != 0 ]; then _ws_failed "$sid" "$s" "delivery via $ch failed (rc $rc)"; return 0; fi
