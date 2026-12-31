@@ -6,16 +6,18 @@ _osrc_harness_commit() (
   record="${OSRC_JOBS:?}/$job/worktree.json"
   repo="${wt%/.outsourcerer/worktrees/*}"
   [ "$wt" = "$repo/.outsourcerer/worktrees/$job" ] || return 1
-  local registered gitdir top
+  local registered gitdir top common
   registered="$(jq -er --arg branch "outsourcerer/$job" 'select(.branch==$branch) | .path' "$record")" || return 1
   [ "$(cd "$registered" && pwd -P)" = "$wt" ] || return 1
-  dir="$repo/.git/worktrees/$job"
+  # A linked parent has a .git file, so ask git where the shared directory is (asked of the parent, never the job).
+  common="$(cd "$repo" && cd "$(git rev-parse --git-common-dir)" && pwd -P)" || return 1
+  dir="$common/worktrees/$job"
   gitdir="$(git -C "$wt" rev-parse --absolute-git-dir)" || return 1
   top="$(git -C "$wt" rev-parse --show-toplevel)" || return 1
   [ "$(cd "$gitdir" && pwd -P)" = "$dir" ] &&
     [ "$(cd "$top" && pwd -P)" = "$wt" ] &&
     [ "$(cat "$dir/gitdir")" = "$top/.git" ] &&
-    [ "$(cd "$dir/$(cat "$dir/commondir")" && pwd -P)" = "$repo/.git" ] &&
+    [ "$(cd "$dir/$(cat "$dir/commondir")" && pwd -P)" = "$common" ] &&
     [ "$(git -C "$wt" symbolic-ref -q HEAD)" = "refs/heads/outsourcerer/$job" ] || return 1
 
   export GIT_DIR="$dir" GIT_WORK_TREE="$wt"

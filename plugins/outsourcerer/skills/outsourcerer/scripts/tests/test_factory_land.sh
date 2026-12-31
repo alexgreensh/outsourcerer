@@ -691,6 +691,18 @@ if hc_commit && [ ! -e "$HC/hook-ran" ] && [ -z "$(git -C "$HC" status --porcela
 else bad "harness commit or hook isolation"; fi
 hc_commit && bad "committed clean checkout" || ok "clean checkout skipped"
 
+# A plan can run from a linked checkout, where .git is a file and the job's git dir is in the shared one.
+LK="$TMP/linked-parent"
+git -C "$REPO" worktree add -q -b linked-parent "$LK" main >/dev/null 2>&1
+LKW="$LK/.outsourcerer/worktrees/j-lk"
+git -C "$LK" worktree add -q -b outsourcerer/j-lk "$LKW" main >/dev/null 2>&1
+mkdir -p "$ST/jobs/j-lk"
+jq -cn --arg p "$LKW" '{path:$p,branch:"outsourcerer/j-lk"}' > "$ST/jobs/j-lk/worktree.json"
+echo work > "$LKW/linked.txt"
+if drv _osrc_harness_commit "$LKW" j-lk && [ -z "$(git -C "$LKW" status --porcelain)" ] &&
+    grep -qx work <<<"$(git -C "$LKW" show HEAD:linked.txt)"; then ok "sandboxed work is committed under a linked parent checkout"
+else bad "linked parent checkout: work left uncommitted"; fi
+
 # ---------------- a check teaches advise (lib/verdict.sh) ----------------
 vrow() { # <job>: the learnable rows for that job
   cat "$ST"/outcomes-*.jsonl 2>/dev/null | jq -r --arg j "$1" 'select(.run_id==$j and .outcome!="completed_unverified") | "\(.outcome)|\(.lane)|\(.model)|\(.task_class)"'
