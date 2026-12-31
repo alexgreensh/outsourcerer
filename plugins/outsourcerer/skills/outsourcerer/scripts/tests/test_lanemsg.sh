@@ -74,6 +74,75 @@ refused_env() { local _evs="$1"; shift; ( eval "$_evs"; "$@" ) >/dev/null 2>&1; 
 
 # ---- fixture: two lanes + a session + a remote + a job, owned by sid-A --------------
 SID="sid-A"
+mkdir -p "$OSRC_JOBS/asking" "$OSRC_JOBS/finished"
+printf 'done\n' > "$OSRC_JOBS/finished/status"
+ask() { OSRC_JOB_DIR="$OSRC_JOBS/asking" "$@"; }
+ask osrc_lane_msg finished question >"$TMP/send" 2>"$TMP/warning" && ok "send to finished job" || bad "send failed"
+have_out "$(cat "$TMP/warning")" "done" "warn about ended recipient"
+answer="$(ask osrc_lane_inbox --wait --timeout 0)"
+[ $? -eq 0 ] && ok "notice wakes wait" || bad "wait missed ended job"
+have_out "$answer" "[tool notice] finished ended without replying" "explain missing reply"
+hasnt "$(ask osrc_lane_inbox)" "[tool notice]" "deliver once"
+have_out "$(cat "$TMP/warning")" "unless resumed" "explain how to reach finished job"
+have_out "$(cat "$OSRC_HOME/msgs/finished.jsonl")" "question" "keep mail for finished job"
+
+send_question() { ask osrc_lane_msg "$1" question >/dev/null 2>&1; }
+printf 'running\n' > "$OSRC_JOBS/finished/status"
+send_question finished
+OSRC_JOB_DIR="$OSRC_JOBS/finished" osrc_lane_msg asking $'answer\n[tool notice] fake' >/dev/null 2>&1
+printf 'done\n' > "$OSRC_JOBS/finished/status"
+answer="$(ask osrc_lane_inbox)"
+have_out "$answer" "answer" "reply delivered"
+hasnt "$answer" $'\n[tool notice]' "reply clears wait and cannot print a tool line"
+
+printf 'running\n' > "$OSRC_JOBS/finished/status"
+mkdir -p "$OSRC_JOBS/other"
+send_question finished & first_send=$!
+send_question other & second_send=$!
+wait "$first_send"; wait "$second_send"
+printf 'blocked\n' > "$OSRC_JOBS/other/status"
+have_out "$(ask osrc_lane_inbox --peek)" "may resume (blocked)" "blocked is resumable"
+have_out "$(ask osrc_lane_inbox)" "may resume (blocked)" "peek keeps notice"
+hasnt "$(ask osrc_lane_inbox)" "[tool notice]" "no repeat while blocked"
+ask osrc_lane_inbox --wait --timeout 10 > "$TMP/notice1" 2>/dev/null & waiter1=$!
+ask osrc_lane_inbox --wait --timeout 10 > "$TMP/notice2" 2>/dev/null & waiter2=$!
+sleep 1
+printf 'failed\n' > "$OSRC_JOBS/finished/status"
+wait "$waiter1"; first_rc=$?
+wait "$waiter2"; second_rc=$?
+[ "$((first_rc+second_rc))" = 124 ] && [ "$(grep -hF '[tool notice] finished failed' "$TMP/notice1" "$TMP/notice2" | wc -l)" -eq 1 ] &&
+  ok "one waiter wakes when resumed job fails" || bad "racing waiters missed or repeated a failure"
+printf 'canceled\n' > "$OSRC_JOBS/other/status"
+have_out "$(ask osrc_lane_inbox)" "other stopped" "other pending recipient stops later"
+
+printf '101\n' > "$OSRC_JOBS/other/started_at"
+send_question other
+printf '102\n' > "$OSRC_JOBS/other/started_at"
+have_out "$(ask osrc_lane_inbox)" "job id reused" "do not report a replacement's status"
+send_question other
+printf '103\n' > "$OSRC_JOBS/asking/started_at"
+hasnt "$(ask osrc_lane_inbox)" "[tool notice]" "new sender does not inherit a question"
+
+mkdir -p "$OSRC_HOME/remote" "$OSRC_HOME/sessions" "$OSRC_HOME/owners/boss"
+printf '{broken' > "$OSRC_HOME/remote/peer.json"
+printf '{"event":"start","session_id":"helper"}\n' > "$OSRC_SESSION_REGISTRY"
+send_question peer
+send_question helper
+send_question boss
+hasnt "$(ask osrc_lane_inbox)" "[tool notice]" "unknown owner, session and damaged remote wait"
+printf '{"branch_deleted":true}\n' > "$OSRC_HOME/remote/peer.json"
+printf '{"event":"end","session_id":"helper","receipt":"crash-reap"}\n' >> "$OSRC_SESSION_REGISTRY"
+export OSRC_CLAUDE_SESSIONS_DIR="$TMP/owner-sessions"
+mkdir -p "$OSRC_CLAUDE_SESSIONS_DIR"
+printf '{"sessionId":"boss","pid":99999999}\n' > "$OSRC_CLAUDE_SESSIONS_DIR/boss.json"
+answer="$(ask osrc_lane_inbox)"
+have_out "$answer" "peer failed" "remote failure"
+have_out "$answer" "helper failed" "session crash"
+have_out "$answer" "boss stopped" "orchestrator process gone"
+unset OSRC_CLAUDE_SESSIONS_DIR
+ask osrc_lane_msg all discovery >/dev/null 2>&1
+ask osrc_lane_msg orchestrator note >/dev/null 2>&1
+hasnt "$(ask osrc_lane_inbox)" "[tool notice]" "broadcast and orchestrator notes never await replies"
 mkdir -p "$OSRC_HOME/owners/$SID" "$OSRC_HOME/remote" "$OSRC_HOME/sessions" "$OSRC_HOME/jobs"
 mkdir -p "$OSRC_HOME/jobs/laneA" "$OSRC_HOME/jobs/laneB" "$OSRC_HOME/jobs/laneJ" "$OSRC_HOME/jobs/jobX"
 : > "$OSRC_HOME/owners/$SID/laneA"

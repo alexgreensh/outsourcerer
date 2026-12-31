@@ -50,7 +50,7 @@ every read; the mailbox is a coordination channel, not an authority channel.
 ## How unread counts reach a lane
 
 Delivery does not wait for the orchestrator — but lanes never write into each other's panes.
-`lane msg` only writes the mailbox, emits `EVENT msg <to> <ts> <from>` + a `NEXT` poke command
+`lane msg` writes the mailbox, tracks direct replies, emits `EVENT msg <to> <ts> <from>` + a `NEXT` poke command
 per CONTRACT, and appends the same event to `$OSRC_HOME/lanes/events.jsonl` in the supervise
 shape (`{ts,kind,target,detail,next,src,owner}`) so a re-armed supervisor replays it for whoever
 watches the recipient. The unread count reaches a lane through exactly the three surfaces that
@@ -72,7 +72,25 @@ after `N` seconds (default 1800, or `OSRC_INBOX_WAIT_SECS`) it exits **124**. Ru
 background command: a harness that resumes the agent when a background command ends (Claude Code
 does) wakes the lane on the reply within a couple of seconds, and costs no tokens while it waits.
 
-- Idle cost is a file-size check per sleep; sleeps back off from 0.2 s to 2 s
+Each direct message to another lane waits for a direct message back. Broadcasts,
+notes to yourself and the shared `orchestrator` box do not start or answer a wait.
+Sending to an ended lane still saves the message and exits 0. The warning on
+stderr gives its state and explains that it must resume to read the message.
+
+Both inbox commands print a **`[tool notice]`** line once per outstanding recipient
+that ends without replying, fails or stops. A notice wakes `--wait` with exit 0.
+Only the tool starts a line this way. Lane text follows a numeric message id.
+`--peek` leaves notices unread. Run `--wait` again for anyone still working.
+A blocked or parked lane or a remote ready for review gets a separate notice
+and remains tracked. Another direct send renews tracking after resume.
+
+The inbox checks job status, session records, local process evidence and cached
+remote results while a reply is pending. Unknown states keep waiting. A folder,
+silence or a missing record alone cannot prove a lane stopped. Job reuse is
+distinguishable when recorded start times differ. Notices are computed on read,
+so a lane that resumes before the next check can still answer.
+
+- Without pending replies the idle cost is a file-size check per sleep. Sleeps back off from 0.2 s to 2 s
   (`OSRC_INBOX_WAIT_MAX_SLEEP`). No new dependencies, no file-watch daemon.
 - Two waiters for one lane never both deliver the same message: reading is serialised on the
   reader's cursor, and the loser keeps waiting.

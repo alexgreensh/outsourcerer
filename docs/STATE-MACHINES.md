@@ -1421,7 +1421,13 @@ Canceling the source job does not retract a queued event.
 Each reader has a cursor per mailbox. Appenders lock the box and drains lock the reader.
 An absent or nonnumeric cursor starts at zero. Damaged message lines are skipped.
 
-<!-- machine: inbox; files: lib/lanemsg.sh; start: absent; final: read; derived: absent unread -->
+Direct sends lock both readers in byte order before locking the destination mailbox.
+`msgs/<sender>.await/p-<recipient>.pending` records one outstanding question per pair.
+The inbox derives notices from current evidence. It acknowledges them after printing.
+An interrupted send between mailbox append and tracking can leave stale or missing
+tracking. Send again to renew it. A new sender job ignores the old job's questions.
+
+<!-- machine: inbox; files: lib/lanemsg.sh lib/lane_replies.sh; start: absent; final: read; derived: absent unread awaiting paused notice -->
 
 | From | Event | To | Code |
 |---|---|---|---|
@@ -1431,6 +1437,17 @@ An absent or nonnumeric cursor starts at zero. Damaged message lines are skipped
 | unread | Save high water mark after printing | read | `_ol_read_set` |
 | read | Resume with missing or damaged cursor | unread | `_ol_read_get` |
 | read | Second reader sees saved cursor | read | `_ol_inbox_drain` |
+| absent | Direct message to another lane | awaiting | `_ol_direct_locked` |
+| awaiting | Live, missing or uncertain evidence, timeout or cancelled wait | awaiting | `_ol_reply_state` |
+| awaiting | Direct reply clears the question | read | `_ol_direct_locked` |
+| awaiting | Recipient stops, pauses, fails, finishes or is replaced | notice | `_ol_notices` |
+| notice | Peek or crash before acknowledgment, check evidence again | awaiting | `_ol_notices` |
+| notice | Print a resumable wait once and keep watching | paused | `_ol_ack_notices` |
+| paused | Recipient ends after a pause | notice | `_ol_notices` |
+| paused | Direct reply clears the question | read | `_ol_direct_locked` |
+| paused | Send another direct message | awaiting | `_ol_direct_locked` |
+| notice | Print and acknowledge the ending | read | `_ol_ack_notices` |
+| read | Send another direct message, including after resume | awaiting | `_ol_direct_locked` |
 
 ## File leases
 
