@@ -114,15 +114,14 @@ def check_open_files(path, identity, observed):
         return no_open_files(path)
     # +D walks every entry again. Match the open descriptors to our lstat
     # identities instead, including directories and names outside the tree.
-    # Linux names other users' processes without showing their files. macOS leaves them out.
-    mine = ["-u", str(os.getuid())] if sys.platform.startswith("linux") and os.getuid() else []
-    result = subprocess.run(["lsof", "-nP", *mine, "-F0pftDin"], timeout=min(8, claims.remaining()),
+    result = subprocess.run(["lsof", "-nP", "-F0pftDin"], timeout=min(8, claims.remaining()),
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     if result.stderr or result.returncode or not result.stdout.endswith(b"\0\n"):
         raise ValueError("could not verify open files")
     opened = set()
     pid = None
     saw_self = False
+    direct_check = False
     for line in result.stdout.splitlines():
         if not line.endswith(b"\0"):
             raise ValueError("incomplete open file listing")
@@ -132,6 +131,12 @@ def check_open_files(path, identity, observed):
             continue
         if pid and fields.get(b"f") and b"t" not in fields and fields.get(b"n") == b"(revoked)":
             continue  # macOS keeps the number of a revoked descriptor. It reaches no file.
+        if (sys.platform == "darwin" and pid and fields.get(b"f") and b"t" not in fields
+                and fields.get(b"n") == b"no more information"):
+            # macOS can omit descriptor identities in a global listing.
+            # Require a successful direct folder check before declaring it clear.
+            direct_check = True
+            continue
         if not pid or not fields.get(b"f") or fields.get(b"t") in (None, b"", b"unknown"):
             raise ValueError("incomplete open file listing")
         if b"D" in fields and b"i" in fields:
@@ -147,6 +152,8 @@ def check_open_files(path, identity, observed):
         raise ValueError("could not verify open file listing")
     if identity[1] in opened or any(item[0] in opened for item in observed.entries.values()):
         raise ValueError("files open under this folder")
+    if direct_check:
+        no_open_files(path)
 
 
 def adopt(home, path, until):

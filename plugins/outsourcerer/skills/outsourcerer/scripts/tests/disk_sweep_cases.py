@@ -326,6 +326,17 @@ class Cases(unittest.TestCase):
                 self.assertIn("removed", self.tick())
         self.assertFalse(path.exists())
 
+    @unittest.skipUnless(sys.platform == "darwin", "macOS descriptor format")
+    def test_opaque_descriptor_requires_direct_check(self):
+        path = self.folder()
+        opaque = self.listing(b"f11\0nno more information\0\n")
+        with patch.object(scan, "SCAN_ENTRIES", 1), \
+                patch.object(scan.subprocess, "run", return_value=opaque), \
+                patch.object(scan, "no_open_files", side_effect=ValueError("cannot check")) as direct:
+            self.assertIn("cannot check", self.tick())
+            direct.assert_called_once_with(path)
+        self.assertTrue(path.exists())
+
     @unittest.skipUnless(shutil.which("lsof"), "needs lsof")
     def test_large_with_the_real_listing(self):
         # A made-up listing cannot show what this system's lsof really prints.
@@ -438,6 +449,22 @@ class Cases(unittest.TestCase):
         self.tick()
         self.assertTrue(path.is_dir())
         self.assertFalse(list(self.root.glob("*.intent")))
+
+    def test_alias_claim_during_inspection(self):
+        path = self.folder()
+        alias = path.with_name("Out")
+        if not alias.exists():
+            alias.mkdir()
+        original = sweep.move
+
+        def claim_before_move(*args):
+            with patch.object(claims, "folder", return_value=claims.folder(path)):
+                claims.claim(self.home, alias, "preserve", "date:2099-01-01")
+            return original(*args)
+
+        with patch.object(sweep, "move", claim_before_move):
+            self.assertIn("another claim", self.tick())
+        self.assertEqual((path / "data").read_bytes(), b"fixture")
 
     def renew_during(self, path, module, name):
         original = getattr(module, name)
@@ -623,6 +650,8 @@ class OwnCases(unittest.TestCase):
         self.root = claims.private(self.home / "disk-claims")
         self.switch = self.root / "sweep.on"
         self.log = self.home / "cleanup.log"
+        self.assertEqual(sweep.switch(self.root), "off")
+        sweep.save(self.switch, b"disk sweep own\n")
         self.assertEqual(sweep.switch(self.root), "own")
         tools = self.home / "bin"
         tools.mkdir()
@@ -659,7 +688,7 @@ class OwnCases(unittest.TestCase):
                    stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
     def lane(self):
-        self.git(self.base, "init", "-q")
+        self.git(self.base, "init", "-qb", "main")
         (self.base / ".gitignore").write_text("target/\ncache/\n")
         self.git(self.base, "add", ".gitignore")
         self.git(self.base, "commit", "-qm", "base")

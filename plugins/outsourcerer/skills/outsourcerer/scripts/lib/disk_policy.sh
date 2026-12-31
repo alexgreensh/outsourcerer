@@ -626,8 +626,10 @@ _osrc_disk_cl_log() { printf '%s\t%s\tdisk-policy\t%s\n' "$(date -u +%Y-%m-%dT%H
 # every visible file is tracked at a preserved commit), then the recorded branch (conditional
 # on the proven commit and not checked out anywhere).
 _osrc_disk_reclaim_lane() {
-  local s="$1" items="$2" wj br repo wt sha pp n=0 k
+  local s="$1" items="$2" wj br repo wt sha pp n=0 k token
+  [ ! -L "$OSRC_JOBS/$s" ] && [ ! -L "$OSRC_HOME/loops/$s" ] || { printf 0; return 0; }
   wj="$OSRC_JOBS/$s/worktree.json"; [ -f "$wj" ] || wj="$OSRC_HOME/loops/$s/worktree.json"
+  [ ! -L "$wj" ] || { printf 0; return 0; }
   br="$(jq -r '.branch // ""' "$wj" 2>/dev/null)"
   [ -n "$br" ] || { printf 0; return 0; }
   # Any worktree of this lane that is not SAFE (dirty, live owner...) keeps the whole lane.
@@ -637,21 +639,21 @@ _osrc_disk_reclaim_lane() {
   sha="$(_osrc_disk_lane_sha "$repo" "$br")" || { printf 0; return 0; }
   wt="$(printf '%s\n' "$items" | jq -c --arg s "$s" 'select(.session==$s and .kind=="worktree" and .verdict=="SAFE")' 2>/dev/null | head -1)"
   if [ -n "$wt" ]; then
+    pp="$(jq -er '.path' <<<"$wt")" && token="$(_osrc_cleanup_guard pin "$pp")" || { printf 0; return 0; }
     [ "$(_osrc_cleanup_verdict "$(jq -c 'del(.verdict,.why,.size_kb)' <<<"$wt")" 2>/dev/null | cut -f1)" = SAFE ] || { printf 0; return 0; }
-    pp="$(_osrc_realpath "$(jq -r '.path' <<<"$wt")" 2>/dev/null)" || { printf 0; return 0; }
     if [ "${3:-}" = sweep ]; then _osrc_lane_sweep_guard "$pp" || { printf 0; return 0; }; fi
     if [ "$(git -C "$pp" symbolic-ref -q HEAD 2>/dev/null)" != "refs/heads/$br" ] \
        || [ "$(git -C "$pp" rev-parse -q --verify HEAD 2>/dev/null)" != "$sha" ]; then
       _osrc_disk_log "kept $pp: live HEAD is not the receipt branch at the proven commit"; printf 0; return 0
     fi
-    _osrc_wt_remove "$repo" "$pp" "${3:-disk-policy}"; k=$?
+    _osrc_wt_remove "$repo" "$pp" "${3:-disk-policy}" "" "$token" "${OSRC_CLEANUP_MIN_AGE:-3600}" "$sha"; k=$?
     [ "$k" = 2 ] && _osrc_disk_log "kept $pp: untracked or ignored content (review: $0 cleanup)"
     [ "$k" = 0 ] || { printf 0; return 0; }
     n=$((n+1))
   fi
   if [ -z "${3:-}" ] && [ -n "$(printf '%s\n' "$items" | jq -r --arg s "$s" --arg b "$br" 'select(.session==$s and .kind=="branch" and .path==$b) | .path' 2>/dev/null)" ] \
      && ! _osrc_branch_checked_out "$repo" "$br" \
-     && git -C "$repo" update-ref -d "refs/heads/$br" "$sha" >/dev/null 2>&1; then
+     && _osrc_drop_branch "$repo" "$br" "$sha" "$s"; then
     _osrc_disk_cl_log removed-branch "$br@$sha ($repo)"; n=$((n+1))
   fi
   printf '%s' "$n"
@@ -660,6 +662,10 @@ _osrc_disk_reclaim_lane() {
 # _osrc_disk_reclaim [items] -> count deleted, at most OSRC_DISK_RECLAIM_MAX lanes' worth
 # (default 10, 0 disables).
 _osrc_disk_reclaim() {
+  _osrc_cleanup_locked _osrc_disk_reclaim_locked "$@" 2>/dev/null || printf 0
+}
+
+_osrc_disk_reclaim_locked() {
   local max items s n=0 k
   have jq 2>/dev/null || { printf 0; return 0; }
   max="$(_osrc_disk_conf OSRC_DISK_RECLAIM_MAX)"; case "$max" in ''|*[!0-9]*) max=10 ;; esac

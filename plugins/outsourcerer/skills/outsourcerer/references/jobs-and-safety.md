@@ -357,18 +357,19 @@ and integer `before_kb` and `after_kb` readings.
 
 ## Preview and enable the disk sweep
 
-**New claim directories start in `own`.** Only marked output claimed by the
+**Disk sweep starts off.** In `own` mode, only marked output claimed by the
 job-end worker or allocated by `disk build-dir` under `$OSRC_HOME/builds`
 qualifies. Hand claims, adopted output and watched projects need the wider
 scope. Watching alone never authorizes removal. The seven-day worktree rule
-below also applies in `own`.
+below also applies in `own`. In either mode, automatic worktree output
+requires a successful job and a branch merged into the default branch.
 
 Run `outsourcerer disk sweep` to preview the current scope, or `own` while
 off. It shows the previous pass, reasons and known sizes. It never moves
 folders, resumes a removal or advances the cursor.
 
-**Existing homes with a claims directory and no switch stay off.** Older
-releases deleted the switch to record that choice. Both `disk sweep` and
+**Upgrades keep existing `own` and `on` settings.** A missing directory or
+switch keeps the sweep off. Both `disk sweep` and
 `disk status` tell you when cleanup is off. An unreadable or damaged switch
 also stops removal.
 
@@ -382,7 +383,7 @@ Choose a scope in your own foreground terminal outside a job, agent or plan.
 - Run `outsourcerer disk sweep off` to stop before the next folder. Off
   survives updates.
 
-Supervise and plan heartbeats start a low-priority worker without waiting.
+With a switch file present, supervise and plan heartbeats start a low-priority worker without waiting.
 One pass per state home checks up to **3 folders in 25 seconds**. Missing
 folders and active job, session or date claims skip the queue without using
 a slot. A missing folder with no pending intent appears once as `gone`.
@@ -486,7 +487,7 @@ nothing new) that blocks new pauses until space recovers or falls under the crit
 `disk-paused-secs`, and the watchdog shifts its no-init, stall and hard-timeout clocks past it.
 
 **Normal free space.** The sweep can remove a manifest worktree **7 days**
-after the terminal job status or completed loop state was written. It uses
+after the terminal job status or successful loop state was written. It uses
 the same merged-lane proof and final file checks as pressure reclaim. Dirty,
 untracked or ignored files keep the worktree. If the job or loop record is
 gone, the sweep never removes the worktree automatically. Run
@@ -503,6 +504,12 @@ so every file in it is tracked at a preserved commit) and its recorded branch (d
 tip is still the proven commit and no worktree has it checked out). Scratch directories, ignored
 files such as `.env` or `node_modules`, and everything not in the manifest are never auto-deleted;
 they stay in `outsourcerer cleanup` for you to decide. Each deletion is logged to `cleanup.log`.
+
+Pressure reclaim, the sweep and `cleanup --apply` take the same lock. A
+`.DO-NOT-DELETE` marker on the folder or a parent, a keep-list entry,
+an overlapping claim or damaged ownership records can prevent removal.
+Automatic removal requires a verified local filesystem. On Linux, a file or
+directory owned by another user keeps the whole tree.
 
 ## Post-hoc classification (classify)
 

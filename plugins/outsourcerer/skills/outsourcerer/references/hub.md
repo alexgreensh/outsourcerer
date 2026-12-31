@@ -531,8 +531,8 @@ and it renders fully with the network off. CJK stays on system fonts.
 For build folder lifetimes, see [Give a folder an end date](jobs-and-safety.md#give-a-folder-an-end-date).
 `disk claim`, `disk check` and `disk release` leave the contents and this manifest alone.
 The separate [disk sweep](jobs-and-safety.md#preview-and-enable-the-disk-sweep)
-starts in `own` for new claim directories. Preview it with `outsourcerer disk sweep`.
-Existing claim directories without a switch stay off. Confirm `disk sweep own`
+starts off. Preview it with `outsourcerer disk sweep`. A missing directory or
+switch keeps it off. Existing settings survive upgrades. Confirm `disk sweep own`
 to enable or return to automatic job output and allocated build folders.
 Hand claims require typed `disk sweep on`. At normal free space a finished worktree needs seven
 days and the same merged-lane proof as pressure reclaim. Its branch stays.
@@ -566,15 +566,18 @@ clean git status (untracked files count) and no ignored files other than a top-l
 a worktree's `git status` must succeed (a failing one is ASK, never "clean"); worktrees and branches
 are SAFE only when a remote or a merged PR really holds their commits: a remote-tracking ref
 (`refs/remotes/*`) contains the branch tip, or a merged PR's head is exactly that tip (a `gh pr list`
-that does not answer within `OSRC_CLEANUP_GH_TIMEOUT`, 15s, proves nothing). Another local branch or
+that does not answer within `OSRC_CLEANUP_GH_TIMEOUT`, 15s, proves nothing).
+If only the branch's own remote-tracking ref contains the tip, `git ls-remote`
+must confirm the exact commit within the same timeout. Another local branch or
 a tag is not enough, because it can be deleted the same way. The open-file check needs proof that
 `lsof` ran; when it cannot be proven (no `lsof`, a timeout, an unwritable `$OSRC_HOME`) the item is
 ASK. `cleanup <id>`, which the user types for one lane, refuses a branch whose tip no other ref at
 all (branch, remote or tag) holds without `--force`, and also refuses a worktree whose live `HEAD` is
 not the recorded branch (for example detached after its branch was deleted). Fanout entries need
-every member done or gone. Jobs, loops and autodetach logs are SAFE after a clean finish with the
-result collected; a clean finish whose result was never collected stays ASK at any age, and only a
-non-clean finish becomes SAFE past a 3-day TTL. Anything failing a check is ASK, shown, never
+every member finished. A loop requires `success` and a collected result at any age.
+Jobs and autodetach logs require a collected result after a clean finish.
+Other finishes keep their evidence for 3 days. `gc` also keeps open jobs and
+uncollected results at any age. Anything failing a check is ASK, shown, never
 deleted; `lib/cleanup.sh` is the authority when this summary and the code disagree.
 
 Disk gate (full rules: `jobs-and-safety.md`, "Disk pressure policy"): the launch floor scales with

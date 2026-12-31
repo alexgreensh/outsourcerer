@@ -207,6 +207,7 @@ _cloud_autoisolate() {
   fi
   # Receipt in the job dir, so `status`/`cleanup <id>` find the worktree like a --worktree job's.
   _mkdir_private "$jd" 2>/dev/null || true
+  if [ -z "${OSRC_JOB_DIR:-}" ]; then printf '%s\n' "$$" > "$jd/pid" || true; fi
   if have jq; then
     jq -cn --arg p "$wt" --arg b "$br" --arg bs "$snap" '{path:$p,branch:$b,base_sha:$bs,auto_isolated:true}' > "$jd/worktree.json" 2>/dev/null || true
   else

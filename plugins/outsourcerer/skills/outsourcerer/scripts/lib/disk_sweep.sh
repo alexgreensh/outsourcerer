@@ -32,7 +32,7 @@ _osrc_claim_job_output() {
 _osrc_sweep_tick() {
   if declare -F _loop_tick >/dev/null; then _loop_tick; fi
   [ -z "${OSRC_STEP_GROUP:-}" ] || return 0   # it would stop with this loop step (lib/loop_guard.py)
-  [ -f "$OSRC_HOME/disk-claims/sweep.on" ] || [ -s "$OSRC_HOME/created.jsonl" ] || return 0
+  [ -f "$OSRC_HOME/disk-claims/sweep.on" ] || return 0
   ( set -m; nohup python3 -I "$_OSRC_FACTORY_DIR/lib/disk_pass.py" "$OSRC_HOME" _tick \
       </dev/null >/dev/null 2>&1 7>&- 8>&- 9>&- & ) 2>/dev/null || true   # a sandbox may refuse the new group; the shell says so on stderr
 }
@@ -80,7 +80,7 @@ disk scan           List build output and worktrees. Nothing is removed.
 disk sweep          Preview the next pass, including reasons and known sizes.
 disk sweep own      Enable or narrow cleanup to Outsourcerer's own output.
 disk sweep on       Expand cleanup to all eligible claims.
-disk sweep off      Stop the sweep. Existing claim directories without a switch stay off.
+disk sweep off      Stop the sweep. Off is the default, including after upgrades without a switch.
                     Confirm own or on by typing the full phrase in your terminal outside a lane or plan.
 disk adopt PATH --until COND   Claim a watched folder with an end condition.
 disk status         Show free space, measured gains, decisions and growth. Name unfinished checks after about 8 seconds.

@@ -133,8 +133,11 @@ class Problems:
         if path in self.manifest:
             raise ValueError(self.manifest[path])
         # Worktrees are the only manifest entries allowed outside protected state.
-        if None in self.manifest and path.parent.parts[-2:] == (".outsourcerer", "worktrees"):
-            raise ValueError(self.manifest[None])
+        if self.manifest and any(p.parts[-2:] == (".outsourcerer", "worktrees")
+                                 for p in (path, *path.parents)):
+            for parent in (*path.parents, None):
+                if parent in self.manifest:
+                    raise ValueError(self.manifest[parent])
 
 
 def watched(home, problems):
@@ -230,7 +233,7 @@ def identify(path):
     return None, "no verified build marker"
 
 
-def recorded(home, found, problems):
+def recorded(home, found, problems, *, held_path=None):
     manifest = home / "created.jsonl"
     try:
         lines = read_bytes(manifest).splitlines() if metadata(manifest) else []
@@ -241,13 +244,17 @@ def recorded(home, found, problems):
         lines = []
     if lines:
         for number, line in enumerate(lines, 1):
-            path = None
+            path = kind = None
             claims.remaining()
             try:
                 item = json.loads(line)
                 kind = item["kind"]
                 if kind in ("branch", "autodetach"):
                     continue
+                # A rejected absolute spelling still identifies what to hold.
+                # A torn row without a path holds every worktree.
+                if kind != "worktree" and isinstance(item["path"], str) and os.path.isabs(item["path"]):
+                    path = Path(os.path.normpath(item["path"]))
                 path = absolute(item["path"])
                 owner = item["session"]
                 if not isinstance(owner, str) or not owner or Path(owner).name != owner:
@@ -265,12 +272,15 @@ def recorded(home, found, problems):
                 reason = f"created.jsonl line {number}: {exc}, repair the entry and rescan"
                 problems.warnings.append(reason)
                 problems.manifest[path] = reason
+                if kind == "worktree":
+                    problems.manifest[None] = reason
     root = home / "disk-claims"
     if not metadata(root):
         return
+    held_name = claims.journal_name(held_path) if held_path else None
     for file in root.iterdir():
         claims.remaining()
-        if file.suffix != ".jsonl":
+        if file.suffix != ".jsonl" or file.name == held_name:
             continue
         try:
             with claims.locked(file, False) as stream:
