@@ -152,14 +152,19 @@ _osrc_review_enqueue() {
 
 _osrc_review_publish() {
   local lane="$1" head="$2" brief="${3:-}" src="${4:-manual}" sha7 id f lf branch url transport base now rer=false
-  local reg tmp
+  local reg tmp again='{}'
   sha7="${head:0:7}"; id="$lane-$sha7"; f="$(_osrc_rv_item "$id")"
   reg="$(_osrc_review_registration "$lane")" || return 1
   # A crash could leave the previous writer's empty reservation. Never reset a
   # real item (including an intentional drop) for this registration and head.
   if _osrc_review_current "$f" "$lane" "$head" && jq -e '.state | strings | . != "" and . != "superseded"' "$f" >/dev/null; then
-    _osrc_review_returned "$lane" "$head"; return 1
+    # Only the lane poll clears the stale mark, after the returning head passed. Asking by hand never revives a verdict.
+    [ "$src" != auto ] || _osrc_review_settled "$lane" "$head" || _osrc_jq_set "$f" '.stale=false | .stale_by=""'
+    return 1
   fi
+  # A replaced review keeps what it still owed: a full round, and who asked for it.
+  ! _osrc_review_current "$f" "$lane" "$head" || again="$(jq -c 'select(.state=="superseded") | {source} + (if .needs_final==true then {needs_final:true} else {} end)' "$f")"
+  [ -n "$again" ] || again='{}'
   _osrc_review_item_exists_for_lane "$lane" && rer=true   # before we create our own file
   lf="$(_osrc_lane_json "$lane")"; now="$(_osrc_now)"
   if [ -f "$lf" ]; then
@@ -171,14 +176,14 @@ _osrc_review_publish() {
   tmp="$(mktemp "$f.new.XXXXXX")" || return 1
   jq -n --arg reg "$reg" --arg id "$id" --arg lane "$lane" --arg head "$head" --arg branch "$branch" --arg url "$url" --arg tr "$transport" \
     --arg families "$(_swarm_enqueue_fields "$lane" "$head" "$branch" 2>/dev/null)" \
-    --arg base "$base" --arg brief "$brief" --arg src "$src" --argjson now "$now" --argjson rer "$rer" \
+    --argjson again "$again" --arg base "$base" --arg brief "$brief" --arg src "$src" --argjson now "$now" --argjson rer "$rer" \
     --arg proof "$(type osrc_proof_stamp_for >/dev/null 2>&1 && osrc_proof_stamp_for "$lane" "$head")" \
     --argjson hon "$(_osrc_review_honesty "$lane" "$head")" '
     {id:$id, lane:$lane, proof:$proof, honesty:$hon, branch:$branch, url:$url, transport:$tr, base:$base, brief:$brief, source:$src,
      sha_at_ready:$head, sha_reviewed:"", head:$head, state:"queued", enq_ts:$now, sent_ts:0, rereview:$rer,
      verdict:"", verdict_ts:0, findings:"", stale:false, stale_by:"", acked:false, invalid_first_line:""}
      + (try ($families|fromjson) catch {review_family:"unknown"})
-     + (if $reg=="" then {} else {registration:$reg} end)' > "$tmp" \
+     + $again + (if $reg=="" then {} else {registration:$reg} end)' > "$tmp" \
     && _osrc_review_current "$tmp" "$lane" "$head" && mv -f "$tmp" "$f" || { rm -f "$tmp"; return 1; }
   return 0
 }
@@ -209,12 +214,7 @@ _osrc_review_requeue_cmd() { # <lane> <head> -> the command that gets this head 
   else printf '%s review queue add %s' "$(_osrc_self)" "$1"; fi
 }
 
-# The branch is back on a commit it had left, and that commit may be reviewed: its sent review counts again.
-_osrc_review_returned() { # <lane> <head>
-  local p="$(_osrc_rv_item "$1-${2:0:7}")"
-  _osrc_review_current "$p" "$1" "$2" && jq -e '.stale==true and .state!="superseded"' "$p" >/dev/null || return 0
-  _osrc_jq_set "$p" '.stale=false | .stale_by=""'
-}
+_osrc_review_item_known() { _osrc_review_current "$(_osrc_rv_item "$1-${2:0:7}")" "$1" "$2"; } # <lane> <head>: any item, even a replaced one
 
 _osrc_review_settled() { # <lane> <head>: rc 0 when this head has a review item that counts
   local p="$(_osrc_rv_item "$1-${2:0:7}")"
@@ -227,7 +227,7 @@ _osrc_review_supersede() { # <lane> <new-head>
   for p in $(_osrc_review_items); do
     [ "$(jq -r .lane "$p")" = "$lane" ] || continue
     h="$(jq -r .head "$p")"; st="$(jq -r .state "$p")"
-    [ "$h" != "$new" ] || continue   # back on a commit it had left: _osrc_review_returned, once that commit passes
+    [ "$h" != "$new" ] || continue   # back on a commit it had left: _osrc_lane_review_pass brings its review back
     case "$st" in
       queued) _osrc_jq_set "$p" --arg by "$new" '.state="superseded" | .stale=true | .stale_by=$by' ;;
       inflight|verdict) _osrc_jq_set "$p" --arg by "$new" '.stale=true | .stale_by=$by' ;;

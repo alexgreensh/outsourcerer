@@ -156,6 +156,29 @@ busy_queue() {
   _osrc_jq_set "$item" '.state="dropped"'; _osrc_lane_check_collect demo "$f" 3
   jq -e '.state=="dropped"' "$item" >/dev/null
 }
+hand_queued() { # a tip that is not READY, reviewed by hand, comes back
+  fixture hand
+  local repo="$root/hand-repo" a b busy
+  git init -q -b topic "$repo" || return 1
+  save() { git -C "$repo" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m "$1" && git -C "$repo" rev-parse HEAD; }
+  a="$(save one)" && b="$(save two)" && git -C "$repo" reset -q --hard "$a" || return 1
+  item="$OSRC_HOME/review/items/demo-${a:0:7}.json"; mkdir -p "${item%/*}"
+  _osrc_jq_set "$f" --arg h "$a" --arg u "$repo" '.check=null|.head=$h|.url=$u|.transport="git"|.head_ready=false|.ready_head=""'
+  _osrc_review_enqueue demo "$a" "" manual || return 1
+  for busy in 1 0; do
+    git -C "$repo" reset -q --hard "$b" && _osrc_lane_poll demo force
+    jq -e '.state=="superseded"' "$item" >/dev/null || return 1
+    _osrc_jq_set "$item" '.needs_final=true'
+    git -C "$repo" reset -q --hard "$a"
+    if [ "$busy" = 1 ]; then
+      ( _osrc_review_enqueue() { return 1; }; _osrc_lane_poll demo force )
+      jq -e '.state=="superseded"' "$item" >/dev/null || return 1
+    fi
+    _osrc_lane_poll demo force
+    jq -e --arg h "$a" '.head==$h and .head_ready==false' "$f" >/dev/null || return 1
+    jq -e '.state=="queued" and .needs_final and .source=="manual" and (.stale|not)' "$item" >/dev/null || return 1
+  done
+}
 came_back() {
   fixture back
   mkdir -p "${item%/*}"
@@ -183,6 +206,12 @@ came_back() {
   _osrc_jq_set "$item" '.stale=true|.review_scope="incremental"'
   echo 'VERDICT: MERGE' > "$(_osrc_review_verdict_path demo-1234567)"
   _osrc_review_ingest; jq -e '.state=="superseded"' "$item" >/dev/null || return 1
+  _osrc_lane_review_pass demo "$f"
+  jq -e '.state=="queued" and .needs_final and (.stale|not)' "$item" >/dev/null || return 1
+  # Asking by hand after a failed check never revives the old MERGE.
+  _osrc_jq_set "$item" '.state="verdict"|.verdict="MERGE"|.stale=true|.stale_by="x"'
+  if _osrc_review_enqueue demo "$head_sha" "" manual; then return 1; fi
+  jq -e '.stale' "$item" >/dev/null || return 1
   # An empty lane record is unreadable, so its review is not current.
   : > "$f"; [ -z "$(_osrc_review_items)" ]
 }
@@ -269,6 +298,7 @@ check_case "a running check ends with its lane, even when its folder stays" ends
 check_case "proof, remote and review load alone, by bare name" loads_alone
 check_case "a check whose lane is gone before it starts never runs" gone_before_start
 check_case "a busy review queue does not lose a lane without a check" busy_queue
+check_case "a review queued by hand comes back with its branch" hand_queued
 check_case "a branch that comes back to a reviewed commit gets its review back" came_back
 check_case 're-registration rejects old merge and can queue the same head' prior_review
 check_case 'an old merge sweep cannot close the replacement review' replace_during_sweep

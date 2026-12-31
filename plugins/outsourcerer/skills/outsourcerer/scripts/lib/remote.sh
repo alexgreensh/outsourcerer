@@ -321,8 +321,10 @@ _osrc_lane_poll_locked() { # <id> <json> <now>
        && [ "${OSRC_REVIEW_REREVIEW_ANY:-0}" = 1 ] && _osrc_review_item_exists_for_lane "$id"; then
     _osrc_lane_check_and_enqueue "$id" "$f" "$head" "$now"
   else
-    # no check runs for a tip that is not READY: a review queued by hand counts again at once
-    [ -n "$rrc" ] || ! type _osrc_review_returned >/dev/null 2>&1 || _osrc_review_returned "$id" "$head"
+    # No check runs for a tip that is not READY: a review it already has counts again at once.
+    if type _osrc_review_item_known >/dev/null 2>&1 && _osrc_review_item_known "$id" "$head"; then
+      _osrc_jq_set "$f" --arg h "$head" '.review_due=$h'; _osrc_lane_review_pass "$id" "$f"
+    fi
     if ! declare -F osrc_proof_observe >/dev/null; then :
     elif [ -n "$rrc" ]; then osrc_proof_observe ready "$id" "" "$head" "" "$rrc"
     else osrc_proof_observe push "$id" "" "$head" "" pending; fi
@@ -411,7 +413,7 @@ _osrc_lane_check_and_enqueue() { # <id> <json> <head> <now>
   if [ -z "$check" ] && type osrc_proof_remote_ready >/dev/null 2>&1; then
     osrc_proof_remote_ready "$id" "$f" "$head"; case $? in 0) check="$_PR_REMOTE_CHECK" ;; 2) _osrc_jq_set "$f" --arg h "$head" '.proof_back=$h'; return 0 ;; esac   # lib/proof.sh
   fi
-  # review_due is the retry record of a lane without a check: a busy queue must not lose its review.
+  # review_due is the retry record of a head no check runs for: a busy queue must not lose its review.
   _osrc_jq_set "$f" --arg h "$([ -n "$check" ] || printf '%s' "$head")" '.review_due=$h'
   if [ -n "$check" ]; then _osrc_lane_check_start "$id" "$f" "$head" "$now" "$check"; return 0; fi
   _osrc_lane_review_pass "$id" "$f"

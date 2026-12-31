@@ -896,8 +896,9 @@ reviewer writes `<item>.<registration>.VERDICT` for registered lanes and
 
 - A push while `inflight` or `verdict` marks the item `stale`, so an old MERGE never counts for a new head. If the branch
   moves back to that commit, the mark is cleared once the commit passes its check again, and its review counts again.
-- A lane without a check records `review_due` on its READY head. Every poll retries until that head has a review, so a
-  busy queue cannot lose it.
+  Asking again by hand never revives an old verdict. A replaced review that owed a full round still owes it.
+- A head that no check runs for records `review_due`: the READY tip of a lane without a check, or a returning tip that
+  already had a review. Every poll retries until that head has a review, so a busy queue cannot lose it.
 
 ## Cloud start
 
