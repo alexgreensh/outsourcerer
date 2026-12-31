@@ -131,7 +131,7 @@ def balance(pd, tasks, current=None, own_task=None):
                 terminal[job] = value
             elif job != current:
                 status = jd / "status"
-                if (jd / "cancel-requested").exists() or (status.exists() and status.read_text().strip() not in (
+                if (jd / "cancel-requested").exists() or (status.exists() and status.read_text(encoding="utf-8").strip() not in (
                         "running", "launching", "stalled?", "exploring?", "no-progress-writes")):
                     waiting.add(job)
             known[job] = value
