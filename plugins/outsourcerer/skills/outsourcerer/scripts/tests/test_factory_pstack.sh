@@ -92,8 +92,11 @@ q1="$(O task add 'choose' --plan q 2>/dev/null)"
 O task hold "$q1" --plan q --reason 'a or b?' --default a --until +1h >/dev/null 2>&1
 out="$(cd "$REPO" && L "cmd_plan run q --once" 2>&1)"; rc=$?
 check "plan run --once stops for the captain and names the pending default" "[ $rc -eq 3 ] && grep -q 'goes ahead with its default' <<<\"\$out\""
-L "_task_update q $q1 '.hold.until_epoch = (now | floor) + 2'" >/dev/null 2>&1
-out="$(cd "$REPO" && L "cmd_plan run q --interval 1 --max-minutes 1" 2>&1)"; rc=$?
+# The deadline passes only once the run is seen waiting, however slow this machine is.
+( cd "$REPO" && L "cmd_plan run q --interval 1 --max-minutes 2" ) > "$REPO.q.log" 2>&1 & qpid=$!
+for _ in $(seq 1 120); do ! grep -q "waiting: $q1" "$REPO.q.log" || break; sleep .5; done
+L "_task_update q $q1 '.hold.until_epoch = (now | floor)'" >/dev/null 2>&1
+wait "$qpid"; rc=$?; out="$(cat "$REPO.q.log")"; rm -f "$REPO.q.log"
 check "a full plan run waits for the deadline instead of stopping, then applies the default" "grep -q 'waiting: $q1' <<<\"\$out\" && grep -q 'nobody answered' <<<\"\$out\" && [ \"\$(jq -r .hold.answer \"$OSRC_HOME/plans/q/tasks/$q1.json\")\" = a ]"
 L "_task_update p $t6 '.hold.until_epoch = 1'" >/dev/null 2>&1
 out="$(L "_ff_apply_defaults p" 2>&1)"

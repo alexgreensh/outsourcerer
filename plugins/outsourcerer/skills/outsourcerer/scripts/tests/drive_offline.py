@@ -28,7 +28,10 @@ from drive_cdp import Page, endpoint
 socket.getfqdn = lambda *a: "localhost"   # a reverse lookup can hang for half a minute on a macOS runner
 
 PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
-DOC = dict(start=[sys.executable, "-I", "-m", "http.server", "{port}", "--bind", "127.0.0.1"],
+# The served page needs the same guard, in its own process.
+SERVE = ("import runpy, socket; socket.getfqdn = lambda *a: 'localhost'; "
+         "runpy.run_module('http.server', run_name='__main__', alter_sys=True)")
+DOC = dict(start=[sys.executable, "-I", "-c", SERVE, "{port}", "--bind", "127.0.0.1"],
            entries=[dict(id="answer", what="Answer", where="Home", paths=["ui/*"],
                          steps=[["open", "/"], ["resize", 360, 780], ["wait for text", "Question"],
                                 ["click", "Answer"], ["type", "Note", "Soon"], ["press", "Enter"], ["reload"]],
