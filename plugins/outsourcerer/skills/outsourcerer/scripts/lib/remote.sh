@@ -20,9 +20,9 @@
 # OSRC_NOW overrides the clock for the same reason.
 
 # Helpers this file cannot work without, for a caller that loads it alone.
-declare -F _osrc_atomic_mkdir >/dev/null || . "${BASH_SOURCE[0]%/*}/atomic-claim.sh"
-declare -F _osrc_guarded_mutex_acquire >/dev/null || . "${BASH_SOURCE[0]%/*}/devin-lock.sh"
-declare -F _osrc_checks_safe >/dev/null || . "${BASH_SOURCE[0]%/*}/lane-files.sh"
+declare -F _osrc_atomic_mkdir >/dev/null || . "$(dirname "${BASH_SOURCE[0]}")/atomic-claim.sh"
+declare -F _osrc_guarded_mutex_acquire >/dev/null || . "$(dirname "${BASH_SOURCE[0]}")/devin-lock.sh"
+declare -F _osrc_checks_safe >/dev/null || . "$(dirname "${BASH_SOURCE[0]}")/lane-files.sh"
 
 _osrc_now() { if [ -n "${OSRC_NOW:-}" ]; then printf '%s' "$OSRC_NOW"; else date +%s; fi; }
 _osrc_mins() { # <minutes> -> seconds
@@ -95,7 +95,9 @@ _osrc_run_timeout() { # <secs> <dir> <shell-command>  -> rc (124 on timeout), ru
   python3 -I - "$1" "$2" "$3" <<'PY'
 import os, signal, subprocess, sys, time
 secs, cwd, cmd = float(sys.argv[1]), sys.argv[2], sys.argv[3]
+lane = os.environ.pop("_OSRC_CHECK_LANE", "")   # the lane's record; the check ends with it
 def folder():
+    if lane and not os.path.exists(lane): return None
     try:
         s = os.stat(cwd); return s.st_dev, s.st_ino
     except OSError:
@@ -109,7 +111,7 @@ while True:
         sys.exit(p.wait(timeout=max(0, min(2, left))))
     except subprocess.TimeoutExpired:
         if left > 0 and folder() == began: continue
-        if left > 0: rc = 125   # its folder was removed (lane rm): nobody waits for this result
+        if left > 0: rc = 125   # its lane or folder was removed (lane rm): nobody waits for this result
     os.killpg(p.pid, signal.SIGKILL); p.wait(); sys.exit(rc)
 PY
 }
@@ -447,6 +449,7 @@ _osrc_lane_check_run() { # <id> <cache> <head> <command> <log> <rcfile> <run> <r
   local _PR_REGISTRATION="$8" _PR_RUN="$run"
   _osrc_lane_owns_check "$id" "$8" "$run" || return 0
   wt="$OSRC_HOME/remote/checks/$id/$run"
+  local -x _OSRC_CHECK_LANE; _OSRC_CHECK_LANE="$(_osrc_lane_json "$id")"
   _osrc_checks_safe "$id" "$wt" || return 125
   if git --git-dir="$cache" worktree add -q --detach "$wt" "$head" >"$log" 2>&1; then
     own="$(ls -di "$wt" 2>/dev/null)"
@@ -832,7 +835,7 @@ _osrc_lane_rm() {
   [ -n "$id" ] || die "lane rm <id>"
   _osrc_id_ok "$id" || die "bad lane id"
   local lk="$OSRC_HOME/remote/$id.lock" pending='^[0-9a-f]{7}\.rc\.[0-9]+-[0-9]+$'
-  _osrc_checks_safe "$id" || die "cannot safely remove checks for '$id'"
+  _osrc_checks_safe "$id" "$OSRC_HOME/remote/.ev" "$OSRC_HOME/remote/wt" "$OSRC_HOME/cloud" || die "cannot safely remove checks for '$id'"
   _osrc_lock "$lk" || die "lane '$id' is busy, try again"
   [ -f "$(_osrc_lane_json "$id")" ] || { _osrc_unlock "$lk"; die "no lane '$id'"; }
   # The record goes first: a check still running sees that its lane ended and leaves no result.

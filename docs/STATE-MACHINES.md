@@ -890,7 +890,7 @@ reviewer writes `<item>.<registration>.VERDICT` for registered lanes and
 | needs-you | `review requeue` | queued | `cmd_review` |
 | needs-you | the head already merged | closed | `_osrc_review_sweep_merged` |
 | needs-you | the lane pushed a newer head | superseded | `_osrc_review_supersede` |
-| superseded | the branch moved back to this commit | queued | `_osrc_review_supersede` |
+| superseded | the branch moved back to this commit and passed its check again | queued | `_osrc_review_publish` |
 | verdict | `review requeue`, or a MERGE that covered only part | queued | `_osrc_review_ingest` |
 
 - A push while `inflight` or `verdict` marks the item `stale`, so an old MERGE never counts for a new head. If the branch
@@ -970,7 +970,7 @@ without signaling or relaunching an unidentified process. Only a current passing
 | running | No result and no start time to compare: wait for twice the time limit plus a minute, then record 125 | done | `_osrc_lane_check_collect` |
 | running | Crash before pid saved, missing result past grace or damaged timestamp without pid | done | `_osrc_lane_check_collect` |
 | running | Removed before setup or proof publication, ownership check fails | absent | `_osrc_lane_owns_check` |
-| running | Removed during execution, the runner sees its folder gone and stops its own group | absent | `_osrc_lane_check_run` |
+| running | Removed during execution, the runner sees its lane or folder gone and stops its own group | absent | `_osrc_lane_check_run` |
 | done | `lane rm` | absent | `_osrc_lane_rm` |
 | done | Poll repairs a missing review after a current pass, even while network polling is throttled. Only an existing item earns a queued event | done | `_osrc_lane_review_pass` |
 | done | Retry on a new READY head | running | `_osrc_lane_check_start` |

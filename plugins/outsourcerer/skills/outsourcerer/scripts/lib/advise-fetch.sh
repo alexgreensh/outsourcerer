@@ -245,7 +245,7 @@ _advise_refresh_worker() {
 _advise_refresh_detached() {
   local lock="$OSRC_ADVISE_DIR/.refresh.lock"
   if [ -d "$lock" ]; then
-    local mt; mt="$(mtime_epoch "$lock" 2>/dev/null || stat -f%m "$lock" 2>/dev/null)"
+    local mt; mt="$(stat -c %Y "$lock" 2>/dev/null || stat -f%m "$lock" 2>/dev/null)"
     case "$mt" in ''|*[!0-9]*) mt=0 ;; esac
     [ $(( $(date +%s) - mt )) -lt 60 ] && return 0
     rmdir "$lock" 2>/dev/null || return 0

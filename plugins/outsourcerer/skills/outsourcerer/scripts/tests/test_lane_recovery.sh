@@ -119,6 +119,25 @@ busy_folder() {
   fixture busy
   ( _osrc_lane_rm demo ) >"$root/busy.log" 2>&1 && [ ! -e "$OSRC_HOME/remote/checks/demo" ]
 }
+linked_events() {
+  fixture linked-events
+  mkdir -p "$OSRC_HOME/outside/demo" && ln -s "$OSRC_HOME/outside" "$OSRC_HOME/remote/.ev" || return 1
+  if ( _osrc_lane_rm demo ) >"$root/events.log" 2>&1; then return 1; fi
+  [ -d "$OSRC_HOME/outside/demo" ] && [ -f "$f" ] && grep -qi link "$root/events.log"
+}
+ends_with_lane() {
+  fixture ends
+  local wt="$OSRC_HOME/remote/checks/demo/run" t=$SECONDS rc=0
+  mkdir -p "$wt"; ( sleep 1; rm -f "$f" ) &
+  _OSRC_CHECK_LANE="$f" _osrc_run_timeout 60 "$wt" '[ -z "${_OSRC_CHECK_LANE:-}" ] && sleep 50' || rc=$?
+  wait; [ "$rc" = 125 ] && [ -d "$wt" ] && [ $((SECONDS - t)) -lt 40 ]
+}
+loads_alone() {
+  local name
+  for name in proof remote review; do
+    ( cd "$here/../lib" && env -i PATH="$PATH:." HOME="$HOME" /bin/bash -c ". $name.sh && declare -F _osrc_proof_safe >/dev/null" ) || return 1
+  done
+}
 came_back() {
   fixture back
   mkdir -p "${item%/*}"
@@ -128,8 +147,13 @@ came_back() {
     _osrc_review_supersede demo "$other"
     jq -e '.stale' "$item" >/dev/null || return 1
     _osrc_review_supersede demo "$head_sha"
-    jq -e --arg s "$st" '.state==$s and (.stale|not)' "$item" >/dev/null || return 1
+    [ "$st" != verdict ] || jq -e '.state=="verdict" and (.stale|not)' "$item" >/dev/null || return 1
   done
+  # A review that was never sent waits for the check: failed keeps it out, passed queues it.
+  _osrc_jq_set "$f" '.check.rc=1' && _osrc_lane_review_pass demo "$f"
+  jq -e '.state=="superseded"' "$item" >/dev/null || return 1
+  _osrc_jq_set "$f" '.check.rc=0' && _osrc_lane_review_pass demo "$f"
+  jq -e '.state=="queued" and (.stale|not)' "$item" >/dev/null || return 1
   # An empty lane record is unreadable, so its review is not current.
   : > "$f"; [ -z "$(_osrc_review_items)" ]
 }
@@ -211,6 +235,9 @@ check_case 'reused runner pid ends without a result' runner_reused
 check_case 'a live pid ends on a different start time, or at the limit without one' runner_match
 check_case 'a linked state home still works' linked_home
 check_case "a folder in use does not stop lane removal" busy_folder
+check_case "lane removal refuses a linked events folder" linked_events
+check_case "a running check ends with its lane, even when its folder stays" ends_with_lane
+check_case "proof, remote and review load alone, by bare name" loads_alone
 check_case "a branch that comes back to a reviewed commit gets its review back" came_back
 check_case 're-registration rejects old merge and can queue the same head' prior_review
 check_case 'an old merge sweep cannot close the replacement review' replace_during_sweep

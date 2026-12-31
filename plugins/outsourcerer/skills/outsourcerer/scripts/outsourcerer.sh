@@ -1685,7 +1685,7 @@ _catalog_path() {
 
 # _catalog_fresh <lane> -> rc 0 if cache exists and is younger than TTL, rc 1 otherwise.
 # stat portability: GNU stat takes -c %Y (mtime epoch); macOS BSD stat takes -f %m. GNU MUST be
-# tried first: on Linux `stat -f%m` does not fail, it prints the MOUNT POINT ("/"), which read as
+# tried first: on Linux `-f %m` does not fail, it prints the MOUNT POINT ("/"), which read as
 # a non-numeric mtime and made every cached catalog look stale on Linux, so the cache was never
 # used there and a fixture catalog (tests) or an offline run never resolved.
 _catalog_fresh() {

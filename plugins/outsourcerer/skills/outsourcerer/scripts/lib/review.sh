@@ -20,7 +20,7 @@
 # cloud lane may own or protect; the orchestrator is already the relay, and a local file cannot fail
 # on credentials at 03:00.
 
-declare -F _osrc_lock >/dev/null || . "${BASH_SOURCE[0]%/*}/remote.sh"   # its lock and clock, for a caller that loads this file alone
+declare -F _osrc_lock >/dev/null || . "$(dirname "${BASH_SOURCE[0]}")/remote.sh"   # its lock and clock, for a caller that loads this file alone
 _osrc_rv_dir() { printf '%s/review' "$OSRC_HOME"; }
 _osrc_rv_item() { printf '%s/review/items/%s.json' "$OSRC_HOME" "$1"; }
 
@@ -157,7 +157,7 @@ _osrc_review_publish() {
   reg="$(_osrc_review_registration "$lane")" || return 1
   # A crash could leave the previous writer's empty reservation. Never reset a
   # real item (including an intentional drop) for this registration and head.
-  if _osrc_review_current "$f" "$lane" "$head" && jq -e '.state | strings | length>0' "$f" >/dev/null; then return 1; fi
+  if _osrc_review_current "$f" "$lane" "$head" && jq -e '.state | strings | . != "" and . != "superseded"' "$f" >/dev/null; then return 1; fi
   _osrc_review_item_exists_for_lane "$lane" && rer=true   # before we create our own file
   lf="$(_osrc_lane_json "$lane")"; now="$(_osrc_now)"
   if [ -f "$lf" ]; then
@@ -195,9 +195,9 @@ _osrc_review_item_exists_for_lane() { # any earlier item (any state) for this la
   return 1
 }
 
-_osrc_review_item_state() { # <lane> <head> -> state of that exact head's item, or empty
+_osrc_review_item_state() { # <lane> <head> -> state of that exact head's item; empty for none, or one a push replaced
   local p="$(_osrc_rv_item "$1-${2:0:7}")"
-  _osrc_review_current "$p" "$1" "$2" && jq -r '.state // empty' "$p"
+  _osrc_review_current "$p" "$1" "$2" && jq -r '.state // empty | select(. != "superseded")' "$p"
   return 0
 }
 
@@ -214,8 +214,8 @@ _osrc_review_supersede() { # <lane> <new-head>
     [ "$(jq -r .lane "$p")" = "$lane" ] || continue
     h="$(jq -r .head "$p")"; st="$(jq -r .state "$p")"
     if [ "$h" = "$new" ]; then   # the branch came back to a commit it had left: that review counts again
-      case "$(jq -r '.stale_by // ""' "$p")" in ''|null) continue ;; esac
-      _osrc_jq_set "$p" '.stale=false | .stale_by="" | if .state=="superseded" then .state="queued" else . end'
+      # An unsent one is queued again only after the commit passes its check again.
+      [ "$st" = superseded ] || [ -z "$(jq -r '.stale_by // ""' "$p")" ] || _osrc_jq_set "$p" '.stale=false | .stale_by=""'
       continue
     fi
     case "$st" in
