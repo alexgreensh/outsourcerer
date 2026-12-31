@@ -93,7 +93,7 @@ git clone -q --local --bare "$R" "$OSRC_HOME/remote/cloud.git" || fail "bare fix
 _osrc_lane_cache() { echo "$OSRC_HOME/remote/cloud.git"; }
 _osrc_proof_remote_base() { echo "$B"; }
 _osrc_review_enqueue() { echo "$2" > "$T/queued"; }
-echo '{}' > "$OSRC_HOME/remote/cloud.json"
+jq -n --arg h "$H" '{head:$h}' > "$OSRC_HOME/remote/cloud.json"   # a poll saves the head first
 _osrc_lane_check_and_enqueue cloud "$OSRC_HOME/remote/cloud.json" "$H" 1 || fail remote
 [ "$(cat "$T/queued")" = "$H" ] || fail "missing proof prevented queue"
 expect 'any(.observations[]; .stage=="ready" and .subject=="cloud" and .head=="'"$H"'" and .result=="missing" and .checks[0].status=="miss")' "unverified READY recorded and queued"
