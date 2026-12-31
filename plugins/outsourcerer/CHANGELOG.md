@@ -4,6 +4,11 @@ All notable changes to the Outsourcerer plugin are documented here.
 
 ## Unreleased
 
+- **`task search` finds past work in this Git project.** Results include a masked excerpt and evidence path. Use `--all` for other local plans or `--json` for scripts.
+- **Plans can check that every item has a worker.** Declare `items:` and `covers=` to catch missing, unknown and repeated assignments before launch. Status counts covered and finished items.
+- **Finished plans name workers who shared no findings.** Only workers enrolled in sharing are counted.
+- **Plan status shows job count, cash and weekly limit use together.** Missing measurements read as unknown.
+- **`plan start --cash-cap N` holds new launches at the plan’s limit.** Capped plans wait for each worker’s receipt. A running worker can finish above the cap.
 - **A stuck notification command is really stopped.** One that ignored the stop signal kept running in the background.
 - **A missing plan base stops the worker before launch.** The error names the branch. Only a plan without a named base can start from HEAD.
 - **Report-only tasks refuse write access.** A flow stage with `edit` or `yolo` and no shape gets its own worktree.

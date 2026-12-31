@@ -82,6 +82,7 @@ _pa_after() {
     2) [ "${3:-0}" != 1 ] || { _pa_set "$1" '.mode = "capped"'; return 0; } ;;
   esac
   _pa_enabled || return 0
+  if [ "$2" = 3 ] && [ -n "$(_plan_cash_stop "$1")" ]; then return 0; fi
   _pa_ensure "$1"
   echo "$1 keeps advancing in the background; what needs you arrives as an event (outsourcerer supervise). Stop that with: outsourcerer plan auto off $1"
 }
@@ -161,7 +162,10 @@ EOF_RUN
   [ "$mode" != check ] || lim=0
   id="$(printf '%s' "$v" | python3 -I "$_OSRC_FACTORY_DIR/lib/plan_clocks.py" "$pd" "$now" "$lim")" ||
     _pa_item plan failed "cannot track task progress" "$s plan show $q"
-  if [ "$ready" -gt 0 ]; then
+  if [ "$ready" -gt 0 ] && [ "$active" = 0 ] && why="$(_plan_cash_stop "$plan")" && [ -n "$why" ]; then
+    PA_MOVE=0
+    _pa_item plan question "$why" "$s plan status $q"
+  elif [ "$ready" -gt 0 ]; then
     if [ -n "$id" ]; then
       if [ "$mode" = check ]; then _pa_item "$id" idle "ready, not started: this plan's tasks were started by hand" "$s plan run $q --once$opts"
       else _pa_item "$id" stalled "ready, not started$(_pa_why "$pd" "$on" "$mode")" "$s plan run $q --once$opts"; fi
@@ -175,6 +179,8 @@ EOF_RUN
   if [ "$PA_ST" = moving ] && [ "$active" = 0 ] && [ "$todo" = 0 ] && [ "$PA_MOVE" = 0 ]; then
     PA_ST=finished; PA_K=done; PA_NX="$s plan show $q"
     PA_D="plan $plan finished: $(printf '%s' "$v" | _ff_jq -r '[.[] | select(.state == "done")] | length') task(s) done"
+    row="$(_plan_records finish "$plan" <<<"$v")" || row=""
+    [ -z "$row" ] || PA_D="$PA_D. $row"
     row=""
     while IFS="$us" read -r id head; do
       [ -n "$id" ] || continue; _pa_contained "$repo" "$head" "$base" && continue

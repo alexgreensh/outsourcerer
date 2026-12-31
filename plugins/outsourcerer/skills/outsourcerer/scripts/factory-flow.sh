@@ -47,7 +47,6 @@
 
 _FF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd)"
 
-# Exit codes of `plan run`.
 _FF_RC_BUSY=4
 
 # ---------------------------------------------------------------- small helpers
@@ -799,7 +798,6 @@ _ff_counts() {
      n(.state == "todo"), n('"$_FF_JQ_LANDFAIL"')] | map(tostring) | join(" ")'
 }
 
-# _ff_summary <plan> [tick]: the four buckets on one compact line.
 _ff_summary() {
   _task_view "$1" | _ff_jq -r --arg plan "$1" --arg tick "${2:-}" '
     def ids(f): [.[] | select(f) | .id] | (if length > 6 then (.[0:6] + ["+\(length - 6)"]) else . end) | join(",");
@@ -881,9 +879,10 @@ cmd_plan_run() {
   [ -n "$plan" ] || die "no plan given and no current plan; name one: plan run <plan>"
   pd="$(_plan_dir "$plan")" || return 1
   [ -d "$pd" ] || die "no plan named '$plan' (see: plan ls)"
-  # The repo profile is the plan's repo's, wherever this runs from. Launch cap and gate: lib/factory-parallel.sh.
+  _plan_save_options "$plan" || return 1
   local OSRC_FACTORY_ROOT="${OSRC_FACTORY_ROOT:-$(_ff_jq -r '.repo // ""' "$pd/plan.json" 2>/dev/null)}"
   max="$(_osrc_fp_max_parallel "$max")" || return 1
+  if _ff_jq -e 'has("cash_cap")' "$pd/plan.json" >/dev/null 2>&1; then max=1; fi
 
   _pa_lock "$pd/run.lock"; rc=$?   # lib/plan-auto.sh
   if [ "$rc" -eq 1 ]; then
@@ -893,10 +892,7 @@ cmd_plan_run() {
     echo "plan run: $_FF_LOCK_HOLDER. Free some space and try again." >&2
     return 1
   fi
-  # Released on every return path and on Ctrl-C/TERM; the caller's own INT/TERM traps are saved and
-  # put back. Deliberately NOT chained onto the EXIT trap: inside a subshell that would also fire a
-  # sourcing caller's own EXIT handler. If the process dies hard (kill -9, die), the lock's owner pid
-  # is dead and the next `plan run` reclaims it.
+  # Keep the caller's EXIT trap intact. The next run reclaims dead owners.
   _FF_SAVED_INT="$(trap -p INT)"; _FF_SAVED_TERM="$(trap -p TERM)"
   trap '_pa_set "$plan" ".mode = \"off\""; _pa_disown "$plan"; _ff_on_signal 130' INT; trap '_ff_on_signal 143' TERM; _pa_enroll "$plan" on "$max" "$_FF_AUTO_LAND" "$_FF_SETUP"
 
@@ -920,6 +916,7 @@ cmd_plan_run() {
       if [ "$failed" -eq 0 ] && [ "$held" -eq 0 ] && [ "$todo" -eq 0 ] && [ "$landfail" -eq 0 ]; then
         if [ "$canceled" -gt 0 ]; then echo "stopped: $plan is finished ($done_n done, $canceled canceled)."
         else echo "stopped: $plan is finished ($done_n done)."; fi
+        _task_view "$plan" | _plan_records finish "$plan" || true
         _ff_wake_finished "$plan" "$done_n"
         rc=0
       else
@@ -935,6 +932,8 @@ cmd_plan_run() {
           rc=3
         fi
       fi
+    elif [ "$running" -eq 0 ] && why="$(_plan_cash_stop "$plan")" && [ -n "$why" ]; then
+      echo "$why"; rc=3
     elif _ff_out_of_time; then
       echo "stopped: time cap of $maxmin minutes reached with $running still underway (their jobs keep running). Run 'plan run $plan' again to pick up where this left off."
       rc=2

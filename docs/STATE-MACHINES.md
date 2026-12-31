@@ -823,12 +823,19 @@ build commits identify a result. Warnings leave task and plan states unchanged.
 
 State: `$OSRC_HOME/plans/<plan>/tasks/<tid>.json`. Every change goes through `_task_update` under the plan lock.
 
-<!-- machine: task; files: factory-tasks.sh factory-flow.sh factory-land.sh lib/factory-parallel.sh lib/factory-dispatch.sh lib/review-revisions.sh lib/rules.sh; start: todo; final: done -->
+An invalid item list stops before plan creation. A plan cash hold is derived from
+the saved cap and job receipts. The claim lock reserves the remaining cash for
+one running worker. A missing final price or a total at or above the cap stops
+new claims without spending a try. Restore receipts or raise the cap with the
+same list to resume. The scheduler returns 3 when only the hold prevents launch.
+
+<!-- machine: task; files: factory-tasks.sh factory-flow.sh factory-land.sh lib/factory-parallel.sh lib/factory-dispatch.sh lib/review-revisions.sh lib/rules.sh lib/plan-records.sh; start: todo; final: done -->
 
 | From | Event | To | Code |
 |---|---|---|---|
-| todo | claim for launch, recording every ship input for a reviewer | running | `_task_claim_locked` |
+| todo | claimed for launch | running | `_task_claim_locked` |
 | todo | still waiting after a resource refusal | todo | `_task_launch_due` |
+| todo | plan cash reserved, unknown or exhausted | todo | `_plan_can_claim` |
 | todo | a review input has no matching commit | held | `_review_hold_claim` |
 | todo | needs a person first, or `task hold` | held | `_task_claim_locked` |
 | todo | a question answered by its default | done | `_ff_dispatch` |
@@ -2073,6 +2080,8 @@ behind it ends or never comes back. The checker requires a row for each.
 
 The checker accepts these lines only with a reason. A passing mention of a filename does not count.
 
+- `lib/plan_search.py` reports the saved state alongside each masked task excerpt.
+- `lib/plan_records.py` reads tasks, finding memberships and receipts to report item completion and decide whether cash remains.
 - `lib/crew.sh` reports the job result before integrating a worker.
 - `lib/machine-cli.sh` displays the sent job record.
 - `lib/land-guards.sh` reads task and review heads before landing.

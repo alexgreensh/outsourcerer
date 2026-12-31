@@ -29,6 +29,34 @@ generated brief, so the orchestrator never relays context by hand. Needs `jq`.
 
 Plan names: letters, digits, `.`, `-`, `_`, up to 64 characters, not `current`, and no leading dot.
 
+## Find past work
+
+Run `outsourcerer task search "connection refused"` in the project's Git tree.
+The query is a literal phrase, ignoring case. Use `--all` to include other
+local projects and plans without a repository. Outside Git, only `--all` returns hits.
+
+Each retained task appears once, with its plan, ID, status, strongest matching
+excerpt and evidence path. Reports rank first, then closing notes, task and plan
+goals, then titles. Search masks credentials before cutting excerpts and skips
+raw job logs. Without saved evidence it points to the report or task record.
+`--json` returns an array with `plan`, `id`, `status`, `part`, `excerpt` and `evidence`.
+
+Search returns up to 50 hits. It scans up to 512 plan directory entries and
+2,000 task records, with at most 4,096 entries per task directory. It reads
+up to 256 KiB per file, starting at the end for plan events. Damaged or
+oversized JSON records can be skipped.
+
+## Read plan usage
+
+`plan status` counts distinct jobs, including earlier attempts. It totals their
+recorded cash and weekly limit percentages. Missing or estimated prices make
+cash unknown. Missing weekly readings and overlapping account measurements
+make weekly usage unknown. JSON uses null for missing measurements.
+
+At completion, status and the scheduler name workers enrolled in the plan's
+sharing group who posted no valid finding. Independent workers and workers
+with sharing disabled are excluded.
+
 ## Tasks
 
 Every task command takes `--plan <name>`; without it the current plan is used.
