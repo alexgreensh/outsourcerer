@@ -18,12 +18,22 @@ _ol_direct_write() {
 
 # An id may be assigned to a new job while a question is outstanding.
 _ol_run_key() {
-  local d="$OSRC_JOBS/$1" key
+  local d="$OSRC_JOBS/$1" key tmp
   if [ -d "$d" ]; then
     # Slot polling rewrites started_at. Mint once per directory, including for
     # older jobs, and never replace another writer's token.
-    if [ ! -e "$d/.reply-id" ]; then
-      ( umask 077; set -C; _heartbeat_token > "$d/.reply-id" ) 2>/dev/null || :
+    # Only direct senders hold the tracking lock for legacy repairs.
+    if [ ! -s "$d/.reply-id" ] && [ ! -L "$d/.reply-id" ]; then
+      tmp="$(mktemp "$d/.reply-id.XXXXXXXX")" || return 1
+      if ( _heartbeat_token ) > "$tmp" && read -r key < "$tmp" && [[ "$key" =~ ^[0-9a-f-]+$ ]]; then
+        # An older sender could leave an empty file. Repair it under the lock.
+        if [ "${2:-}" = create ] && [ -f "$d/.reply-id" ] && [ ! -s "$d/.reply-id" ]; then
+          mv -f "$tmp" "$d/.reply-id" || :
+        else
+          ln "$tmp" "$d/.reply-id" 2>/dev/null || :
+        fi
+      fi
+      rm -f "$tmp"
     fi
     [ -f "$d/.reply-id" ] && [ ! -L "$d/.reply-id" ] &&
       read -r key < "$d/.reply-id" && [[ "$key" =~ ^[0-9a-f-]+$ ]] || return 1
@@ -41,8 +51,8 @@ _ol_direct_locked() {
   for id in "$from" "$to"; do
     [ -d "$OSRC_JOBS/$id" ] || [ -f "$OSRC_HOME/remote/$id.json" ] || _ol_session_snapshot
   done
-  sender="$(_ol_run_key "$from")" || return 1
-  peer="$(_ol_run_key "$to")" || return 1
+  sender="$(_ol_run_key "$from" create)" || sender=""
+  peer="$(_ol_run_key "$to" create)" || peer=""
   state="$(_ol_reply_state "$to" 2>/dev/null)" || state=""
   seq="$(_ol_msg_write "$@")" || return 1
   printf '%s' "$seq"
@@ -53,6 +63,11 @@ _ol_direct_locked() {
     *) printf 'lane msg: %s has ended (%s) and will not read this message unless resumed\n' "$to" "$state" >&2 ;;
   esac
   file="$dir/$from.await/p-$to.pending"
+  if [ -z "$sender" ] || [ -z "$peer" ]; then
+    rm -f "$dir/$to.await/p-$from.pending" "$file"
+    printf 'lane msg: message delivered but could not identify the jobs for reply tracking\n' >&2
+    return 0
+  fi
   rm -f "$dir/$to.await/p-$from.pending" &&
     _mkdir_private "$dir/$from.await" &&
     ( umask 077; printf '%s %s %s %s %s\n' "$from" "$to" "$sender" "$peer" "$seq" > "$file.new" ) &&
@@ -102,14 +117,16 @@ _ol_session_snapshot() {
   [ -z "${session_loaded:-}" ] || return 0
   session_loaded=1
   [ -f "$OSRC_SESSION_REGISTRY" ] || return 0
-  session_rows="$(jq -rs '
+  session_rows="$(_ol_session_rows "$OSRC_SESSION_REGISTRY" 2>/dev/null)" || session_loaded=error
+}
+
+_ol_session_rows() {
+  jq -rs '
     def field: if .==null then "" else tostring end;
     def pid: field | if test("^([1-9][0-9]*)?$") then . else "invalid" end;
     map(objects | select(.session_id | type=="string"))
-    | sort_by(.ts // "") | reduce .[] as $r ({};
-        .[$r.session_id]=$r |
-        if ($r.cc_session_id|type)=="string" then .[$r.cc_session_id]=$r else . end)
-    | to_entries[] | .key as $id | .value |
+    | sort_by(.ts // "") | reverse[]
+    | (.session_id, (.cc_session_id | strings)) as $id |
       [ $id, .session_id,
         (if (.harness_pid|pid|test("^[1-9]")) then
            "session-" + (.harness_pid|tostring|@base64) + "-" + (.pid_start|field|@base64)
@@ -121,16 +138,31 @@ _ol_session_snapshot() {
         (.endpoint // ("tmux:"+.session_id)), (.harness_pid|pid), (.pid_start|field),
         (.engine_pid|pid), (.engine_pid_start|field) ]
       | select(all(.[]; type=="string" and (test("[[:cntrl:]]")|not)))
-      | join("\u001f")' "$OSRC_SESSION_REGISTRY" 2>/dev/null)" || session_loaded=error
+      | join("\u001f")' "$@"
 }
 
 _ol_session_row() {
   local alias
   [ "$session_loaded" != error ] || return 1
   while IFS=$'\x1f' read -r alias session generation status endpoint harness started engine engine_start; do
-    [ "$alias" != "$1" ] || return 0
+    [ "$alias" = "$1" ] || continue
+    [ -z "${2:-}" ] || [ "$generation" = "$2" ] || continue
+    return 0
   done <<< "$session_rows"
   return 1
+}
+
+# Look back only for a specific run. An archived ending can never establish
+# the current identity of a sender or recipient.
+_ol_session_ending() {
+  local session generation status endpoint harness started engine engine_start
+  local archive="$OSRC_HOME/msgs/session-ends.json"
+  if ! _ol_session_row "$1" "$2"; then
+    [ -f "$archive" ] && [ ! -L "$archive" ] || return 1
+    session_rows="$(jq -c '.[]' "$archive" | _ol_session_rows)" || return 1
+    _ol_session_row "$1" "$2" || return 1
+  fi
+  case "$status" in stopped|failed) printf '%s' "$status" ;; *) return 1 ;; esac
 }
 
 _ol_session_reply_state() {
@@ -153,10 +185,7 @@ _ol_session_reply_state() {
         # A denied process probe is not proof of death.
         kill -0 "$pid" 2>/dev/null || _devin_pid_gone "$pid" || return 1
         gone=""
-        if ! _session_engine_alive "$endpoint" "$harness" "$started" "$engine" "$engine_start" &&
-           ! _session_engine_renew "$session" "$endpoint" "$harness" "$started"; then
-          gone=stopped
-        fi ;;
+        _session_engine_stopped "$session" "$endpoint" "$harness" "$started" "$engine" "$engine_start" && gone=stopped ;;
       *) gone="" ;;
     esac
   fi
@@ -202,8 +231,13 @@ _ol_notices() {
     if [[ "$peer" =~ ^job-[0-9a-f-]+$ && "$current" =~ ^job-[0-9a-f-]+$ && "$peer" != "$current" ]]; then
       state="job id reused"; why="was replaced before replying"
     else
-      [ "$peer" = "$current" ] || [[ "$peer" = session && "$current" = session-* ]] || continue
-      state="$(_ol_reply_state "$to" 2>/dev/null)" || continue
+      if [ "$peer" = "$current" ]; then
+        state="$(_ol_reply_state "$to" 2>/dev/null)" || continue
+      elif [[ "$peer" = session-* ]]; then
+        state="$(_ol_session_ending "$to" "$peer" 2>/dev/null)" || continue
+      else
+        continue
+      fi
       case "$state" in
         done|'done?') why="ended without replying" ;;
         failed|timeout|wedged) why="failed" ;;

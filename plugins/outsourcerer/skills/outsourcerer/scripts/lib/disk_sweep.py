@@ -305,18 +305,22 @@ def preserve(home, updates, *, skip_trim=False):
             ends[owner] = end
         if len(ends) > 128 and not skip_trim:
             ends = trim_ends(root, ends)
-        tmp = root / ("ends-" + uuid.uuid4().hex + ".tmp")
-        with tmp.open("x", encoding="utf-8") as stream:
-            json.dump(ends, stream)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(tmp, root / "ends.json")
-        if os.name != "nt":
-            fd = os.open(root, os.O_RDONLY)
-            try:
-                os.fsync(fd)
-            finally:
-                os.close(fd)
+        write_ends(root / "ends.json", ends)
+
+
+def write_ends(path, ends):
+    tmp = path.with_name("ends-" + uuid.uuid4().hex + ".tmp")
+    with tmp.open("x", encoding="utf-8") as stream:
+        json.dump(ends, stream)
+        stream.flush()
+        os.fsync(stream.fileno())
+    os.replace(tmp, path)
+    if os.name != "nt":
+        fd = os.open(path.parent, os.O_RDONLY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
 
 
 def retained_mains(rows):
@@ -339,41 +343,41 @@ def retained_mains(rows):
 
 
 def compact_sessions(home):
-    # Input is exactly the last row per id selected under the registry lock.
-    # Keep the full ending (including the harness identity and crash receipt)
-    # until the last waiting reader acknowledges it. The disk archive alone
-    # records only the time. A later compaction drops unneeded rows.
-    messages = home / "msgs"
-    waiting = set()
-    if messages.is_dir() and not messages.is_symlink():
-        for directory in messages.glob("*.await"):
-            if directory.is_dir() and not directory.is_symlink():
-                waiting.update(p.stem[2:] for p in directory.glob("p-*.pending")
-                               if not p.is_symlink() and p.is_file())
-
-    def awaiting_reply(row):
-        alias = row.get("cc_session_id")
-        return row["session_id"] in waiting or (isinstance(alias, str) and alias in waiting)
-
-    ends, mains = {}, []
+    # The sender may still be writing its question. Save every generation's
+    # ending before the registry is replaced, even if the name is live again.
+    ends, mains, receipts = {}, [], {}
     for line in sys.stdin:
-        row = json.loads(line)
+        current, row = json.loads(line)
+        if (isinstance(row, dict) and row.get("event") == "end"
+                and isinstance(row.get("session_id"), str) and row.get("harness_pid")):
+            key = json.dumps([row["session_id"], str(row["harness_pid"]), row.get("pid_start") or ""])
+            receipts[key] = {k: row.get(k) for k in (
+                "session_id", "cc_session_id", "harness_pid", "pid_start", "event", "receipt")}
+        if not current:
+            continue
         if (isinstance(row, dict) and row.get("event") == "end" and row.get("state") == "ended"
                 and isinstance(row.get("session_id"), str) and row["session_id"]):
             main = row.get("main")
             if main is None:
-                if awaiting_reply(row):
-                    print(line, end="")
                 ends["session:" + row["session_id"]] = ["ended", row.get("ts")]
                 continue
             if (isinstance(main, dict) and main.get("state") in ("gone", "stopped", "failed")
                     and isinstance(main.get("name"), str) and main["name"]):
                 mains.append(row)
                 continue
-        print(line, end="")
+        print(json.dumps(row, separators=(",", ":")))
+    if receipts:
+        path = private(home / "msgs") / "session-ends.json"
+        if path.is_symlink():
+            raise ValueError("linked session receipts")
+        if path.exists():
+            prior = json.loads(path.read_text(encoding="utf-8"))
+            prior.update(receipts)
+            receipts = prior
+        write_ends(path, receipts)
     keep = retained_mains(mains)
     for row in mains:
-        if row["session_id"] in keep or awaiting_reply(row):
+        if row["session_id"] in keep:
             print(json.dumps(row, separators=(",", ":")))
         else:
             ends["session:" + row["session_id"]] = ["ended", row.get("ts")]

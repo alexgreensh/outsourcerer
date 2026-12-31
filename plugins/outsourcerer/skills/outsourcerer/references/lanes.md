@@ -87,8 +87,11 @@ and remains tracked. Another direct send renews tracking after resume.
 The inbox checks job status, session records, local process evidence and cached
 remote results while a reply is pending. Unknown states keep waiting. A folder,
 silence or a missing record alone cannot prove a lane stopped. A job keeps its
-identity while it waits for a slot. Notices are computed on read,
-so a lane that resumes before the next check can still answer.
+identity while it waits for a slot. A session that ends and restarts under
+the same name can still trigger a notice for the original run, even after
+registry cleanup. The inbox retries uncertain engine checks on the next poll.
+If a job identity cannot be saved, the message still goes through. A warning
+tells you to send again to restore tracking.
 
 Pending questions share one session lookup per poll. Unchanged mailboxes stay
 closed between polls. Reading does not block direct delivery. A failed send

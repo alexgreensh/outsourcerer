@@ -195,6 +195,60 @@ have_out "$answer" "peer failed" "remote failure"
 have_out "$answer" "helper failed" "session crash"
 have_out "$answer" "boss stopped" "orchestrator process gone"
 unset OSRC_CLAUDE_SESSIONS_DIR
+mkdir -p "$OSRC_JOBS/interrupted"
+( _heartbeat_token() { exit 1; }; send_question interrupted ) || bad "token failure blocked mail"
+[ ! -e "$OSRC_JOBS/interrupted/.reply-id" ] || bad "published unfinished token"
+: > "$OSRC_JOBS/interrupted/.reply-id"
+send_question interrupted && have_out "$(cat "$OSRC_HOME/msgs/interrupted.jsonl")" question "deliver past empty token" ||
+  bad "empty token blocked later send"
+[ -s "$OSRC_JOBS/interrupted/.reply-id" ] && ok "repair legacy empty token" || bad "empty token still blocks tracking"
+mkdir -p "$OSRC_JOBS/winner"
+(
+  _heartbeat_token() { printf 'abc123\n' > "$OSRC_JOBS/winner/.reply-id"; printf 'fed456\n'; }
+  send_question winner
+) && have_out "$(cat "$OSRC_HOME/msgs/asking.await/p-winner.pending")" "job-abc123" "keep concurrent token" ||
+  bad "could not use concurrent token"
+
+for name in gap restart; do
+  printf '{"event":"start","session_id":"%s","harness_pid":%s,"engine_pid":99999999,"ts":"2027-01-01T00:00:00Z"}\n' "$name" "$$" >> "$OSRC_SESSION_REGISTRY"
+done
+(
+  eval "$(declare -f _ol_msg_write | sed '1s/_ol_msg_write/write_before_compaction/')"
+  _ol_msg_write() {
+    write_before_compaction "$@" || return 1
+    printf '{"event":"end","state":"ended","session_id":"gap","harness_pid":%s,"ts":"2027-01-01T00:00:01Z"}\n' "$$" >> "$OSRC_SESSION_REGISTRY"
+    OSRC_REGISTRY_COMPACT_LINES=1 _session_registry_compact
+  }
+  send_question gap
+) || bad "send during compaction"
+hasnt "$(cat "$OSRC_SESSION_REGISTRY")" '"gap"' "gap was compacted"
+have_out "$(ask osrc_lane_inbox | grep 'tool notice')" "gap stopped" "compact before publishing question"
+send_question restart
+printf '{"event":"end","state":"ended","session_id":"restart","harness_pid":%s,"receipt":"crash-reap","ts":"2027-01-01T00:00:01Z"}\n' "$$" >> "$OSRC_SESSION_REGISTRY"
+printf '{"event":"start","session_id":"restart","harness_pid":99999998,"engine_pid":%s,"ts":"2027-01-01T00:00:02Z"}\n' "$$" >> "$OSRC_SESSION_REGISTRY"
+have_out "$(ask osrc_lane_inbox --peek)" "restart failed" "original crash before name reuse"
+OSRC_REGISTRY_COMPACT_LINES=1 _session_registry_compact || bad "compact reused name"
+have_out "$(ask osrc_lane_inbox)" "restart failed" "original crash survives reuse and compaction"
+printf '{"event":"start","session_id":"busy","provider":"cx","harness_pid":%s,"engine_pid":99999999,"ts":"%s"}\n' "$$" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$OSRC_SESSION_REGISTRY"
+send_question busy
+answer="$(
+  eval "$(declare -f _state_lock_acquire | sed '1s/_state_lock_acquire/real_acquire/')"
+  _state_lock_acquire() { [ "$1" != "$OSRC_SESSION_REGISTRY" ] && real_acquire "$@"; }
+  ask osrc_lane_inbox
+)"
+hasnt "$answer" "busy stopped" "renewal lock timeout cannot prove death"
+[ -f "$OSRC_HOME/msgs/asking.await/p-busy.pending" ] && ok "retry uncertain renewal" || bad "lost busy question"
+answer="$(
+  _session_engine_pid() { printf '%s\n' "$$"; }
+  _session_pid_runs() { return 0; }
+  _pid_start_identity() { printf live; }
+  _state_append_locked() { touch "$TMP/renewal-attempt"; return 1; }
+  ask osrc_lane_inbox
+)"
+[ -f "$TMP/renewal-attempt" ] && ok "attempted engine renewal" || bad "renewal fixture missed live engine"
+hasnt "$answer" "busy stopped" "failed renewal write cannot prove death"
+printf '{"event":"end","state":"ended","session_id":"busy","harness_pid":%s,"ts":"2027-01-01T00:00:01Z"}\n' "$$" >> "$OSRC_SESSION_REGISTRY"
+have_out "$(ask osrc_lane_inbox)" "busy stopped" "retry after lock timeout"
 for name in compacted engine renewing reused; do
   printf '{"event":"start","session_id":"%s","harness_pid":%s,"engine_pid":99999999,"ts":"2027-01-01T00:00:00Z"}\n' "$name" "$$" >> "$OSRC_SESSION_REGISTRY"
   send_question "$name" || bad "send to $name"

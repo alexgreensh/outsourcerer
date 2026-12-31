@@ -15526,7 +15526,7 @@ _session_registry_reap_dead() {
   local id endpoint pid pid_start engine_pid engine_pid_start provider model effort resolved generation
   while IFS=$'\x1f' read -r id endpoint pid pid_start engine_pid engine_pid_start provider model effort resolved generation; do
     [ -n "$id" ] || continue
-    { _session_engine_alive "$endpoint" "$pid" "$pid_start" "$engine_pid" "$engine_pid_start" || _session_engine_renew "$id" "$endpoint" "$pid" "$pid_start"; } && continue
+    _session_engine_stopped "$id" "$endpoint" "$pid" "$pid_start" "$engine_pid" "$engine_pid_start" || continue
     _session_registry_reap_one_if_current "$id" "$pid" "$pid_start" "$generation" >/dev/null 2>&1 || true
   done < <(_state_jsonl_read "$OSRC_SESSION_REGISTRY" 2>/dev/null | jq -rs '
     sort_by(.session_id, (.ts // "")) | group_by(.session_id)
@@ -15578,8 +15578,8 @@ _session_registry_compact() {
   _state_lock_acquire "$OSRC_SESSION_REGISTRY" || return 1
   local compacted rc=0
   compacted="$(_state_jsonl_read "$OSRC_SESSION_REGISTRY" 2>/dev/null | jq -cs '
-    to_entries | group_by(.value.session_id) | map(max_by(.value.ts // "", .key))
-    | sort_by(.key) | .[].value' 2>/dev/null | _osrc_folder compact-sessions)" || rc=1
+    to_entries | group_by(.value.session_id) | map(max_by(.value.ts // "", .key).key as $last
+    | .[] | select(.key==$last or .value.event=="end") | [.key,.key==$last,.value]) | sort[] | .[1:]' 2>/dev/null | _osrc_folder compact-sessions)" || rc=1
   [ "$rc" -eq 0 ] || { _state_lock_release "$OSRC_SESSION_REGISTRY"; return 1; }
   _state_file_rewrite_locked "$OSRC_SESSION_REGISTRY" "$compacted" || rc=1
   _state_lock_release "$OSRC_SESSION_REGISTRY"

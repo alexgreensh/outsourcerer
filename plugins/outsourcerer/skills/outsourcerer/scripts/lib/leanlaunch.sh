@@ -181,8 +181,9 @@ _session_create_pane_or_explain() {
 # non-shell child, or the outsourcerer.sh wrapper of an auto-detached run. A shell that is still reading its startup
 # files has children too, so on a terminal only the leader of the foreground process group counts.
 _session_engine_pid() { # <pane> <harness-pid>
-  local pane="$1" harness_pid="$2" pid ppid pgid tpgid command
+  local pane="$1" harness_pid="$2" pid ppid pgid tpgid command processes
   case "$harness_pid" in ''|*[!0-9]*) return 1 ;; esac
+  processes="$(ps -axo pid=,ppid=,pgid=,tpgid=,command= 2>/dev/null)" || return 2
   while read -r pid ppid pgid tpgid command; do
     case "$pid:$ppid:$pgid" in *[!0-9:]*|:*|*::*|*:) continue ;; esac
     [ "$ppid" = "$harness_pid" ] || continue
@@ -190,7 +191,7 @@ _session_engine_pid() { # <pane> <harness-pid>
     _session_command_is_shell "$command" && ! _session_command_is_osrc_wrapper "$command" && continue
     printf '%s\n' "$pid"
     return 0
-  done < <(ps -axo pid=,ppid=,pgid=,tpgid=,command= 2>/dev/null)
+  done <<< "$processes"
   return 1
 }
 
@@ -198,7 +199,9 @@ _session_engine_pid() { # <pane> <harness-pid>
 # started with (node .../codex), or a version file inside the CLI's own folder. A name in other arguments is not it.
 _session_pid_runs() {
   local w1 w2 rest
-  read -r w1 w2 rest <<<"$(ps -o command= -p "$2" 2>/dev/null)"
+  local command
+  command="$(ps -o command= -p "$2" 2>/dev/null)" && [ -n "$command" ] || return 2
+  read -r w1 w2 rest <<<"$command"
   case "${w1##*/}" in node|bun|deno|python|python3|bash|sh|env) w1="$w2" ;; esac
   case "$w1" in "$1"|*/"$1"|*/"$1".js|*/"$1".mjs|*/"$1"/versions/*|*/"$1"-code/cli.js) return 0 ;; esac
   return 1
@@ -208,28 +211,40 @@ _session_pid_runs() {
 # Within ten minutes of the session's start, when that program has ended and the pane now runs the provider's own
 # CLI, that CLI is the engine: put it on record, so a healthy session is not closed. The record is read, judged and
 # written under one lock, so a session stopped meanwhile stays stopped.
-_session_engine_renew() { # <session> <endpoint> <harness-pid> <harness-start>
+# A failed probe or a busy registry leaves the question open.
+_session_engine_stopped() { # <session> <endpoint> <harness pid and start> <engine pid and start>
+  _session_engine_alive "$2" "$3" "$4" "$5" "$6" && return 1
+  _session_engine_renew "$@" && return 1
+  [ "$?" -eq 1 ]
+}
+
+# Return 1 for no replacement, 2 when the check must be retried.
+_session_engine_renew() { # <session> <endpoint> <harness-pid> <harness-start> [observed engine pid and start]
   local rc=0
   case "$2" in tmux:*) ;; *) return 1 ;; esac
-  _state_lock_acquire "$OSRC_SESSION_REGISTRY" || return 1
-  _session_engine_renew_locked "$@" || rc=1
+  _state_lock_acquire "$OSRC_SESSION_REGISTRY" || return 2
+  _session_engine_renew_locked "$@" || rc=$?
   _state_lock_release "$OSRC_SESSION_REGISTRY"
   return "$rc"
 }
 _session_engine_renew_locked() {
   local rec pid start name
-  rec="$(_state_jsonl_read "$OSRC_SESSION_REGISTRY" 2>/dev/null | jq -cs --arg id "$1" --arg pid "$3" --arg ps "$4" '
+  rec="$(jq -cs --arg id "$1" --arg pid "$3" --arg ps "$4" --arg engine "${5:-}" --arg started "${6:-}" --arg count "$#" '
     [.[] | select(.session_id == $id)] | sort_by(.ts // "")
     | ([.[] | select(.event == "start" and (.harness_pid|tostring) == $pid and (.renewed // false | not))] | first) as $first | last
-    | select(.event != "end" and (.harness_pid|tostring) == $pid and (.pid_start // "") == $ps
-             and $first != null and (now - ($first.ts | fromdateiso8601)) < 600)' 2>/dev/null)"
-  [ -n "$rec" ] && _session_harness_alive "$3" "$4" && pid="$(_session_engine_pid "${2#tmux:}" "$3")" || return 1
-  name="$(jq -r '.provider // ""' <<<"$rec")"
+    | if . == null or .event == "end" or ((.harness_pid // "")|tostring) != $pid or (.pid_start // "") != $ps
+         or ($count=="6" and (((.engine_pid // "")|tostring)!=$engine or (.engine_pid_start // "")!=$started))
+      then error("session changed") else . end
+    | select($first != null and (now - ($first.ts | fromdateiso8601)) < 600)' "$OSRC_SESSION_REGISTRY" 2>/dev/null)" || return 2
+  [ -n "$rec" ] && _session_harness_alive "$3" "$4" || return 1
+  pid="$(_session_engine_pid "${2#tmux:}" "$3")" || return $?
+  name="$(jq -r '.provider // ""' <<<"$rec")" || return 2
   case "$name" in cc|claudex) name=claude ;; cx) name=codex ;; dv) name=devin ;; gemini) name=agy ;; cursor) name=cursor-agent ;; '') return 1 ;; esac
-  _session_pid_runs "$name" "$pid" || return 1
-  start="$(_pid_start_identity "$pid" 2>/dev/null)" && [ -n "$start" ] || return 1
-  _state_append_locked "$OSRC_SESSION_REGISTRY" "$(jq -c --arg p "$pid" --arg s "$start" --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-    '.engine_pid=$p | .engine_pid_start=$s | .ts=$ts | .renewed=true' <<<"$rec")"
+  _session_pid_runs "$name" "$pid" || return $?
+  start="$(_pid_start_identity "$pid" 2>/dev/null)" && [ -n "$start" ] || return 2
+  rec="$(jq -c --arg p "$pid" --arg s "$start" --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    '.engine_pid=$p | .engine_pid_start=$s | .ts=$ts | .renewed=true' <<<"$rec")" || return 2
+  _state_append_locked "$OSRC_SESSION_REGISTRY" "$rec" || return 2
 }
 
 # zsh gives its startup commands the foreground too, so the recorded engine can be one that has just ended. While the

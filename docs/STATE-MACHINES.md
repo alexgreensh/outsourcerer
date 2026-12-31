@@ -1444,10 +1444,14 @@ They never take a reader cursor. Failed delivery returns nonzero.
 `msgs/<sender>.await/p-<recipient>.pending` records one outstanding question per pair.
 The inbox derives notices from current evidence. It acknowledges them after printing.
 An interrupted send between mailbox append and tracking can leave stale or missing
-tracking. Send again to renew it. A token in each job directory survives slot polling.
-The inbox retires questions from previous sender jobs. Session compaction keeps
-ending evidence while a question is pending. The engine identity takes priority
-over the pane shell, with a renewal check before reporting a stop.
+tracking. Send again to renew it. Jobs publish a complete identity token once
+per directory. A token failure leaves mail delivered with a tracking warning.
+The inbox retires questions from previous sender jobs. Before replacing the
+registry, compaction saves session endings in `msgs/session-ends.json`, keyed by
+session, harness pid and start time. Only a matching pending generation can use
+a receipt. This covers sends still in progress and names already reused.
+The engine identity takes priority over the pane shell. A failed renewal check
+keeps the question open for another poll.
 
 <!-- machine: inbox; files: lib/lanemsg.sh lib/lane_replies.sh; start: absent; final: read; derived: absent unread awaiting paused notice -->
 
@@ -1460,7 +1464,8 @@ over the pane shell, with a renewal check before reporting a stop.
 | read | Resume with missing or damaged cursor | unread | `_ol_read_get` |
 | read | Second reader sees saved cursor | read | `_ol_inbox_drain` |
 | absent | Direct message to another lane | awaiting | `_ol_direct_locked` |
-| awaiting | Live, missing or uncertain evidence, timeout or cancelled wait | awaiting | `_ol_reply_state` |
+| awaiting | Live, missing or uncertain evidence, busy registry, timeout or cancelled wait | awaiting | `_ol_reply_state` |
+| awaiting | Matching session ending after compaction or name reuse | notice | `_ol_session_ending` |
 | awaiting | Direct reply clears the question | read | `_ol_direct_locked` |
 | awaiting | Recipient stops, pauses, fails, finishes or is replaced | notice | `_ol_notices` |
 | awaiting | Sender job replaced, retire old tracking | read | `_ol_notices` |
