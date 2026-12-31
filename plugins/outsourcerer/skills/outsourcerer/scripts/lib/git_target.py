@@ -1,6 +1,7 @@
 """Move a named branch at a known tip, keeping its checkout in sync."""
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -16,7 +17,13 @@ def git(root, *args):
 
 def checkout(root, ref):
     """Only a complete inventory can establish absence. Reject duplicate checkouts."""
-    data = git(root, "worktree", "list", "--porcelain", "-z")
+    try:
+        data = git(root, "worktree", "list", "--porcelain", "-z")
+    except ValueError as error:
+        if "unknown switch" not in str(error):
+            raise
+        # Git before 2.36 separates fields by line. advance checks the path again.
+        data = git(root, "worktree", "list", "--porcelain").replace(b"\n", b"\0")
     if not data.endswith(b"\0\0"):
         raise ValueError("empty or incomplete worktree list")
     found = []
@@ -52,10 +59,16 @@ def sync_checkout(co, old, new, hooks):
         raise ValueError("checkout has an unfinished Git operation")
     with tempfile.TemporaryDirectory(dir=hooks) as scratch:
         Path(scratch, "HEAD").write_text(old + "\n", encoding="ascii")
+        # These belong to one checkout, so Git looks for them beside HEAD.
+        Path(scratch, "info").mkdir()
+        for path in (gitdir / "config.worktree", gitdir / "info/sparse-checkout", *gitdir.glob("sharedindex.*")):
+            if path.is_file():
+                shutil.copyfile(path, Path(scratch, path.relative_to(gitdir)))
         env = dict(os.environ, GIT_DIR=os.path.abspath(scratch), GIT_WORK_TREE=co,
                    GIT_COMMON_DIR=common_dir(co),
                    GIT_INDEX_FILE=os.path.join(co, os.fsdecode(index)))
-        subprocess.check_call(["git", "-C", co, "-c", "core.hooksPath=" + hooks,
+        # A split index would leave its shared half in this temporary folder.
+        subprocess.check_call(["git", "-C", co, "-c", "core.hooksPath=" + hooks, "-c", "core.splitIndex=false",
                                "merge", "-q", "--ff-only", "--no-overwrite-ignore", new],
                               env=env, stdout=subprocess.DEVNULL)
 
