@@ -80,16 +80,26 @@ _osrc_hub_landed() {
 }
 
 # _osrc_hub_lanes_prs <lanes-json> <repo-slug> -> the lanes, each with a branch and no prs given the
-# PR whose head is that branch. Only the full head and base in the lane record can establish a merge.
+# PR whose head is that branch. An Approved lane reads Merged when a merged PR carried the approved head
+# into the base its review named (a squash merge leaves no other trace here).
 _osrc_hub_lanes_prs() {
-  local h
+  local h mg='{}' ok='{}'
   case "$1" in *'"branch"'*) ;; *) printf '%s' "$1"; return 0 ;; esac   # no branch anywhere: nothing to look up
   # No repo known: every repo's cache matched by branch name gave a lane on "main" another repo's PR.
   [ -n "${2:-}" ] || { printf '%s' "$1"; return 0; }
   h="$(_osrc_hub_pr_heads "$2")"
   [ "$h" = '{}' ] && { printf '%s' "$1"; return 0; }
-  printf '%s\n' "$1" "$h" | jq -cn 'input as $l | input as $h | $l | map(
-    if ((.prs // "") == "") and ((.branch // "") != "") and $h[.branch] then . + {prs: $h[.branch]} else . end)' 2>/dev/null || printf '%s' "$1"
+  case "$1" in *'"Approved"'*)
+    mg="$(_osrc_hub_pr_heads "$2" merged)"
+    ok="$(_osrc_hub_review_items | jq -cs '[.[] | select(.state == "verdict" and .verdict == "MERGE" and (.stale | not))]
+      | group_by(.lane) | map(max_by(.verdict_ts // 0) | {key: (.lane | tostring), value: {head, base: (.base // "main")}}) | from_entries' 2>/dev/null)"
+    [ -n "$ok" ] || ok='{}' ;;
+  esac
+  printf '%s\n' "$1" "$h" "$mg" "$ok" | jq -cn 'input as $l | input as $h | input as $mg | input as $ok | $l | map(
+    if ((.prs // "") == "") and ((.branch // "") != "") and $h[.branch] then . + {prs: $h[.branch]} else . end
+    | $ok[.id // ""] as $a
+    | if .status == "Approved" and $a and any($mg[.branch // ""][]?; .headRefOid == $a.head and .baseRefName == $a.base)
+      then . + {status: "Merged", pct: 100} else . end)' 2>/dev/null || printf '%s' "$1"
 }
 
 # ---- states the builders must not round up -------------------------------------------------------

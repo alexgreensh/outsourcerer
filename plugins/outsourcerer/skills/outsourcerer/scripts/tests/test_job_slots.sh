@@ -109,6 +109,15 @@ OSRC_JOBS_POLL=0.1 OSRC_JOBS_MAX=1 bash -c '. "$0" >/dev/null 2>&1; mkdir -p "$O
 await '[ -e "$OSRC_HOME/job-slots/run.last" ]' && ok "behind eight dead waiters it still gets its turn" || { no "stuck behind dead waiters: $(ls "$OSRC_HOME/job-slots" | tr '\n' ' ')"; kill "$LP" 2>/dev/null; }
 wait "$LP" 2>/dev/null
 
+home load; mkdir -p "$OSRC_HOME/job-slots"
+try() { # <age of the wait> <reading>: does the job start with nothing else running
+  rm -f "$OSRC_HOME"/job-slots/*; W="$OSRC_HOME/job-slots/wait.$(( $(date +%s) - $1 )).me"; echo $$ > "$W"
+  R="$2" OSRC_JOBS_FORCE=0 OSRC_MAC_LOAD_MAX_PC=2 OSRC_FACTORY_LANE_MB=768 bash -c '. "$0" >/dev/null 2>&1; osrc_mac_load() { echo "$R"; }; _osrc_slots_try "$OSRC_HOME/job-slots" "$1" me 4' "$SRC" "$W"
+}
+! try 60 "load_per_core=3 available_mb=9999" && ok "a busy computer holds a new job back" || no "load: started at once"
+try 700 "load_per_core=3 available_mb=9999" && ok "after ten minutes of someone else's load one job starts" || no "load: waits forever"
+! try 700 "load_per_core=1 available_mb=10" && ok "low memory still holds it back" || no "load: started without memory"
+
 home break; L="$OSRC_HOME/lock"; mkdir -p "$L"; echo "$DEAD" > "$L/pid"; PS=""
 for i in 1 2 3 4 5; do ( lib _osrc_lock_break "$L" "$DEAD" 60 && echo x >> "$OSRC_HOME/broke" ) & PS="$PS $!"; done; wait $PS
 [ "$(grep -c x "$OSRC_HOME/broke" 2>/dev/null)" = 1 ] && [ ! -e "$L" ] && [ ! -e "$L.break" ] && ok "five waiters, one dead lock: one of them removes it" || no "break: $(ls "$OSRC_HOME" | tr '\n' ' ')"

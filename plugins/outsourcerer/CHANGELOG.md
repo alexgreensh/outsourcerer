@@ -18,6 +18,7 @@ All notable changes to the Outsourcerer plugin are documented here.
 - **`session start "<task>"` sends the task.** It waits for the prompt box, sends once and confirms. If the session asks something first, the command fails and says the task is not in it. It used to drop the task without a word. On Windows the task is still sent separately, and the command says so.
 - **A stopped session stays stopped**, even when the check that repairs a slow start runs at the same moment.
 - **Long Gemini reviews finish.** A background job gets 30 minutes to answer instead of 5. `OSRC_AGY_PRINT_TIMEOUT` still sets its own limit. A `research` job on any engine is no longer stopped because it wrote no file, and a quiet Gemini edit job gets the full stall window.
+- **A background job no longer waits forever on a busy computer.** When no other job is running and only load is in the way, one starts after ten minutes.
 - **Quieter.** A job that a running `supervise` covers is no longer reported as unwatched, and the suggestion to split one lane is made once, not every half hour.
 
 ## 0.22.1

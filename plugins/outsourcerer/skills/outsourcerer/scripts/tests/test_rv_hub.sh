@@ -143,9 +143,15 @@ if on F39; then
   mkjob j39 done
   d="$(lib _osrc_hub_lane_for_raw j39 '{"j39":"MERGE"}' | jq -r '"\(.status)|\(.pct // "")"')"
   [ "$d" = "Approved|" ] && ok "F39: a job with a MERGE verdict reads Approved, not Merged 100%" || no "F39: job MERGE reads $d"
-  echo '{"prs":[{"number":7,"headRefName":"feat-j39","mergedAt":"2026-11-01T00:00:00Z","closedAt":"2026-11-01T00:00:00Z"}]}' > "$OSRC_HOME/hub/cache/gh-acme_widget.json"
-  e="$(lib _osrc_hub_lanes_prs '[{"id":"j39","status":"Approved","branch":"feat-j39"}]' acme/widget | jq -r '.[0] | "\(.status)|\(.pct // "")|\(.prs)"')"
+  echo '{"lane":"j39","head":"abc39","base":"main","state":"verdict","verdict":"MERGE","verdict_ts":5}' > "$OSRC_HOME/review/items/j39-abc39.json"
+  prs() { # <merged head> <destination>
+    echo '{"prs":[{"number":7,"headRefName":"feat-j39","headRefOid":"'"$1"'","baseRefName":"'"$2"'","mergedAt":"2026-11-01T00:00:00Z","closedAt":"2026-11-01T00:00:00Z"}]}' > "$OSRC_HOME/hub/cache/gh-acme_widget.json"
+    lib _osrc_hub_lanes_prs '[{"id":"j39","status":"Approved","branch":"feat-j39"}]' acme/widget | jq -r '.[0] | "\(.status)|\(.pct // "")|\(.prs)"'
+  }
+  e="$(prs abc39 main)"
   [ "$e" = "Merged|100|#7" ] && ok "F39: an approved lane whose PR merged reads Merged" || no "F39: merged PR reads $e"
+  e="$(prs other main) $(prs abc39 next)"
+  [ "$e" = "Approved||#7 Approved||#7" ] && ok "F39: a merged PR with another head or destination does not" || no "F39: unrelated merged PR reads $e"
   r5="$(lib _osrc_hub_truth '{"lanes":[{"id":"x","status":"Approved"}]}' "$(date +%s)" | jq -r '.lanes[0].attention')"
   [ "$r5" = ready ] && ok "F39: an Approved lane is ready to land, not working" || no "F39: Approved attention $r5"
 fi

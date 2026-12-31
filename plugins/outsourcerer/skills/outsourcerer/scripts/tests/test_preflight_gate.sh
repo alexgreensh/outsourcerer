@@ -20,7 +20,7 @@ mkdir -p "$R/scripts" "$R/$T" "$R/$S/lib"; cd "$R" || exit 1
 g() { git -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false "$@"; }
 suite() { printf '#!/usr/bin/env bash\n%s\n' "$2" > "$T/$1.sh"; }
 cp "$PREFLIGHT" scripts/preflight.sh
-echo 'pass' > scripts/check_file_size.py
+for f in check_file_size check_public_tree test_repo_checks; do echo 'pass' > "scripts/$f.py"; done
 echo 'pass' > "$T/test_shell_scratch.py"
 echo 'pass' > "$T/keycard_sites.py"
 LINTS="test_no_pipe_grep_q test_sandbox_guard test_no_real_browser test_python_utf8 test_no_dead_pid_scan test_tests_set_home test_safe_claims test_state_map test_tool_boundaries test_launch_sites test_tmux_kill_safety"

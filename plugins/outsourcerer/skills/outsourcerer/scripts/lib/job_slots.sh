@@ -110,6 +110,11 @@ _osrc_slots_try() {
   if [ $((run + ahead)) -lt "$cap" ]; then
     if [ "${OSRC_JOBS_FORCE:-0}" != 1 ]; then
       _OSRC_SLOTS_PRESSURE="$(_osrc_admit_pressure "$(osrc_mac_load)" "${OSRC_FACTORY_LANE_MB:-768}")"
+      # With no job of ours running, the load is someone else's and may never fall: after ten minutes one may start.
+      case "$run:$_OSRC_SLOTS_PRESSURE" in 0:load/core*)
+        m="${t##*/wait.}"; m="${m%%.*}"
+        case "$m" in ''|*[!0-9]*) ;; *) [ $(( $(date +%s) - m )) -lt 600 ] || _OSRC_SLOTS_PRESSURE="" ;; esac ;;
+      esac
     fi
     if [ -z "$_OSRC_SLOTS_PRESSURE" ]; then mv -f "$t" "$d/run.$id" 2>/dev/null && rc=0; fi
   fi

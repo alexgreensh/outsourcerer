@@ -10569,11 +10569,9 @@ run_job() {
   # exists during that wait (no streaming to opt into, silent log, and a live-but-waiting process is
   # indistinguishable from a hung one), so the only correct fix is a window wide enough to outlast a
   # legitimate completion; the HARD cap stays the real backstop for a truly wedged run. The floor never
-  # LOWERS a window a slower tier already set. Override: OSRC_DEVIN_STALL_KILL (0 disables the floor).
-  # agy -p prints only at the end too: its window outlasts the wait agy itself is given.
+  # LOWERS a window a slower tier already set. Override: OSRC_DEVIN_STALL_KILL (0 disables it). agy -p too.
   if [ "$prov" = "devin" ] || [ "$lane" = "dv" ] || [ "$lane" = gmnative ]; then
-    local _dsk="${OSRC_DEVIN_STALL_KILL:-1800}"; [ "$lane" != gmnative ] || _dsk="${OSRC_AGY_STALL_KILL:-1900}"
-    case "$_dsk" in ''|*[!0-9]*) _dsk=1900 ;; esac
+    local _dsk="${OSRC_DEVIN_STALL_KILL:-1800}"; [ "$lane" != gmnative ] || _dsk="${OSRC_AGY_STALL_KILL:-1900}"; case "$_dsk" in ''|*[!0-9]*) _dsk=1900 ;; esac
     [ "$_dsk" -gt 0 ] && [ "$kill" -lt "$_dsk" ] 2>/dev/null && kill="$_dsk"
     [ "$hard" -lt "$kill" ] 2>/dev/null && hard="$kill"   # hard cap must never sit below the stall floor
   fi
