@@ -6,7 +6,7 @@
 #   review next [--force] [--final]  send the oldest queued item (one in flight, ever)
 #   review show <item> | ack <item> | requeue <item> | drop <item> | sendback <item> | rotate | events
 #
-# Item = $OSRC_HOME/review/items/<lane>-<sha7>.json, created atomically (dedupe by lane + head sha).
+# Item = $OSRC_HOME/review/items/<lane>-<sha7>.json, deduped by registration, lane and full head.
 # Verdict contract (item fields): sha_at_ready (the head we queued), sha_reviewed (the head the
 # reviewer was briefed on and judged), verdict (MERGE|CHANGES|BLOCK), findings (path of the verdict
 # file, body below its first line). A push after READY supersedes a queued review of the old sha and
@@ -86,15 +86,77 @@ _osrc_review_send() { # <session> <one-line message>
 }
 
 # ---- items -------------------------------------------------------------------------------------
-_osrc_review_items() { local p; for p in "$OSRC_HOME"/review/items/*.json; do [ -f "$p" ] && printf '%s\n' "$p"; done; }
+_osrc_review_registration() {
+  local lf="$OSRC_HOME/remote/$1.json"
+  [ -f "$lf" ] || return 0
+  jq -er 'objects | .registration // ""' "$lf" 2>/dev/null
+}
+
+_osrc_review_current() { # item [lane [full head]]
+  local lane="${2:-}" reg
+  [ -s "$1" ] || return 1
+  [ -n "$lane" ] || lane="$(jq -er '.lane' "$1" 2>/dev/null)" || return 1
+  reg="$(_osrc_review_registration "$lane")" || return 1
+  jq -e --arg lane "$lane" --arg reg "$reg" --arg h "${3:-}" '
+    .lane==$lane and (.registration // "")==$reg and ($h=="" or .head==$h)
+  ' "$1" >/dev/null 2>&1
+}
+
+# Queue and Mission Control share one filtered snapshot. Skip unreadable items
+# individually and fail closed if the corresponding lane cannot be decoded.
+_osrc_review_items() { # [json] otherwise print paths
+  local mode="${1:-paths}" p output
+  set -- "$OSRC_HOME"/review/items/*.json
+  [ -e "${1:-}" ] || return 0
+  set -- "$OSRC_HOME"/remote/*.json "$@"
+  [ -f "$1" ] || shift
+  # Read the registrations first. Fall back to individual reads on a torn
+  # record so one damaged file cannot hide another lane's queue.
+  if output="$(jq -nrc --arg mode "$mode" '
+    foreach inputs as $r ({};
+      (input_filename | gsub("\\\\"; "/")) as $path |
+      if ($path | split("/")[-2])=="items" then
+        .emit = (if ($r.registration // "") == (.regs[$r.lane] // "")
+                 then (if $mode=="json" then $r else $path end) else null end)
+      else .emit=null | .regs[$path | split("/")[-1] | rtrimstr(".json")] = ($r.registration // "") end;
+      .emit // empty)' "$@" 2>/dev/null)"; then
+    [ -z "$output" ] || printf '%s\n' "$output"
+  else
+    for p in "$OSRC_HOME"/review/items/*.json; do
+      _osrc_review_current "$p" || continue
+      if [ "$mode" = json ]; then jq -c objects "$p"; else printf '%s\n' "$p"; fi
+    done
+  fi
+  return 0
+}
+
+# A reviewer of a removed lane may still finish after the same head is queued again.
+_osrc_review_verdict_path() {
+  local reg
+  reg="$(jq -r '.registration // ""' "$(_osrc_rv_item "$1")")" || return 1
+  case "$reg" in *[!A-Za-z0-9_-]*) return 1 ;; esac
+  printf '%s/review/%s%s.VERDICT' "$OSRC_HOME" "$1" "${reg:+.$reg}"
+}
 
 # _osrc_review_enqueue <lane> <head> [brief] [source]: atomic create-or-skip. 0 created, 1 existed.
 _osrc_review_enqueue() {
-  local lane="$1" head="$2" brief="${3:-}" src="${4:-manual}" sha7 id f lf branch url transport base now rer=false
-  sha7="${head:0:7}"; id="$lane-$sha7"; f="$(_osrc_rv_item "$id")"
+  local lk="$OSRC_HOME/review/.next.lock" rc=0
   mkdir -p "$OSRC_HOME/review/items" || return 1
+  _osrc_lock "$lk" || return 1
+  _osrc_review_publish "$@" || rc=$?
+  _osrc_unlock "$lk" || return 1
+  return "$rc"
+}
+
+_osrc_review_publish() {
+  local lane="$1" head="$2" brief="${3:-}" src="${4:-manual}" sha7 id f lf branch url transport base now rer=false
+  local reg tmp
+  sha7="${head:0:7}"; id="$lane-$sha7"; f="$(_osrc_rv_item "$id")"
+  reg="$(_osrc_review_registration "$lane")" || return 1
+  # A crash could leave the previous writer's empty reservation. Never reset a
+  # real item (including an intentional drop) for this registration and head.
+  if _osrc_review_current "$f" "$lane" "$head" && jq -e '.state | strings | length>0' "$f" >/dev/null; then return 1; fi
   _osrc_review_item_exists_for_lane "$lane" && rer=true   # before we create our own file
-  if ( set -C; : > "$f" ) 2>/dev/null; then :; else return 1; fi
   lf="$(_osrc_lane_json "$lane")"; now="$(_osrc_now)"
   if [ -f "$lf" ]; then
     branch="$(jq -r '.poll_branch // .branch' "$lf")"; url="$(jq -r .url "$lf")"; transport="$(jq -r .transport "$lf")"; base="$(jq -r '.base // "main"' "$lf")"
@@ -102,7 +164,8 @@ _osrc_review_enqueue() {
   else
     branch="${_OSRC_RV_BRANCH:-$lane}"; url="${_OSRC_RV_URL:-}"; transport="${_OSRC_RV_TRANSPORT:-git}"; base="${_OSRC_RV_BASE:-main}"
   fi
-  jq -n --arg id "$id" --arg lane "$lane" --arg head "$head" --arg branch "$branch" --arg url "$url" --arg tr "$transport" \
+  tmp="$(mktemp "$f.new.XXXXXX")" || return 1
+  jq -n --arg reg "$reg" --arg id "$id" --arg lane "$lane" --arg head "$head" --arg branch "$branch" --arg url "$url" --arg tr "$transport" \
     --arg families "$(_swarm_enqueue_fields "$lane" "$head" "$branch" 2>/dev/null)" \
     --arg base "$base" --arg brief "$brief" --arg src "$src" --argjson now "$now" --argjson rer "$rer" \
     --arg proof "$(type osrc_proof_stamp_for >/dev/null 2>&1 && osrc_proof_stamp_for "$lane" "$head")" \
@@ -110,8 +173,9 @@ _osrc_review_enqueue() {
     {id:$id, lane:$lane, proof:$proof, honesty:$hon, branch:$branch, url:$url, transport:$tr, base:$base, brief:$brief, source:$src,
      sha_at_ready:$head, sha_reviewed:"", head:$head, state:"queued", enq_ts:$now, sent_ts:0, rereview:$rer,
      verdict:"", verdict_ts:0, findings:"", stale:false, stale_by:"", acked:false, invalid_first_line:""}
-     + (try ($families|fromjson) catch {review_family:"unknown"})' > "$f.new" \
-    && mv -f "$f.new" "$f" || { rm -f "$f" "$f.new"; return 1; }
+     + (try ($families|fromjson) catch {review_family:"unknown"})
+     + (if $reg=="" then {} else {registration:$reg} end)' > "$tmp" \
+    && _osrc_review_current "$tmp" "$lane" "$head" && mv -f "$tmp" "$f" || { rm -f "$tmp"; return 1; }
   return 0
 }
 
@@ -131,13 +195,13 @@ _osrc_review_item_exists_for_lane() { # any earlier item (any state) for this la
 
 _osrc_review_item_state() { # <lane> <head> -> state of that exact head's item, or empty
   local p="$(_osrc_rv_item "$1-${2:0:7}")"
-  [ -f "$p" ] && [ "$(jq -r .head "$p")" = "$2" ] && jq -r .state "$p"
+  _osrc_review_current "$p" "$1" "$2" && jq -r '.state // empty' "$p"
   return 0
 }
 
 _osrc_review_requeue_cmd() { # <lane> <head> -> the command that gets this head reviewed
   local p="$(_osrc_rv_item "$1-${2:0:7}")"
-  if [ -f "$p" ]; then printf '%s review requeue %s-%s' "$(_osrc_self)" "$1" "${2:0:7}"
+  if _osrc_review_current "$p" "$1" "$2"; then printf '%s review requeue %s-%s' "$(_osrc_self)" "$1" "${2:0:7}"
   else printf '%s review queue add %s' "$(_osrc_self)" "$1"; fi
 }
 
@@ -157,11 +221,13 @@ _osrc_review_supersede() { # <lane> <new-head>
 }
 
 _osrc_review_lane_removed() { # <lane>: delete that lane's items and files; a lane re-added under the same id starts clean
-  local p id
-  for p in $(_osrc_review_items); do
+  local p id vf
+  for p in "$OSRC_HOME/review/items/$1"-*.json; do
+    [ -f "$p" ] || continue
     [ "$(jq -r .lane "$p")" = "$1" ] || continue
-    id="$(jq -r .id "$p")"
-    rm -f "$p" "$OSRC_HOME/review/$id.md" "$OSRC_HOME/review/$id.VERDICT" "$OSRC_HOME/review/REVIEW-$id.md"
+    id="${p##*/}"; id="${id%.json}"
+    vf="$(_osrc_review_verdict_path "$id")" || continue
+    rm -f "$p" "$OSRC_HOME/review/$id.md" "$vf" "$OSRC_HOME/review/REVIEW-$id.md"
   done
 }
 
@@ -194,7 +260,7 @@ _osrc_review_item_merged() { # <item-or-lane-json> <head> -> 0 when the destinat
 _osrc_review_sweep_merged() { # [owner-slug]: close waiting items whose head already landed in base
   # Events and hub exports call this often; an unmerged item is re-proved at most every
   # OSRC_REVIEW_MERGED_SECS (5 min, far under the 15 min alert threshold) via .merged_checked_ts.
-  local p slug="${1:-}" lane now last gap head update lk="$OSRC_HOME/review/.next.lock"
+  local p slug="${1:-}" lane now last gap head reg update lk="$OSRC_HOME/review/.next.lock"
   now="$(_osrc_now)"; gap="${OSRC_REVIEW_MERGED_SECS:-300}"
   for p in "$OSRC_HOME"/review/items/*.json; do
     [ -f "$p" ] || continue
@@ -206,13 +272,16 @@ _osrc_review_sweep_merged() { # [owner-slug]: close waiting items whose head alr
     last="$(jq -r '.merged_checked_ts // 0' "$p" 2>/dev/null)"
     [ "$last" -gt 0 ] 2>/dev/null && [ $(( now - last )) -lt "$gap" ] && continue
     head="$(jq -er .head "$p")" || continue
+    reg="$(jq -er '.registration // ""' "$p")" || continue
+    _osrc_review_current "$p" || continue
     if _osrc_review_item_merged "$p" "$head"; then
       update='.state="closed" | .closed_reason="merged" | .closed_ts=$now'
     else
       update='.merged_checked_ts=$now'
     fi
     _osrc_lock "$lk" || continue
-    if jq -e --arg head "$head" '(.state=="queued" or .state=="needs-you") and .head==$head' "$p" >/dev/null; then
+    if _osrc_review_current "$p" && jq -e --arg head "$head" --arg reg "$reg" '
+      (.registration // "")==$reg and (.state=="queued" or .state=="needs-you") and .head==$head' "$p" >/dev/null; then
       _osrc_jq_set "$p" --argjson now "$now" "$update"
     fi
     _osrc_unlock "$lk"
@@ -222,7 +291,7 @@ _osrc_review_sweep_merged() { # [owner-slug]: close waiting items whose head alr
 
 _osrc_review_item_closed_merged() { # <lane> <head> -> rc0 when that head's item closed as merged
   local p="$(_osrc_rv_item "$1-${2:0:7}")"
-  [ -f "$p" ] && [ "$(jq -r .head "$p" 2>/dev/null)" = "$2" ] \
+  _osrc_review_current "$p" "$1" "$2" \
     && [ "$(jq -r '.state // ""' "$p" 2>/dev/null)" = closed ] \
     && [ "$(jq -r '.closed_reason // ""' "$p" 2>/dev/null)" = merged ]
 }
@@ -245,7 +314,7 @@ _osrc_review_head_landed() { # <lane> <head>
 
 _osrc_review_verdict_for() { # <lane> <head> -> verdict of a VALID (non-stale) review of exactly this head
   local p="$(_osrc_rv_item "$1-${2:0:7}")"
-  [ -f "$p" ] || return 0
+  _osrc_review_current "$p" "$1" "$2" || return 0
   if [ "$(jq -r '.verdict // ""' "$p")" = MERGE ]; then
     [ "$(jq -r '.review_scope // ""' "$p")" = full ] && [ "$(jq -r '.review_scope_head // ""' "$p")" = "$2" ] || return 0
   fi
@@ -264,13 +333,20 @@ _osrc_review_last_verdict_ts() { # <lane>
 
 _osrc_review_resolve() { # <id-or-unique-prefix> -> item id
   local want="$1" p n=0 hit=""
-  [ -f "$(_osrc_rv_item "$want")" ] && { printf '%s' "$want"; return 0; }
+  _osrc_review_current "$(_osrc_rv_item "$want")" && { printf '%s' "$want"; return 0; }
   for p in $(_osrc_review_items); do
     case "$(basename "$p" .json)" in "$want"*) n=$((n+1)); hit="$(basename "$p" .json)" ;; esac
   done
   # a bare lane id means its newest item
   if [ "$n" -ge 1 ]; then
-    [ "$n" -eq 1 ] || hit="$(ls -t "$OSRC_HOME"/review/items/"$want"-*.json 2>/dev/null | head -1 | xargs -n1 basename 2>/dev/null | sed 's/\.json$//')"
+    if [ "$n" -gt 1 ]; then
+      hit=""
+      for p in "$OSRC_HOME"/review/items/"$want"-*.json; do
+        _osrc_review_current "$p" "$want" || continue
+        if [ -z "$hit" ] || [ "$p" -nt "$(_osrc_rv_item "$hit")" ]; then hit="${p##*/}"; hit="${hit%.json}"; fi
+      done
+      [ -n "$hit" ] || return 1
+    fi
     printf '%s' "$hit"; return 0
   fi
   return 1
@@ -279,11 +355,20 @@ _osrc_review_resolve() { # <id-or-unique-prefix> -> item id
 # ---- verdict ingestion ----------------------------------------------------------------------
 # The stated-verdict parser lives in lib/review_sev.sh; load it when review.sh is sourced on its own.
 type _osrc_sev_verdict >/dev/null 2>&1 || . "$(dirname "${BASH_SOURCE[0]}")/review_sev.sh" 2>/dev/null || true
-# A verdict file is <item>.VERDICT whose first line is the stated verdict (lib/review_sev.sh):
+# The first line of the registration's verdict file is the stated verdict (lib/review_sev.sh):
 # "VERDICT: MERGE" | "VERDICT: CHANGES must-fix=<n> nit=<n> pre-existing=<n>" | "VERDICT: BLOCK".
 # Routing reads only that line. A malformed first line goes back to the REVIEWER once (the file is
 # moved to <item>.VERDICT.bad1 and .bad_verdicts=1); a second one parks the item in state needs-you.
 _osrc_review_ingest() {
+  local lk="$OSRC_HOME/review/.next.lock" rc=0
+  [ -d "$OSRC_HOME/review/items" ] || return 0
+  _osrc_lock "$lk" || return 1
+  _osrc_review_ingest_locked || rc=$?
+  _osrc_unlock "$lk" || return 1
+  return "$rc"
+}
+
+_osrc_review_ingest_locked() {
   local p id vf first raw v now settle age lane sv mf nit pre bad why
   now="$(_osrc_now)"; settle="${OSRC_VERDICT_SETTLE_SECS:-30}"
   for p in $(_osrc_review_items); do
@@ -299,7 +384,7 @@ _osrc_review_ingest() {
         continue ;;
       *) continue ;;
     esac
-    id="$(jq -r .id "$p")"; vf="$OSRC_HOME/review/$id.VERDICT"
+    id="$(jq -r .id "$p")"; vf="$(_osrc_review_verdict_path "$id")" || continue
     [ -s "$vf" ] || continue
     why="the first line is not a stated VERDICT line"
     if sv="$(_osrc_sev_verdict "$vf")"; then
@@ -360,7 +445,7 @@ _osrc_review_previous() { # <lane> <head> -> newest earlier verdict item with us
     case "$id" in ''|.*|*[!A-Za-z0-9._-]*) continue ;; esac
     [ "${#id}" -le 80 ] || continue
     findings="$(jq -r '.findings // ""' "$p")"
-    [ "$findings" = "$OSRC_HOME/review/$id.VERDICT" ] && [ -f "$findings" ] && [ ! -L "$findings" ] || continue
+    [ "$findings" = "$(_osrc_review_verdict_path "$id")" ] && [ -f "$findings" ] && [ ! -L "$findings" ] || continue
     ts="$(jq -r '.verdict_ts // 0' "$p")"; case "$ts" in ''|*[!0-9]*) continue ;; esac
     if [ "$ts" -ge "$best" ]; then best="$ts"; bestpath="$p"; fi
   done < <(_osrc_review_items)
@@ -372,7 +457,7 @@ _osrc_review_write_brief() { # <item-id> [final] -> writes review/<id>.md
   local p="$(_osrc_rv_item "$1")" out="$OSRC_HOME/review/$1.md" lane branch head url tr base brief vf fetch prev sha findings report session_root resolved scope=full final="${2:-}"
   lane="$(jq -r .lane "$p")"; branch="$(jq -r .branch "$p")"; head="$(jq -r .head "$p")"; url="$(jq -r .url "$p")"
   _osrc_id_ok "$lane" || return 1
-  tr="$(jq -r .transport "$p")"; base="$(jq -r .base "$p")"; brief="$(jq -r .brief "$p")"; vf="$OSRC_HOME/review/$1.VERDICT"
+  tr="$(jq -r .transport "$p")"; base="$(jq -r .base "$p")"; brief="$(jq -r .brief "$p")"; vf="$(_osrc_review_verdict_path "$1")" || return 1
   prev="$(_osrc_review_previous "$lane" "$head")" || prev=""
   [ "$(jq -r '.needs_final // false' "$p")" != true ] || final=final
   if [ -n "$prev" ] && [ "$final" != final ]; then scope=incremental; fi
@@ -498,7 +583,7 @@ osrc_review_events() {
         fi ;;
     esac
     if [ "$st" = inflight ] && [ "$(jq -r .invalid_first_line "$p")" != "" ] && _osrc_ev_due "$lane" "badverdict:$id" "$renotify"; then
-      _osrc_emit question "$lane" "verdict for $id is not usable: $(jq -r '.invalid_why // "malformed"' "$p") (first line: $(jq -r .invalid_first_line "$p")); back to the reviewer once, a second one goes to a person" "OUTSOURCERER_TMUX=$s $(_osrc_self) session send \"Rewrite $OSRC_HOME/review/$id.VERDICT ($(jq -r '.invalid_why // "malformed"' "$p" | sed 's/"//g')): $(_osrc_sev_format | sed 's/"//g'), with counts that match the findings\""
+      _osrc_emit question "$lane" "verdict for $id is not usable: $(jq -r '.invalid_why // "malformed"' "$p") (first line: $(jq -r .invalid_first_line "$p")); back to the reviewer once, a second one goes to a person" "OUTSOURCERER_TMUX=$s $(_osrc_self) session send \"Rewrite $(_osrc_review_verdict_path "$id") ($(jq -r '.invalid_why // "malformed"' "$p" | sed 's/"//g')): $(_osrc_sev_format | sed 's/"//g'), with counts that match the findings\""
     fi
     if [ "$st" = needs-you ] && _osrc_ev_due "$lane" "rvneedsyou:$id" "$renotify"; then
       _osrc_emit failed "$lane" "review $id: the reviewer wrote an unusable verdict twice (last: $(jq -r '.invalid_why // "malformed"' "$p")); needs a person, the verdict is not guessed" "$(_osrc_self) review show $id"
@@ -581,8 +666,12 @@ _osrc_review_queue_add() {
   if _osrc_review_enqueue "$id" "$head" "$brief" manual; then
     n=$(_osrc_review_count_queued)
     echo "queued $id-${head:0:7} (position $n of $n queued)"
-  else
+  elif [ -n "$(_osrc_review_item_state "$id" "$head")" ]; then
     echo "already queued or reviewed: $id-${head:0:7} (dedupe by lane + head sha). Use: review requeue $id-${head:0:7}"
+  else
+    unset _OSRC_RV_TRANSPORT _OSRC_RV_URL _OSRC_RV_BRANCH
+    echo "could not queue $id-${head:0:7}, retry review queue add" >&2
+    return 1
   fi
   unset _OSRC_RV_TRANSPORT _OSRC_RV_URL _OSRC_RV_BRANCH
 }
@@ -639,10 +728,10 @@ _osrc_review_next() {
   mkdir -p "$OSRC_HOME/review"; lk="$OSRC_HOME/review/.next.lock"
   _osrc_lock "$lk" || { echo "another review next is running" >&2; return 3; }
   now="$(_osrc_now)"
-  [ -n "$missing" ] || _osrc_review_ingest
+  [ -n "$missing" ] || _osrc_review_ingest_locked
   # oldest queued first (the items list is name-sorted, so order explicitly by enqueue time)
   for p in "$OSRC_HOME"/review/items/*.json; do
-    [ -f "$p" ] || continue
+    _osrc_review_current "$p" || continue
     case "$(jq -r .state "$p")" in
       inflight) inflight="$(jq -r .id "$p")"; continue ;;
       queued)
@@ -658,7 +747,7 @@ _osrc_review_next() {
     if [ -n "$chosen" ]; then _swarm_review_next_line "$chosen" "" 2>/dev/null || printf 'Review family: unknown'; echo; fi
     echo "$missing" >&2; return 2
   fi
-  if [ -n "$inflight" ]; then _osrc_unlock "$lk"; echo "one review in flight already: $inflight (never more than one). Verdict goes to $OSRC_HOME/review/$inflight.VERDICT"; return 3; fi
+  if [ -n "$inflight" ]; then _osrc_unlock "$lk"; echo "one review in flight already: $inflight (never more than one). Verdict goes to $(_osrc_review_verdict_path "$inflight")"; return 3; fi
   if [ -z "$chosen" ]; then _osrc_unlock "$lk"; echo "queue empty"; [ -z "$target" ] || return 1; return 0; fi
   # Probe before the idle check so a slow model lookup cannot age a clear screen.
   family_line="$(_swarm_review_next_line "$chosen" "$s" 2>/dev/null)" || family_line="Review family: unknown"
@@ -670,7 +759,7 @@ _osrc_review_next() {
   fi
   id="$(jq -r .id "$chosen")"
   brief="$(_osrc_review_write_brief "$id" "$final" "$family_line")" || { _osrc_unlock "$lk"; echo "could not write the review brief" >&2; return 1; }
-  vf="$OSRC_HOME/review/$id.VERDICT"; rm -f "$vf"
+  vf="$(_osrc_review_verdict_path "$id")" || { _osrc_unlock "$lk"; return 1; }; rm -f "$vf"
   msg="Review request $id: read $brief and follow it. Write your verdict to $vf ($(_osrc_sev_format | sed 's/"//g')). One review at a time."
   if _osrc_review_send "$s" "$msg"; then
     _osrc_jq_set "$chosen" --argjson now "$now" '.state="inflight" | .sent_ts=$now' || { _osrc_unlock "$lk"; return 1; }
@@ -706,7 +795,8 @@ _osrc_review_show() {
   local i p; i="$(_osrc_review_resolve "${1:-}")" || die "review show <item>"
   p="$(_osrc_rv_item "$i")"; _osrc_review_ingest
   jq . "$p"
-  [ -f "$OSRC_HOME/review/$i.VERDICT" ] && { echo "--- verdict file ---"; cat "$OSRC_HOME/review/$i.VERDICT"; }
+  local vf; vf="$(_osrc_review_verdict_path "$i")" || return 1
+  [ -f "$vf" ] && { echo "--- verdict file ---"; cat "$vf"; }
   [ "$(jq -r .stale "$p")" != true ] || echo "NOTE: STALE. The lane moved to $(jq -r .stale_by "$p"); this verdict is for $(jq -r .head "$p") only."
   return 0
 }

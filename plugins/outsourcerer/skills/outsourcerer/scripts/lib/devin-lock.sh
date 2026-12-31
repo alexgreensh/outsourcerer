@@ -61,6 +61,11 @@ _osrc_guarded_mutex_acquire() {
         if _devin_pid_gone "$p"; then rm -f "$ticket" 2>/dev/null; else busy=1; fi
       done
       if [ "$busy" = 0 ] && _devin_lock_debris "$mx"; then
+        # The empty lane directory belongs to this mutex generation. Retire it
+        # while the reaper still excludes contenders and can prove who died.
+        if [ "${2:-}" = lane ] && _devin_pid_gone "$(cat "$mx/pid" 2>/dev/null)"; then
+          rmdir "$1" 2>/dev/null || true
+        fi
         dead="$mx.dead.$owner.$RANDOM"
         if mv "$mx" "$dead" 2>/dev/null; then
           if _devin_lock_debris "$dead"; then

@@ -34,13 +34,9 @@ _osrc_hub_repo_name() {
   return 0
 }
 
-# _osrc_hub_review_items -> every readable review record, one per line. One jq for all of them; only when a
-# record cannot be read, one each, so it does not hide the others.
+# Only review items for the current registration may feed either export path.
 _osrc_hub_review_items() {
-  local f out; set -- "$OSRC_HOME"/review/items/*.json
-  [ -e "$1" ] || return 0
-  out="$(jq -c objects "$@" 2>/dev/null)" || out="$(for f in "$@"; do jq -c objects "$f" 2>/dev/null; done)"
-  printf '%s\n' "$out"
+  _osrc_review_items json
 }
 
 # _osrc_hub_review_map -> jq program fragment: lane -> latest valid verdict.

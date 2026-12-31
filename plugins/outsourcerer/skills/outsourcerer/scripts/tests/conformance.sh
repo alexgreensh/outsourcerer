@@ -130,6 +130,7 @@ _ALL_SUITES="$_ALL_SUITES test_hermetic_disk_home" # every launch home writes di
 _ALL_SUITES="$_ALL_SUITES test_spend_r2"  # live-test round 2: loop/fanout/supervise/receipt/case/factory consent
 _ALL_SUITES="$_ALL_SUITES test_spend_attack"        # attack every launch path; assert on launched argv
 _ALL_SUITES="$_ALL_SUITES test_remote_review"
+_ALL_SUITES="$_ALL_SUITES test_lane_recovery"
 _ALL_SUITES="$_ALL_SUITES test_require_interactive"
 _ALL_SUITES="$_ALL_SUITES test_session_send_verify"
 _ALL_SUITES="$_ALL_SUITES test_session_control"

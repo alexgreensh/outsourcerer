@@ -223,6 +223,12 @@ def check(doc, scripts):
         code = written(name, files)
         if name == "sweep" and start != "off":
             problems.append("sweep: a missing switch must start off")
+        # A crash after saving a pass leaves the check in the same state.
+        # Reachability alone cannot detect a missing recovery transition.
+        if name == "remote_check" and not any(
+                src == dst == "done" and owner.strip("`") == "_osrc_lane_review_pass"
+                for src, _, dst, owner in table):
+            problems.append("remote_check: missing retry after a saved pass")
         owners = functions.copy()
         for path in files:
             if path.suffix in JS_EXT:

@@ -49,7 +49,7 @@ _swarm_job_review() {
   IFS=$'\037' read -r branch head < <(_osrc_jq_text -r '[.branch, .head_sha] | map(strings) | select(length==2) | join("\u001f")' "$file" 2>/dev/null) || return 1
   case "$head" in ''|*[!a-fA-F0-9]*) return 1 ;; esac
   item="$OSRC_HOME/review/items/${branch//\//-}-${head:0:7}.json"
-  [ -f "$item" ] || return 1
+  _osrc_review_current "$item" "${branch//\//-}" "$head" || return 1
   jq -ce --arg h "$head" --arg b "$branch" '
     select(.head==$h and .branch==$b and .source=="manual" and .stale!=true)
     | {builder_family,reviewer_family,review_family}' "$item"
@@ -75,7 +75,7 @@ _swarm_hub_note() {
   _osrc_id_ok "$id" || return 0
   if [ -n "$head" ]; then
     item="$OSRC_HOME/review/items/$id-${head:0:7}.json"
-    if [ -f "$item" ]; then
+    if _osrc_review_current "$item" "$id" "$head"; then
       fact="$(_osrc_jq_text -r --arg h "$head" --arg id "$id" 'select(.lane==$id and .head==$h and .stale!=true) | .review_family // "unknown"' "$item")"
     fi
   else
