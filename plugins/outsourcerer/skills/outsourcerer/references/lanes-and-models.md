@@ -531,6 +531,19 @@ once per process and each distinct model name is matched once.
 Not covered: the `image` subcommand's automatic backend pick (image-only models; `image -m X` is
 refused like any -m), and `OSRC_MODEL_DENYLIST` (the older exact-id org denylist, still honored alongside).
 
+## Keep a Claude account for the main session
+
+Run `outsourcerer accounts protect default` or use a name from `outsourcerer accounts`.
+The listing shows the protected name. Use `accounts protect off` to clear it.
+Removing that account clears the setting too.
+
+New automatic Claude lanes use another eligible subscription first. The protected
+account can run a lane if it is the only eligible subscription, or if it has **more
+than 15% left** and every alternative has **10% or less**. The tighter available
+five-hour or weekly reading decides. A missing reading cannot prove either threshold
+or satisfy a cap on that window. Protection never authorizes payment.
+`--account <name>` overrides the order. Billing and cap checks still apply.
+
 ## Plan limits and cross-harness failover
 
 Every subscription harness eventually refuses work because *its own* plan window is spent: Devin's

@@ -9,10 +9,9 @@
 # State: $OSRC_HOME/remote/<id>.json (one file per lane, written atomically). A lane is READY when
 # the branch tip's commit SUBJECT carries the marker word (default READY) at its start or end, or the
 # tip commit ADDED/CHANGED a root file <MARKER> / <id>.<MARKER> (a file committed earlier does not
-# count, so later WIP pushes are not READY). Every poll is ONE network call (git ls-remote, or one
-# `gh api .../commits/<branch>`), bounded by OSRC_NET_TIMEOUT (20s); more calls happen only when the
-# head moved. Per-lane rate limit OSRC_REMOTE_POLL_SECS (default 60). Registered in the shared owner
-# registry via _owner_record.
+# count, so later WIP pushes are not READY). Polls normally read one ref or commit. GitHub polls
+# share a cached allowance across lanes. Per-lane rate limit OSRC_REMOTE_POLL_SECS (default 60).
+# Registered in the shared owner registry via _owner_record.
 #
 # Contract (CONTRACT.md): osrc_remote_state <id> -> live|ready|done|failed|gone (cache only, no
 # network); osrc_remote_events -> EVENT/NEXT line pairs, never blocks. Review queue: lib/review.sh.
@@ -23,6 +22,7 @@
 declare -F _osrc_atomic_mkdir >/dev/null || . "$(dirname "${BASH_SOURCE[0]}")/atomic-claim.sh"
 declare -F _osrc_guarded_mutex_acquire >/dev/null || . "$(dirname "${BASH_SOURCE[0]}")/devin-lock.sh"
 declare -F _osrc_checks_safe >/dev/null || . "$(dirname "${BASH_SOURCE[0]}")/lane-files.sh"
+_osrc_gh_budget="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/github_budget.py"
 
 _osrc_now() { if [ -n "${OSRC_NOW:-}" ]; then printf '%s' "$OSRC_NOW"; else date +%s; fi; }
 _osrc_mins() { # <minutes> -> seconds
@@ -117,7 +117,7 @@ while True:
 PY
 }
 
-# Every network call (git ls-remote, gh api, git fetch) goes through this: argv run directly in its own
+# Git network calls (ls-remote, fetch) go through this: argv run directly in their own
 # process group, killed after OSRC_NET_TIMEOUT seconds (default 20), rc 124 + "timed out" on stderr.
 # A hung connection must not hold the lane lock or block osrc_remote_events.
 _osrc_net() { # <command> [args...]
@@ -192,7 +192,7 @@ _osrc_lane_cache() { # <id> <lane-json>
 # ---- gh error classes --------------------------------------------------------------------------
 _osrc_gh_err_kind() { # <stderr-text> -> auth|rate|missing|net
   case "$1" in
-    *"rate limit"*|*"API rate"*|*"secondary rate"*|*"abuse detection"*) printf rate ;;
+    *"rate limit"*|*"API rate"*|*"secondary rate"*|*"abuse detection"*|*"HTTP 429"*) printf rate ;;
     *"HTTP 401"*|*"Bad credentials"*|*"gh auth login"*|*"authentication"*|*"not logged"*|*"HTTP 403"*) printf auth ;;
     *"HTTP 404"*|*"Not Found"*|*"HTTP 422"*|*"No commit found"*) printf missing ;;   # gh answers 422 for a branch that does not exist yet
     *) printf net ;;
@@ -200,11 +200,14 @@ _osrc_gh_err_kind() { # <stderr-text> -> auth|rate|missing|net
 }
 
 # ---- poll --------------------------------------------------------------------------------------
-# _osrc_lane_poll <id> [force]: refresh one lane. At most one network call unless the head moved. A
-# finished background check is collected on EVERY call (cheap, no network); only the network part is
-# rate limited.
+_osrc_gh_read() { # <lane> <mode> <now> <gh api args...>, 75 leaves the poll pending
+  local id="$1" mode="$2" now="$3"; shift 3
+  python3 -I "$_osrc_gh_budget" "$OSRC_HOME" "$id" "$mode" "$now" "${OSRC_REMOTE_POLL_SECS:-60}" "${OSRC_NET_TIMEOUT:-20}" "$@"
+}
+
+# _osrc_lane_poll <id> [force]: collect finished checks even when the network read must wait.
 _osrc_lane_poll() {
-  local id="$1" force="${2:-}" f now poll last lk
+  local id="$1" force="${2:-}" f now poll last lk rc=0
   _osrc_cwd_safe
   f="$(_osrc_lane_json "$id")"; [ -f "$f" ] || return 1
   lk="$OSRC_HOME/remote/$id.lock"
@@ -213,14 +216,32 @@ _osrc_lane_poll() {
   now="$(_osrc_now)"; poll="${OSRC_REMOTE_POLL_SECS:-60}"
   _osrc_lane_check_collect "$id" "$f" "$now"
   last="$(jq -r '.last_poll_ts // 0' "$f")"
-  if [ -n "$force" ] || [ $(( now - last )) -ge "$poll" ]; then _osrc_lane_poll_locked "$id" "$f" "$now"; fi
+  if [ -n "$force" ] || [ $(( now - last )) -ge "$poll" ]; then
+    _osrc_lane_poll_locked "$id" "$f" "$now" "${force:-background}" || rc=$?
+  fi
   _osrc_unlock "$lk"
+  # Only the event loop needs to distinguish deferral from a successful poll.
+  if [ "$rc" = 75 ] && [ "${3:-}" = events ]; then return 75; fi
   return 0
 }
 
-_osrc_lane_poll_locked() { # <id> <json> <now>
+_osrc_lane_poll_ok() { # <lane> <json> <now> <head> <branch> <source>
+  local id="$1" f="$2" now="$3" head="$4" branch="$5"
+  [ "$(jq -r '.head_src // ""' "$f")" = "$6" ] || _osrc_jq_set "$f" --arg s "$6" '.head_src=$s'
+  _osrc_jq_set "$f" --argjson now "$now" '.last_poll_ts=$now | .last_ok_ts=$now | .err_count=0 | .err_kind="" | .err_msg=""'
+  rm -f "$OSRC_HOME/remote/.ev/$id"/pollfail* 2>/dev/null
+  if [ -n "$head" ]; then
+    _osrc_jq_set "$f" --arg pb "$branch" '.branch_deleted=false | .seen_branch=true | .poll_branch=$pb'
+  elif [ "$(jq -r '.seen_branch' "$f")" = true ]; then
+    _osrc_jq_set "$f" '.branch_deleted=true'
+  fi
+}
+
+_osrc_lane_poll_locked() { # <id> <json> <now> [background|force]
   local id="$1" f="$2" now="$3" transport branch url prev head="" msg="" err="" out rc=0 kind="" ready=false
   local marker names cache sha7
+  local mode=interactive
+  [ "${4:-}" != background ] || mode=turn
   transport="$(jq -r '.transport' "$f")"; branch="$(jq -r '.branch' "$f")"; url="$(jq -r '.url' "$f")"
   prev="$(jq -r '.head // ""' "$f")"; marker="$(jq -r '.ready_marker' "$f")"
   names=""
@@ -229,8 +250,10 @@ _osrc_lane_poll_locked() { # <id> <json> <now>
   head=""; msg=""; names=""; rc=0
   if [ "$transport" = gh ]; then
     have gh || { _osrc_lane_poll_err "$id" "$f" "$now" auth "gh CLI not installed or not on PATH"; return 0; }
-    out="$(_osrc_net gh api "repos/$url/commits/$branch" 2>"$f.err")" || rc=$?
+    out="$(_osrc_gh_read "$id" "$mode" "$now" "repos/$url/commits/$branch" 2>"$f.err")" || rc=$?
     err="$(cat "$f.err" 2>/dev/null)"; rm -f "$f.err"
+    [ "$rc" != 75 ] || return 75
+    [ "$mode" != turn ] || mode=follow
     if [ "$rc" -ne 0 ]; then
       kind="$(_osrc_gh_err_kind "$err")"
       if [ "$kind" = missing ]; then head=""; rc=0; else _osrc_lane_poll_err "$id" "$f" "$now" "$kind" "$err"; return 0; fi
@@ -251,7 +274,7 @@ _osrc_lane_poll_locked() { # <id> <json> <now>
   # Claude cloud sessions sometimes push only to their own claude/<id>-<suffix> branch: when the
   # lane branch is absent, look for that one and follow it (a READY marker there counts).
   if [ -z "$head" ] && [ "$pass" = 1 ]; then
-    pass=2; branch="$(_osrc_lane_alt_branch "$id" "$f" "$transport" "$url" "$lsout")"
+    pass=2; branch="$(_osrc_lane_alt_branch "$id" "$f" "$transport" "$url" "$lsout" "$mode" "$now")" || return 75
     # a lane branch seen before and now gone is "deleted", not a cue to adopt another branch
     [ "$(jq -r '.seen_branch' "$f")" != true ] || [ "$branch" = "$(jq -r '.poll_branch // ""' "$f")" ] || branch=""
     [ -n "$branch" ] && [ "$branch" != "$prim" ] && continue
@@ -264,19 +287,11 @@ _osrc_lane_poll_locked() { # <id> <json> <now>
   if type _osrc_lane_local_tip >/dev/null 2>&1 && ltip="$(_osrc_lane_local_tip "$f" "$prim" "$head")"; then
     head="$ltip"; branch="$prim"; transport=git
   fi
-  [ "$(jq -r '.head_src // ""' "$f")" = "${ltip:+local}" ] || _osrc_jq_set "$f" --arg s "${ltip:+local}" '.head_src=$s'
-  # success path: clear error state, record the poll
-  _osrc_jq_set "$f" --argjson now "$now" '.last_poll_ts=$now | .last_ok_ts=$now | .err_count=0 | .err_kind="" | .err_msg=""'
-  rm -f "$OSRC_HOME/remote/.ev/$id"/pollfail* 2>/dev/null   # a later failure is a new episode: report it again
-  if [ -z "$head" ]; then
-    # branch absent: only a failure if we had seen it before (deleted), otherwise not pushed yet
-    if [ "$(jq -r '.seen_branch' "$f")" = true ]; then
-      _osrc_jq_set "$f" '.branch_deleted=true'
-    fi
-    return 0
+  # A new GitHub head is pending until its tree and RESULT reads have a turn.
+  if [ "$transport" != gh ] || [ -z "$head" ] || [ "$head" = "$prev" ]; then
+    _osrc_lane_poll_ok "$id" "$f" "$now" "$head" "$branch" "${ltip:+local}"
   fi
-  _osrc_jq_set "$f" --arg pb "$branch" '.branch_deleted=false | .seen_branch=true | .poll_branch=$pb'
-  [ "$head" != "$prev" ] || return 0
+  [ -n "$head" ] && [ "$head" != "$prev" ] || return 0
 
   # head moved: find the commit message and READY evidence for the NEW tip
   if [ "$transport" != gh ]; then
@@ -294,7 +309,8 @@ _osrc_lane_poll_locked() { # <id> <json> <now>
   # review like any READY tip, so it is neither stalled nor left with nobody woken.
   local tree=""
   if [ "$ready" != true ] && grep -qxF -e "$id.READY" -e "$id.RESULT" <<<"$names"; then
-    if [ "$transport" = gh ]; then tree="$(_osrc_net gh api "repos/$url/git/trees/$head" --jq '.tree[].path' 2>/dev/null)"
+    if [ "$transport" = gh ]; then
+      tree="$(_osrc_gh_read "$id" "$mode" "$now" "repos/$url/git/trees/$head" --jq '.tree[].path' 2>/dev/null)" || { [ "$?" != 75 ] || return 75; }
     else tree="$(git --git-dir="$cache" ls-tree --name-only "$head" 2>/dev/null)"; fi
     grep -qxF "$id.READY" <<<"$tree" && grep -qxF "$id.RESULT" <<<"$tree" && ready=true
   fi
@@ -303,11 +319,13 @@ _osrc_lane_poll_locked() { # <id> <json> <now>
   # heads are rare, so this is one extra call per hand-in. A missing RESULT reads as no rc.
   local rrc=""
   if [ "$ready" = true ]; then
-    if [ "$transport" = gh ]; then rrc="$(_osrc_net gh api -H 'Accept: application/vnd.github.raw' "repos/$url/contents/$id.RESULT?ref=$head" 2>/dev/null)"
+    if [ "$transport" = gh ]; then
+      rrc="$(_osrc_gh_read "$id" "$mode" "$now" -H 'Accept: application/vnd.github.raw' "repos/$url/contents/$id.RESULT?ref=$head" 2>/dev/null)" || { [ "$?" != 75 ] || return 75; }
     else rrc="$(git --git-dir="$cache" show "$head:$id.RESULT" 2>/dev/null)"; fi
     rrc="$(sed -n '2s/^rc=\([0-9][0-9]*\).*/\1/p' <<<"$rrc")"
     if [ -z "$rrc" ] || [ "$rrc" -eq 0 ] 2>/dev/null; then rrc=""; else ready=false; fi
   fi
+  [ "$transport" != gh ] || _osrc_lane_poll_ok "$id" "$f" "$now" "$head" "$branch" ""
   sha7="${head:0:7}"
   _osrc_jq_set "$f" --arg head "$head" --arg msg "$(printf '%s' "$msg" | head -1 | cut -c1-160)" \
     --argjson now "$now" --argjson ready "$ready" --arg rrc "$rrc" \
@@ -341,7 +359,11 @@ _osrc_lane_alt_branch() {
   case "$pb" in claude/*) printf '%s' "$pb"; return 0 ;; esac
   logc="$(grep -oE "claude/$id-[A-Za-z0-9._-]+" "$OSRC_HOME/cloud/$id.launch.log" 2>/dev/null | tail -1)"; logc="${logc%.}"
   if [ "$transport" = gh ]; then
-    ! have gh || remote="$(_osrc_net gh api "repos/$url/git/matching-refs/heads/claude/$id-" 2>/dev/null | jq -r '.[].ref' 2>/dev/null)"
+    local refs=""
+    if have gh; then
+      refs="$(_osrc_gh_read "$id" "${6:-interactive}" "${7:-$(_osrc_now)}" "repos/$url/git/matching-refs/heads/claude/$id-" 2>/dev/null)" || { [ "$?" != 75 ] || return 75; }
+      remote="$(jq -r '.[].ref' <<<"$refs" 2>/dev/null)" || remote=""
+    fi
   else
     remote="$(printf '%s\n' "$lsout" | awk '{print $2}')"
   fi
@@ -595,19 +617,23 @@ _osrc_remote_ids() { local p; for p in "$OSRC_HOME"/remote/*.json; do [ -f "$p" 
 osrc_remote_events() {
   have jq || return 0
   _osrc_cwd_safe
-  local id f now stall renotify head sha7 st last_move vts errn errk
+  local id f now stall renotify head sha7 st last_move vts errn errk poll_rc
   now="$(_osrc_now)"
   stall="$(_osrc_mins "${OSRC_REMOTE_STALL:-90}")"
   renotify="$(_osrc_mins "${OSRC_RENOTIFY_MIN:-15}")"
   for id in $(_osrc_remote_ids); do
     f="$(_osrc_lane_json "$id")"
+    poll_rc=0
     _osrc_remote_rec_or_say "$id" "$f" "$renotify" || continue
     # Throttled and no check result to collect: the poll would only take and drop its lock.
     case "$_RR_lastpoll" in ''|*[!0-9]*) _RR_lastpoll=0 ;; esac
     if [ $(( now - _RR_lastpoll )) -lt "${OSRC_REMOTE_POLL_SECS:-60}" ] && [ "$_RR_cstate" != running ] &&
        { [ "$_RR_cstate" != done ] || [ "$_RR_crc" != 0 ] || [ "$_RR_chead" != "$_RR_head" ] ||
          [ -n "$(_osrc_review_item_state "$id" "$_RR_head")" ]; }; then :
-    else _osrc_lane_poll "$id" || true; _osrc_remote_rec_or_say "$id" "$f" "$renotify" || continue; fi
+    else
+      _osrc_lane_poll "$id" "" events || poll_rc=$?
+      _osrc_remote_rec_or_say "$id" "$f" "$renotify" || continue
+    fi
     head="$_RR_head"; sha7="${head:0:7}"
     # poll trouble: auth / rate limit / lost cwd at once, anything else after N consecutive failures;
     # once per reason per failure episode (a good poll clears the keys)
@@ -642,6 +668,8 @@ osrc_remote_events() {
            fi ;;
       esac
     fi
+    # A deferred poll cannot establish that a branch is still missing or stalled.
+    [ "$poll_rc" != 75 ] || continue
     # A lane that has not pushed: "never started" (failed) only when the launch reported no session.
     # Cloud lanes often push only when done, so a lane whose launch reported a session is `stalled`,
     # not failed, and says so again every stall interval: nothing here checks that the session lives.

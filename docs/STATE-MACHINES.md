@@ -583,6 +583,20 @@ keeps other heavy jobs out until exit.
 | running | nonzero exit or signal | failed | `_osrc_load_exec` |
 | running | exit 137 under memory pressure, raise next estimate without retry | memory_kill | `_osrc_load_exec` |
 
+## Protected Claude account
+
+The reserve changes automatic subscription order after billing and caps. A missing
+account cannot compete. Explicit selection still goes through the usual checks.
+
+<!-- machine: account_reserve; files: lib/budget_store.py; start: off; final: off -->
+
+| From | Event | To | Code |
+|---|---|---|---|
+| off | Select a known account | protected | `reserve` |
+| protected | Replace the selected name | protected | `reserve` |
+| protected | Disable protection or remove that name | off | `reserve` |
+| protected | Invalid name or failed replacement keeps the previous file | protected | `cmd_accounts` |
+
 ## Plan allowance
 
 Each sample uses the freshest available windows. An account reports the same thresholds.
@@ -1000,6 +1014,39 @@ One start holds an id at a time: `cloud/<id>.starting` names the process that ho
 | orphan | Retry refused even if the warning is damaged | orphan | `_cloudrun_start` |
 | orphan | Person checks dashboard and clears note before retry | absent | `_cloudrun_orphans` |
 | registered | Same id exists, including damaged lane file, refuse duplicate | registered | `_cloudrun_start` |
+
+## GitHub allowance reading
+
+A host and sign-in share one file. Under its lock, a reader refreshes the numbers
+and books its call before releasing the lock. A crash can lose a booked call.
+
+<!-- machine: github_reading; files: lib/github_budget.py; start: missing; final: ; derived: missing -->
+
+| From | Event | To | Code |
+|---|---|---|---|
+| missing | First probe succeeds | fresh | `refresh` |
+| missing | Probe fails, permit one diagnostic turn | retry | `refresh` |
+| fresh | Reset or five minutes elapsed, new reading succeeds | fresh | `refresh` |
+| fresh | Record is corrupt | missing | `load` |
+| fresh | Refresh fails | retry | `refresh` |
+| fresh | GitHub rate limits a read | retry | `main` |
+| retry | New reading after a minute or reset, whichever comes first | fresh | `refresh` |
+| retry | Probe still fails | retry | `refresh` |
+
+## GitHub poll order
+
+The queue survives a refresh. A deferred commit read leaves the last poll and
+error count alone. A deferred follow-up leaves the new head pending for retry.
+
+<!-- machine: github_turn; files: lib/github_budget.py; start: idle; final: idle expired -->
+
+| From | Event | To | Code |
+|---|---|---|---|
+| idle | Background poll becomes due | queued | `take` |
+| queued | Earlier waiter, pacing delay or reserved calls only | queued | `take` |
+| queued | First in line with room or a manual poll | idle | `take` |
+| queued | Lane removed or no longer polling | expired | `admit` |
+| expired | Lane polls again | queued | `take` |
 
 ## Remote lane
 

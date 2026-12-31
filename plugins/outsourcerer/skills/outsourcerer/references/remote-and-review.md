@@ -18,10 +18,20 @@ lane ls | show <id> | poll [id] | rm <id> | events
   not). Or the tip commit ADDED or CHANGED a root file `READY` / `<id>.READY`; a file committed
   earlier does not count, so WIP pushes after a review are not READY. `--ready SHIPPED` swaps the
   word. A push that is not READY is progress: no event, but it resets the stall clock.
-- **Polling** is one network call per lane per poll (`git ls-remote`, or one
+- **Polling** normally reads one branch per lane (`git ls-remote`, or one
   `gh api repos/o/n/commits/<branch>` for `owner/name`), at most every `OSRC_REMOTE_POLL_SECS` (60).
   A moved head costs a branch fetch into `remote/<id>.git` (git transport only). Every network call is
   killed after `OSRC_NET_TIMEOUT` (20 s), so a hung connection cannot stall `osrc_remote_events`.
+- **GitHub background polls share one allowance per host and sign-in.** The watcher
+  spreads calls over the time to reset, keeps the last 1% (rounded up, at least one)
+  for manual reads and serves waiting lanes in order. `lane poll <id>` can use the
+  reserve. GitHub's own limits still apply. Branch discovery, tree and RESULT reads
+  also count. A removed lane leaves the queue, as does an inactive waiter after
+  five minutes or two poll intervals, whichever is longer.
+  A hashed key under `$OSRC_HOME/github-allowance/` identifies the local gh login
+  or environment credential. A free `gh api rate_limit` call refreshes the reading
+  after five minutes or at reset. The probe takes at most three seconds. On failure
+  it retries after a minute. With no prior reading one lane can still report errors.
 - `lane add` registers the lane in the shared owner registry (`_owner_record`), so the stop-guard can
   see it. `osrc_remote_state <id>` prints `live|ready|done|failed|gone` from cache, no network.
   Adding, removing and polling a lane share one lock. A busy add or remove can be retried.

@@ -4,6 +4,8 @@ All notable changes to the Outsourcerer plugin are documented here.
 
 ## Unreleased
 
+- **You can keep your main Claude account in reserve.** Use `accounts protect <name>`. Automatic lanes use it only as the sole eligible subscription or when it has more than 15% left and every other eligible subscription has 10% or less.
+- **GitHub watchers share their allowance and keep calls for manual polls.** Busy lanes wait their turn and resume automatically after reset.
 - **A stuck notification command is really stopped.** One that ignored the stop signal kept running in the background.
 - **A missing plan base stops the worker before launch.** The error names the branch. Only a plan without a named base can start from HEAD.
 - **Report-only tasks refuse write access.** A flow stage with `edit` or `yolo` and no shape gets its own worktree.
