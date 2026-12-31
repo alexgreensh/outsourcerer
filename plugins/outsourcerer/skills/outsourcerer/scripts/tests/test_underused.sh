@@ -47,6 +47,31 @@ err="$( _wake_on_finish_hint job-a2 "1. only one thing
 err="$( _wake_on_finish_hint job-review "$BRIEF
 End with VERDICT: SHIP or DO NOT SHIP." 2>&1 >/dev/null )"
 ! grep -q 'FAN OUT' <<<"$err" && [ ! -f "$OSRC_HOME/splits/job-review.tasks" ] && ok "a review that ends in one verdict is not split" || bad "review nudge: $err"
+# Bullets that describe the job (rules, proof, files, examples in a code block) are not jobs.
+RULED='## Rules for this lane
+- Work only in this folder.
+- Do not push.
+- Commit when green.
+## Build
+1. the search command
+2. the coverage check
+## Proof
+- empty input
+- broken input
+**Files you own:**
+- lib/a.sh
+- lib/b.sh
+```
+- an example line
+```'
+err="$( _wake_on_finish_hint job-ruled "$RULED" 2>&1 >/dev/null )"
+! grep -q 'FAN OUT' <<<"$err" && [ ! -f "$OSRC_HOME/splits/job-ruled.tasks" ] && ok "rules, checks, files and examples are not counted as jobs" || bad "ruled brief: $err"
+err="$( _wake_on_finish_hint job-ruled3 "$RULED
+## Also build
+- the cost line
+- the export
+- do not touch the parser" 2>&1 >/dev/null )"
+grep -q 'got 4 independent deliverables (of 4' <<<"$err" && ! grep -qE 'push|lib/a|empty input|parser' "$OSRC_HOME/splits/job-ruled3.tasks" && ok "the real jobs around them still are" || bad "ruled brief with 4 jobs: $err"
 printf '%s\n' "$BRIEF" > "$TMP/brief.md"
 err="$( _wake_on_finish_hint job-a3 --prompt-file "$TMP/brief.md" 2>&1 >/dev/null )"
 grep -q 'FAN OUT: this one lane got 4' <<<"$err" && ok "a brief passed as a file path is read" || bad "brief file: $err"

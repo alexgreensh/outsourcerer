@@ -13,12 +13,22 @@
 
 # _osrc_fo_items <brief> -> one top-level list item per line ("1. x", "2) x", "- x", "* x" at column 0),
 # prefixed "dep<TAB>" when the item reads as depending on the one before (then/after/once/finally/
-# using the/from step), else "ind<TAB>". Nested (indented) items are part of their parent.
+# using the/from step), else "ind<TAB>". Nested (indented) items are part of their parent. Items that
+# describe the job are left out: those under a heading such as Rules, Proof, Files or Context (a # line,
+# or a line that ends with a colon), those in a code block, and those that only forbid something.
 _osrc_fo_items() {
   printf '%s\n' "$1" | awk '
+    /^(```|~~~)/ { code = !code; next }
+    code { next }
+    /^#+[ \t]/ || /^[^-*0-9 \t].*:[*_]*[ \t]*$/ || /^\*\*.*:?\*\*:?[ \t]*$/ {
+      h = tolower($0); gsub(/^[#*_ \t]+|[:*_ \t]+$/, "", h)
+      about = (h ~ /^((ground|house|hard|the) )?(rules?|constraints?|limits?|guardrails?|proofs?|tests?|testing|checks?|verif[a-z]*|acceptance|done( when)?|definition of done|files?|scope|out of scope|non-goals?|context|background|prior art|notes?|evidence|examples?|references?|output|report|format|do not|never)([^a-z]|$)/)
+      next
+    }
+    about { next }
     /^([0-9]+[.)]|[-*])[ \t]+[^ \t]/ {
       t = $0; sub(/^([0-9]+[.)]|[-*])[ \t]+/, "", t); gsub(/\|/, "/", t); gsub(/\t/, " ", t)
-      l = tolower(t)
+      l = tolower(t); if (l ~ /^(do not|don.t|never|avoid) /) next
       dep = (l ~ /^(then|after|once|finally|next)[ ,]/ || l ~ /(using the (result|output)|from step|the above|previous step)/)
       printf "%s\t%s\n", (dep && n > 0 ? "dep" : "ind"), substr(t, 1, 300); n++
     }'
