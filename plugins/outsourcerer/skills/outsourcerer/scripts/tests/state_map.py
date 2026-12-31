@@ -41,6 +41,10 @@ WRITES = {
     "inbox": r'\$1\.(read)\b',
     "screen": r'(?:_osrc_scr_set |OSRC_SCR_STATE=)' + WORD,
     "allowance": r'\bstate=' + WORD,
+    "account_reserve": r'(?P<off>name = "off")|(?P<protected>replace\(path, name\))',
+    "github_turn": (r'(?P<queued>queue\[lane\] = now)|(?P<idle>del queue\[lane\])'
+                    r'|(?P<expired>del queue\[first\])'),
+    "github_reading": r'(?P<fresh>data\.update\(rate, read_at=now)|(?P<retry>data\["retry"\] = now \+ RETRY|retry=retry)',
     "park": r'_posture_set "\$lane" "(down)"',
     "limit_claim": r'_osrc_limit_take ' + WORD + r'|\.step="' + WORD + '"',
     "disk_pause": (r'\.(resuming)\.|_osrc_disk_keepalive "\$jd" "(paused)\b'

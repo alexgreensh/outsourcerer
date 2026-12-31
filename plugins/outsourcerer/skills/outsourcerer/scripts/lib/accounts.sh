@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Claude account helpers. Credential files are never opened by these functions.
+. "$(dirname "${BASH_SOURCE[0]}")/account-reserve.sh"
 
 _osrc_account_name_valid() {
   case "${1:-}" in ''|.|..|*[!A-Za-z0-9_.-]*) return 1 ;; *) return 0 ;; esac
@@ -100,6 +101,7 @@ cmd_accounts() {
   case "$action" in
     list|ls)
       [ "$#" -le 1 ] || die "usage: accounts [list]"
+      printf 'Protected account: %s\n' "$(_osrc_reserve_read)"
       printf 'ACCOUNT\tWEEKLY LEFT\t5H LEFT\tBILLING\tCONFIG DIR\n'
       while IFS=$'\t' read -r name dir; do
         usage="$(_osrc_account_usage "$dir")" || usage='|'
@@ -110,6 +112,15 @@ cmd_accounts() {
       done <<EOF
 $(_osrc_accounts)
 EOF
+      ;;
+    protect)
+      [ "$#" -eq 2 ] || die "usage: accounts protect <name>|off"
+      if [ "$2" != off ]; then
+        dir="$(_osrc_account_dir "$2")" || die "accounts: unknown name"
+        [ "$2" = default ] || [ -d "$dir" ] || die "accounts: missing directory"
+      fi
+      _osrc_reserve_write set "$2"
+      printf 'Protected account: %s\n' "$2"
       ;;
     check)
       [ "$#" -eq 2 ] || die "usage: accounts check <name>"
@@ -146,11 +157,14 @@ EOF
       tmp="$OSRC_HOME/.claude-accounts.$$"
       ( umask 077; [ ! -f "$file" ] || awk -F '\t' -v n="$name" '$1!=n' "$file"; [ "$action" != add ] || printf '%s\t%s\n' "$name" "$dir" ) > "$tmp" || { [ "$action" != add ] || _osrc_account_links_remove "$name" "$dir"; die "accounts: cannot update registry"; }
       mv -f "$tmp" "$file" || { rm -f "$tmp"; [ "$action" != add ] || _osrc_account_links_remove "$name" "$dir"; die "accounts: cannot update registry"; }
-      if [ "$action" = rm ]; then _osrc_account_links_remove "$name" "$dir"; fi
+      if [ "$action" = rm ]; then
+        _osrc_account_links_remove "$name" "$dir"
+        _osrc_reserve_write remove "$name"
+      fi
       printf 'accounts: %s %s\n' "$action" "$name"
       [ "$action" != add ] || printf 'Run CLAUDE_CONFIG_DIR=%s claude once and use /login yourself.\n' "$(_osrc_q "$dir")"
       ;;
-    *) die "usage: accounts [list|add <name> [absolute-dir]|check <name>|rm <name>]" ;;
+    *) die "usage: accounts [list|add <name> [absolute-dir]|check <name>|rm <name>|protect <name>|off]" ;;
   esac
 }
 
@@ -233,8 +247,11 @@ _osrc_account_console() {
 
 # Prefer usable plan accounts, then approved paid accounts; spent accounts are last.
 _osrc_account_choose() {
-  local name dir usage c5 c7 spec meter window value cap best="" bestpct="" bill threshold spent rank best_rank=99 pct
-  threshold="$(_osrc_limit_threshold)"
+  _osrc_account_candidates "$@" | _osrc_account_rank "$(_osrc_limit_threshold)" "$(_osrc_reserve_read)"
+}
+
+_osrc_account_candidates() {
+  local name dir usage c5 c7 spec meter window value cap bill
   while IFS=$'\t' read -r name dir; do
     _osrc_account_name_valid "$name" || continue
     [ "$name" = default ] || [ -d "$dir" ] || continue
@@ -253,18 +270,8 @@ _osrc_account_choose() {
 $(_osrc_cap_specs_for cc)
 EOF
     [ "$allowed" = 1 ] || continue
-    spent=0
-    for pct in "$c5" "$c7"; do
-      [ -z "$pct" ] || ! awk -v p="$pct" -v t="$threshold" 'BEGIN { exit !(p+0 >= t+0) }' || spent=1
-    done
-    rank=0; [ "$bill" = subscription ] || rank=1
-    [ "$spent" = 0 ] || rank=$((rank + 2))
-    if [ "$rank" -lt "$best_rank" ] || { [ "$rank" -eq "$best_rank" ] && [ -n "$c7" ] && { [ -z "$bestpct" ] || awk -v a="$c7" -v b="$bestpct" 'BEGIN { exit !(a+0 < b+0) }'; }; }; then
-      best="$name"; bestpct="$c7"; best_rank="$rank"
-    fi
+    printf '%s|%s|%s|%s\n' "$name" "$bill" "$c5" "$c7"
   done
-  [ -n "$best" ] || return 1
-  printf '%s\n' "$best"
 }
 
 osrc_lane_summary() {
