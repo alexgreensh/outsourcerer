@@ -138,6 +138,24 @@ loads_alone() {
     ( cd "$here/../lib" && env -i PATH="$PATH:." HOME="$HOME" /bin/bash -c ". $name.sh && declare -F _osrc_proof_safe >/dev/null" ) || return 1
   done
 }
+gone_before_start() {
+  fixture early
+  local wt="$OSRC_HOME/remote/checks/demo/run" t=$SECONDS rc=0
+  mkdir -p "$wt"
+  _OSRC_CHECK_LANE="$OSRC_HOME/none.json" _osrc_run_timeout 30 "$wt" "sleep 25; touch '$root/ran'" || rc=$?
+  [ "$rc" = 125 ] && [ ! -e "$root/ran" ] && [ $((SECONDS - t)) -lt 20 ]
+}
+busy_queue() {
+  fixture busyq
+  mkdir -p "${item%/*}"; _osrc_jq_set "$f" '.check=null|.done_when=""'
+  ( osrc_proof_remote_ready() { return 1; }; _osrc_review_enqueue() { return 1; }
+    _osrc_lane_check_and_enqueue demo "$f" "$head_sha" 1 )
+  [ ! -e "$item" ] || return 1
+  _osrc_lane_check_collect demo "$f" 2
+  jq -e '.state=="queued"' "$item" >/dev/null || return 1
+  _osrc_jq_set "$item" '.state="dropped"'; _osrc_lane_check_collect demo "$f" 3
+  jq -e '.state=="dropped"' "$item" >/dev/null
+}
 came_back() {
   fixture back
   mkdir -p "${item%/*}"
@@ -147,13 +165,24 @@ came_back() {
     _osrc_review_supersede demo "$other"
     jq -e '.stale' "$item" >/dev/null || return 1
     _osrc_review_supersede demo "$head_sha"
-    [ "$st" != verdict ] || jq -e '.state=="verdict" and (.stale|not)' "$item" >/dev/null || return 1
+    jq -e '.stale' "$item" >/dev/null || return 1
   done
   # A review that was never sent waits for the check: failed keeps it out, passed queues it.
   _osrc_jq_set "$f" '.check.rc=1' && _osrc_lane_review_pass demo "$f"
   jq -e '.state=="superseded"' "$item" >/dev/null || return 1
   _osrc_jq_set "$f" '.check.rc=0' && _osrc_lane_review_pass demo "$f"
   jq -e '.state=="queued" and (.stale|not)' "$item" >/dev/null || return 1
+  # A sent review counts again after the pass, not before; a partial MERGE meanwhile starts nothing.
+  for st in verdict inflight; do
+    _osrc_jq_set "$item" --arg s "$st" '.state=$s|.stale=true|.stale_by="x"|.verdict=""'
+    _osrc_jq_set "$f" '.check.rc=1' && _osrc_lane_review_pass demo "$f"
+    jq -e '.stale' "$item" >/dev/null || return 1
+    _osrc_jq_set "$f" '.check.rc=0' && _osrc_lane_review_pass demo "$f"
+    jq -e --arg s "$st" '.state==$s and (.stale|not)' "$item" >/dev/null || return 1
+  done
+  _osrc_jq_set "$item" '.stale=true|.review_scope="incremental"'
+  echo 'VERDICT: MERGE' > "$(_osrc_review_verdict_path demo-1234567)"
+  _osrc_review_ingest; jq -e '.state=="superseded"' "$item" >/dev/null || return 1
   # An empty lane record is unreadable, so its review is not current.
   : > "$f"; [ -z "$(_osrc_review_items)" ]
 }
@@ -238,6 +267,8 @@ check_case "a folder in use does not stop lane removal" busy_folder
 check_case "lane removal refuses a linked events folder" linked_events
 check_case "a running check ends with its lane, even when its folder stays" ends_with_lane
 check_case "proof, remote and review load alone, by bare name" loads_alone
+check_case "a check whose lane is gone before it starts never runs" gone_before_start
+check_case "a busy review queue does not lose a lane without a check" busy_queue
 check_case "a branch that comes back to a reviewed commit gets its review back" came_back
 check_case 're-registration rejects old merge and can queue the same head' prior_review
 check_case 'an old merge sweep cannot close the replacement review' replace_during_sweep

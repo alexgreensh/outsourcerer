@@ -103,6 +103,7 @@ def folder():
     except OSError:
         return None
 began, end = folder(), time.monotonic() + secs
+if began is None: sys.exit(125)   # removed before the command started
 p = subprocess.Popen(["/bin/bash", "-c", cmd], cwd=cwd, start_new_session=True)
 rc = 124
 while True:
@@ -319,8 +320,11 @@ _osrc_lane_poll_locked() { # <id> <json> <now>
   elif type _osrc_review_item_exists_for_lane >/dev/null 2>&1 \
        && [ "${OSRC_REVIEW_REREVIEW_ANY:-0}" = 1 ] && _osrc_review_item_exists_for_lane "$id"; then
     _osrc_lane_check_and_enqueue "$id" "$f" "$head" "$now"
-  elif declare -F osrc_proof_observe >/dev/null; then
-    if [ -n "$rrc" ]; then osrc_proof_observe ready "$id" "" "$head" "" "$rrc"
+  else
+    # no check runs for a tip that is not READY: a review queued by hand counts again at once
+    [ -n "$rrc" ] || ! type _osrc_review_returned >/dev/null 2>&1 || _osrc_review_returned "$id" "$head"
+    if ! declare -F osrc_proof_observe >/dev/null; then :
+    elif [ -n "$rrc" ]; then osrc_proof_observe ready "$id" "" "$head" "" "$rrc"
     else osrc_proof_observe push "$id" "" "$head" "" pending; fi
   fi
   return 0
@@ -407,9 +411,10 @@ _osrc_lane_check_and_enqueue() { # <id> <json> <head> <now>
   if [ -z "$check" ] && type osrc_proof_remote_ready >/dev/null 2>&1; then
     osrc_proof_remote_ready "$id" "$f" "$head"; case $? in 0) check="$_PR_REMOTE_CHECK" ;; 2) _osrc_jq_set "$f" --arg h "$head" '.proof_back=$h'; return 0 ;; esac   # lib/proof.sh
   fi
+  # review_due is the retry record of a lane without a check: a busy queue must not lose its review.
+  _osrc_jq_set "$f" --arg h "$([ -n "$check" ] || printf '%s' "$head")" '.review_due=$h'
   if [ -n "$check" ]; then _osrc_lane_check_start "$id" "$f" "$head" "$now" "$check"; return 0; fi
-  type _osrc_review_enqueue >/dev/null 2>&1 || return 0
-  _osrc_review_enqueue "$id" "$head" "$(jq -r '.brief // ""' "$f")" auto >/dev/null 2>&1 || true
+  _osrc_lane_review_pass "$id" "$f"
 }
 
 _osrc_lane_token() { python3 -I -c 'import uuid; print(uuid.uuid4().hex)'; }
@@ -477,6 +482,7 @@ _osrc_lane_check_result() { # <rcfile> <run> -> sets the caller's rc; rc 1 when 
 
 _osrc_lane_check_collect() { # <id> <json> <now>   (called under the lane lock)
   local id="$1" f="$2" head sha7 rcfile rc="" pid run by=""
+  if jq -e '(.review_due // "") != ""' "$f" >/dev/null; then _osrc_lane_review_pass "$id" "$f"; fi
   case "$(jq -r '.check.state // ""' "$f")" in
     running) ;;
     done) _osrc_lane_review_pass "$id" "$f"; return ;;
@@ -520,14 +526,14 @@ _osrc_lane_check_collect() { # <id> <json> <now>   (called under the lane lock)
   [ "$rc" -ne 0 ] || _osrc_lane_review_pass "$id" "$f"
 }
 
-# The durable pass is the retry record. Only a missing item needs repair.
+# The durable pass (or review_due) is the retry record. Only a missing or still stale item needs repair.
 _osrc_lane_review_pass() {
   local head
   declare -F _osrc_review_enqueue >/dev/null || return 0
-  head="$(jq -er 'select(.check.state=="done" and .check.rc==0 and .head==.check.head
+  head="$(jq -er 'select(((.check.state=="done" and .check.rc==0 and .head==.check.head) or (.review_due // "")==.head)
     and .branch_deleted!=true and (.result_rc // "")=="" and .proof_back!=.head)
     | .head | strings | select(length>0)' "$2")" || return 0
-  [ -z "$(_osrc_review_item_state "$1" "$head")" ] || return 0
+  ! _osrc_review_settled "$1" "$head" || return 0
   _osrc_review_enqueue "$1" "$head" "$(jq -r '.brief // ""' "$2")" auto >/dev/null 2>&1 || true
 }
 

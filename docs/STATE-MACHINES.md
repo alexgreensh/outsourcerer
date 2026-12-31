@@ -885,6 +885,7 @@ reviewer writes `<item>.<registration>.VERDICT` for registered lanes and
 | queued | `review drop` | dropped | `cmd_review` |
 | inflight | a readable verdict on the whole change | verdict | `_osrc_review_ingest_locked` |
 | inflight | MERGE on part of the change: a full round is due | queued | `_osrc_review_ingest_locked` |
+| inflight | MERGE on part of a commit the branch has left | superseded | `_osrc_review_ingest_locked` |
 | inflight | two unreadable verdicts | needs-you | `_osrc_review_ingest_locked` |
 | inflight | the reviewer is gone: `review rotate`, then `review requeue --force` | queued | `cmd_review` |
 | needs-you | `review requeue` | queued | `cmd_review` |
@@ -894,7 +895,9 @@ reviewer writes `<item>.<registration>.VERDICT` for registered lanes and
 | verdict | `review requeue`, or a MERGE that covered only part | queued | `_osrc_review_ingest` |
 
 - A push while `inflight` or `verdict` marks the item `stale`, so an old MERGE never counts for a new head. If the branch
-  moves back to that commit, the mark is cleared and its review counts again.
+  moves back to that commit, the mark is cleared once the commit passes its check again, and its review counts again.
+- A lane without a check records `review_due` on its READY head. Every poll retries until that head has a review, so a
+  busy queue cannot lose it.
 
 ## Cloud start
 

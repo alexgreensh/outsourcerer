@@ -157,7 +157,9 @@ _osrc_review_publish() {
   reg="$(_osrc_review_registration "$lane")" || return 1
   # A crash could leave the previous writer's empty reservation. Never reset a
   # real item (including an intentional drop) for this registration and head.
-  if _osrc_review_current "$f" "$lane" "$head" && jq -e '.state | strings | . != "" and . != "superseded"' "$f" >/dev/null; then return 1; fi
+  if _osrc_review_current "$f" "$lane" "$head" && jq -e '.state | strings | . != "" and . != "superseded"' "$f" >/dev/null; then
+    _osrc_review_returned "$lane" "$head"; return 1
+  fi
   _osrc_review_item_exists_for_lane "$lane" && rer=true   # before we create our own file
   lf="$(_osrc_lane_json "$lane")"; now="$(_osrc_now)"
   if [ -f "$lf" ]; then
@@ -207,17 +209,25 @@ _osrc_review_requeue_cmd() { # <lane> <head> -> the command that gets this head 
   else printf '%s review queue add %s' "$(_osrc_self)" "$1"; fi
 }
 
+# The branch is back on a commit it had left, and that commit may be reviewed: its sent review counts again.
+_osrc_review_returned() { # <lane> <head>
+  local p="$(_osrc_rv_item "$1-${2:0:7}")"
+  _osrc_review_current "$p" "$1" "$2" && jq -e '.stale==true and .state!="superseded"' "$p" >/dev/null || return 0
+  _osrc_jq_set "$p" '.stale=false | .stale_by=""'
+}
+
+_osrc_review_settled() { # <lane> <head>: rc 0 when this head has a review item that counts
+  local p="$(_osrc_rv_item "$1-${2:0:7}")"
+  [ -n "$(_osrc_review_item_state "$1" "$2")" ] && jq -e '.stale!=true' "$p" >/dev/null
+}
+
 # Called by the lane poll when a lane's head moves.
 _osrc_review_supersede() { # <lane> <new-head>
   local lane="$1" new="$2" p st h
   for p in $(_osrc_review_items); do
     [ "$(jq -r .lane "$p")" = "$lane" ] || continue
     h="$(jq -r .head "$p")"; st="$(jq -r .state "$p")"
-    if [ "$h" = "$new" ]; then   # the branch came back to a commit it had left: that review counts again
-      # An unsent one is queued again only after the commit passes its check again.
-      [ "$st" = superseded ] || [ -z "$(jq -r '.stale_by // ""' "$p")" ] || _osrc_jq_set "$p" '.stale=false | .stale_by=""'
-      continue
-    fi
+    [ "$h" != "$new" ] || continue   # back on a commit it had left: _osrc_review_returned, once that commit passes
     case "$st" in
       queued) _osrc_jq_set "$p" --arg by "$new" '.state="superseded" | .stale=true | .stale_by=$by' ;;
       inflight|verdict) _osrc_jq_set "$p" --arg by "$new" '.stale=true | .stale_by=$by' ;;
@@ -400,7 +410,8 @@ _osrc_review_ingest_locked() {
     if [ -z "$why" ]; then
         if [ "$first" = MERGE ] && { [ "$(jq -r '.review_scope // ""' "$p")" != full ] || [ "$(jq -r '.review_scope_head // ""' "$p")" != "$(jq -r .head "$p")" ]; }; then
           # Incremental success schedules a full round on this same head; it cannot finish a lane.
-          _osrc_jq_set "$p" '.state="queued" | .needs_final=true | .verdict="" | .sent_ts=0 | .acked=false'
+          # A head the branch has left gets none: it is queued again if the branch returns and passes.
+          _osrc_jq_set "$p" '.state=(if .stale==true then "superseded" else "queued" end) | .needs_final=true | .verdict="" | .sent_ts=0 | .acked=false'
           continue
         fi
         _osrc_jq_set "$p" --arg v "$first" --arg raw "$raw" --argjson now "$now" --arg vf "$vf" \

@@ -82,7 +82,8 @@ waitfor() { local i=0; while [ "$i" -lt 600 ] && ! eval "$1"; do sleep 0.1; i=$(
 ( sup --session S > "$TMP/a.out" ) & pa=$!
 waitfor '[ "$(armed_n)" -ge 1 ]' || no "first supervise never armed"
 ( sup --session S > "$TMP/b.out" ) & pb=$!
-waitfor '[ "$(armed_n)" -ge 2 ]' || no "second supervise never armed"
+# The older one leaves as soon as it sees the newer, so both records may never be seen together.
+waitfor '[ "$(armed_n)" -ge 2 ] || grep -q superseded "$TMP/a.out"' || no "second supervise never armed"
 cp "$FX/cc-idle-after-work.txt" "$TMP/panes/i3.screen"   # the event arrives after both are armed
 wait "$pa" "$pb"
 grep -q '^EVENT idle i3 ' "$TMP/b.out" && ok "the newest supervise delivers the idle" || no "newest did not deliver: a=[$(cat "$TMP/a.out")] b=[$(cat "$TMP/b.out")]"
