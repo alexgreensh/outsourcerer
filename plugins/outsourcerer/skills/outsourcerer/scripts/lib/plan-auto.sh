@@ -109,6 +109,7 @@ _pa_eval() {
   q="$(_osrc_q "$plan")"; s="$(_osrc_q "$SCRIPT_PATH")"; us="$(printf '\037')"; now="$(date +%s)"
   if [ -z "$v" ]; then _pa_item plan failed "its task files cannot be read" "$s plan show $q"; return 0; fi
   [ "$v" != '[]' ] || return 0
+  [ "${2:-}" != observe ] || _plan_clash_events "$plan" "$pd" "$v" "$3" "$4"
   PA_ST=moving
   repo="$(_ff_jq -r '.repo // ""' "$pd/plan.json" 2>/dev/null)"; base="$(_ff_jq -r '.base_branch // ""' "$pd/plan.json" 2>/dev/null)"
   opts="$(printf ' --max-parallel %s' "$(_pa_get "$plan" max)")"; [ "$opts" != " --max-parallel " ] || opts=""
@@ -124,7 +125,10 @@ _pa_eval() {
         _pa_contained "$repo" "$head" "$into" && continue
         row="$s land $id --plan $q"; [ -z "$into" ] || [ "$into" = "$base" ] || row="$row --into $(_osrc_q "$into")"
         # The land that conflicted recorded it with the build it tried; the wording of the reason varies.
-        if [ -d "$wt" ] && [ -n "$into" ] && _ff_jq -e --arg h "$head" '.land.verdict == "conflict" and .land.head_sha == $h' "$pd/tasks/$id/evidence.json" >/dev/null 2>&1; then
+        if [ -d "$wt" ] && [ -n "$into" ] && _ff_jq -e --arg h "$head" '
+          .land.verdict == "conflict" and .land.head_sha == $h and
+          (.land.conflicts | type == "array" and any(.[]; type == "string" and length > 0))
+        ' "$pd/tasks/$id/evidence.json" >/dev/null 2>&1; then
           row="git -C $(_osrc_q "$wt") rebase $(_osrc_q "$into") && $row"; fi
         _pa_item "$id" failed "not landed: $why" "$row" ;;
     esac
@@ -197,7 +201,9 @@ _pa_why() { # <plan dir> <driver on> <mode>
 # The plan as a supervise target (called by _sv_observe with the SV_* outputs reset).
 _sv_observe_plan() { # <plan.NAME>
   local plan="${1#plan.}"
-  _pa_eval "$plan"; SV_H="$PA_SIG"
+  if [ "${src:-}" = stopguard ]; then _pa_eval "$plan"
+  else _pa_eval "$plan" observe "${src:-supervise}" "${owner:-}"; fi
+  SV_H="$PA_SIG"
   case "$PA_ST" in
     finished) SV_K="$PA_K"; SV_D="$PA_D"; SV_NX="$PA_NX"; SV_DROP=1; return 0 ;;
     need) SV_K="$PA_K"; SV_D="$PA_D"; SV_NX="$PA_NX"; SV_OUT=1; SV_PEND="$PA_MOVE" ;;

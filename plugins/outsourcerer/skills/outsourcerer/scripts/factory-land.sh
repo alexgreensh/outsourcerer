@@ -274,7 +274,7 @@ _factory_done_check() {
 # ---------------------------------------------------------------------------------------------
 _land_lock_dir() {
   local key common
-  common="$(git -C "$1" rev-parse --git-common-dir 2>/dev/null)" || return 1
+  common="$(git -C "$1" rev-parse --git-common-dir 2>/dev/null)" && [ -n "$common" ] || return 1
   case "$common" in /*|[A-Za-z]:[\\/]*) ;; *) common="$1/$common" ;; esac
   common="$(cd "$common" && pwd -P)" || return 1
   key="$(printf '%s' "$common" | cksum | awk '{print $1}')"
@@ -335,7 +335,7 @@ _land_lock_break() {
 # _land_lock_acquire <repo-root> <holder-description> -> rc0 holding (_LAND_LOCK set), rc1 timed out.
 _land_lock_acquire() {
   local lk wait start now said=0 o_pid o_start o_line holder me age grace
-  lk="$(_land_lock_dir "$1")" || return 1
+  lk="$(_land_lock_dir "$1")" || { echo "land: cannot locate the repository's common directory for locking" >&2; return 1; }
   mkdir -p "${lk%/*}" 2>/dev/null
   wait="${OSRC_LAND_LOCK_WAIT:-900}"; case "$wait" in ''|*[!0-9]*) wait=900 ;; esac
   grace="${OSRC_STATE_LOCK_STALE_SECS:-30}"
@@ -391,11 +391,8 @@ _land_lock_release() {
   _LAND_LOCK=""; _LAND_LOCK_OWNER=""
 }
 
-# _land_checkout_of <root> <branch> -> path of the worktree that has <branch> checked out (empty = none).
-_land_checkout_of() {
-  git -C "$1" worktree list --porcelain 2>/dev/null \
-    | awk -v ref="refs/heads/$2" '/^worktree /{p=substr($0,10)} $0=="branch " ref {print p; exit}'
-}
+# Success with a path means found, success with no path means absent. Errors must stop land.
+_land_checkout_of() { _merge_target "$1" "$2"; }
 
 # _land_wake <id> <summary> -> best-effort wake event so a sleeping orchestrator hears about it.
 _land_wake() {
@@ -442,8 +439,9 @@ _land_prune_stale() {
 # can't see it, and moving the ref would pull it out from under the operation). Empty = not busy.
 _land_branch_busy() {
   local root="$1" br="$2" common gd what wtp hn
-  common="$(git -C "$root" rev-parse --git-common-dir 2>/dev/null)" || return 0
+  common="$(git -C "$root" rev-parse --git-common-dir 2>/dev/null)" && [ -n "$common" ] || return 1
   case "$common" in /*) ;; [A-Za-z]:[\\/]*) ;; *) common="$root/$common" ;; esac
+  [ -d "$common" ] && [ -r "$common" ] && [ -x "$common" ] || return 1
   for gd in "$common" "$common"/worktrees/*; do
     [ -d "$gd" ] || continue
     what=""
@@ -454,7 +452,7 @@ _land_branch_busy() {
       case "$(head -1 "$gd/BISECT_START" 2>/dev/null)" in "$br"|"refs/heads/$br") what="a bisect" ;; esac
     fi
     [ -n "$what" ] || continue
-    if [ "$gd" = "$common" ]; then wtp="$(git -C "$root" worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')"
+    if [ "$gd" = "$common" ]; then wtp="$common"
     else wtp="$(sed 's#/\.git$##' "$gd/gitdir" 2>/dev/null)"; fi
     printf '%s in %s' "$what" "${wtp:-$gd}"
     return 0
@@ -776,7 +774,7 @@ _land_run() {
     _land_assert_current "$plan" "$tid" "$force" "$head"
     [ "$dry" = 1 ] || { type _task_event >/dev/null 2>&1 && _task_event "$plan" "$tid" land_started "into $into" >/dev/null 2>&1; }
   fi
-  local busy; busy="$(_land_branch_busy "$root" "$into")"
+  local busy; busy="$(_land_branch_busy "$root" "$into")" || die "land: cannot check the git common directory for a rebase or bisect"
   [ -z "$busy" ] || die "land: $into is in the middle of $busy. Finish or abort it there (git rebase --continue/--abort, or git bisect reset), then run land again. Nothing was changed."
 
   local before; before="$(git -C "$root" rev-parse "refs/heads/$into")"
@@ -795,7 +793,7 @@ _land_run() {
   # Fail fast (before any work) if the target's checkout can't be fast-forwarded safely.
   local co="" coll=""
   if [ "$pr" = 0 ] && [ "$dry" = 0 ]; then
-    co="$(_land_checkout_of "$root" "$into")"
+    co="$(_land_checkout_of "$root" "$into")" || die "land: cannot determine the checkout of $into"
     if [ -n "$co" ]; then
       _crew_worktree_clean "$co" \
         || die "land: $into is checked out at $co with uncommitted changes; commit or stash them there, then run land again (nothing was changed)"
@@ -820,28 +818,11 @@ _land_run() {
   fi
   local rec_evf="$evf"; [ "$dry" = 1 ] && rec_evf="$out_dir/evidence.json"
   local mlog="$out_dir/land-merge.log"; mkdir -p "$out_dir" 2>/dev/null
-  local land_json now_ts
-  if ! git -C "$_LAND_IWT" "${gc[@]}" merge --no-ff --no-edit -m "$msg" "$head" > "$mlog" 2>&1; then
-    local conf; conf="$(git -C "$_LAND_IWT" diff --name-only --diff-filter=U 2>/dev/null | head -10 | tr '\n' ' ')"
-    conf="${conf% }"
-    git -C "$_LAND_IWT" merge --abort >/dev/null 2>&1 || true
-    now_ts="$(_fl_now)"
-    land_json="$(jq -cn --arg into "$into" --arg before "$before" --arg head "$head" --arg files "$conf" --arg ts "$now_ts" \
-      --arg mode "$( [ "$dry" = 1 ] && echo dry-run || echo merge)" \
-      '{into:$into,target_before:$before,head_sha:$head,verdict:"conflict",conflicts:($files|split(" ")|map(select(.!=""))),mode:$mode,ts:$ts}')"
-    _land_record "$rec_evf" "$land_json"
-    local hwhy="merge conflict with $into: ${conf:-unknown files}; rebase the task branch or retry"
-    if [ "$mode" = task ] && [ "$dry" = 0 ]; then
-      _land_error "$plan" "$tid" "$hwhy"
-      type _task_event >/dev/null 2>&1 && _task_event "$plan" "$tid" land_conflict "${conf:-unknown files}" >/dev/null 2>&1
-    elif [ "$mode" = job ] && [ "$dry" = 0 ]; then
-      _land_wake "$label" "land $label: merge conflict with $into"
-    fi
-    if [ "$mode" = task ]; then
-      die "land: not landed. ${branch:-$label} conflicts with $into in: ${conf:-unknown files}. Rebase the branch onto $into in $wt and commit, then run $retry_hint (flow reviews must approve the new revision first). $into is untouched."
-    fi
-    die "land: not landed. ${branch:-$label} conflicts with $into in: ${conf:-unknown files}. Bring the branch up to date with $into, then land again. $into is untouched."
-  fi
+  local merge_output now_ts merge_rc=0
+  merge_output="$(git -C "$_LAND_IWT" "${gc[@]}" merge --no-ff --no-edit -m "$msg" "$head" 2>&1)" || merge_rc=$?
+  merge_output="$(_merge_clean_message <<<"$merge_output")"
+  printf '%s\n' "$merge_output" > "$mlog"
+  [ "$merge_rc" = 0 ] || _land_merge_failure "$merge_output"
   local merged; merged="$(git -C "$_LAND_IWT" rev-parse HEAD)"
 
   # ---- 4. Optional setup, then re-run the check on the MERGED result (a clean checkout) ----
@@ -947,9 +928,9 @@ _land_run() {
   fi
   local now_tip; now_tip="$(git -C "$root" rev-parse "refs/heads/$into")"
   [ "$now_tip" = "$before" ] || die "land: $into moved while landing (now ${now_tip:0:12}); nothing was changed, run land again"
-  busy="$(_land_branch_busy "$root" "$into")"
+  busy="$(_land_branch_busy "$root" "$into")" || die "land: cannot check the git common directory for a rebase or bisect"
   [ -z "$busy" ] || die "land: $into is in the middle of $busy. Finish or abort it there (git rebase --continue/--abort, or git bisect reset), then run land again. Nothing was changed."
-  co="$(_land_checkout_of "$root" "$into")"
+  co="$(_land_checkout_of "$root" "$into")" || die "land: cannot determine the checkout of $into"
   intent="$(_fl_jq -cn --arg t "$into" --arg h "$head" --arg m "$merged" --arg b "$before" --arg ts "$(_fl_now)" \
     '{target:$t,verified_head:$h,merged_sha:$m,target_before:$b,ts:$ts}')"
   if [ "$mode" = task ]; then
@@ -963,19 +944,14 @@ _land_run() {
       || die "land: could not persist landing receipt; $into is untouched"
   fi
   [ "$mode" = task ] && _land_assert_current "$plan" "$tid" "$force" "$head"
-  if [ -z "$co" ]; then
-    git -C "$root" update-ref -m "$msg" "refs/heads/$into" "$merged" "$before" >/dev/null 2>&1 \
-      || die "land: could not move $into (it changed underneath us); nothing was changed, run land again"
-  else
+  if [ -n "$co" ]; then
     _crew_worktree_clean "$co" || die "land: $into is checked out at $co with uncommitted changes; commit or stash them there, then run land again (nothing was changed)"
     [ "$(git -C "$co" rev-parse HEAD 2>/dev/null)" = "$before" ] || die "land: the checkout of $into at $co is not at the expected commit; nothing was changed, run land again"
     coll="$(_land_untracked_collisions "$co" "$before" "$merged")"
     [ -z "$coll" ] || die "land: not landing $label. The merged result adds files that already exist, untracked or git-ignored, in your checkout of $into at $co: $(printf '%s' "$coll" | tr '\n' ' ')- landing would overwrite them. Move or back them up, then run land again. Nothing was changed."
-    local -a ffo=(--ff-only -q)
-    git merge -h 2>&1 | grep -q -- 'overwrite-ignore' && ffo+=(--no-overwrite-ignore)
-    git -C "$co" -c "core.hooksPath=$nohooks" merge "${ffo[@]}" "$merged" >/dev/null 2>&1 \
-      || die "land: could not fast-forward $into in $co (an untracked file there may be in the way); nothing was changed"
   fi
+  _merge_target "$root" "$into" "$co" "$before" "$merged" "$nohooks" "$msg" \
+    || die "land: could not fast-forward $into. Check its checkout and commit before retrying."
   [ "$(git -C "$root" rev-parse "refs/heads/$into")" = "$merged" ] || die "land: $into did not end up at the merged commit; check it by hand"
   _land_record "$evf" "$(_land_json landed)"
   if [ "$mode" = task ]; then

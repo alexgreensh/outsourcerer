@@ -74,6 +74,7 @@ no_land_wt() { ! { _t3b_pipe="$(git -C "$REPO" worktree list)" && grep -q '/land
 
 # test_factory_land.sh guards <land|retry|reviews|time> runs one part of lib_land_guards.sh alone.
 . "$HERE/lib_land_guards.sh"
+. "$HERE/lib_land_target.sh"
 if [ "${1:-}" = guards ]; then
   "lg_$2"
   echo; echo "land guards $2: $pass passed, $fail failed"

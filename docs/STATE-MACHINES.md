@@ -804,6 +804,21 @@ or competes with another read. Cancellation of a task counts toward completion.
 | moving | Cancel advancing | off | `cmd_plan_auto` |
 | moving | Plan disappears | gone | `_pa_eval` |
 
+## Plan merge warnings
+
+Status and supervise share results in `plans/<plan>/clashes`. The base and both
+build commits identify a result. Warnings leave task and plan states unchanged.
+
+<!-- machine: plan_clash; files: lib/plan_clashes.py lib/plan-clashes.sh; start: unseen; final: clean sent; derived: unseen -->
+
+| From | Event | To | Code |
+|---|---|---|---|
+| unseen | Separate files, missing commits or unavailable merge preview | unseen | `clashes` |
+| unseen | Overlapping builds merge cleanly | clean | `combine` |
+| unseen | Git identifies unmerged paths | clash | `combine` |
+| clash | Status reads the warning or event append fails | clash | `_plan_clash_events` |
+| clash | Supervise appends the warning and records delivery | sent | `_plan_clash_events` |
+
 ## Plan task
 
 State: `$OSRC_HOME/plans/<plan>/tasks/<tid>.json`. Every change goes through `_task_update` under the plan lock.
@@ -868,13 +883,21 @@ Each attempt checks the worker head and current reviews before merging under the
 A dry run leaves the target untouched. Retry with the original task or job. Check the target
 and PR list first if publication succeeded but the receipt is missing.
 
-<!-- machine: landing; files: factory-land.sh lib/land-guards.sh; start: pending; final: landed pr_opened branch; derived: pending -->
+Crew uses the same branch and checkout checks for promotion. A failed squash
+with unmerged files records `conflict`. Other Git failures record `blocked` and
+keep the worker for inspection. Cleanup keeps a switched worker checkout and
+only removes a branch after confirming no checkout uses it.
+
+<!-- machine: landing; files: factory-land.sh lib/land-guards.sh lib/merge-gate.sh lib/git_target.py; start: pending; final: landed pr_opened branch; derived: pending -->
 
 | From | Event | To | Code |
 |---|---|---|---|
 | pending | Bad task, stale review, failed gate, lock timeout or concurrent change | pending | `_land_run` |
 | pending | Cancel, or retry after crash and stale lock cleanup | pending | `_land_cleanup` |
-| pending | Scratch merge conflicts | conflict | `_land_run` |
+| pending | Checkout or common directory lookup fails | pending | `_land_run` |
+| pending | Scratch merge leaves unmerged files | conflict | `_land_merge_failure` |
+| pending | Merge fails without confirmed unmerged paths | merge_failed | `_land_merge_failure` |
+| merge_failed | Fix the reported Git error and retry | pending | `_land_run` |
 | pending | Setup or check edits the tracked tree | tree_changed | `_land_run` |
 | pending | Setup fails or times out | setup_failed | `_land_run` |
 | pending | Merged check fails or times out | check_failed | `_land_run` |
@@ -889,6 +912,7 @@ and PR list first if publication succeeded but the receipt is missing.
 | pending | Persist verified head and target before changing the branch | land_intent | `_land_run` |
 | land_intent | Fast-forward or prove containment after a crash | landed | `_land_run` |
 | land_intent | Target or attempt changed, refuse and recheck on retry | pending | `_land_assert_current` |
+| land_intent | Named ref, checkout or expected tip cannot be verified during the transaction | pending | `advance` |
 | landed | Resume after crash by verifying receipt ancestry | landed | `_land_run` |
 
 ## Completion check cache
