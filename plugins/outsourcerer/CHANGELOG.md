@@ -2,6 +2,11 @@
 
 All notable changes to the Outsourcerer plugin are documented here.
 
+## Unreleased
+
+- **A Claude session starts with `--perm safe` again.** Its permission list is longer than tmux accepts in one command, so the session never opened. A long launch command now goes through a private file that removes itself. (#101)
+- **Relaunching a Claude session brings it back.** The old process was stopped and the new one could not start. The new command is now prepared first, and if that fails the running session stays open. (#101)
+
 ## 0.23.0
 
 Mission Control tells you the truth about your fleet, work is no longer cut off early, and cleanup deletes nothing on its own until you turn it on.

@@ -268,6 +268,10 @@ grep -q 'MAX_THINKING_TOKENS=24000' <<<"$Relaunch_out" \
 
 grep -qF -- "--strict-mcp-config --mcp-config $(printf %q '{"mcpServers":{}}')" <<<"$Relaunch_out" \
   && ok "cc relaunch stays lean (no user MCP servers) like session start" || bad "cc relaunch lost lean mode: [$Relaunch_out]"
+# Run it: env reads its options only before the first assignment.
+relaunch_ran="$( claude() { :; }; d="$(mktemp -d)"; printf '#!/bin/sh\necho "ran ${MAX_THINKING_TOKENS} ${CLAUDECODE:-unset}"\n' > "$d/claude"; chmod +x "$d/claude"
+  CLAUDECODE=1 PATH="$d:$PATH" bash -c "$Relaunch_out" 2>&1; rm -rf "$d" )"
+[ "$relaunch_ran" = "ran 24000 unset" ] && ok "the cc relaunch command starts claude" || bad "cc relaunch does not start claude: [$relaunch_ran]"
 Relaunch_full="$(OSRC_SESSION_MCP=full _session_relaunch_cc fable high 2>/dev/null)"
 case "$Relaunch_full" in *strict-mcp-config*) bad "OSRC_SESSION_MCP=full relaunch still lean" ;; *) ok "OSRC_SESSION_MCP=full relaunch keeps the full set" ;; esac
 

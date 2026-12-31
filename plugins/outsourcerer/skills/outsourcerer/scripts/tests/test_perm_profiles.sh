@@ -226,10 +226,9 @@ if (
   _session_launch_adapter claude || exit 1
   launch="$(_session_shell_command "${SESSION_LAUNCH[@]}")"; pane_command="$launch"
   tmux() {
-    [ "$1" = new-session ] && [ "${11}" = -e ] || return 1
-    export "${12}"
+    [ "$1" = new-session ] && [ "$(printf '%s ' "$@" | wc -c)" -lt 16000 ]   # what tmux takes at most
   }
-  _session_create_pane && [ "${#pane_command}" -lt 100 ] &&
+  _session_create_pane && [ "${#pane_command}" -lt 900 ] &&
     bash -c "$pane_command" > "$TMP/fable.argv" &&
     python3 - "$TMP/fable.argv" "$TMP/cc.txt" <<'PYTEST'
 import json, pathlib, sys
@@ -240,6 +239,17 @@ assert args[5] == "--allowedTools" and args[-2] == "--settings"
 assert "Bash(find * -delete*)" in json.loads(args[-1])["permissions"]["ask"]
 PYTEST
 ); then ok "safe Fable pane executes the complete policy argv"; else no "safe Fable pane argv"; fi
+
+# A relaunch hands its command to tmux too: within tmux's limit, and ready before the old process is stopped.
+relaunch() { ( # [setup] -> rc; every respawn-pane command is left in $TMP/respawn
+  _session_relaunch_command() { printf 'env true %s' "$(printf '%020000d' 0)"; }
+  _osrc_perm_restore_profile() { :; }; _exclude_hit() { return 1; }
+  tmux() { case "$1" in respawn-pane) printf '%s' "$5" > "$TMP/respawn"; return 1 ;; display-message) echo 1 ;; esac; }
+  eval "${1:-:}"; _session_control_relaunch p1 claude claude-fable-5-2 "" ); }
+rm -f "$TMP/respawn"; relaunch >/dev/null 2>&1
+[ -s "$TMP/respawn" ] && [ "$(wc -c < "$TMP/respawn")" -lt 16000 ] && ok "a relaunch gives tmux a command it takes" || no "relaunch command: $(wc -c < "$TMP/respawn" 2>/dev/null) bytes"
+rm -f "$TMP/respawn"; err="$(relaunch 'mktemp() { return 1; }' 2>&1)"
+[ ! -e "$TMP/respawn" ] && case "$err" in *"nothing was stopped"*) true ;; *) false ;; esac && ok "a relaunch that cannot prepare its command stops nothing" || no "unprepared relaunch: $err"
 
 PERM_UNDER_TEST=safe
 {

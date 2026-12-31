@@ -57,7 +57,7 @@ def check():
         "lib/plan-probe-tui.sh": ['_keycard_vector "$id"'],
         "lib/plan-probe.sh": ['_keycard_vector agy'],
         "lib/cloudrun.sh": ['cmd=("${KEYCARD_CMD[@]}" "${cmd[@]}")'],
-        "lib/leanlaunch.sh": ['OSRC_PANE_LAUNCH=$pane_command'],
+        "lib/leanlaunch.sh": ['_session_launch_short "$pane_command"'],
         "outsourcerer.sh": ['pane_command="$(_keycard_pane', 'launch="$(_keycard_pane',
                             'LAUNCH=("${KEYCARD_CMD[@]}" "${LAUNCH[@]}")',
                             '_keycard_exec cursor "$cur"', '_keycard_exec http curl', '_keycard_second "$1" "$2"'],

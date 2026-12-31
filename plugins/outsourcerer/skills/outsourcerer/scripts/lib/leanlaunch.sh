@@ -73,20 +73,26 @@ _session_cc_mcp_flags() {
   echo "[outsourcerer] MCP servers: none (lean default). A brief that needs a connector: --with mcp=<names>, or OSRC_SESSION_MCP=full" >&2
 }
 
-# A new pane may still have canonical terminal input enabled when send-keys arrives.
-# Carry the long Claude safe command in the pane environment and type only its invocation.
+# _session_launch_short <command> -> the command, or a short one that runs it. A new pane may still have canonical terminal
+# input enabled, which cuts a typed line near 1,000 bytes, and tmux itself takes no command above 16 KB ("command too
+# long"), while Claude's safe permission list alone is 35 KB. So a long one goes into a private file, which removes itself.
+_session_launch_short() {
+  local f
+  [ "${#1}" -gt 900 ] || { printf '%s' "$1"; return 0; }
+  # A launch that never ran leaves its file behind; a day later it is of no use.
+  find "$OSRC_HOME/sessions" -maxdepth 1 -type f -name 'launch.??????' -mmin +1440 -exec rm -f {} + 2>/dev/null || :
+  _mkdir_private "$OSRC_HOME/sessions" && f="$(mktemp "$OSRC_HOME/sessions/launch.XXXXXX")" || return 1
+  printf 'rm -f "$0"\nexec %s\n' "$1" > "$f" 2>/dev/null || { rm -f "$f"; return 1; }
+  printf 'bash %q' "$f"
+}
 _session_create_pane() {
   local args=(new-session -d -s "$SESSION_NAME" -x 200 -y 50 -c "$PWD")
+  pane_command="$(_session_launch_short "$pane_command")" && [ -n "$pane_command" ] || return 1
   # Keep Claude as the pane process. A later keystroke can never reach a leftover shell.
   if [ -n "${_main_launch_name:-}" ]; then
     _main_pane="$(tmux "${args[@]}" -P -F '#{pane_id}' bash -c "export PATH=\"\$HOME/.local/bin:\$PATH\"; $(_cloud_pane_env) exec $pane_command")"
     return
   fi
-  case "$PROVIDER:${PERM_PROFILE:-default}" in
-    cc:safe|claude:safe)
-      args+=(-e "OSRC_PANE_LAUNCH=$pane_command")
-      pane_command='bash -c "$OSRC_PANE_LAUNCH"' ;;
-  esac
   tmux "${args[@]}"
 }
 
