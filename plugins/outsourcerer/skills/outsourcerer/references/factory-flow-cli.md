@@ -2,7 +2,7 @@
 
 Source: `scripts/factory-flow.sh`. Tests: `scripts/tests/test_factory_flow.sh` and `test_factory_flow_l5.sh`.
 
-## `plan start <plan> <tasks-file|-> [--goal "..."] [--max-parallel N] [--cash-cap N] [--run] [--share-findings|--no-share-findings] [--differ[=KIND]] [--dry-run]`
+## `plan start <plan> <tasks-file|-> [--goal "..."] [--max-parallel N] [--cash-cap N] [--token-cap N] [--run] [--share-findings|--no-share-findings] [--differ[=KIND]] [--dry-run]`
 
 The one entry from a list of tasks to a running plan. One task per line; blank lines and `#` lines are skipped:
 
@@ -25,6 +25,16 @@ commas. Surrounding spaces are trimmed. Missing and unknown items stop even
 a dry run. Repeated assignments name both workers and allow the plan to run.
 `plan status` counts each item once and marks it finished when any assigned
 task is done. Workers see their assignments in their briefs.
+
+`plan start shop tasks.txt --token-cap 2m` shares 2,000,000 tokens across
+all jobs and retries. Only local Codex (`cx`) workers have a verified live
+meter. Input including cached input counts once, plus output. Each job
+needs a reading before another can start. Missing usage holds launches.
+At the limit, new claims stop and running jobs wrap up and park. Parallel
+calls can overshoot before readings arrive. Check `plan status shop` and
+raise the total with the same task list and a larger `--token-cap`.
+Set the cap before workers start. Older receipts without both counts
+cannot establish a balance. See [job token caps](jobs-and-safety.md).
 
 `plan start shop tasks.txt --cash-cap 5` saves a $5 total launch limit.
 The plan reserves the remaining cash for one worker at a time, even when

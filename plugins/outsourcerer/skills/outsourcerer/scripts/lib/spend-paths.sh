@@ -149,7 +149,7 @@ _osrc_fanout_preflight() {
     p="${g_prov:-${a_prov[$i]}}"
     case "$seen" in *" ${p:-$PROVIDER}|$m "*) continue ;; esac; seen="$seen${p:-$PROVIDER}|$m "
     # local lanes never spend (the same short-circuit fanout's cloud pre-ack uses)
-    case "${p:-$PROVIDER}:$m" in local:*|*:ollama:*|*:lmstudio:*|*:lms:*|*:local|*:local:*) continue ;; esac
+    case "${p:-$PROVIDER}:$m" in local:*|*:ollama:*|*:lmstudio:*|*:lms:*|*:local|*:local:*) _token_preflight local || die "fanout: cannot enforce token cap"; continue ;; esac
     local -a _pf_provider=() _pf_spend=() _pf_args=("$verb")
     { [ -n "$p" ] || [ "${PROVIDER_EXPLICIT:-0}" = 1 ]; } && _pf_provider=(--provider "${p:-$PROVIDER}")
     [ "$flag" = 1 ] && _pf_spend=(--spend-ok)
@@ -157,6 +157,7 @@ _osrc_fanout_preflight() {
     r="$(OSRC_SPEND_OK= OUTSOURCERER_DEPTH=0 OSRC_PROVIDER_ARG="${OSRC_PROVIDER_ARG:-0}" OSRC_PROVIDER_INJECTED="$(( ${#_pf_provider[@]} / 2 ))" \
          OSRC_SPEND_NEXT="${OSRC_SPEND_NEXT:-}" _osrc_bg_preflight "$eng")" \
       || die "fanout: refusing to launch -- member ${labels[$i]} (${p:-$PROVIDER}${m:+ / $m}) failed the route preflight (spend/cap/dispatch, see above). Nothing was started."
+    _token_preflight "${r%%|*}" || die "fanout: cannot enforce token cap for ${labels[$i]}"
     [ "$(printf '%s' "$r" | cut -d'|' -f5)" = 1 ] && asked=1
   done
   [ "$asked" = 1 ] && OSRC_SPEND_OK=1

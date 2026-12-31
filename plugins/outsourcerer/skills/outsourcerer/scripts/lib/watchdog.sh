@@ -163,6 +163,18 @@ _supervise_run() {
     printf 'cash-cap-refused: %s\n' "$_ccr" > "$jd/reason" 2>/dev/null || true; echo failed > "$jd/status"; echo 1 > "$jd/exit"
     printf '>>> [cash-cap] job %s refused before launch: %s\n' "${jd##*/}" "$_ccr" >&2; return 1
   fi
+  local _token_active=0
+  if [ -n "${OSRC_TOKEN_CAP:-}${OSRC_TOKEN_PLAN:-}" ] || [ -f "$jd/task_ref" ] || [ -s "$OSRC_HOME/lane-token-caps" ]; then
+    if ! _token_arm "$jd" "$@" 2>"$jd/.token-check"; then
+      printf 'token-cap-refused: %s\n' "$(cat "$jd/.token-check")" > "$jd/reason"
+      cat "$jd/reason" >&2
+      echo failed > "$jd/status"; echo 1 > "$jd/exit"; return 1
+    fi
+    if [ "$_token_active" = 1 ]; then
+      cat "$jd/.token-check" >&2
+      local -x OSRC_FALLBACK=0
+    fi
+  fi
   if [ -f "$jd/team.json" ]; then
     if ! _team_arm "$jd"; then
       echo team-policy-refused > "$jd/reason"; echo failed > "$jd/status"; echo 1 > "$jd/exit"; return 1
@@ -303,6 +315,7 @@ _supervise_run() {
     # Killing this CLI cannot stop T3. Request a stop at the deadline and keep observing.
     if [ "$_jlane" = t3 ] && [ -s "$jd/t3.json" ]; then _t3_tick "$jd" "$hard" "$((now - t0))"; continue; fi
     # Cash cap: 80% warns once, 100% asks for a wrap-up note, then parks the job (rc 3, status blocked).
+    if [ "$_token_active" = 1 ]; then _token_poll "$jd" "$pid" || return $?; fi
     if declare -F _osrc_cashcap_poll >/dev/null; then _osrc_cashcap_poll "$jd" "$pid" || return $?; fi
     if [ "$size" -gt "$last_size" ]; then
       last_size=$size; last_change=$now
@@ -610,6 +623,7 @@ _supervise_finish() {
     echo 't3-let-go: unconfirmed, may still be running in T3' > "$jd/reason"; echo failed > "$jd/status"; return "$rc"
   fi
   # The delegate stopped on its own after a cash-cap wrap-up request: that is a park, not a finish.
+  if [ "${_token_active:-0}" = 1 ]; then _token_poll "$jd" "" finish || return $?; fi
   if declare -F _osrc_cashcap_finish >/dev/null && _osrc_cashcap_finish "$jd"; then return 3; fi
   # A clean process exit is not a successful delegation when it emitted only launcher/disclosure
   # lines. Use the identical content test as the stall path: those lines begin with `>>> ` and do

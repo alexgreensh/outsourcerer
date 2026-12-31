@@ -185,7 +185,7 @@ def main(op, pd):
     home = pd.parent.parent
     plan = json.loads((pd / "plan.json").read_bytes())
     if op in ("gate", "cost"):
-        if op == "gate" and "cash_cap" not in plan:
+        if op == "gate" and "cash_cap" not in plan and "token_cap" not in plan:
             return
         # The caller holds the claim lock. Unreadable tasks must not drop a receipt.
         tasks = []
@@ -196,7 +196,14 @@ def main(op, pd):
             tasks.append(task)
         if op == "cost":
             return record(plan, home, tasks, *sys.argv[3:])
-        print(gate(plan, tasks, usage(home, tasks, plan)))
+        if "token_cap" in plan:
+            meter = runpy.run_path(str(Path(__file__).with_name("tokencap.py")))
+            reason = meter["gate"](pd, plan, tasks)
+            if reason:
+                print(reason)
+                return
+        if "cash_cap" in plan:
+            print(gate(plan, tasks, usage(home, tasks, plan)))
         return
     tasks = json.load(sys.stdin.buffer)
     missing = silent(home, plan, tasks)
@@ -206,6 +213,11 @@ def main(op, pd):
         return
     totals = usage(home, tasks, plan)
     stop = gate(plan, tasks, totals) if any(t["state"] == "todo" for t in tasks) else ""
+    if "token_cap" in plan:
+        meter = runpy.run_path(str(Path(__file__).with_name("tokencap.py")))
+        used, unknown = meter["balance"](pd, tasks)
+        totals.update(token_cap=plan["token_cap"], tokens_used=None if unknown else used,
+                      unknown_token_jobs=unknown)
     items = coverage(plan, tasks)
     if op == "json":
         print(json.dumps(dict(usage=totals, coverage=items, cash_hold=stop or None, without_findings=missing)))
@@ -215,6 +227,8 @@ def main(op, pd):
     cap = f" (cash cap ${plan['cash_cap']})" if "cash_cap" in plan else ""
     unit = "job" if totals["jobs"] == 1 else "jobs"
     print(f"Usage: {totals['jobs']} {unit}, cash {cash}{cap}, weekly plan limit {weekly}")
+    if "token_cap" in plan:
+        print(f"Tokens: {'unknown' if unknown else used}/{plan['token_cap']}")
     for job, value in totals["recorded_costs"].items():
         print(f"Recorded cost for {job}: ${value}")
     if not stop and totals["waiting_jobs"]:

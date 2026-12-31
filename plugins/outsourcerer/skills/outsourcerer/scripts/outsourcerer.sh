@@ -9849,8 +9849,7 @@ _bg_launch() {
   # Bind spend consent to this job, lane and model. Never pass the token to an engine.
   OSRC_JOB_TOKEN="$(_new_job_id)"
   _osrc_spend_marker_write "$jd" "$PROVIDER" "$@"
-  # Link a factory job early so a replacement scheduler can adopt it.
-  case "${OSRC_TASK_REF:-}" in ?*/?*) printf '%s\n' "$OSRC_TASK_REF" > "$jd/task_ref" 2>/dev/null || true ;; esac
+  case "${OSRC_TASK_REF:-}" in ?*/?*) printf '%s\n' "$OSRC_TASK_REF" > "$jd/task_ref" || return 1 ;; esac
   [ -z "${OSRC_TASK_ATTEMPT:-}" ] || printf '%s\n' "$OSRC_TASK_ATTEMPT" > "$jd/task_attempt" 2>/dev/null || true
   cmd_gc --auto >&2 || true
   # If we cannot even record the initial status, the job never really started -- clean up and
@@ -10134,10 +10133,10 @@ cmd_bg() {
   # non-zero rc is always a real dispatch failure. The real run still enforces every gate as a
   # backstop, but the preflight's job is to fail BEFORE a job dir is minted.
   if [ "$_pfrc" -ne 0 ]; then
-    # The preflight has forwarded its captured failure diagnostics.
     die "bg: refusing to launch -- the route preflight returned non-zero (rc=$_pfrc). Nothing was started. See above for the dispatch error."
   fi
   _osrc_preflight_unpack "$_pfroute" || die "bg: preflight returned an incomplete or invalid route; nothing started."
+  _token_preflight "$_OSRC_PIN_LANE" || die "bg: cannot enforce the token cap. Nothing started."
   local _team_consent="${OSRC_SPEND_OK:-0}"
   [ "$_OSRC_PIN_AUTH" = 1 ] && OSRC_SPEND_OK=1
   PROVIDER="$_OSRC_PIN_PROVIDER"; PROVIDER_EXPLICIT=1
@@ -10811,6 +10810,7 @@ _status_line() {
   if [ "$st" = running ] && _w="$(_osrc_disk_paused_note "$id" 2>/dev/null)"; then prog="$_w"; st=paused; fi   # SIGSTOPped
   prog="$(printf '%s' "$prog" | cut -c1-"${OSRC_PROG_WIDTH:-64}")"
   _w="$(_job_field "$id" .env_grant)"; case "$_w" in ""|"?") ;; *) flag="$flag env=$_w" ;; esac
+  [ ! -s "$jd/tokencap.json" ] || flag="$flag $(_token_summary "$jd")"
   printf '%-22s %-8s %-6s %-16s %-12s %s\n' "$id" "$st" "$agetxt" "$model" "${acts:-—}$flag" "$prog"
 }
 
@@ -10843,7 +10843,7 @@ _job_json() {
   last="$(_job_marker "$jd" name)"
   [ -s "$jd/last.txt" ] && rp="$jd/last.txt"
   jq -n --rawfile m "$jd/meta.json" --arg id "$id" --argjson team "$team_json" --argjson t3 "$(if [ -s "$jd/t3.json" ]; then _t3_summary "$jd"; else echo null; fi)" \
-    --arg status "$st" --argjson exit "${exitc:-null}" \
+    --arg status "$st" --argjson exit "${exitc:-null}" --argjson tokens "$(_token_status_json "$jd")" \
     --argjson reads "${r:-0}" --argjson writes "${w:-0}" --argjson bash "${b:-0}" \
     --arg last "$last" --arg lbl "$lbl" --arg result_path "$rp" --arg log_path "$L" \
     '(($m | fromjson? | objects) // {}) as $me | {
@@ -10854,7 +10854,7 @@ _job_json() {
        status:$status, exit:$exit, started:($me.started // null), cwd:($me.cwd // null),
        progress:{last_marker:(if $last=="" then null else $last end), reads:$reads, writes:$writes, bash:$bash},
        result_path:(if $result_path=="" then null else $result_path end), log_path:$log_path
-     } + (if $team then {team:$team} else {} end) + (if $t3 then {t3:$t3} else {} end)'
+     } + $tokens + (if $team then {team:$team} else {} end) + (if $t3 then {t3:$t3} else {} end)'
 }
 
 # _classify_job <job-id> -> "ROUTING-LABEL<TAB>reason" on stdout.
@@ -11396,8 +11396,7 @@ cmd_result() {
   local id="${1:-}"; [ -n "$id" ] || die "result needs a job id"
   local jd="$OSRC_JOBS/$id"; [ -d "$jd" ] || die "no such job: $id"
   local shown rc=0
-  # Capture once and printf once (not cat+cat / tail+tail): a double read is a TOCTOU on a growing
-  # out.log and wastes IO. rc reflects the capture's status so a vanished file still surfaces nonzero.
+  _token_summary "$jd" >&2
   if [ -s "$jd/last.txt" ]; then shown="$(cat "$jd/last.txt")" || rc=$?
   else shown="$(tail -n 40 "$jd/out.log" 2>/dev/null)" || rc=$?; fi
   printf '%s' "$shown" || rc=$?

@@ -379,7 +379,8 @@ One delegated run. State: `$OSRC_JOBS/<id>/status`. Words and readers: `lib/job_
 | no-progress-writes | a write | running | `_supervise` |
 | running | clean exit, last trusted terminal marker is DONE | done | `_supervise` |
 | running | clean exit without the marker | done? | `_supervise` |
-| running | trusted BLOCKED or NEED_INPUT (signed for this job, anchored for older unsigned jobs), or parked at its cash cap | blocked | `_supervise` |
+| running | trusted BLOCKED or NEED_INPUT (signed for this job, anchored for older unsigned jobs), or parked at its cash or token cap | blocked | `_supervise` |
+| running | cannot arm the requested token meter before dispatch | failed | `_supervise` |
 | running | an approval nobody can answer | permission-blocked | `_supervise` |
 | running | nonzero exit or empty output | failed | `_supervise` |
 | stalled? | silent past the kill floor | wedged | `_supervise` |
@@ -388,6 +389,12 @@ One delegated run. State: `$OSRC_JOBS/<id>/status`. Words and readers: `lib/job_
 | running | `cancel` | canceled | `_osrc_job_mark_canceled` |
 
 An ended job never changes. Trying again is a new job.
+
+At 80% of the job or plan token cap the supervisor warns. At 100% it
+writes `WRAPUP_NOW`. A note, exit, grace expiry or overshoot ends the wait.
+The job parks with exit 3 and `token-cap-parked`. A measured park permits
+one new job via `resume JOB --token-cap N`, carrying forward prior usage.
+If the meter fails, read the wrap-up note and recover usage before resuming.
 
 A job waiting for a slot stays `launching`. When none of our jobs runs and only outside load is in the way, the
 first in line starts after ten minutes (`lib/job_slots.sh`). `cancel` ends the wait.
@@ -850,8 +857,13 @@ commits alone. Warnings leave task and plan states unchanged.
 State: `$OSRC_HOME/plans/<plan>/tasks/<tid>.json`. Every change goes through `_task_update` under the plan lock.
 
 An invalid item list stops before plan creation. Started tasks cannot take new
-items. Only `plan start --cash-cap` sets a plan limit. `OSRC_CASH_CAP` applies
-to individual workers. The claim lock reserves the balance for one worker.
+items. `plan start --cash-cap` reserves the cash balance for one worker under
+the claim lock. `OSRC_CASH_CAP` applies to individual workers.
+
+`plan start --token-cap` shares a token limit across workers. Unknown usage
+holds new claims until a reading or receipt arrives. At the limit, claims
+stay on hold and every running supervisor requests a wrap-up. Raise the
+limit with the same task list and a higher total to allow new claims.
 
 After a job ends, allow 60 seconds for a missing receipt. The driver keeps
 checking. A blank price counts as zero only with confirmed free or subscription

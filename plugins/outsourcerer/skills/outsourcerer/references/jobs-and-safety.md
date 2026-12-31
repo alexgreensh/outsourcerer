@@ -765,6 +765,31 @@ refuses new work to a capped lane while wrap-up messages still pass — that wra
 the whole billing module" passes, so the pre-launch cap gate stays the hard bound. Caps never
 route to a metered lane — the spend gate applies independently.
 
+**Token caps on Codex jobs**
+
+Use `bg --token-cap 500k edit -m sol "Fix the parser"` for one job or
+`fanout --token-cap 500k ...` for that amount per member. Set a default with
+`lane token-cap cx 2m`, list with `lane token-cap` and remove it with
+`lane token-cap cx --clear`. An explicit cap wins. Use positive integers,
+with optional decimal k or m suffixes. 500k means 500000.
+
+Only supervised local `cx` jobs support this. They need jq, Python 3 and
+readable Codex sessions. Claude stream events undercount output until exit.
+Other lanes lack a verified live meter. Teams and remote jobs are refused.
+The supervisor matches the job's thread ID to its rollout and counts the
+highest cumulative input plus output. These become ledger `in_tokens` and
+`out_tokens`. Cached input is already included and counts once.
+
+**In-flight calls and polling can overshoot the cap.** At 80% the job warns.
+At 100% it asks for a wrap-up and parks on the note, exit, 90 seconds of
+grace or 10% overshoot, whichever comes first. The same
+`OSRC_CASHCAP_GRACE` and `OSRC_CASHCAP_OVER_PCT` settings apply.
+Missing the first reading for 90 seconds also triggers a stop.
+`status JOB` shows usage and `result JOB` prints it on stderr.
+Read the note before using `resume JOB --token-cap 2m` once with a higher
+total across legs. Unknown usage blocks resume. A plan limit must also
+have room. See [plan budgets](factory-flow-cli.md).
+
 **Limits feed (Mission Control "Lanes and limits" panel):** `lane summary --json` emits ONE
 record per harness actually detected on this machine — its CLI
 on PATH AND logged in / has a plan; an installed-but-logged-out CLI (e.g. `cursor-agent` with no

@@ -42,8 +42,8 @@ _plan_status_records() {
 _plan_cash_stop() {
   local path reason
   path="$(_plan_dir "$1")/plan.json"
-  if ! _ft_jq -e 'type=="object" and (has("cash_cap")|not)' "$path" >/dev/null 2>&1; then
-    reason="$(_plan_records gate "$1")" || reason="Plan held: cannot verify cash. Check plan status $1 and its receipts."
+  if ! _ft_jq -e 'type=="object" and ((has("cash_cap") or has("token_cap"))|not)' "$path" >/dev/null 2>&1; then
+    reason="$(_plan_records gate "$1")" || reason="Plan held: cannot verify plan spend. Check plan status $1 and its receipts."
     [ -z "$reason" ] || printf '%s\n' "$reason"
   fi
   return 0
@@ -71,6 +71,11 @@ _plan_save_options() {
   elif _ft_jq -e --argjson opts "$_plan_options" '(. + $opts) == .' "$path" >/dev/null; then
     _plan_unlock "$1"
     return 0
+  elif [[ "$_plan_options" == *'"token_cap"'* ]] && ! _ft_jq -e 'has("token_cap")' "$path" >/dev/null &&
+       ! _task_list "$1" | _ft_jq -e 'all(.[]; .state != "running")' >/dev/null; then
+    _plan_unlock "$1"
+    echo "plan start: wait for running workers to finish before adding a token cap. They launched without live meters." >&2
+    return 1
   elif [[ "$_plan_options" == *'"covers"'* ]] && ! _plan_assignments_ok "$path"; then
     _plan_unlock "$1"
     echo "plan start: work cannot be added to a task that already started. Put the new items on a new task or start a new plan." >&2
@@ -129,10 +134,14 @@ _plan_brief_items() {
 }
 
 _plan_start_checked() {
-  local cap="" _plan_options="" file="" plan="" index=0 input parsed parallel=""
+  local tokens="" cap="" _plan_options="" file="" plan="" index=0 input parsed parallel=""
   local -a args=()
   while [ "$#" -gt 0 ]; do
     case "$1" in
+      --token-cap|--token-cap=*)
+        if [ "$1" = --token-cap ]; then _factory_optval "$1" "$#" || return 1; shift; fi
+        tokens="$(_token_number "${1#*=}")" || die "plan start: invalid token cap"
+        shift; continue ;;
       --cash-cap|--cash-cap=*)
         if [ "$1" = --cash-cap ]; then _factory_optval "$1" "$#" || return 1; shift; cap="$1"
         else cap="${1#*=}"; fi
@@ -142,7 +151,7 @@ _plan_start_checked() {
         _factory_optval "$1" "$#" || return 1
         [ "$1" != --max-parallel ] || parallel="$2"
         args+=("$1"); shift ;;
-      -h|--help) _osrc_fs_usage; echo '  Optional: items: a, b or items: @file, then covers=a,b per row. --cash-cap N limits plan launches.'; return 0 ;;
+      -h|--help) _osrc_fs_usage; echo '  Optional: items: a, b or items: @file, then covers=a,b per row. --cash-cap N limits plan launches. --token-cap N also parks running jobs.'; return 0 ;;
       -?*) ;;
       *) if [ -z "$plan" ]; then plan="$1"
          elif [ -z "$file" ]; then file="$1"; index=${#args[@]}; fi ;;
@@ -159,6 +168,10 @@ _plan_start_checked() {
     [ -z "$parallel" ] || _osrc_fp_max_parallel "$parallel" >/dev/null || return 1
     echo "Plan cash cap \$$cap. One worker at a time until its cash is known."
     args+=(--max-parallel 1)
+  fi
+  if [ -n "$tokens" ]; then
+    _plan_options="$(_ft_jq -c --argjson n "$tokens" '. + {token_cap:$n}' <<<"${_plan_options:-null}")" || return 1
+    echo "Plan token cap $tokens. Only cx supports live usage. In-flight model calls can overshoot."
   fi
   if [ "$file" = - ]; then input="$(cat)" || return 1
   elif [ -f "$file" ] && grep -q '^[[:space:]]*items:' "$file"; then input="$(cat < "$file")" || return 1
