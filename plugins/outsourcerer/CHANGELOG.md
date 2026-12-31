@@ -4,39 +4,55 @@ All notable changes to the Outsourcerer plugin are documented here.
 
 ## Unreleased
 
-- **The "FAN OUT" suggestion counts jobs only.** Rules, checks, file lists and examples in a brief no longer count as separate work.
-- **`task search` finds past work in this Git project.** Results include a masked excerpt and evidence path. Use `--all` for other local plans or `--json` for scripts.
-- **Plans can check that every item has a worker.** Declare `items:` and `covers=` to catch missing, unknown and repeated assignments before launch. Status counts covered and finished items.
-- **Finished plans name workers who shared no findings.** Only workers enrolled in sharing are counted.
-- **Plan status shows job count, cash and weekly limit use together.** Missing measurements read as unknown.
-- **`plan start --cash-cap N` holds new launches at the plan’s limit.** Capped plans wait for each worker’s receipt. A running worker can finish above the cap.
-- **You can keep your main Claude account in reserve.** Use `accounts protect <name>`. Automatic lanes use it only as the sole eligible subscription or when it has more than 15% left and every other eligible subscription has 10% or less.
-- **GitHub watchers share their allowance and keep calls for manual polls.** Busy lanes wait their turn and resume automatically after reset.
-- **A stuck notification command is really stopped.** One that ignored the stop signal kept running in the background.
-- **A missing plan base stops the worker before launch.** The error names the branch. Only a plan without a named base can start from HEAD.
-- **Report-only tasks refuse write access.** A flow stage with `edit` or `yolo` and no shape gets its own worktree.
-- **A worker that cannot start for lack of process slots, memory or file descriptors keeps its try.** Confirmed refusals wait 30 seconds, then 60 seconds. The third puts the task on hold.
-- **A request that exceeds the model’s context gets a larger approved fallback or a clear stop.** Paid models still need consent. A full conversation can restart on the same model.
-- **The next free slot goes to the task that unblocks the most unfinished work.** Older tasks win ties and take priority after 30 minutes. `task ready` explains the order.
-- **Supervise shows every finished revision in a batch.** If printing fails, the batch stays available for the next waiter.
-- **Finished results stay visible until handled.** A short reminder returns when you re-arm. Use `supervise --ack <id>` or read the result and then review, retry, land or cancel it. A result you read stops reminding after two hours, an unread one after a week.
-- **Each ready task gets its own waiting time.** Work on another task and repeated failed launches no longer delay the warning.
-- **Diagnostic excerpts and shared findings use the same credential rules.** Both catch passwords given as a separate command argument.
-- **Landing and crew only advance the intended branch.** A checkout that switches branches at the same commit stops the update.
-- **Crew leaves a switched worker checkout alone.** It also keeps the worker branch if another checkout uses it or Git cannot verify that it is free.
-- **Landing stops when Git cannot verify the worktrees or common directory.** Only a confirmed absence allows a branch update without a checkout.
-- **Landing and crew report a conflict only when Git lists unmerged files.** Other failures show Git's message with credentials removed. The plan only suggests a rebase for confirmed conflicts.
-- **Plan status warns when finished builds clash.** On supported Git versions, supervise reports each new clash once with both tasks, commits and affected files.
+Finished work reaches you and stays until you deal with it, an approval covers exactly the code that was read, and a plan can stop at a cash limit.
 
-- **A review covers every build it checked.** If any commit changes or is missing, landing stops and tells you which build needs a fresh review. Older reviews with a matching single commit still count.
-- **Starting a reviewer by hand records the commits immediately.** A late PASS or FAIL can no longer approve a replacement build or send it back for edits.
-- **A Claude session starts with `--perm safe` again.** Its permission list is longer than tmux accepts in one command, so the session never opened. A long launch command now goes through a private file that removes itself. (#101)
-- **Relaunching a Claude session brings it back.** The old process was stopped and the new one could not start. The new command is now prepared first, and if that fails the running session stays open. (#101)
-- **A session started without an effort level can relaunch.** It was refused with no reason. It now comes back with the same settings it started with, on Claude and Codex. An unknown effort is refused and named.
-- **A worker that reads about a blocked prompt is no longer stopped as blocked.** The check for a stuck Devin run also matched text that Codex or Claude had only read in a file.
+**Finished work reaches you**
+
+- **Supervise shows every finished result, not only the newest per worker.** If printing fails, the batch waits for the next `supervise`.
+- **A finished result stays on the list until you handle it.** A short reminder returns when you re-arm. Read it and then review, retry, land or cancel it, or use `supervise --ack <id>`. Reminders stop two hours after you read a result, or after a week if nobody does.
+- **A worker that stops with a question shows the question.** The alert used to blame a permission wall.
+- **`task search "words"` finds past work in this repository**, from any of its checkouts, with a masked excerpt and the path to the evidence. `--all` searches every local plan, `--json` is for scripts.
+
+**Plans that notice what is missing**
+
+- **Check that every item has a worker.** Declare `items:` and `covers=` in the task list. Missing and unknown items stop the start, repeated ones are named, and status counts covered and finished items.
+- **`plan start --cash-cap N` holds new launches at the plan's limit.** A capped plan runs one worker at a time and waits for its price. A running worker can finish above the cap.
+- **Plan status shows jobs, cash and weekly limit use together.** What was not measured reads as unknown.
+- **The next free slot goes to the task that unblocks the most work.** Older tasks win ties and take priority after 30 minutes. `task ready` explains the order.
+- **Finished builds that clash are reported before you land them**, once per clash, with both tasks, commits and files. Needs a recent Git.
+- **A finished plan names workers who shared no findings**, among those enrolled in sharing.
+- **Each ready task has its own waiting time.** Work on another task no longer delays the warning.
+- **The "FAN OUT" suggestion counts jobs only.** Rules, checks, file lists and examples in a brief no longer count as separate work.
+
+**Approvals and landing**
+
+- **A review covers every build it checked.** If a commit changes or is missing, landing stops and names the build that needs a fresh review. A reviewer started by hand records its commits at once, so a late verdict cannot approve or reject a replacement build. Older reviews with a matching single commit still count.
+- **Landing and crew only move the branch you meant.** A checkout that switches branches at the same commit stops the update. Landing also stops when Git cannot verify the worktrees.
+- **Crew leaves a switched worker checkout alone**, and keeps the worker branch if another checkout uses it or Git cannot tell.
+- **A conflict is only called a conflict when Git lists unmerged files.** Other failures show Git's own message with credentials removed.
+
+**Workers start, or say why not**
+
+- **A launch that fails for lack of process slots, memory or open files keeps its try.** It waits 30 seconds, then 60. The third refusal puts the task on hold.
+- **A request too long for the model gets a larger approved fallback or a clear stop.** Paid models still need consent. A full conversation can restart on the same model.
+- **A missing plan base stops the worker before launch** and names the branch. Only a plan without a named base can start from HEAD.
+- **Report-only tasks refuse write access.** A flow stage with `edit` or `yolo` and no shape gets its own worktree.
+- **A Claude session starts with `--perm safe` again.** Its permission list is longer than tmux accepts in one command, so the session never opened. (#101)
+- **Relaunching a Claude session brings it back.** The new command is prepared first, and if that fails the running session stays open. (#101)
+- **A session started without an effort level can relaunch**, on Claude and Codex. An unknown effort is refused and named.
+- **A worker that only reads about a blocked prompt is no longer stopped as blocked.**
+
+**Accounts and limits**
+
+- **Keep your main Claude account in reserve** with `accounts protect <name>`. Automatic lanes use it only when it is the sole eligible subscription, or when it has more than 15% left and every other one has 10% or less.
 - **A usage reading written this second counts.** It looked like it came from the future, so a session under its cap was refused at random. A refusal now shows the usage, the cap, and which one stopped it.
-- **A worker that stops with a question shows the question.** The alert blamed a permission wall.
+- **GitHub watchers share one allowance and keep some calls for you.** Busy lanes wait their turn and resume after the reset.
+
+**Safety**
+
 - **Safe mode asks about risky flags hidden in a short group.** `tail -qf` and `fd -Hx` now ask first, as `tail -f` and `fd -x` already did.
+- **Error excerpts and shared findings hide the same secrets**, including passwords given as a separate command argument.
+- **A stuck notification command is really stopped.** One that ignored the stop signal kept running in the background.
 
 ## 0.23.0
 
