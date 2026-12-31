@@ -120,20 +120,23 @@ _task_refund_launch() {
 }
 
 _task_launch_error() {
-  local plan="$1" tid="$2" tok="$3" log="$4" rc="$5" out="$6" t="$7" linked missing
+  local plan="$1" tid="$2" tok="$3" log="$4" rc="$5" out="$6" t="$7" linked missing why
+  why="$(grep -a -m 3 -E 'ERROR|refus|cannot|could not' "$log" 2>/dev/null)"
   missing="$(grep -aiEm1 'command not found|no such file or directory|supervisor not executable|executable not found' "$log" | cut -c1-240)"
   if [ "$rc" = 127 ] || [ -n "$missing" ]; then
     _task_dispatch_fail "$plan" "$tid" "missing program: ${missing:-command not found} (details: $log)" "$tok" false
     return
   fi
   if [ "$rc" != 0 ] && [ -z "$out" ]; then
+    # Whoever started the task sees why the disk refused it, then the retry line.
+    if _osrc_disk_refused_in "$log"; then echo "$why" >&2; why=""; fi
     _task_disk_unclaim "$plan" "$tid" "$tok" "$log" && return
     if _task_resource_refusal "$log" && linked="$(_task_find_job_by_ref "$plan" "$tid" "$t")" && [ -z "$linked" ]; then
       _task_refund_launch "$plan" "$tid" "$tok"
       return
     fi
   fi
-  [ ! -s "$log" ] || grep -a -m 3 -E 'ERROR|refus|cannot|could not' "$log" >&2
+  [ -z "$why" ] || echo "$why" >&2
   _task_dispatch_fail "$plan" "$tid" "the worker did not launch (details: $log)" "$tok"
 }
 

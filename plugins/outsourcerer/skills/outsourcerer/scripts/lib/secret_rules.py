@@ -15,5 +15,6 @@ SECRET = re.compile(
 )
 
 if __name__ == "__main__":
-    for raw in sys.stdin.buffer:
-        print(SECRET.sub("[REDACTED]", raw.decode("utf-8", "replace").rstrip("\r\n")))
+    sys.stdout.reconfigure(encoding="utf-8")
+    for raw in sys.stdin.buffer:   # a broken byte is dropped, so it cannot split a secret in two
+        print(SECRET.sub("[REDACTED]", raw.decode("utf-8", "ignore").rstrip("\r\n")))

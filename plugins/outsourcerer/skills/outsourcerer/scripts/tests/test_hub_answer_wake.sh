@@ -26,7 +26,7 @@ export HOME="$OSRC_HOME"
 have() { command -v "$1" >/dev/null; }
 die() { echo "$*" >&2; exit 1; }
 SCRIPT_PATH=engine
-for f in hub-report hub hub-answers handover lanemsg proof rules supervise supervise_dedupe; do
+for f in hub-report hub hub-answers handover lanemsg proof rules supervise supervise_dedupe pending_results; do
   . "$LIB/$f.sh" || exit 1
 done
 if [ "${TERMINAL:-}" = 1 ]; then _rules_terminal() { return 0; }; fi

@@ -337,9 +337,15 @@ _task_update fx4 t5 '.state = "todo" | .hold.answer = "t2"'
 ( cmd_plan_run fx4 --once >/dev/null 2>&1 ); rc=$?
 [ "$rc" = 0 ] && _task_get fx4 t5 | jq -e '.state == "done" and .result == "t2"' >/dev/null && ok "released gate completes with the captain's answer" || bad "release rc=$rc $(_task_get fx4 t5)"
 
+# A finished build names its commit, and a finished review names the commit it read.
+reviewed() { # <plan> <reviewer> <build>
+  _task_update "$1" "$3" '.head_sha = "abc123"' >/dev/null
+  _task_update "$1" "$2" '.reviewed_heads = {($b): "abc123"}' --arg b "$3" >/dev/null
+}
 # verdict gate: FAIL -> held; PASS -> done ; land stage lands its target
 rm -f "$TMP/landed"
 for t in t1 t2 t3 t4; do _task_update fx2 "$t" '.state = "done"'; done
+_task_update fx2 t4 '.head_sha = "abc123"' >/dev/null
 echo "VERDICT: FAIL - skipped the tests" > "$TMP/lasttxt-t5"
 ( cmd_plan_run fx2 --interval 1 >/dev/null 2>&1 ); rc=$?
 [ "$rc" = 3 ] && [ "$(st fx2 t5)" = held ] && [ "$(st fx2 t6)" = todo ] && ok "reviewer FAIL holds the review and blocks landing" || bad "verdict fail rc=$rc t5=$(st fx2 t5)"
@@ -582,6 +588,7 @@ _task_get al1 t1 | jq -e '.state == "done" and (.land_error | test("merge breaks
 # --- 11. land stage: crash recovery is counted; a failed land is held, and release lands again
 ( cmd_flow run council-build --plan ls1 --repo "$REPO" --var goal=g >/dev/null 2>&1 )
 for t in t1 t2 t3 t4 t5; do _task_update ls1 "$t" '.state = "done"' >/dev/null; done
+reviewed ls1 t5 t4
 _task_update ls1 t6 '.state = "running" | .land_attempts = 1' >/dev/null; rm -f "$TMP/landed"
 ( cmd_plan_run ls1 --once >/dev/null 2>&1 )
 [ "$(st ls1 t6)" = done ] && [ "$(cat "$TMP/landed")" = t4 ] && ok "an interrupted land is tried again" || bad "land recovery: $(st ls1 t6)"
@@ -592,6 +599,7 @@ _task_update ls2 t6 '.state = "running" | .land_attempts = 2' >/dev/null
 [ "$(st ls2 t6)" = held ] && ok "a land interrupted too often is held, not relaunched forever" || bad "land loop: $(st ls2 t6)"
 ( cmd_flow run council-build --plan ls3 --repo "$REPO" --var goal=g >/dev/null 2>&1 )
 for t in t1 t2 t3 t4 t5; do _task_update ls3 "$t" '.state = "done"' >/dev/null; done
+reviewed ls3 t5 t4
 touch "$TMP/landfail-t4"; rm -f "$TMP/landed"
 ( cmd_plan_run ls3 --once >/dev/null 2>&1 )
 _task_get ls3 t6 | jq -e '.state == "held" and (.hold.reason | test("task release t6 --answer"))' >/dev/null && [ "$(st ls3 t4)" = done ] \
@@ -679,6 +687,7 @@ _land_usage() { echo "usage: land ... [--setup CMD]"; }
 rm -f "$TMP/landargs"
 ( cmd_flow run council-build --plan su1 --repo "$REPO" --var goal=g --var setup="npm ci" >/dev/null 2>&1 )
 for t in t1 t2 t3 t4 t5; do _task_update su1 "$t" '.state = "done"' >/dev/null; done
+reviewed su1 t5 t4
 ( cmd_plan_run su1 --once >/dev/null 2>&1 )
 grep -q -- "^t4 --plan su1 --setup npm ci$" "$TMP/landargs" && ok "a flow's setup var reaches land --setup" || bad "setup var: $(cat "$TMP/landargs" 2>/dev/null)"
 rm -f "$TMP/landargs"; mkplan su2 't1||ship|1'
