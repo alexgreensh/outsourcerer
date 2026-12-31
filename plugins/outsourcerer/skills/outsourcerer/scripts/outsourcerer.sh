@@ -10561,20 +10561,7 @@ run_job() {
   lane="$(_effective_lane "$lane" "$prov" "$MODEL" "$MODEL_EXPLICIT")"
   tier="$(resolve_tier "$id2" "$ttier")"
   local wins warn kill hard; wins="$(_tier_windows "$tier")"; warn="${wins%% *}"; hard="${wins##* }"; kill="$(echo "$wins" | awk '{print $2}')"
-  # LANE-AWARE STALL FLOOR (devin). devin's `-p` print mode is non-streaming: on a single long model
-  # completion it writes NOTHING to stdout AND nothing to its own CLI log while parked on the model API.
-  # A reasoning model generating a large answer has been observed silent for ~1450s on hard tasks --
-  # longer than the tier stall window -- so both liveness signals (out.log byte-growth AND the CLI-log
-  # mtime) freeze together and the watchdog reaps a job that is genuinely mid-inference. No finer signal
-  # exists during that wait (no streaming to opt into, silent log, and a live-but-waiting process is
-  # indistinguishable from a hung one), so the only correct fix is a window wide enough to outlast a
-  # legitimate completion; the HARD cap stays the real backstop for a truly wedged run. The floor never
-  # LOWERS a window a slower tier already set. Override: OSRC_DEVIN_STALL_KILL (0 disables it). agy -p too.
-  if [ "$prov" = "devin" ] || [ "$lane" = "dv" ] || [ "$lane" = gmnative ]; then
-    local _dsk="${OSRC_DEVIN_STALL_KILL:-1800}"; [ "$lane" != gmnative ] || _dsk="${OSRC_AGY_STALL_KILL:-1900}"; case "$_dsk" in ''|*[!0-9]*) _dsk=1900 ;; esac
-    [ "$_dsk" -gt 0 ] && [ "$kill" -lt "$_dsk" ] 2>/dev/null && kill="$_dsk"
-    [ "$hard" -lt "$kill" ] 2>/dev/null && hard="$kill"   # hard cap must never sit below the stall floor
-  fi
+  _stall_floor "$prov" "$lane"   # quiet lanes: widens kill and hard (lib/watchdog.sh)
   # Prefer the start time _bg_launch recorded before detaching (job liveness), so `started` reflects
   # the real launch instant, not the later meta write; fall back to now for a direct (non-bg) call.
   local _started; _started="$(cat "$jd/started_at" 2>/dev/null)"; case "$_started" in ''|*[!0-9]*) _started="$(date +%s)" ;; esac
@@ -15971,7 +15958,7 @@ _winpty_session() {
       fi
       echo "Give it ~8s to boot, then:  $0 session read [--state]   |   $0 session send \"…\"   |   $0 session answer [<option-number>]   |   $0 session clear   |   $0 session stop"
       echo "To be woken when it needs you: after each session send, keep ONE '$0 supervise' running as a background command (it covers every run you own)."
-      ;;
+      [ -z "${REST[*]-}" ] || return 1 ;;   # the task is not in the session: said above, and the exit code says it too
     send)
       _osrc_session_send_model_gate "$*"; _winpty_cmd_send "$sdir" "$@"
       ;;

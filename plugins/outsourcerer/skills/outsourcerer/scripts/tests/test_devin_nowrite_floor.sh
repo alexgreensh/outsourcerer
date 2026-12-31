@@ -147,5 +147,14 @@ for lane in cc gm; do
     || bad "$lane research job: reason='$(rsn "r$lane")' witnesses=$(wit "r$lane")"
 done
 
+# 13. The stall window outlasts the model's answer on every quiet lane, by the lane a real model name resolves to.
+window() ( # <provider> <model> [env=value...]
+  local p="$1" m="$2" lane kill=240 hard=900; shift 2; [ "$#" = 0 ] || export "$@"
+  lane="$(_effective_lane "$(resolve_model_row "$m" | awk -F'|' '{print $2}')" "$p" "$m" 1)"; _stall_floor "$p" "$lane"; echo "$kill $hard" )
+[ "$(window gemini gemini-pro)" = "1900 1900" ] && ok "a Gemini job outlasts the 30 minutes agy is given" || bad "gemini window: $(window gemini gemini-pro)"
+[ "$(window gemini gemini-pro OSRC_AGY_STALL_KILL=0)" = "240 900" ] && ok "0 turns the Gemini floor off" || bad "gemini floor off: $(window gemini gemini-pro OSRC_AGY_STALL_KILL=0)"
+[ "$(window devin swe)" = "1800 1800" ] && ok "a Devin job keeps its floor" || bad "devin window: $(window devin swe)"
+[ "$(window claude opus)" = "240 900" ] && ok "a lane that streams keeps its tier window" || bad "claude window: $(window claude opus)"
+
 echo "== $pass passed, $fail failed =="
 [ "$fail" -eq 0 ]

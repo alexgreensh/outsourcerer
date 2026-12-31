@@ -56,6 +56,9 @@ class PublicTree(unittest.TestCase):
             "plugins/outsourcerer/research/swarm.md",
             "plugins/outsourcerer/briefs-1231/fix.md",
             "scripts/RESEARCH-swarms.md",
+            "private/tests/handover.md",
+            "docs/tests/brief.md",
+            "plugins/outsourcerer/research/tests/findings.md",
         ):
             self.assertEqual(len(check_public_tree.findings([path])), 1, path)
 

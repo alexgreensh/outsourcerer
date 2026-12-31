@@ -3,7 +3,7 @@
 
 Research, briefs, handovers and session notes belong in a private project folder. This check reads
 the tracked paths and fails on a new top-level folder, a new page in docs/, or a file named like a
-working note. Test fixtures are exempt.
+working note. The plugin's own tests are exempt.
 
 Usage: python3 scripts/check_public_tree.py
 Exit 1 on a finding, 2 when git cannot list the files. Stdlib only.
@@ -22,14 +22,15 @@ DOCS = {"STATE-MACHINES.md", "lane-contract-design.md", "lane-contract-inventory
 ASSETS = (".png", ".gif", ".jpg", ".jpeg", ".svg", ".webp", ".mp4")
 NOTE_DIR = re.compile(r"^(research|briefs?|sessions?|handovers?|reviews?|notes)([-_.].*)?$", re.I)
 NOTE_FILE = re.compile(r"^(research|briefs?|handover|findings?|recheck|session-notes|corrections)([-_. ].*)?\.(md|txt)$", re.I)
-FIXTURES = "/tests/"
+PLUGIN = "plugins/outsourcerer/skills/outsourcerer/scripts/"
+FIXTURES = (PLUGIN + "tests/", PLUGIN + "lib/bench-routing/")
 
 
 def findings(paths):
     out = []
     for path in paths:
         parts = path.split("/")
-        if FIXTURES in path:
+        if path.startswith(FIXTURES):
             continue
         if parts[0] not in TOP:
             out.append(f"{path}: not a known top-level path")

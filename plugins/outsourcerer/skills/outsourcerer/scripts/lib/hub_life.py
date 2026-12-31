@@ -168,6 +168,12 @@ def workers(project):
                   for r in project.get("lanes") or []))
 
 
+def occupied(project):
+    """A job that went quiet or hit a limit is still running, though it does not count as working."""
+    return workers(project) or any(r.get("state") == "working" and r.get("attention") in ("stalled", "limit") and not r.get("ended")
+                                   for r in project.get("lanes") or [])
+
+
 def split(project):
     """A session that began after the project shipped is new work, so it gets its own card."""
     said = project.get("reported") or {}
@@ -181,10 +187,11 @@ def split(project):
     for orch in fresh:
         mine = {key: [r for r in project.get(key) or [] if r.get("owner" if key == "decisions" else "orch") == orch["id"]]
                 for key in ("lanes", "decisions", "jobsWaiting", "alerts")}
-        running = workers(dict(mine, orchestrators=[orch]))
+        own = dict(mine, orchestrators=[orch])
+        running, busy = workers(own), occupied(own)
         card = {k: project[k] for k in ("folder", "repo", "order", "exported_at", "cardStaleMin", "decisionStaleH") if k in project}
-        card.update(mine, id=orch["id"], name=orch["name"], status="building" if running or orch.get("state") == "working" else "idle",
-                    orchestrators=[orch], liveLanes=int(bool(running)), sessionsNow=running, quiet=False,
+        card.update(mine, id=orch["id"], name=orch["name"], status="building" if busy or orch.get("state") == "working" else "idle",
+                    orchestrators=[orch], liveLanes=int(bool(busy)), sessionsNow=running, quiet=False,
                     updatedAt=datetime.fromtimestamp(orch.get("lastAt") or 0).astimezone().isoformat())
         cards.append(card)
     rest = dict(project, orchestrators=[o for o in orchs if o.get("id") not in gone],
@@ -192,9 +199,9 @@ def split(project):
     for key, tag in (("lanes", "orch"), ("decisions", "owner"), ("jobsWaiting", "orch"), ("alerts", "orch")):
         if key in rest:
             rest[key] = [r for r in rest[key] or [] if r.get(tag) not in gone]
-    running = workers(rest)
-    rest.update(liveLanes=int(bool(running)), sessionsNow=running)
-    if not running and rest.get("status") != "shipped":
+    busy = occupied(rest)
+    rest.update(liveLanes=int(bool(busy)), sessionsNow=workers(rest))
+    if not busy and rest.get("status") != "shipped":
         rest.update({k: said[k] for k in ("pct", "next", "summary") if said.get(k)}, status="shipped", source="report")
     return cards + [rest]
 

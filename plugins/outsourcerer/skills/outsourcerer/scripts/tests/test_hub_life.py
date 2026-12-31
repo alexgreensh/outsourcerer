@@ -198,6 +198,11 @@ class Life(unittest.TestCase):
         new, old = life.split(busy)
         self.assertEqual((new["id"], old["status"], old["summary"]), ("s2", "shipped", "Out"))
         self.assertEqual(len(life.split(dict(busy, restoredAt=iso(NOW - DAY)))), 1)
+        # A job of the old session that went quiet still runs: its card must not read shipped or leave.
+        quiet = dict(busy, lanes=[{"id": "a", "orch": "s1", "state": "working", "attention": "stalled"}, busy["lanes"][1]])
+        old = life.split(quiet)[1]
+        self.assertEqual((old["status"], old["liveLanes"], old["sessionsNow"]), ("building", 1, 0))
+        self.assertEqual(life.settle(old, NOW)["life"], "live")
         p["orchestrators"][1]["startedAt"] = NOW - 20 * DAY
         self.assertEqual(len(life.split(p)), 1)
 

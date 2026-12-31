@@ -184,6 +184,22 @@ body="$(awk '/^_winpty_session\(\) \{/{on=1} on{print} on&&/^}/{exit}' "$SRC")"
 grep -q 'model) echo "unverified Windows mutation support"' <<<"$body" && ok "session model stays gated on Windows" || bad "model gate missing"
 grep -q 'if \[ "\$sub" != "read" \]' <<<"$body" && bad "the read-only gate is still blocking start/send" || ok "start/send/answer/clear/stop are no longer gated"
 
+# ---- a task given to `session start` is not typed here: the exit code must say so ----------------------
+mkdir -p "$TMP/fake"
+printf '#!/usr/bin/env bash\nmkfifo "$1/stdin"; echo $$ > "$1/winpty.pid"; exec sleep 30\n' > "$TMP/fake/outsourcerer-winpty-broker.sh"
+chmod +x "$TMP/fake/outsourcerer-winpty-broker.sh"
+win_start() ( # <task words>
+  SCRIPT_DIR="$TMP/fake"; SESSION_NAME="win$#"; PROVIDER=claude; have() { :; }; _heartbeat_arm_verify() { :; }
+  for f in _osrc_account_select _exclude_session_default_guard _osrc_perm_banner _osrc_session_limit_gate _osrc_session_cap_gate \
+    _osrc_session_spend_gate _cloud_disclose _session_registry_append _owner_record _session_infer_provider; do eval "$f() { :; }"; done
+  _session_launch_adapter() { SESSION_LAUNCH=(claude); }; _keycard_vector() { KEYCARD_CMD=(env); }
+  _winpty_session start "$@" 2>&1; rc=$?; kill "$(cat "$OSRC_HOME/sessions/$SESSION_NAME/winpty.pid")" 2>/dev/null; exit "$rc" )
+out="$(win_start Read the brief)"; rc=$?
+[ "$rc" = 1 ] && grep -q 'NOT SENT.*Read the brief' <<<"$out" && grep -q 'Started winpty session' <<<"$out" \
+  && ok "a task that was not typed ends with exit code 1" || bad "start with a task: rc=$rc [$out]"
+out="$(win_start)"; rc=$?
+[ "$rc" = 0 ] && ! grep -q 'NOT SENT' <<<"$out" && ok "a start without a task succeeds" || bad "bare start: rc=$rc [$out]"
+
 echo "---"
 echo "passed=$pass failed=$fail"
 [ "$fail" -eq 0 ]

@@ -83,6 +83,18 @@ rm -f "$TMP/sent"; out="$(start_task approval 'Read the brief')"; rc=$?
 out="$(start_task unknown 'Read the brief')"; rc=$?; [ "$rc" = 1 ] && [ ! -e "$TMP/sent" ] && ok "a session that never gets ready is reported" || no "never ready: rc=$rc [$out]"
 touch "$TMP/refuse"; out="$(start_task composer 'Read the brief')"; rc=$?
 [ "$rc" = 1 ] && grep -q 'NOT SENT' <<<"$out" && grep -q 'menu open' <<<"$out" && ok "a refused send is reported with its reason" || no "refused send: rc=$rc [$out]"
+refusal() { printf '#!/usr/bin/env bash\necho "%s"; exit %s\n' "$1" "$2" > "$TMP/send.sh"; }
+cp "$TMP/send.sh" "$TMP/send.ok"
+refusal "ERROR: Nothing was typed (menu open, message queued (delivered after the menu closes))" 1
+out="$(start_task composer 'Read the brief')"; rc=$?
+[ "$rc" = 0 ] && grep -q '^QUEUED' <<<"$out" && ! grep -q 'NOT SENT' <<<"$out" && ok "a queued task is never offered for sending again" || no "queued task: rc=$rc [$out]"
+refusal "EVENT failed send interrupted; the text may or may not have landed" 2
+out="$(start_task composer 'Read the brief')"; rc=$?
+[ "$rc" = 1 ] && grep -q '^UNSURE' <<<"$out" && ! grep -q 'NOT SENT' <<<"$out" && ok "an interrupted send asks to look first" || no "interrupted send: rc=$rc [$out]"
+refusal "ERROR: Nothing was typed (not queued)" 1
+out="$(start_task composer 'Read the brief')"; rc=$?
+[ "$rc" = 1 ] && grep -q 'NOT SENT' <<<"$out" && ok "a task that could not be queued is reported as not sent" || no "unqueued task: rc=$rc [$out]"
+mv "$TMP/send.ok" "$TMP/send.sh"; chmod +x "$TMP/send.sh"
 rm -f "$TMP/sent"; out="$(start_task composer)"; rc=$?; [ "$rc" = 0 ] && [ -z "$out" ] && [ ! -e "$TMP/sent" ] && ok "a start without a task sends nothing" || no "bare start: rc=$rc [$out]"
 [ "$(grep -c '_session_start_task \${REST\|_session_unsent_text \${REST' "$SRC")" = 2 ] && ok "both kinds of session start handle the task" || no "a session start drops its task silently"
 

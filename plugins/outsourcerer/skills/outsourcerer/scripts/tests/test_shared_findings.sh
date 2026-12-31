@@ -61,6 +61,8 @@ mail() {
 break_mail() { other="$on"; }
 secret() {
   ! send "safe" "cmd: echo sk-000000000000000000000000" >/dev/null 2>&1 &&
+    ! send "safe" "cmd: tool login --password hunter-two" >/dev/null 2>&1 &&
+    ! send "safe" "cmd: GITHUB_TOKEN=example tool push" >/dev/null 2>&1 &&
     [ "$(wc -l < "$box")" -eq 2 ]
 }
 break_secret() { _secret_scan_text() { :; }; }

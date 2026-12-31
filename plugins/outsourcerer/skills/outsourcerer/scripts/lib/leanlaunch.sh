@@ -92,6 +92,7 @@ _session_create_pane() {
 
 # Text given to `session start` is the session's first message. Once the prompt box is ready it goes through
 # `session send`, with that command's checks and proof of delivery. rc 1 = the session is open, the task is not in it.
+# A task that send kept for later, or may have typed, is never offered for sending again: it would run twice.
 _session_start_task() { # <task words>
   local text="$*" i st out
   [ -n "$text" ] || return 0
@@ -101,7 +102,11 @@ _session_start_task() { # <task words>
     sleep 0.5
   done
   case "$st" in
-    composer|idle) out="$(OUTSOURCERER_TMUX="$SESSION_NAME" bash "$SCRIPT_PATH" session send "$text" 2>&1)" && { printf 'Task %s\n' "${out##*$'\n'}"; return 0; } ;;
+    composer|idle) out="$(OUTSOURCERER_TMUX="$SESSION_NAME" bash "$SCRIPT_PATH" session send "$text" 2>&1)" && { printf 'Task %s\n' "${out##*$'\n'}"; return 0; }
+      case "$out" in
+        *"message queued"*) printf 'QUEUED: a menu is open. The task goes in by itself once it closes, do not send it again.\nAnswer the menu with: OUTSOURCERER_TMUX=%s %s session answer\n' "$SESSION_NAME" "$0" >&2; return 0 ;;
+        *"may or may not have landed"*) printf 'UNSURE: sending was interrupted, so the task may already be in the session. Look before sending it again: OUTSOURCERER_TMUX=%s %s session read\n' "$SESSION_NAME" "$0" >&2; return 1 ;;
+      esac ;;
     approval|question) out="a start-up question is open. Look with: session read, answer with: session answer, then send the task" ;;
     *) out="the screen shows: ${st:-nothing yet}" ;;
   esac

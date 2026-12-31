@@ -68,7 +68,7 @@ def post(fact, source):
         raise ValueError("Use one line without control characters.")
     if not re.fullmatch(r"(?:\S.*:[1-9][0-9]*|cmd:\s*\S.*)", source):
         raise ValueError("Give a file:line or cmd: followed by the command you observed.")
-    if re.search(r"(?i)\b(?:api[_-]?key|token|password|secret)\s*[:=]\s*\S+|\bbearer\s+\S+",
+    if re.search(r"(?i)(?:api[_-]?key|token|passw(?:or)?d|secret)\s*[:=]\s*\S+|--?[\w-]*(?:api[_-]?key|token|passw(?:or)?d|secret)\s+\S+|\bbearer\s+\S+",
                  fact + "\n" + source):
         raise ValueError("Possible secret in finding, nothing saved.")
     return {"finding": "posted", "fact": fact, "source": source}
