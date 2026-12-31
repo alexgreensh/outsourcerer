@@ -182,6 +182,7 @@ def uncertain(text, substitution=False):
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     event = json.load(sys.stdin.buffer)
     if event.get("tool_name", "Bash") == "Bash":
         reason = check(event.get("tool_input", {}).get("command", ""))

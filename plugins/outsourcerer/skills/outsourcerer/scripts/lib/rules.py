@@ -500,6 +500,7 @@ def main(action, *args):
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     HOME = Path(sys.argv[1])
     sys.stdin.reconfigure(encoding="utf-8")
     os.umask(0o077)

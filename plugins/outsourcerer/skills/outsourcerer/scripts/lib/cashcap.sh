@@ -43,33 +43,36 @@ _osrc_cashcap_num_ok() {  # <usd> -> rc0 for a positive decimal amount
   awk -v v="$1" 'BEGIN{exit !(v+0>0)}'
 }
 
-# _osrc_cashcap_argv "$@" -> strips --cash-cap N / --cash-cap=N from main's argv into the exported
-# OSRC_CASH_CAP; the stripped argv lands in _OSRC_CC_ARGV. rc0 when a flag was found, rc1 when argv is
+# Keep --cash-cap on plan start. For workers, move the flag to OSRC_CASH_CAP.
+# _OSRC_CC_ARGV holds the remaining arguments. Return 0 when a flag was found, 1 when argv is
 # untouched. Stops at `--`. Refuses foreground verbs: nothing supervises them, so a cap there would be
 # a promise nobody keeps.
 _osrc_cashcap_argv() {
-  local found=0 a v cmd="" stop=0 skip=0
+  local found=0 a v cmd="" sub="" stop=0 skip=0
   _OSRC_CC_ARGV=()
   while [ $# -gt 0 ]; do
     a="$1"; shift
     if [ "$skip" = 1 ]; then skip=0; _OSRC_CC_ARGV+=("$a"); continue; fi
     if [ "$stop" = 0 ]; then
       case "$a" in
-        --provider|--account|--cap) [ -n "$cmd" ] || skip=1 ;;   # global flags that take a value
+        --provider|--account|--cap) [ -n "$cmd" ] && [ "$cmd" != plan ] || skip=1 ;;
         --) stop=1 ;;
         --cash-cap) v="${1:-}"; [ $# -gt 0 ] && shift; found=1
                     _osrc_cashcap_num_ok "$v" || die "--cash-cap needs a dollar amount above 0 (e.g. --cash-cap 5 or --cash-cap 2.50), got '${v}'"
-                    OSRC_CASH_CAP="$v"; export OSRC_CASH_CAP; continue ;;
+                    continue ;;
         --cash-cap=*) v="${a#--cash-cap=}"; found=1
                     _osrc_cashcap_num_ok "$v" || die "--cash-cap needs a dollar amount above 0 (e.g. --cash-cap 5 or --cash-cap 2.50), got '${v}'"
-                    OSRC_CASH_CAP="$v"; export OSRC_CASH_CAP; continue ;;
+                    continue ;;
         -*) ;;
-        *) [ -n "$cmd" ] || cmd="$a" ;;
+        *) if [ -z "$cmd" ]; then cmd="$a"; elif [ -z "$sub" ]; then sub="$a"; fi ;;
       esac
     fi
     _OSRC_CC_ARGV+=("$a")
   done
   [ "$found" = 1 ] || return 1
+  # The plan parser owns this flag. Preserve the worker's independent environment limit.
+  if [ "$cmd" = plan ] && [ "$sub" = start ]; then _OSRC_CC_ARGV+=("--cash-cap=$v"); return 0; fi
+  OSRC_CASH_CAP="$v"; export OSRC_CASH_CAP
   [ -n "${OSRC_JOB_DIR:-}" ] && return 0
   case "$cmd" in
     run|explore|research|edit|yolo)

@@ -7,6 +7,7 @@ import sys
 from collections import Counter, defaultdict
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from hub_cards import Cards
 from hub_life import activity, held, last_asked, norm, observe, question, seconds, settle, shipped_at, state, workers

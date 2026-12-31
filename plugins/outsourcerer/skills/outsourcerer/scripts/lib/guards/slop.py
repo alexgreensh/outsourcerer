@@ -26,7 +26,7 @@ import os
 import re
 import sys
 
-sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+sys.stdout.reconfigure(encoding="utf-8", errors="replace", newline="\n")
 
 HASH = {".sh", ".bash", ".zsh", ".py", ".pyi", ".yml", ".yaml", ".toml", ".rb", ".pl", ".r",
         ".conf", ".cfg", ".ini", ".ps1", ".tf", ".mk"}

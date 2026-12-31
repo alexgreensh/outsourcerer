@@ -29,6 +29,13 @@ _osrc_fo_items() {
     /^([0-9]+[.)]|[-*])[ \t]+[^ \t]/ {
       t = $0; sub(/^([0-9]+[.)]|[-*])[ \t]+/, "", t); gsub(/\|/, "/", t); gsub(/\t/, " ", t)
       l = tolower(t); if (l ~ /^(do not|don.t|never|avoid) /) next
+      path = t; sub(/[ \r]+$/, "", path)
+      if (path ~ /^`[^`]*`$/ || path ~ /^"[^"]*"$/) {
+        path = substr(path, 2, length(path)-2); gsub(/ /, "_", path)
+      }
+      gsub(/\\/, "/", path)
+      if (path !~ /[[:space:]]/ && (path ~ /\// || path ~ /\.[[:alnum:]_-]+(:[0-9]+)?$/ ||
+          path ~ /^(README|Makefile|Dockerfile|LICENSE)$/)) next
       dep = (l ~ /^(then|after|once|finally|next)[ ,]/ || l ~ /(using the (result|output)|from step|the above|previous step)/)
       printf "%s\t%s\n", (dep && n > 0 ? "dep" : "ind"), substr(t, 1, 300); n++
     }'
@@ -107,7 +114,7 @@ _sv_uu_once() {
 
 # _sv_underused <owner-sid> <now> -> appends EVENT underused rows for this orchestrator (see header).
 _sv_underused() {
-  local sid="$1" now="$2" dir every last plan view ready nready active cap total id live=0 split="" key
+  local sid="$1" now="$2" dir every last plan view ready nready active cap total id live=0 split="" key ref
   [ -n "$sid" ] && [ "${OSRC_SUPERVISE_UNDERUSED:-1}" != 0 ] || return 0
   dir="$OSRC_HOME/supervise/$sid"; mkdir -p "$dir" 2>/dev/null || return 0
   every="${OSRC_SUPERVISE_UNDERUSED_SECS:-120}"; case "$every" in ''|*[!0-9]*) every=120 ;; esac
@@ -123,7 +130,11 @@ _sv_underused() {
     active="$(printf '%s' "$view" | jq -r '[.[] | select(.state == "running" or .state == "verifying")] | length' 2>/dev/null)"
     total="$(printf '%s' "$view" | jq -r 'length' 2>/dev/null)"
     cap="$(_osrc_fp_max_parallel "" "$total" 2>/dev/null)"
-    if [ "${nready:-0}" -gt 0 ] && [ -n "$cap" ] && [ "${active:-0}" -lt "$cap" ] \
+    if _ft_jq -e 'has("cash_cap")' "$(_plan_dir "$plan")/plan.json" >/dev/null 2>&1; then
+      # A serial plan cannot use the suggested parallel launch.
+      cap=1
+    fi
+    if [ "${nready:-0}" -gt 0 ] && [ "${cap:-0}" -gt 1 ] && [ "${active:-0}" -lt "$cap" ] \
        && OSRC_FACTORY_ROOT="${OSRC_FACTORY_ROOT:-.}" _osrc_fp_gate_can_run "$plan" >/dev/null 2>&1 \
        && _sv_uu_once "$dir" "plan:$plan:$ready" "$now"; then
       _sv_append underused "plan:$plan" "$nready ready task(s) wait ($ready) while $active of $cap lanes run; launch them together" \
@@ -138,7 +149,15 @@ _sv_underused() {
     if [ -f "$OSRC_JOBS/$id/status" ]; then
       case "$(cat "$OSRC_JOBS/$id/status" 2>/dev/null)" in running|starting|launching) ;; *) continue ;; esac
     else tmux has-session -t "$id" 2>/dev/null || continue; fi   # a live session lane
-    live=$((live + 1)); [ -n "$split" ] || [ ! -s "$(_osrc_fo_split_path "$id")" ] || split="$id"
+    live=$((live + 1))
+    [ -z "$split" ] && [ -s "$(_osrc_fo_split_path "$id")" ] || continue
+    if [ -s "$OSRC_JOBS/$id/task_ref" ]; then
+      ref="$(cat "$OSRC_JOBS/$id/task_ref")"
+      if _plan_name_ok "${ref%%/*}" && _ft_jq -e 'has("cash_cap")' "$(_plan_dir "${ref%%/*}")/plan.json" >/dev/null 2>&1; then
+        continue
+      fi
+    fi
+    split="$id"
   done
   [ -n "$split" ] || return 0
   cap="$(_osrc_fp_max_parallel "" 2>/dev/null)"

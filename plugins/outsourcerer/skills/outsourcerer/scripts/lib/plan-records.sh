@@ -10,7 +10,19 @@ _task_search() {
 }
 
 _plan_records() {
-  python3 -I "$_plan_records_dir/plan_records.py" "$1" "$(_plan_dir "$2")"
+  python3 -I "$_plan_records_dir/plan_records.py" "$1" "$(_plan_dir "$2")" "${@:3}"
+}
+
+cmd_plan_cost() {
+  local plan data rc=0
+  [ "$#" = 3 ] || die "Usage: outsourcerer plan cost <plan> <job> <actual dollars>"
+  plan="$(_plan_resolve "$1")" || return 1
+  _plan_lock "$plan" || return 1
+  data="$(_plan_records cost "$plan" "$2" "$3")" &&
+    _factory_write_json "$(_plan_dir "$plan")/plan.json" "$data" || rc=1
+  _plan_unlock "$plan"
+  [ "$rc" = 0 ] || return 1
+  echo "Recorded cost for $2: \$$3. Continue with outsourcerer plan run $plan."
 }
 
 _plan_status_records() {
@@ -56,12 +68,57 @@ _plan_save_options() {
     _plan_unlock "$1"
     echo "plan start: saved item assignments changed. Keep earlier assignments and append new rows, or start a new plan." >&2
     return 1
-  elif ! _ft_jq -e --argjson opts "$_plan_options" '(. + $opts) == .' "$path" >/dev/null; then
+  elif _ft_jq -e --argjson opts "$_plan_options" '(. + $opts) == .' "$path" >/dev/null; then
+    _plan_unlock "$1"
+    return 0
+  elif [[ "$_plan_options" == *'"covers"'* ]] && ! _plan_assignments_ok "$path"; then
+    _plan_unlock "$1"
+    echo "plan start: work cannot be added to a task that already started. Put the new items on a new task or start a new plan." >&2
+    return 1
+  else
     data="$(_ft_jq -ce --argjson opts "$_plan_options" '. + $opts' "$path")" &&
       _factory_write_json "$path" "$data" || rc=1
   fi
   _plan_unlock "$1"
   [ "$rc" = 0 ] || { echo "Could not save plan settings for $1. No workers started." >&2; return 1; }
+}
+
+_plan_assignments_ok() {
+  local path="$1"
+  set -- "${path%/*}"/tasks/t*.json
+  [ -f "$1" ] || return 0
+  _ft_jq -se --argjson opts "$_plan_options" '
+    .[0] as $plan | all(.[1:][];
+      ((.state == "todo" or .state == "held") and (.attempts // 0) == 0 and
+       (.job // "") == "" and (.jobs // []) == []) or
+      ((($opts.covers[.title] // []) - ($plan.covers[.title] // [])) == []))' "$path" "$@" >/dev/null
+}
+
+# Resolve each distinct route once, including the provider default for unpinned tasks.
+_plan_price_notice() {
+  local provider model row lane bill explicit
+  while IFS="$(printf '\036')" read -r provider model; do
+    provider="${provider:-${PROVIDER:-devin}}"
+    lane=""; explicit=0
+    if [ -n "$model" ]; then
+      explicit=1
+      row="$(resolve_model_row "$model" 2>/dev/null)" || row=""
+      lane="${row#*|}"; lane="${lane%%|*}"
+      [ -n "$lane" ] || lane="$(lane_from_name "$model" 2>/dev/null)" || lane=""
+    fi
+    lane="$(_effective_lane "$lane" "$provider" "$model" "$explicit")" || lane="$provider"
+    case "$lane" in or|hermes) continue ;; esac
+    bill="$(osrc_lane_billing "$lane" "$model" 2>/dev/null)" || bill=unknown
+    case "$bill" in subscription|free) continue ;; esac
+    echo "Lane ${lane:-$provider} cannot report a reliable price. If the cost is unknown, record it with outsourcerer plan cost $1 <job> <dollars>."
+  done < <(printf '%s\n' "$2" | awk -F '\036' '{
+    p=m=""; n=split($5, a, "\037")
+    for (i=1; i<n; i+=2) {
+      if (a[i]=="--provider") p=a[i+1]
+      if (a[i]=="--model") m=a[i+1]
+    }
+    if (!seen[p FS m]++) print p FS m
+  }')
 }
 
 _plan_brief_items() {
@@ -72,9 +129,7 @@ _plan_brief_items() {
 }
 
 _plan_start_checked() {
-  # main consumes --cash-cap globally. Never pass the plan flag to a job supervisor.
-  local cap="${OSRC_CASH_CAP:-}" _plan_options="" file="" plan="" index=0 input parsed parallel=""
-  local -x OSRC_CASH_CAP=""
+  local cap="" _plan_options="" file="" plan="" index=0 input parsed parallel=""
   local -a args=()
   while [ "$#" -gt 0 ]; do
     case "$1" in

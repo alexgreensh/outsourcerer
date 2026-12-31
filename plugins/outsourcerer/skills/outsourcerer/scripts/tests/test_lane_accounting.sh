@@ -45,6 +45,7 @@ ck "open-weight glm via devin -> dv" "$(_effective_lane or devin glm)"       dv
 ck "implicit default + cc -> or"    "$(_effective_lane dv cc glm-5.2 0)"     or     # bare --provider cc run
 ck "implicit default + codex -> or" "$(_effective_lane dv codex glm-5.2 0)"  or
 ck "implicit default + devin -> dv" "$(_effective_lane dv devin glm-5.2 0)"  dv
+ck "implicit default + gemini -> gm" "$(_effective_lane dv gemini glm-5.2 0)" gm
 ck "explicit glm-5.2 + cc stays dv" "$(_effective_lane dv cc glm-5.2 1)"     dv     # explicit Devin-pinned unchanged
 ck "lms: prefix -> local"           "$(_effective_lane '' cc lms:qwen)"      local
 
@@ -56,6 +57,9 @@ BUCKET_DEF="$(awk '/def cashnum:/{f=1} f{print} /else "cash" end;/{if(f)exit}' "
 bkt() { printf '%s' "$1" | jq -r "$BUCKET_DEF (bucket)"; }
 ck "bucket {lane:local}"             "$(bkt '{"lane":"local"}')"            free
 ck "bucket {lane:gm}"                "$(bkt '{"lane":"gm"}')"               plan
+ck "metered receipt without a price" "$(bkt '{"lane":"gm","billing":"metered","cost_usd":""}')" cash
+ck "unconfirmed native billing" "$(bkt '{"lane":"cx","billing":"unknown","cost_usd":""}')" cash
+ck "confirmed subscription" "$(bkt '{"lane":"droid","billing":"subscription","cost_usd":"0"}')" plan
 ck "bucket {lane:cx}"                "$(bkt '{"lane":"cx"}')"               plan
 ck "bucket {provider:codex-native}"  "$(bkt '{"provider":"codex-native"}')" plan
 ck "bucket {provider:local}"         "$(bkt '{"provider":"local"}')"        free

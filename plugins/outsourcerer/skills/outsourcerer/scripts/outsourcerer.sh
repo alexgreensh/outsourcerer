@@ -2607,18 +2607,9 @@ Finish your edits, then run the task's own unit tests and requested --check with
     fi
   fi
   [ -n "$_dverr" ] && rm -f "$_dverr" 2>/dev/null
-  # record a foreground ledger row for the Devin lane (plan lane -> $0 cash, lane=dv). The bg
-  # path records via run_job with OSRC_LEDGER_FORCE; this plain call is skipped under OSRC_STREAM=1
-  # (bg re-entry) so it never double-records, and only fires for a true foreground run, where the
-  # Tab previously saw NO devin-fg activity at all. $tier here is the perm tier (auto/accept-edits/
-  # autonomous/dangerous), matching the native lanes' verb-field convention.
-  # read $tier defensively. delegate() never declares it; today both call sites happen to have a
-  # `local tier` in scope, but a future direct caller (or a test harness) without one would trip
-  # `set -u` ("tier: unbound variable") and the trailing `|| true` would SILENTLY swallow it — the
-  # ledger row never writes, i.e. the undercount reappears invisibly. Default instead.
-  # devin is a PLAN lane ($0 cash is genuinely true), so a real 0 cost is honest here.
+  # Direct callers may have no permission tier. Background jobs record their own receipt.
   local _tier="${tier:-auto}"
-  record_ledger devin "$MODEL" "$_tier" "$_tier" "$_ledger_task" "0.000000" dv 2>/dev/null || true
+  record_ledger devin "$MODEL" "$_tier" "$_tier" "$_ledger_task" "" dv 2>/dev/null || true
   return "$rc"
 }
 
@@ -3956,8 +3947,7 @@ _effective_lane() {
   # (every engine-provider lane now resolves via provider_is_lane above — the
   # literal fallback case this comment used to precede is fully retired)
   if [ "${4:-1}" != "1" ]; then                    # implicit model -> provider's default lane
-    # or_transport_providers (cc|codex) ride OpenRouter; EVERYTHING else falls to the
-    # default lane dv — including `gemini`, a preserved ledger-mislabel quirk.
+    [ "$2" != gemini ] || { printf gm; return; }
     case " $(_lane_field or or_transport_providers 2>/dev/null) " in *" $2 "*) printf 'or'; return ;; esac
     printf '%s' "$(_lane_default)"; return
   fi
@@ -4976,7 +4966,7 @@ _lane_cost_disclosure() {
   esac
 }
 
-# record_ledger <provider> <model> <tier> <verb> <task> [cost] [lane]
+# record_ledger <provider> <model> <tier> <verb> <task> [cost] [lane] [billing]
 record_ledger() {
   # bg jobs record the accurate (stream-json) entry from __runjob; skip the child's estimate then.
   [ "${OSRC_STREAM:-0}" = "1" ] && [ "${OSRC_LEDGER_FORCE:-0}" != "1" ] && return 0
@@ -4990,6 +4980,11 @@ record_ledger() {
   [ -e "$OSRC_LEDGER" ] || ( umask 077; : > "$OSRC_LEDGER" ) 2>/dev/null || true
   chmod 600 "$OSRC_LEDGER" 2>/dev/null || true
   local prov="$1" model="$2" tier="$3" verb="$4" task="$5" cost="${6:-}" lane="${7:-}"
+  local billing="${8:-}"
+  if [ -z "$cost" ] && [ -n "$lane" ]; then
+    [ -n "$billing" ] || billing="$(osrc_lane_billing "$lane" "$model" 2>/dev/null)" || billing=unknown
+    case "$billing" in free|subscription) cost=0.000000 ;; esac
+  fi
   local intok; intok="$(_est_tokens "$task")"
   local ts; ts="$(date +%Y-%m-%dT%H:%M:%S)"
   # epoch: an absolute UTC-comparable timestamp. `ts` is local-time with NO offset, so it cannot answer
@@ -5015,11 +5010,11 @@ record_ledger() {
   # (run_job) records the RAW provider (e.g. devin) which mislabels a plan lane as cash, so it passes
   # the resolved lane here; cmd_tab's is_sub prefers .lane and falls back to the provider string.
   local _line; _line="$(jq -cn --arg ts "$ts" --argjson ep "$epoch" --arg p "$prov" --arg m "$model" --arg t "$tier" --arg v "$verb" \
-     --arg c "$cost" --argjson it "$intok" --arg h "$hash" --arg lane "$lane" \
+     --arg c "$cost" --argjson it "$intok" --arg h "$hash" --arg lane "$lane" --arg bill "$billing" \
      --arg rid "$run_id" --arg tc "$task_class" --arg rk "$repo_key" --arg cc "$(! declare -F _osrc_cashcap_ledger_json >/dev/null || _osrc_cashcap_ledger_json)" \
      --arg usage "${_job_usage:-}" '{ts:$ts,epoch:$ep,provider:$p,model:$m,tier:$t,verb:$v,in_tokens:$it,cost_usd:$c,task_hash:$h,run_id:$rid,task_class:$tc,repo_key:$rk}
       + (($usage | fromjson?) // {} | {weekly_pct,started_epoch,wall_seconds} | with_entries(select(.value|type=="number")))
-      + (if $lane=="" then {} else {lane:$lane} end) + (($cc | fromjson?) // {})')" || return 0
+      + (if $lane=="" then {} else {lane:$lane} end) + (if $bill=="" then {} else {billing:$bill} end) + (($cc | fromjson?) // {})')" || return 0
   [ -n "$_line" ] || return 0
   if [ "${OSRC_FORCE_MKDIR_ELECTION:-0}" != 1 ] && command -v flock >/dev/null 2>&1; then
     # Wait briefly for the lock; if it genuinely can't be acquired, do NOT silently drop the
@@ -9022,6 +9017,9 @@ cmd_tab() {
     def bucket:
       (.lane // "") as $l | (.provider // "") as $p | (.verb // "") as $v
       | if ($l == "local") or ($p == "local") then "free"
+        elif .billing == "metered" or .billing == "unknown" then "cash"
+        elif .billing == "subscription" and cashnum == 0 then "plan"
+        elif .billing == "free" and cashnum == 0 then "free"
         elif $l == "dv" then (if (cashnum > 0) then "cash" else "plan" end)
         elif ($l | test("^(cx|cc|gm|cursor)$"))
           or ($p | test("^(codex-native|claude-native|antigravity-agy|claudex|cursor)$"))
@@ -10352,8 +10350,7 @@ _autodetach_run() {
   return 0
 }
 
-# _resolve_run_cost <lane> <launch_epoch> <out.log> -> cost string for the ledger.
-# Priority: OpenRouter per-gen cost (authoritative) > Hermes receipt from state.db > lane default.
+# _resolve_run_cost <lane> <launch_epoch> <out.log> [billing] -> cost string for the ledger.
 # For the Hermes lane, when no receipt is available the labeled ESTIMATE ("~0") is used -- never a
 # measured "0.000000". A fabricated measured cost is worse than no cost feature: it suppresses the
 # honest "unmeasured" signal and understates real spend. Extracted from run_job so the hermes cost
@@ -10379,20 +10376,10 @@ _resolve_run_cost() {
         real_cost="~0"
       fi
     else
-      # No OpenRouter generation id in the stream. For a NATIVE/keyless/local/plan lane that genuinely
-      # means no cash ($0). But for a CASH OpenRouter lane (or) it means we COULD NOT MEASURE this run
-      # (the Responses stream never surfaced a gen- id and the /generation lookup was empty) -- recording
-      # $0 there would UNDERSTATE real spend (cash-lane under-report guard). Leave it unmeasured so the
-      # Tab counts it under "cash lanes, est-only" (honest) instead of "$0 measured" (false).
-      case "$lane" in
-        # `gi` is the Gemini-API-key lane code (see _lane_cost_disclosure's gemini|gi arm). The
-        # foreground gemini path records under that code, so without it here a metered API-key run
-        # would take the `*)` arm and log a FALSE measured $0.
-        # `tokenrouter` is a metered gateway lane: no receipt means we COULD NOT MEASURE the run,
-        # never that it cost $0 (some models are a $0 promo, but that is a runtime fact, not a
-        # ledger default — recording $0 here would understate spend the same way the or guard does).
-        or|gi|gemini|gm|gmnative|droid|warp|tokenrouter|opencode|t3) real_cost="" ;; # API/BYOK-capable vehicle: no receipt is not measured zero
-        *)  real_cost="0.000000" ;;         # local or verified subscription vehicle
+      # The same lane can use a plan login or a metered key.
+      case "${4:-$(osrc_lane_billing "$lane" "${MODEL:-}" 2>/dev/null)}" in
+        subscription|free) real_cost="0.000000" ;;
+        *) real_cost="" ;;
       esac
     fi
   fi
@@ -10583,6 +10570,7 @@ run_job() {
   # authorization check in cmd_bg refuses before minting when depth >= max; this guard is the
   # backstop inside the child.
   local -a _run_provider=()
+  local _job_billing; _job_billing="$(osrc_lane_billing "$lane" "$id2" 2>/dev/null)" || _job_billing=unknown
   local _weekly_start _job_usage=""; _weekly_start="$(_survival_meter "$lane")" || _weekly_start=""
   [ "${PROVIDER_EXPLICIT:-0}" = "1" ] && _run_provider=(--provider "$prov")
   # OSRC_PROVIDER_ARG propagates whether --provider was typed on the USER's command line (the
@@ -10630,8 +10618,8 @@ run_job() {
   [ -f "$jd/last.txt" ] && chmod 600 "$jd/last.txt" 2>/dev/null || true
   # Unmeasured runs still get one ledger entry. Never infer T3 billing from reply text.
   if [ "$lane" = t3 ]; then _t3_receipt "$jd"; else
-    local real_cost; real_cost="$(_resolve_run_cost "$lane" "$_started" "$jd/out.log")"
-    OSRC_LEDGER_FORCE=1 OSRC_JOB_DIR="$jd" record_ledger "$prov" "$id2" "$tier" "$verb" "job:$id" "$real_cost" "$lane"
+    local real_cost; real_cost="$(_resolve_run_cost "$lane" "$_started" "$jd/out.log" "${_job_billing:-unknown}")"
+    OSRC_LEDGER_FORCE=1 OSRC_JOB_DIR="$jd" record_ledger "$prov" "$id2" "$tier" "$verb" "job:$id" "$real_cost" "$lane" "$_job_billing"
   fi
   # Only checked outcomes teach advise. Job failures alone never grade a model.
   _record_job_outcome "$id" "$jd" "$sc" "$lane" "$id2"   # lib/outcome_map.sh
@@ -12198,7 +12186,7 @@ delegate_cxnative() {
   local rc=0 _lerr; _lerr="$(_lane_errfile)"
   _run_tee_stderr "$_lerr" _keycard_exec codex codex exec --skip-git-repo-check ${iso[@]+"${iso[@]}"} ${cmh[@]+"${cmh[@]}"} ${eff[@]+"${eff[@]}"} "${sflag[@]}" ${sfx[@]+"${sfx[@]}"} -m "$id" "$wrapped" || rc=$?
   _lane_plan_limit_after_run cx "$_lerr" "$id" "$rc"; [ -n "$_lerr" ] && rm -f "$_lerr" 2>/dev/null
-  record_ledger codex-native "$id" "$ttier" "$tier" "$task" "0.000000" cx
+  record_ledger codex-native "$id" "$ttier" "$tier" "$task" "" cx
   if [ "${OSRC_STREAM:-0}" != "1" ]; then
     local ql; ql="$(_codex_quota_line 2>/dev/null)"
     printf '>>> [receipt] %s.%s\n' "$(_lane_cost_disclosure cx)" "${ql:+ $ql}" >&2
@@ -12327,13 +12315,13 @@ delegate_ccnative() {
   if [ "${OSRC_STREAM:-0}" = "1" ]; then
     # bg/stream path: stream-json carries modelUsage (verify from the captured out.log downstream).
     _osrc_envrun "${clean[@]}" _keycard_exec claude claude -p ${bare[@]+"${bare[@]}"} --verbose --output-format stream-json ${CC_MCP_FLAGS[@]+"${CC_MCP_FLAGS[@]}"} --model "$id" ${tools[@]+"${tools[@]}"} --permission-mode "$emode" "$wrapped" || rc=$?
-    record_ledger claude-native "$id" "$ttier" "$tier" "$task" "0.000000" cc
+    record_ledger claude-native "$id" "$ttier" "$tier" "$task" "" cc
   else
     # foreground: capture JSON, print the result text, then VERIFY the real model from modelUsage.
     mkdir -p "$OSRC_HOME"; local tmpj="$OSRC_HOME/.ccnative.$$.json"
     local old_umask; old_umask="$(umask)"; umask 077
     _osrc_envrun "${clean[@]}" _keycard_exec claude claude -p ${bare[@]+"${bare[@]}"} --output-format json ${CC_MCP_FLAGS[@]+"${CC_MCP_FLAGS[@]}"} --model "$id" ${tools[@]+"${tools[@]}"} --permission-mode "$emode" "$wrapped" > "$tmpj" || rc=$?
-    record_ledger claude-native "$id" "$ttier" "$tier" "$task" "0.000000" cc
+    record_ledger claude-native "$id" "$ttier" "$tier" "$task" "" cc
     if [ "$rc" -eq 0 ] && have jq && [ -s "$tmpj" ]; then jq -r '.result // empty' "$tmpj" 2>/dev/null; else cat "$tmpj" 2>/dev/null; fi
     _cc_verify_model "$id" "$tmpj"
     # Plan-limit detection on the JSON result: headless claude -p reports a usage-limit refusal with
@@ -12442,7 +12430,7 @@ delegate_gmnative() {
     fi
     rm -f "$_aerr" 2>/dev/null || true; _AGY_ACTIVE_ERR=""; _agy_lean_home_cleanup "${AGY_STAGED_HOME:-}" || true; AGY_STAGED_HOME=""
     [ -n "$_prev_int" ] && eval "$_prev_int" || trap - INT; [ -n "$_prev_term" ] && eval "$_prev_term" || trap - TERM
-    record_ledger antigravity-agy "$atok" "$ttier" "$tier" "$task" "0.000000" gm
+    record_ledger antigravity-agy "$atok" "$ttier" "$tier" "$task" "" gm
     printf '>>> [receipt] %s.\n' "$(_lane_cost_disclosure gm)" >&2
     return "$rc"
   fi
@@ -12524,12 +12512,12 @@ delegate_claudex() {
   local rc=0
   if [ "${OSRC_STREAM:-0}" = "1" ]; then
     _osrc_envrun "${clean[@]}" _keycard_exec bridge claude -p --verbose --output-format stream-json ${CC_MCP_FLAGS[@]+"${CC_MCP_FLAGS[@]}"} --model "$id" ${tools[@]+"${tools[@]}"} --permission-mode "$emode" "$wrapped" || rc=$?
-    record_ledger claudex "$id" "$ttier" "$tier" "$task" "0.000000" claudex
+    record_ledger claudex "$id" "$ttier" "$tier" "$task" "" claudex
   else
     mkdir -p "$OSRC_HOME"; local tmpj="$OSRC_HOME/.claudex.$$.json"
     local old_umask; old_umask="$(umask)"; umask 077
     _osrc_envrun "${clean[@]}" _keycard_exec bridge claude -p --output-format json ${CC_MCP_FLAGS[@]+"${CC_MCP_FLAGS[@]}"} --model "$id" ${tools[@]+"${tools[@]}"} --permission-mode "$emode" "$wrapped" > "$tmpj" || rc=$?
-    record_ledger claudex "$id" "$ttier" "$tier" "$task" "0.000000" claudex
+    record_ledger claudex "$id" "$ttier" "$tier" "$task" "" claudex
     if [ "$rc" -eq 0 ] && have jq && [ -s "$tmpj" ]; then jq -r '.result // empty' "$tmpj" 2>/dev/null; else cat "$tmpj" 2>/dev/null; fi
     _cc_verify_model "$id" "$tmpj"
     rm -f "$tmpj"; umask "$old_umask"
@@ -17629,7 +17617,7 @@ main() {
   # with --spend-ok after the verb, including global flags and quoted task text. A main()
   # local: callees (cmd_bg, run_job, the spend gate) see it by dynamic scope; each process
   # (preflight child, detached job child) snapshots its own argv.
-  local -a _OSRC_USER_ARGV=("$@"); ! declare -F _osrc_cashcap_argv >/dev/null || ! _osrc_cashcap_argv "$@" || set -- ${_OSRC_CC_ARGV[@]+"${_OSRC_CC_ARGV[@]}"}   # --cash-cap N anywhere -> OSRC_CASH_CAP (lib/cashcap.sh)
+  local -a _OSRC_USER_ARGV=("$@"); ! declare -F _osrc_cashcap_argv >/dev/null || ! _osrc_cashcap_argv "$@" || set -- ${_OSRC_CC_ARGV[@]+"${_OSRC_CC_ARGV[@]}"}
   # Surface neglected jobs on EVERY invocation (forgetting to watch is the observed failure), except
   # inside a detached job (it IS the work) and in commands whose whole purpose is already to look.
   case "${1:-}" in

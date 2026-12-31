@@ -20,6 +20,7 @@ generated brief, so the orchestrator never relays context by hand. Needs `jq`.
 |---|---|
 | `plan new <name> [--goal "..."] [--repo <path> \| --no-repo] [--base <branch>] [--no-use] [--share-findings \| --no-share-findings]` | Create a plan. Repo defaults to the git repo you are in (absolute toplevel); base defaults to its current branch. Becomes the current plan unless `--no-use`. Without a repo, ship tasks can be recorded but are refused at dispatch. |
 | `plan ls` | All plans, `*` on the current one, task counts by state. |
+| `plan cost <plan> <job> <dollars>` | Record the actual cost of one finished job with a missing or estimated price. |
 | `plan share <name> on\|off\|auto` | Set [sharing](parallel-and-fanout.md#share-findings-across-different-tasks) for future launches. Off also stops new posts. |
 | `plan status [name] [--json]` or `plan show [name] [--json]` | Finding counts and four buckets. **Captain's Call** (held + failed, with the release/retry command), **Done** (done, landed, canceled), **Underway** (running, verifying, with job id), **Next** (ready, and blocked with the blocking task and its state named). Then a `Dependencies` list (`t3 <- t1, t2`). |
 | `plan use <name>` | Set the current plan (`$OSRC_HOME/plans/current`; for an orchestrator session, its own pointer, see below). |
@@ -28,6 +29,10 @@ generated brief, so the orchestrator never relays context by hand. Needs `jq`.
 | `plan auto [status \| on \| off] [name]` | Whether a started plan advances by itself after `plan run` returns, and what it needs from you. See `factory-flow-cli.md`. |
 
 Plan names: letters, digits, `.`, `-`, `_`, up to 64 characters, not `current`, and no leading dot.
+
+For `--base`, a local branch wins over a tag of the same name. A saved branch
+must still exist at launch. Remote branches such as `origin/main` and commit
+IDs also work for both launching and previewing merge clashes.
 
 ## Find past work
 
@@ -49,9 +54,16 @@ oversized JSON records can be skipped.
 ## Read plan usage
 
 `plan status` counts distinct jobs, including earlier attempts. It totals their
-recorded cash and weekly limit percentages. Missing or estimated prices make
-cash unknown. Missing weekly readings and overlapping account measurements
+recorded cash and weekly limit percentages. A blank price counts as zero only
+when the job confirms free or subscription billing. Otherwise, missing or estimated
+prices make cash unknown. Missing weekly readings and overlapping account measurements
 make weekly usage unknown. JSON uses null for missing measurements.
+
+For example, run `outsourcerer plan cost shop job123 0.25` after confirming
+the price. Enter a nonnegative decimal in dollars, including zero for a free job.
+Repeat to correct an entry. Status lists these amounts under `usage.recorded_costs`
+and lists job IDs in `usage.waiting_jobs` and `usage.unpriced_jobs`. A measured
+receipt supersedes an entry. Recording a cost leaves the shared ledger unchanged.
 
 At completion, status and the scheduler name workers enrolled in the plan's
 sharing group who posted no valid finding. Independent workers and workers
@@ -95,7 +107,7 @@ accepted before or after the `plan`, `task`, `land` and `flow` subcommands.
 | `task done <tid> [--result "..."] [--force]` | Run the done check (the done contract in `factory-land-cli.md` when `factory-land.sh` is present; otherwise a basic check: the job ended `done`/`done?` with a non-empty result). Passes through `verifying`; on failure the previous state is restored and the reason printed. On success a scout's output is copied to `report.md` and an empty result is filled with a short summary. `--force` marks done by hand without a check (also for tasks with no job). |
 | `task fail <tid> [--reason "..."]` | Mark failed (stops a live job). Dependents stay blocked. Raises a wake event. |
 | `task cancel <tid>` | Mark canceled (stops a live job). Dependents stay blocked. |
-| `task retry <tid>` | Failed or canceled back to todo; clears job, worktree, branch, base/head, evidence; keeps history (`jobs`, `attempts`, last `result`). The next brief carries an "Earlier attempt" section with that result. |
+| `task retry <tid> [-m model]` | Return a failed or canceled task to todo and clear the previous failure class, job, worktree, branch, base/head and evidence. Keeps history (`jobs`, `attempts`, last `result`). Choose a larger model with `-m` if the input exceeded the previous model's limit. |
 
 For a flow reviewer with `require_verdict: true`, ordinary `task done` also requires a PASS
 under the verdict rules in `factory-flow-cli.md`. FAIL or ambiguous output requires a new review

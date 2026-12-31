@@ -24,6 +24,10 @@ breaks() {
 }
 fresh; grep -v '_osrc_lane_review_pass' "$MAP" > "$TMP/map.md"
 breaks "a lost review retry is noticed" "remote_check: missing retry after a saved pass"
+fresh; grep -v "Waiting for a finished job's receipt" "$MAP" > "$TMP/map.md"
+breaks "a lost receipt wait is noticed" "task: receipt waits"
+fresh; grep -v '^| sent | The base moves' "$MAP" > "$TMP/map.md"
+breaks "a repeated warning is noticed" "plan_clash: missing sent"
 fresh; printf 'x() { echo paused > "$jd/status"; }\n' >> "$TMP/s/lib/watchdog.sh"
 breaks "a new job state in the code is noticed" "job: the code writes 'paused'"
 fresh; grep -v '^| interrupted |' "$MAP" > "$TMP/map.md"

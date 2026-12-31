@@ -199,6 +199,7 @@ def main(home, action, args):
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     try:
         main(Path(sys.argv[1]), sys.argv[2], sys.argv[3:])
     except (OSError, ValueError, KeyError, sqlite3.Error) as error:

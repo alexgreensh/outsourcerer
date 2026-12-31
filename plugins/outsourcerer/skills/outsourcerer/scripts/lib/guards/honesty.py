@@ -32,7 +32,7 @@ import sys
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "honesty_lib"))
-sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+sys.stdout.reconfigure(encoding="utf-8", errors="replace", newline="\n")
 
 from common import Repo, parse_diff  # noqa: E402
 import gates_ids  # noqa: E402

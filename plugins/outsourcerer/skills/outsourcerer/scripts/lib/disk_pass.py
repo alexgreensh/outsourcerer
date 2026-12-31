@@ -609,6 +609,7 @@ def main(home, action):
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     try:
         if len(sys.argv) not in (2, 3):
             raise ValueError("expected disk sweep [own|on|off]")

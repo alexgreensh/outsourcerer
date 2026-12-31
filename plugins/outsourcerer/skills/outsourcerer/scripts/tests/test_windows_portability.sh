@@ -390,6 +390,45 @@ for path in sys.argv[1:]:
 PY
 }
 _libs="$(cd "$(dirname "$SRC")/lib" && pwd)"
+# Command substitution strips LF but leaves CR. Include helpers invoked through shell wrappers.
+_check_stdout() { python3 -I - "$@" <<'PY'
+import ast, sys
+from pathlib import Path
+
+known = {"pending_results.py", "github_budget.py", "secret_rules.py"}
+root = Path(sys.argv[1])
+paths = (root.rglob("*.py") if root.is_dir() else [root])
+shell = "\n".join(p.read_text(encoding="utf-8") for folder in (root, root / "lib")
+                  for p in folder.glob("*.sh"))
+for path in paths:
+    if any(part in ("tests", "bench-routing") or part.startswith(".") for part in path.relative_to(root).parts):
+        continue
+    if path.name in known:
+        continue
+    source = path.read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    if path.name not in shell and "__main__" not in source and not any(
+            isinstance(n, ast.Expr) and isinstance(n.value, ast.Call) for n in tree.body):
+        continue  # Imported libraries share their caller's stdout.
+    prints = plain = False
+    for call in (n for n in ast.walk(tree) if isinstance(n, ast.Call)):
+        fn = call.func
+        if isinstance(fn, ast.Name) and fn.id == "print":
+            prints |= not any(k.arg == "file" and getattr(k.value, "attr", "") != "stdout"
+                              for k in call.keywords)
+        if isinstance(fn, ast.Attribute) and getattr(fn.value, "attr", "") == "stdout":
+            prints |= fn.attr in ("write", "writelines")
+            if fn.attr == "reconfigure":
+                plain |= any(k.arg == "newline" and getattr(k.value, "value", None) == "\n"
+                             for k in call.keywords)
+    if prints and not plain:
+        print(path.name)
+PY
+}
+printf 'print("")\n' > "$TMP/captured.py"
+[ "$(_check_stdout "$TMP/captured.py")" = captured.py ] && ok "detect unsafe empty output" || bad "missed unsafe print"
+_cr="$(_check_stdout "$_libs/..")" && [ -z "$_cr" ] &&
+  ok "Python helpers print LF for shell readers" || bad "configure stdout with newline LF in $_cr"
 printf 'import os\nimport fcntl\n' > "$TMP/unix-top.py"
 [ -n "$(_unix_top "$TMP/unix-top.py")" ] && ok "the check sees a top-level fcntl import" || bad "the check missed a top-level fcntl import"
 _tops="$(_unix_top "$_libs"/*.py)"

@@ -77,6 +77,7 @@ def read(job, mode, source):
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     try:
         read(Path(sys.argv[1]), sys.argv[2], Path(sys.argv[3]))
     except (OSError, UnicodeError):

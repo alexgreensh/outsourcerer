@@ -116,7 +116,7 @@ def main():
     parser.add_argument("--all", action="store_true")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
-    sys.stdout.reconfigure(encoding="utf-8")
+    sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     query = args.words.strip().lower()
     if not query:
         parser.error("enter some text to search for")

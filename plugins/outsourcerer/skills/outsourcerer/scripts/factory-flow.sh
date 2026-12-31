@@ -932,7 +932,7 @@ cmd_plan_run() {
           rc=3
         fi
       fi
-    elif [ "$running" -eq 0 ] && why="$(_plan_cash_stop "$plan")" && [ -n "$why" ]; then
+    elif [ "$running" -eq 0 ] && why="$(_plan_cash_stop "$plan")" && [[ "$why" == "Plan held:"* ]]; then
       echo "$why"; rc=3
     elif _ff_out_of_time; then
       echo "stopped: time cap of $maxmin minutes reached with $running still underway (their jobs keep running). Run 'plan run $plan' again to pick up where this left off."
@@ -1242,7 +1242,7 @@ _ff_plan_ensure() {
     repo="$(git rev-parse --show-toplevel 2>/dev/null || true)"
   fi
   [ "$needrepo" = 0 ] || [ -n "$repo" ] || die "this flow builds code, so it needs a git repo; run it inside one or pass --repo <path>"
-  [ -n "$repo" ] && base="$(git -C "$repo" symbolic-ref --short -q HEAD 2>/dev/null || true)"
+  [ -n "$repo" ] && base="$(git -C "$repo" symbolic-ref -q HEAD 2>/dev/null || true)"; base="${base#refs/heads/}"
   if declare -F _plan_cli_new >/dev/null 2>&1; then
     # The task store's own `plan new` (base-branch checks, events, private dirs). Made current only
     # when there is no current plan yet, so a flow never steals focus from the plan you are on.
@@ -1265,7 +1265,7 @@ _ff_plan_ensure() {
   _FF_PLAN_CREATED=1
   tmp="$pd/.plan.json.$$"
   _ff_jq -n --arg name "$plan" --arg goal "$goal" --arg repo "$repo" --arg base "$base" --arg now "$now" \
-    '{schema:1,name:$name,goal:$goal,repo:$repo,base_branch:$base,created:$now,updated:$now}' > "$tmp" \
+    --arg ref "${base:+refs/heads/$base}" '{schema:1,name:$name,goal:$goal,repo:$repo,base_branch:$base,base_ref:$ref,created:$now,updated:$now}' > "$tmp" \
     && mv -f "$tmp" "$pd/plan.json" || die "could not write $pd/plan.json"
   [ -s "$OSRC_HOME/plans/current" ] || { printf '%s\n' "$plan" > "$OSRC_HOME/plans/current.$$" && mv -f "$OSRC_HOME/plans/current.$$" "$OSRC_HOME/plans/current"; }
   return 0

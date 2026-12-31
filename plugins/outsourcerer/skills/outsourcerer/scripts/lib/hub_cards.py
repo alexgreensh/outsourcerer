@@ -16,6 +16,7 @@ import unicodedata
 import uuid
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from hub_life import norm, question, questions, state
 

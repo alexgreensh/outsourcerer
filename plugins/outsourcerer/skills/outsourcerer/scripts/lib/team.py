@@ -515,6 +515,7 @@ def main(op, jobs, name, *args):
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     os.umask(0o077)
     try:
         main(*sys.argv[1:])

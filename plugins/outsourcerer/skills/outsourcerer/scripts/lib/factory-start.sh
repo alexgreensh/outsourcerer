@@ -1,7 +1,5 @@
 # factory-start.sh: `plan start`, the one entry from a list of tasks to a running plan (lane osrc-l5).
-# Reached through cmd_plan's `cmd_plan_<sub>` dispatch in factory-tasks.sh. It only calls the task store
-# (_plan_cli_new, _task_cli_add) and the scheduler (cmd_plan_run), so the old flow stays the one path:
-# every task still goes through `task add`, every launch through `plan run`.
+# Every task goes through `task add`, every launch through `plan run`.
 #
 #   outsourcerer plan start <plan> <tasks-file|-> [--goal "..."] [--max-parallel N] [--run] [--dry-run]
 #
@@ -21,6 +19,7 @@
 _plan_cli_help() {
   cat <<'EOF'
 outsourcerer plan new <name> [--goal "..."] [--repo <path> | --no-repo] [--base <branch>] [--no-use] [--share-findings|--no-share-findings]
+outsourcerer plan cost <name> <job> <actual dollars>
 outsourcerer plan ls
 outsourcerer plan show|status [name]
 outsourcerer plan share <name> on|off|auto
@@ -180,6 +179,7 @@ cmd_plan_start() {
   max="$(_osrc_fp_max_parallel "$max" "$ntask")" || return 1
   if [ -z "$max_set" ]; then capline="$(_osrc_fo_auto_cap "$ntask")"; echo "Launch cap $max, from this machine: ${capline#*	}"
   else echo "Launch cap $max, set by $max_set."; fi
+  _plan_price_notice "$plan" "$rows"
   _osrc_fo_report "$rows" "$max"
   echo "Order (up to $max at once; ready tasks start together):"
   _osrc_fs_order "$rows"

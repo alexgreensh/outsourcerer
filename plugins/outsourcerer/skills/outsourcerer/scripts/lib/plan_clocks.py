@@ -43,7 +43,7 @@ def observe(task, old, tasks, directory, now):
             "ready_since": min(now, since) if reason == "ready" else None}
 
 
-def evaluate(directory, now, limit):
+def evaluate(directory, now, limit, reserved=False):
     path = directory / "task-clocks.json"
     tasks = {t["id"]: t for t in json.load(sys.stdin.buffer)}
     try:
@@ -52,14 +52,19 @@ def evaluate(directory, now, limit):
         previous = {}
     clocks = {key: observe(t, previous.get(key, {}), tasks, directory, now)
               for key, t in tasks.items()}
+    if reserved:
+        for key, task in tasks.items():
+            if task.get("derived") == "ready":
+                clocks[key] = dict(clocks[key], ready_since=now)
     if clocks != previous:
         temp = path.with_suffix(".%s.new" % os.getpid())
         temp.write_text(json.dumps(clocks) + "\n", encoding="utf-8")
         os.replace(temp, path)
-    due = [key for key, t in tasks.items() if t.get("derived") == "ready"
+    due = [key for key, t in tasks.items() if not reserved and t.get("derived") == "ready"
            and now - clocks[key]["ready_since"] >= limit]
     print(",".join(due[:6]))
 
 
 if __name__ == "__main__":
-    evaluate(Path(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3]))
+    sys.stdout.reconfigure(encoding="utf-8", newline="\n")
+    evaluate(Path(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3]), "reserved" in sys.argv[4:])

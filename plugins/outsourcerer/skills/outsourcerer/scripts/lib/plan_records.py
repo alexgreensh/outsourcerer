@@ -1,7 +1,9 @@
 """Summarize retained records and decide whether a capped plan can claim another job."""
 import json
+import re
 import runpy
 import sys
+import time
 from collections import defaultdict
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -19,7 +21,22 @@ def amount(value):
     return None
 
 
-def usage(home, tasks):
+RECEIPT_GRACE = 60
+
+
+def recent_end(home, job):
+    path = home / "jobs" / job / "status"
+    try:
+        age = time.time() - path.stat().st_mtime
+        return 0 <= age < RECEIPT_GRACE and path.read_text(encoding="utf-8").strip() in (
+            "done", "done?", "failed", "blocked", "permission-blocked", "timeout",
+            "wedged", "interrupted", "canceled")
+    except (OSError, UnicodeError):
+        return False
+
+
+def usage(home, tasks, plan=None):
+    plan = plan or {}
     ids = set()
     for task in tasks:
         history = task.get("jobs", [])
@@ -31,8 +48,10 @@ def usage(home, tasks):
         ids.update(jobs)
     receipts = set()
     windows = defaultdict(list)
-    cash = weekly = Decimal(0)
-    measured = known = bool(ids)
+    charges = defaultdict(Decimal)
+    uncertain = set()
+    weekly = Decimal(0)
+    known = bool(ids)
     for row in cost["read_rows"](home / "ledger.jsonl") if ids else ():
         job = row.get("run_id")
         if not isinstance(job, str) or row.get("verb") == "fallback":
@@ -45,21 +64,34 @@ def usage(home, tasks):
         if job not in ids:
             continue
         receipts.add(job)
-        # An estimate cannot establish remaining cash.
-        # Keyless and local rows carry no price and take no cash. A blank price anywhere else is unknown.
-        charge = amount(row.get("cost_usd") or (0 if lane in ("gm", "local") else None))
+        price = row.get("cost_usd")
+        if price in (None, "") and row.get("billing") in ("subscription", "free"):
+            price = 0
+        charge = amount(price)
         if charge is None:
-            measured = False
+            uncertain.add(job)
         else:
-            cash += charge
+            charges[job] += charge
         share = amount(row.get("weekly_pct"))
         if share is None:
             known = False
         else:
             weekly += share
-    complete = receipts == ids
-    return dict(jobs=len(ids), cash_usd=format(cash, "f") if complete and measured else None,
-                weekly_pct=format(weekly, "f") if complete and known and not ids.intersection(
+    # A manual entry is the whole job's price. A complete receipt takes precedence.
+    entered, waiting, unknown = {}, [], []
+    for job in sorted((ids - receipts) | uncertain):
+        actual = amount(plan.get("job_costs", {}).get(job))
+        if actual is not None:
+            charges[job] = actual
+            entered[job] = format(actual, "f")
+        elif job not in receipts and recent_end(home, job):
+            waiting.append(job)
+        else:
+            unknown.append(job)
+    cash = None if not ids or unknown or waiting else format(sum(charges.values()), "f")
+    return dict(jobs=len(ids), cash_usd=cash, recorded_costs=entered, waiting_jobs=waiting,
+                unpriced_jobs=unknown,
+                weekly_pct=format(weekly, "f") if receipts == ids and known and not ids.intersection(
                     cost["overlapping"](windows)) else None)
 
 
@@ -70,14 +102,17 @@ def gate(plan, tasks, totals):
     if not cap:
         raise ValueError("invalid saved cash cap")
     name = plan["name"]
-    if any(t["state"] == "running" for t in tasks):
+    if any(t["state"] in ("running", "verifying") for t in tasks):
         return f"Waiting for the running worker before using more of the ${cap} cash cap."
     if not totals["jobs"]:
         return ""
-    cash = amount(totals["cash_usd"])
+    cash = Decimal(totals["cash_usd"]) if totals["cash_usd"] is not None else None
     if cash is None:
-        return (f"Plan held: cash unknown. Check missing or estimated receipts in ledger.jsonl, "
-                f"then run outsourcerer plan run {name}.")
+        if totals["waiting_jobs"] and not totals["unpriced_jobs"]:
+            return f"Waiting for the receipt for {totals['waiting_jobs'][0]} (up to {RECEIPT_GRACE} seconds)."
+        job = totals["unpriced_jobs"][0]
+        return (f"Plan held: cash unknown for {job}. Record the actual dollars with "
+                f"outsourcerer plan cost {name} {job} <amount>, then run outsourcerer plan run {name}.")
     if cash >= cap:
         return (f"Plan held: ${cash} spent, cash cap ${cap}. Raise it with "
                 f"outsourcerer plan start {name} <same-list> --cash-cap <higher-amount>.")
@@ -129,12 +164,28 @@ def silent(home, plan, tasks):
     return missing
 
 
+def record(plan, home, tasks, job, value):
+    if not re.fullmatch(r"(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)", value) or amount(value) is None:
+        sys.exit("Enter the actual cost in dollars, zero or more, for example 0.25.")
+    if not any(job in cost["jobs"](t) for t in tasks):
+        sys.exit("That job does not belong to this plan. Check plan status.")
+    if any(t.get("job") == job and t["state"] in ("running", "verifying") for t in tasks):
+        sys.exit("Wait for this job to finish before recording its cost.")
+    totals = usage(home, tasks, plan)
+    if job in totals["waiting_jobs"]:
+        sys.exit("Waiting for the receipt. Check plan status in a minute.")
+    if job not in totals["unpriced_jobs"] and job not in totals["recorded_costs"]:
+        sys.exit("This job already has a measured price.")
+    plan.setdefault("job_costs", {})[job] = format(amount(value), "f")
+    print(json.dumps(plan))
+
+
 def main(op, pd):
-    sys.stdout.reconfigure(encoding="utf-8")
+    sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     home = pd.parent.parent
     plan = json.loads((pd / "plan.json").read_bytes())
-    if op == "gate":
-        if "cash_cap" not in plan:
+    if op in ("gate", "cost"):
+        if op == "gate" and "cash_cap" not in plan:
             return
         # The caller holds the claim lock. Unreadable tasks must not drop a receipt.
         tasks = []
@@ -143,7 +194,9 @@ def main(op, pd):
             if task["id"] != path.stem or task.get("plan", pd.name) != pd.name:
                 raise ValueError("invalid task")
             tasks.append(task)
-        print(gate(plan, tasks, usage(home, tasks)))
+        if op == "cost":
+            return record(plan, home, tasks, *sys.argv[3:])
+        print(gate(plan, tasks, usage(home, tasks, plan)))
         return
     tasks = json.load(sys.stdin.buffer)
     missing = silent(home, plan, tasks)
@@ -151,7 +204,7 @@ def main(op, pd):
         if missing:
             print("No shared finding: " + ", ".join(missing))
         return
-    totals = usage(home, tasks)
+    totals = usage(home, tasks, plan)
     stop = gate(plan, tasks, totals) if any(t["state"] == "todo" for t in tasks) else ""
     items = coverage(plan, tasks)
     if op == "json":
@@ -162,6 +215,12 @@ def main(op, pd):
     cap = f" (cash cap ${plan['cash_cap']})" if "cash_cap" in plan else ""
     unit = "job" if totals["jobs"] == 1 else "jobs"
     print(f"Usage: {totals['jobs']} {unit}, cash {cash}{cap}, weekly plan limit {weekly}")
+    for job, value in totals["recorded_costs"].items():
+        print(f"Recorded cost for {job}: ${value}")
+    if not stop and totals["waiting_jobs"]:
+        print("Waiting for the receipt for " + ", ".join(totals["waiting_jobs"]))
+    if not stop and totals["unpriced_jobs"]:
+        print("Unknown price for " + ", ".join(totals["unpriced_jobs"]))
     if stop:
         print(stop)
     if items:
