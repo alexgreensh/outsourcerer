@@ -2,6 +2,37 @@
 
 All notable changes to the Outsourcerer plugin are documented here.
 
+## 0.25.0
+
+A worker that asked a question now hears when no answer is coming, and a Codex job or plan can stop at a token budget.
+
+**No more waiting on a worker that is gone**
+
+- **`lane inbox` tells you when a worker you asked has ended, failed or stopped without replying.** It prints a `[tool notice]` line, and `lane inbox --wait` wakes on it instead of running out its 30 minutes.
+- **A blocked or parked worker gets its own notice and stays tracked**, so a later reply still reaches you.
+- **When the tool cannot tell, it keeps waiting.** It never reports an ending it cannot prove.
+- **Sending to an ended worker still saves the message**, with a warning that it must resume to read it.
+- **Questions sent before this version are not tracked for jobs.** Send them again to get a notice.
+
+**Token budgets for Codex**
+
+- **`bg --token-cap 500k` stops one job at a budget.** It warns at 80%, asks for a wrap-up at the limit and parks. `resume <job> --token-cap <more>` continues it once.
+- **`plan start --token-cap 2m` shares one budget** across every job and retry in a plan. `lane token-cap cx 2m` sets a default.
+- **A cap that cannot be measured is refused.** Only local Codex jobs have a verified live count. Other lanes, teams and remote jobs are turned away before launch.
+- **A turn already in progress can run past the cap.** Lost or unreadable usage stops the job and counts as unknown.
+
+**Also fixed**
+
+- **Resuming a capped job uses its original checkout**, and factory tasks follow the new job. This covers dollar caps too.
+- **A standing dollar or token cap holds when a job hops to another lane.** A hop that cannot be metered is refused.
+- **A sandboxed worker's finished files are committed when the plan runs from a linked Git worktree.** The plan used to see no commits and run the whole task again.
+
+**Known limits**
+
+- A worker that ends and restarts between two checks can go unreported, and the wait then times out.
+- Ending receipts are kept with session history and are not yet pruned.
+- If committing a worker's files is refused because they look like secrets, the plan still retries the task.
+
 ## 0.24.0
 
 Finished work reaches you and stays until you deal with it, an approval covers exactly the code that was read, and a plan can stop at a cash limit.
