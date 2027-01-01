@@ -189,7 +189,8 @@ def main(op, pd):
             return
         # The caller holds the claim lock. Unreadable tasks must not drop a receipt.
         tasks = []
-        for path in (pd / "tasks").glob("t*.json"):
+        meter = runpy.run_path(str(Path(__file__).with_name("tokencap.py")))
+        for path in meter["task_paths"](pd):
             task = json.loads(path.read_bytes())
             if task["id"] != path.stem or task.get("plan", pd.name) != pd.name:
                 raise ValueError("invalid task")
@@ -197,7 +198,6 @@ def main(op, pd):
         if op == "cost":
             return record(plan, home, tasks, *sys.argv[3:])
         if "token_cap" in plan:
-            meter = runpy.run_path(str(Path(__file__).with_name("tokencap.py")))
             reason = meter["gate"](pd, plan, tasks)
             if reason:
                 print(reason)

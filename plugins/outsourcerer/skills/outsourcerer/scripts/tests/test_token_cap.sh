@@ -33,6 +33,18 @@ if ( osrc_lane_token_cap cc 1k ); then exit 1; fi
 osrc_lane_token_cap cx 1k
 [ "$(osrc_lane_token_cap)" = 'cx 1000' ]
 echo 'PASS parsing, defaults and refusal'
+(
+  ps() { return 1; }
+  if OSRC_TOKEN_CAP=100 _token_preflight cx 2>"$T/platform"; then exit 1; fi
+  grep -q 'process group' "$T/platform"
+  OSRC_HOME="$T/uncapped"
+  _token_preflight cx
+)
+case "$OSTYPE" in msys*|cygwin*|win32*)
+  if OSRC_TOKEN_CAP=100 _token_preflight cx; then exit 1; fi
+  echo 'PASS Windows refuses capped launches'
+  exit 0 ;;
+esac
 job() {
   jd="$OSRC_JOBS/$1"
   mkdir -p "$jd"
@@ -277,16 +289,42 @@ printf '{"name":"demo","token_cap":1000}\n' > "$pd/plan.json"
 printf '{"id":"t1","state":"running","job":"first"}\n' > "$pd/tasks/t1.json"
 if _plan_can_claim demo; then exit 1; fi
 job first cx
+live_meter() {
+  echo running > "$jd/status"
+  echo "$$" > "$jd/supervisor_pid"
+  _osrc_start_utc "$$" "$jd/supervisor_pid_start"
+}
+live_meter
 echo demo/t1 > "$jd/task_ref"
 _token_arm "$jd" x explore task
 thread 3
 usage 500 50
 _token_poll "$jd" ""
 _plan_can_claim demo
+echo 999999999 > "$jd/supervisor_pid"
+if _plan_can_claim demo; then check_failure 'accepted dead supervisor'; fi
+live_meter
+echo wrong > "$jd/supervisor_pid_start.utc"
+if _plan_can_claim demo; then check_failure 'accepted reused supervisor pid'; fi
+live_meter
+jq '.checked_at=1' "$jd/tokencap.json" > "$T/stale"
+mv "$T/stale" "$jd/tokencap.json"
+if _plan_can_claim demo; then check_failure 'accepted stale meter'; fi
+_token_poll "$jd" ""
+for folder in tasks token-legs; do
+  mv "$pd/$folder" "$pd/saved"
+  : > "$pd/$folder"
+  if _plan_can_claim demo; then check_failure "ignored unreadable $folder"; fi
+  if _token_meter poll "$jd"; then check_failure "meter ignored unreadable $folder"; fi
+  rm "$pd/$folder"
+  mv "$pd/saved" "$pd/$folder"
+done
 : > "$jd/cancel-requested"
 if _plan_can_claim demo; then check_failure "accepted pending cancellation"; fi
 rm "$jd/cancel-requested"
+_token_poll "$jd" ""
 job second cx
+live_meter
 echo demo/t2 > "$jd/task_ref"
 printf '{"id":"t2","state":"running","job":"second"}\n' > "$pd/tasks/t2.json"
 _token_arm "$jd" x explore task

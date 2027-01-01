@@ -49,16 +49,70 @@ _ol_run_key() {
   fi
 }
 
+# Each side can replay its own change under its tracking lock. The exact
+# mailbox line commits both intents. Never append mail during recovery.
+_ol_prepare_intents() {
+  local dir="$OSRC_HOME/msgs" file
+  _mkdir_private "$dir/$1.await" && _mkdir_private "$dir/$2.await" || return 1
+  for file in "$dir/$1.await/p-$2.intent" "$dir/$2.await/p-$1.intent"; do
+    ( umask 077; printf '%s %s %s %s %s\n%s\n' "$@" > "$file.new" ) &&
+      mv -f "$file.new" "$file" || return 1
+  done
+}
+
+_ol_publish_intent() {
+  local self="$1" file="$2" pending="${2%.intent}.pending" header record from to sender peer seq rc=0
+  [ -f "$file" ] || return 0
+  [ ! -L "$file" ] && { IFS= read -r header && IFS= read -r record; } < "$file" || return 1
+  read -r from to sender peer seq <<< "$header"
+  _osrc_lane_id_ok "$from" && _osrc_lane_id_ok "$to" && [[ "$seq" =~ ^[1-9][0-9]*$ ]] || return 1
+  if [ "$self" = "$from" ]; then
+    [ "$file" = "$OSRC_HOME/msgs/$from.await/p-$to.intent" ] || return 1
+  else
+    [ "$self" = "$to" ] && [ "$file" = "$OSRC_HOME/msgs/$to.await/p-$from.intent" ] || return 1
+  fi
+  if [ "${3:-}" != committed ]; then
+    LC_ALL=C grep -aFx -e "${record%$'\r'}" -e "${record%$'\r'}"$'\r' "$OSRC_HOME/msgs/$to.jsonl" >/dev/null || rc=$?
+    case "$rc" in 1) rm -f "$file"; return ;; 0) ;; *) return 1 ;; esac
+  fi
+  if [ "$self" = "$from" ]; then
+    ( umask 077; printf '%s\n' "$header" > "$pending.new" ) &&
+      mv -f "$pending.new" "$pending" || return 1
+  else
+    rm -f "$pending" || return 1
+  fi
+  rm -f "$file"
+}
+
+_ol_recover_inbox() (
+  local lock="$OSRC_HOME/msgs/$1.tracking" file rc=0
+  for file in "$OSRC_HOME/msgs/$1.await/"*.intent; do
+    [ -f "$file" ] || continue
+    _state_lock_acquire "$lock" || exit 1
+    _ol_publish_intent "$1" "$file" || rc=1
+    _state_lock_release "$lock"
+    [ "$rc" = 0 ] || exit 1
+  done
+  exit 0
+)
+
 _ol_direct_locked() {
-  local to="$1" from="$2" dir="$OSRC_HOME/msgs" seq state sender peer file id
-  local session_rows="" session_loaded=""
+  local to="$1" from="$2" dir="$OSRC_HOME/msgs" seq state sender peer id
+  local session_rows="" session_loaded="" session_stamp=""
   for id in "$from" "$to"; do
     [ -d "$OSRC_JOBS/$id" ] || [ -f "$OSRC_HOME/remote/$id.json" ] || _ol_session_snapshot
   done
   sender="$(_ol_run_key "$from" create)" || sender=""
   peer="$(_ol_run_key "$to" create)" || peer=""
   state="$(_ol_reply_state "$to" "$stopped_engine" 2>/dev/null)" || state=""
-  seq="$(_ol_msg_write "$@")" || return 1
+  local outgoing="$dir/$from.await/p-$to.intent" incoming="$dir/$to.await/p-$from.intent"
+  if [ -f "$outgoing" ]; then _ol_publish_intent "$from" "$outgoing" || return 1; fi
+  if [ -f "$incoming" ]; then _ol_publish_intent "$to" "$incoming" || return 1; fi
+  if [ -z "$sender" ] || [ -z "$peer" ]; then
+    printf 'lane msg: cannot identify both jobs for reply tracking. Message not sent.\n' >&2
+    return 1
+  fi
+  seq="$(_ol_msg_write "$@" track "$sender" "$peer")" || return 1
   printf '%s' "$seq"
   case "$state" in
     '') ;;
@@ -66,17 +120,8 @@ _ol_direct_locked() {
       printf 'lane msg: %s is waiting (%s) and may need help to resume\n' "$to" "$state" >&2 ;;
     *) printf 'lane msg: %s has ended (%s) and will not read this message unless resumed\n' "$to" "$state" >&2 ;;
   esac
-  file="$dir/$from.await/p-$to.pending"
-  if [ -z "$sender" ] || [ -z "$peer" ]; then
-    rm -f "$dir/$to.await/p-$from.pending" "$file"
-    printf 'lane msg: message delivered but could not identify the jobs for reply tracking\n' >&2
-    return 0
-  fi
-  rm -f "$dir/$to.await/p-$from.pending" &&
-    _mkdir_private "$dir/$from.await" &&
-    ( umask 077; printf '%s %s %s %s %s\n' "$from" "$to" "$sender" "$peer" "$seq" > "$file.new" ) &&
-    mv -f "$file.new" "$file" ||
-    printf 'lane msg: message delivered but could not save reply tracking for %s\n' "$to" >&2
+  _ol_publish_intent "$to" "$incoming" committed && _ol_publish_intent "$from" "$outgoing" committed ||
+    printf 'lane msg: message delivered. Reply tracking will retry on the next inbox read.\n' >&2
 }
 
 # Missing evidence is not an ending. In particular, the remote status display
@@ -117,11 +162,31 @@ _ol_reply_state() {
 
 # One snapshot for all pending sessions. Keep the harness identity across
 # engine renewals. Never feed record delimiters from the registry to read.
+_ol_history_stamp() {
+  stat -c '%d:%i:%s:%y:%z' "$1" 2>/dev/null || stat -f '%d:%i:%z:%.9Fm:%.9Fc' "$1" 2>/dev/null
+}
+
 _ol_session_snapshot() {
+  local stamp
   [ -z "${session_loaded:-}" ] || return 0
   session_loaded=1
-  [ -f "$OSRC_SESSION_REGISTRY" ] || return 0
-  session_rows="$(_ol_session_rows "$OSRC_SESSION_REGISTRY" 2>/dev/null)" || session_loaded=error
+  if [ ! -f "$OSRC_SESSION_REGISTRY" ]; then session_rows=""; session_stamp=""; return 0; fi
+  stamp="$(_ol_history_stamp "$OSRC_SESSION_REGISTRY")" || stamp=""
+  [ -z "$stamp" ] || [ "$stamp" != "${session_stamp:-}" ] || return 0
+  session_stamp=""
+  if session_rows="$(_ol_session_rows "$OSRC_SESSION_REGISTRY" 2>/dev/null)"; then
+    session_stamp="$stamp"
+  else session_loaded=error; fi
+}
+
+_ol_archive_snapshot() {
+  local archive="$OSRC_HOME/msgs/session-ends.json" stamp
+  [ -f "$archive" ] && [ ! -L "$archive" ] || return 1
+  stamp="$(_ol_history_stamp "$archive")" || stamp=""
+  [ -z "$stamp" ] || [ "$stamp" != "${archive_stamp:-}" ] || return 0
+  archive_stamp=""
+  archive_rows="$(set -o pipefail; jq -c '.[]' "$archive" | _ol_session_rows)" || return 1
+  archive_stamp="$stamp"
 }
 
 _ol_session_rows() {
@@ -160,13 +225,12 @@ _ol_session_row() {
 # the current identity of a sender or recipient.
 _ol_session_ending() {
   local session generation status endpoint harness started engine engine_start
-  local archive="$OSRC_HOME/msgs/session-ends.json"
   if ! _ol_session_row "$1" "$2"; then
-    [ -f "$archive" ] && [ ! -L "$archive" ] || return 1
-    session_rows="$(jq -c '.[]' "$archive" | _ol_session_rows)" || return 1
+    _ol_archive_snapshot || return 1
+    local session_rows="$archive_rows"
     _ol_session_row "$1" "$2" || return 1
   fi
-  case "$status" in stopped|failed) printf '%s' "$status" ;; *) return 1 ;; esac
+  case "$status" in stopped|failed) state="$status" ;; *) return 1 ;; esac
 }
 
 _ol_engine_key() {
@@ -174,7 +238,7 @@ _ol_engine_key() {
 }
 
 _ol_stopped_engine() {
-  local session_rows="" session_loaded="" session generation status endpoint harness started engine engine_start
+  local session_rows="" session_loaded="" session_stamp="" session generation status endpoint harness started engine engine_start
   _ol_session_snapshot
   _ol_session_row "$1" && [ "$status" = probe ] || return 1
   [ "$(_ol_session_reply_state "$1")" = stopped ] && _ol_engine_key
@@ -217,7 +281,7 @@ _ol_session_reply_state() {
 
 _ol_pending() {
   local f
-  for f in "$OSRC_HOME/msgs/$1.await/"*.pending; do [ ! -f "$f" ] || return 0; done
+  for f in "$OSRC_HOME/msgs/$1.await/"*.pending "$OSRC_HOME/msgs/$1.await/"*.intent; do [ ! -f "$f" ] || return 0; done
   return 1
 }
 
@@ -225,7 +289,7 @@ _ol_pending() {
 # obtaining the cursor, so two waiters cannot print the same notice.
 _ol_notices() {
   local self="$1" file from to sender peer seq state why current seen pause original own=""
-  local session_rows="" session_loaded=""
+  local session_loaded=""
   for file in "$OSRC_HOME/msgs/$self.await/"*.pending; do
     [ -f "$file" ] && [ ! -L "$file" ] || continue
     IFS= read -r original < "$file" || continue
@@ -254,7 +318,7 @@ _ol_notices() {
       if [ "$peer" = "$current" ]; then
         state="$(_ol_reply_state "$to" 2>/dev/null)" || continue
       elif [[ "$peer" = session-* ]]; then
-        state="$(_ol_session_ending "$to" "$peer" 2>/dev/null)" || continue
+        _ol_session_ending "$to" "$peer" 2>/dev/null || continue
       else
         continue
       fi
@@ -300,6 +364,7 @@ _ol_render_notices() {
   # question. Let that writer finish before rechecking the pending files.
   # Keep the cursor descriptor in the parent and release before output.
   ( _state_lock_acquire "$lock" && _state_lock_release "$lock" ) || return 1
+  _ol_recover_inbox "$self" || return 1
   while [ "$i" -lt "${#notice_files[@]}" ]; do
     if [ -f "${notice_files[i]}" ] && IFS= read -r line < "${notice_files[i]}" &&
        [ "$line" = "${notice_originals[i]}" ]; then

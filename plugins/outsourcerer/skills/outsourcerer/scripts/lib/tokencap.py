@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -22,10 +23,17 @@ def pair(row, key="in_tokens"):
     return count(row.get(key)), count(row.get("out_tokens" if key == "in_tokens" else "output_tokens"))
 
 
+def task_paths(pd):
+    with os.scandir(pd / "tasks") as entries:
+        for entry in entries:
+            if entry.name.startswith("t") and entry.name.endswith(".json"):
+                yield Path(entry.path)
+
+
 def task_usage(pd, cache):
     """Only decode changed tasks. Keep job references, never task text."""
     index = cache.setdefault("tasks", {})
-    for path in (pd / "tasks").glob("t*.json"):
+    for path in task_paths(pd):
         stat = path.stat()
         stamp = [stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns]
         entry = index.get(path.name)
@@ -84,6 +92,24 @@ def ledger_usage(path, jobs, cache):
         return totals()
 
 
+def live_meter(jd, state):
+    # Allow three default polling intervals. A delayed poll can reopen the gate.
+    try:
+        if not 0 <= time.time() - state["checked_at"] <= 30:
+            return False
+        pid = (jd / "supervisor_pid").read_text().strip()
+        start = (jd / "supervisor_pid_start.utc").read_text().strip()
+        if not re.fullmatch(r"[1-9][0-9]*", pid) or not start:
+            return False
+        row = subprocess.check_output(
+            ["ps", "-o", "stat=,lstart=", "-p", pid], stderr=subprocess.DEVNULL,
+            env=dict(os.environ, LC_ALL="C", TZ="UTC0"), timeout=3)
+        status, born = row.decode("ascii").split(None, 1)
+        return status[0] in "RISUD" and " ".join(born.split()) == start
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, OverflowError):
+        return False
+
+
 def balance(pd, tasks, current=None, own_task=None):
     """One receipt per leg. Carry belongs to the job limit only."""
     path = pd / "token-cache.json"
@@ -106,7 +132,15 @@ def balance(pd, tasks, current=None, own_task=None):
             waiting.add(task["id"])
     if current:
         ids.add(current)
-    ids.update(marker.name for marker in (pd / "token-legs").glob("*"))
+    try:
+        legs = os.scandir(pd / "token-legs")
+    except FileNotFoundError:
+        # The first reservation creates this directory.
+        if (pd / "token-legs").is_symlink():
+            raise
+    else:
+        with legs:
+            ids.update(marker.name for marker in legs)
     home = pd.parent.parent
     known = {}
     for job in ids:
@@ -131,8 +165,9 @@ def balance(pd, tasks, current=None, own_task=None):
                 terminal[job] = value
             elif job != current:
                 status = jd / "status"
-                if (jd / "cancel-requested").exists() or (status.exists() and status.read_text(encoding="utf-8").strip() not in (
-                        "running", "launching", "stalled?", "exploring?", "no-progress-writes")):
+                if ((jd / "cancel-requested").exists() or not live_meter(jd, state)
+                        or not status.exists() or status.read_text(encoding="utf-8").strip() not in (
+                            "running", "launching", "stalled?", "exploring?", "no-progress-writes")):
                     waiting.add(job)
             known[job] = value
     missing = ids - known.keys() - waiting
@@ -246,6 +281,7 @@ def main(op, directory, root, *args):
             raise ValueError("cx needs a readable Codex sessions folder")
     else:
         state = read(jd / "tokencap.json")
+        state["checked_at"] = time.time()
         measure(jd, state, sessions, op == "finish")
         if op == "finish" and ("in_tokens" not in state or "last_usage" not in state):
             raise ValueError("no verified final usage")
