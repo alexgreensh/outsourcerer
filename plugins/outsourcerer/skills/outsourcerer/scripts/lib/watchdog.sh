@@ -174,6 +174,9 @@ _supervise_run() {
   local _token_active=0
   if [ -n "${OSRC_CAP_PARENT:-}${OSRC_TOKEN_CAP:-}${OSRC_TOKEN_PLAN:-}" ] || [ -f "$jd/task_ref" ] || [ -s "$OSRC_HOME/lane-token-caps" ]; then
     if ! _token_arm "$jd" "$@" 2>"$jd/.token-check"; then
+      if [ -n "${OSRC_CAP_PARENT:-}" ] && _osrc_job_cancel_requested "$jd"; then
+        _osrc_job_mark_canceled "$jd"; echo 130 > "$jd/exit"; return 130
+      fi
       printf 'token-cap-refused: %s\n' "$(cat "$jd/.token-check")" > "$jd/reason"
       cat "$jd/reason" >&2
       echo failed > "$jd/status"; echo 1 > "$jd/exit"; return 1

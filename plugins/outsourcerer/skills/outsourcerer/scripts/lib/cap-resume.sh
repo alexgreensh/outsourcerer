@@ -68,11 +68,33 @@ _cap_owner() {
   [ -d "$OSRC_JOBS/$owner" ] && [ ! -L "$OSRC_JOBS/$owner" ] && printf '%s\n' "$owner"
 }
 
+# A 0.24.0 claim has only a timestamp. Its continuation may already have
+# been collected. Check every surviving link without granting it ownership.
+_cap_legacy_complete() {
+  [ -s "$1/.resume.claim/at" ] && [ ! -e "$1/.resume.claim/job" ] &&
+    [ ! -e "$1/.resume.claim/launcher" ] && jq -e '.resumed==true' "$1/cashcap.json" >/dev/null
+}
+
+_cap_continuation_stopped() {
+  local jd="$1" pid file
+  _osrc_job_ended "$(cat "$jd/status" 2>/dev/null)" || return 1
+  for file in pid supervisor_pid resume-started; do
+    [ -s "$jd/$file" ] || continue
+    pid="$(cat "$jd/$file")" && _factory_owner_dead "$pid" "" || return 1
+  done
+  if [ -s "$jd/pgid" ]; then
+    if _osrc_job_group_left "$jd"; then return 1
+    else [ "$?" = 1 ] || return 1; fi
+  fi
+  return 0
+}
+
 # Follow the same one-child claims that authorize dispatch. An owner pointer
 # alone must never give one job permission to clean another job's checkout.
 _cap_cleanup_owner() {
-  local owner id jd seen=" " pid file
+  local owner id jd seen=" " file next from ancestors="${2:- }"
   owner="$(_cap_owner "$1")" || return 1
+  case "$ancestors" in *" $owner "*) return 1 ;; esac
   id="$owner"
   while :; do
     case "$seen" in *" $id "*) return 1 ;; esac
@@ -80,17 +102,20 @@ _cap_cleanup_owner() {
     jd="$OSRC_JOBS/$id"
     [ -d "$jd" ] && [ ! -L "$jd" ] && [ "$(_cap_owner "$id")" = "$owner" ] || return 1
     if [ "$id" != "$owner" ]; then
-      _osrc_job_ended "$(cat "$jd/status" 2>/dev/null)" || return 1
-      for file in pid supervisor_pid resume-started; do
-        [ -s "$jd/$file" ] || continue
-        pid="$(cat "$jd/$file")" && _factory_owner_dead "$pid" "" || return 1
-      done
-      if [ -s "$jd/pgid" ]; then
-        if _osrc_job_group_left "$jd"; then return 1
-        else [ "$?" = 1 ] || return 1; fi
-      fi
+      _cap_continuation_stopped "$jd" || return 1
     fi
     [ -d "$jd/.resume.claim" ] || break
+    if _cap_legacy_complete "$jd"; then
+      for file in "$OSRC_JOBS"/*/cashcap.json; do
+        [ -f "$file" ] || continue
+        from="$(jq -r '.resumed_from // empty' "$file")" || return 1
+        [ "$from" = "$id" ] || continue
+        next="${file%/*}"
+        _cap_continuation_stopped "$next" &&
+          _cap_cleanup_owner "${next##*/}" "$ancestors$owner " >/dev/null || return 1
+      done
+      break
+    fi
     [ -f "$jd/.resume.claim/armed" ] || return 1
     id="$(cat "$jd/.resume.claim/job")" || return 1
     case "$id" in ''|*[!A-Za-z0-9_-]*) return 1 ;; esac
@@ -98,11 +123,61 @@ _cap_cleanup_owner() {
   case "$seen" in *" $1 "*) printf '%s\n' "$owner" ;; *) return 1 ;; esac
 }
 
+# The mutex lives outside the folder GC can remove. Publish the launcher
+# with the claim so even a crash at publication leaves an identifiable owner.
+_cap_claim() (
+  local stage
+  _osrc_guarded_mutex_acquire "$OSRC_JOBS/.cap-gc" || return 1
+  trap '_osrc_guarded_mutex_release "$OSRC_JOBS/.cap-gc"' EXIT
+  [ ! -e "$1/.resume.claim" ] && [ ! -L "$1" ] &&
+    jq -e '.parked==true and .resumed!=true' "$2" >/dev/null || return 1
+  stage="$(mktemp -d "$1/.claim.XXXXXX")" || return 1
+  echo "$OSRC_CAP_LAUNCHER" > "$stage/launcher" &&
+    date '+%Y-%m-%dT%H:%M:%S' > "$stage/at" &&
+    mv "$stage" "$1/.resume.claim"
+)
+
+_cap_gc_remove() (
+  _osrc_guarded_mutex_acquire "$OSRC_JOBS/.cap-gc" || return 1
+  trap '_osrc_guarded_mutex_release "$OSRC_JOBS/.cap-gc"' EXIT
+  _cap_claim_active "$1" && return 1
+  _osrc_cleanup_guard gc "$1" "$2"
+)
+
+_cap_claim_active() {
+  [ -d "$1/.resume.claim" ] && { [ ! -e "$1/.resume.claim/armed" ] || [ -e "$1/.resume.claim/receipt" ]; } &&
+    ! _cap_legacy_complete "$1"
+}
+
+_cap_release_unbound() (
+  local claim="$1/.resume.claim" launcher
+  _osrc_guarded_mutex_acquire "$OSRC_JOBS/.cap-gc" || return 1
+  trap '_osrc_guarded_mutex_release "$OSRC_JOBS/.cap-gc"' EXIT
+  [ ! -e "$claim/job" ] && [ ! -e "$claim/armed" ] && [ ! -L "$claim" ] && [ -s "$claim/launcher" ] &&
+    launcher="$(cat "$claim/launcher")" || return 1
+  if [ -n "${2:-}" ]; then [ "$launcher" = "$2" ] || return 1
+  else _factory_owner_dead "$launcher" "" || return 1; fi
+  mv "$claim" "$1/.abandoned.$launcher.$RANDOM"
+)
+
 _cap_bind() {
   [ -n "${OSRC_CAP_PARENT:-}" ] || return 0
-  local claim="$OSRC_JOBS/$OSRC_CAP_PARENT/.resume.claim"
-  ( set -C; printf '%s\n' "$1" > "$claim/job" )
+  _cap_bind_claim "$1"
 }
+
+_cap_bind_claim() (
+  local claim="$OSRC_JOBS/$OSRC_CAP_PARENT/.resume.claim"
+  _osrc_guarded_mutex_acquire "$OSRC_JOBS/.cap-gc" || return 1
+  trap '_osrc_guarded_mutex_release "$OSRC_JOBS/.cap-gc"' EXIT
+  if [ -e "$claim/launcher" ] || [ -n "${OSRC_CAP_LAUNCHER:-}" ]; then
+    [ -n "${OSRC_CAP_LAUNCHER:-}" ] && [ "$(cat "$claim/launcher")" = "$OSRC_CAP_LAUNCHER" ] || return 1
+  fi
+  [ ! -e "$claim/job" ] && printf '%s\n' "$1" > "$claim/job.tmp" && mv "$claim/job.tmp" "$claim/job"
+)
+
+_cap_handoff='
+  .state="running" | .job=$job | del(.hold,.verifying_pid,.verifying_start,.verifying_at)
+  | .jobs=((.jobs // []) + [$old,$job] | reduce .[] as $j ([]; if index($j) then . else .+[$j] end))'
 
 _cap_attach() {
   local jd="$1" old="$2" ref tok original="${wbase:-}"
@@ -118,14 +193,33 @@ _cap_attach() {
         { echo "resume: retry start does not match the task base and saved attempts" >&2; return 1; }
     fi
   fi
+  # The plan lock covers both this snapshot and the handoff. A dead
+  # supervisor leaves enough information to undo even a generated hold.
+  cp "$OSRC_HOME/plans/${ref%%/*}/tasks/${ref#*/}.json" "$old/.resume.claim/task.before" || return 1
   FACTORY_EVENT_NOTE="resume ${old##*/} as ${jd##*/}" _task_update_locked "${ref%%/*}" "${ref#*/}" '
     select(.job==$old and .attempt_token==$tok and (.worktree // "")==$wt and (.branch // "")==$branch
         and ($wt=="" or .base_sha==$base))
     | select(.state=="running" or (.state=="held" and .hold.generated==true and
         (.hold.person_only!=true) and (.hold.reason | test("(cash|token)-cap-parked"))))
-    | .state="running" | .job=$job | del(.hold)
-    | .jobs=((.jobs // []) + [$old,$job] | reduce .[] as $j ([]; if index($j) then . else .+[$j] end))' \
+    | '"$_cap_handoff" \
     --arg old "${old##*/}" --arg job "${jd##*/}" --arg tok "$tok" --arg wt "${wt:-}" --arg branch "${wbr:-}" --arg base "$original"
+}
+
+# Called under the plan lock. Refuse to overwrite a later task edit.
+_cap_undo_transfer() {
+  local old="$1" jd="$2" ref="$3" before="$1/.resume.claim/task.before" task
+  task="$OSRC_HOME/plans/${ref%%/*}/tasks/${ref#*/}.json"
+  jq -e --arg old "${old##*/}" '.job==$old' "$task" >/dev/null && return 0
+  [ -s "$before" ] && cmp -s "$old/task_attempt" "$jd/task_attempt" &&
+    cmp -s "$old/task_ref" "$jd/task_ref" || return 1
+  # Restore the original hold verbatim. Re-entering held through the usual
+  # transition would run today's decision rules against yesterday's hold.
+  local prior
+  prior="$(jq -ces --arg old "${old##*/}" --arg job "${jd##*/}" --arg tok "$(cat "$old/task_attempt")" '
+    select(length==2 and .[0].job==$old and .[0].attempt_token==$tok)
+    | select((.[1] | del(.updated)) == (.[0] | '"$_cap_handoff"' | del(.updated)))
+    | .[0]' "$before" "$task")" || return 1
+  _factory_write_json "$task" "$prior"
 }
 
 # Only the detached supervisor can consume a bound claim. A launcher that
@@ -143,11 +237,21 @@ _cap_ack() {
     jq -e --arg id "${old##*/}" '.applied==true and .resumed_from==$id and .cap>.carry' "$jd/cashcap.json" >/dev/null || return 1
   fi
   jq '.resumed=true' "$state" > "$old/.resume.claim/receipt" || return 1
+  _osrc_job_cancel_requested "$jd" && return 1
   _cap_attach "$jd" "$old" || { echo "resume: factory task no longer belongs to the parked job" >&2; return 1; }
+  # The last read of cancel's atomic marker orders cancellation against
+  # dispatch while the plan lock still hides the provisional transfer.
+  if _osrc_job_cancel_requested "$jd"; then
+    if [ -f "$old/task_ref" ] && ! _cap_undo_transfer "$old" "$jd" "$(cat "$old/task_ref")"; then
+      _cap_committed=1
+      echo "resume: cannot restore the task safely. Check task ownership before retrying." >&2
+    fi
+    return 1
+  fi
   _cap_committed=1
   : > "$old/.resume.claim/armed" && mv -f "$old/.resume.claim/receipt" "$state" ||
     { echo "resume: cannot save the attachment receipt, refusing dispatch" >&2; return 1; }
-  unset OSRC_CAP_PARENT
+  unset OSRC_CAP_PARENT OSRC_CAP_LAUNCHER
   return 0
 }
 
@@ -171,7 +275,8 @@ _cap_run_job() {
 # A slot wait is still live. Only recover a dead process before dispatch.
 _cap_recover_claim() (
   local claim="$1/.resume.claim" child jd pid file ref plan=""
-  [ ! -e "$claim/armed" ] && [ -s "$claim/job" ] || return 1
+  [ ! -L "$claim" ] && { [ ! -e "$claim/armed" ] || [ -f "$claim/receipt" ]; } || return 1
+  if [ ! -e "$claim/job" ]; then _cap_release_unbound "$1"; return; fi
   child="$(cat "$claim/job")" || return 1
   case "$child" in ''|*[!A-Za-z0-9_-]*) return 1 ;; esac
   jd="$OSRC_JOBS/$child"
@@ -186,15 +291,15 @@ _cap_recover_claim() (
   # Elect one reaper per child. A racing retry may already own a fresh claim.
   _osrc_guarded_mutex_acquire "$jd/resume-recovery" || return 1
   trap '_osrc_guarded_mutex_release "$jd/resume-recovery"' EXIT
-  [ ! -e "$claim/armed" ] && [ "$(cat "$claim/job" 2>/dev/null)" = "$child" ] || return 1
+  { [ ! -e "$claim/armed" ] || [ -f "$claim/receipt" ]; } &&
+    [ "$(cat "$claim/job" 2>/dev/null)" = "$child" ] || return 1
   if [ -f "$1/task_ref" ]; then
     ref="$(cat "$1/task_ref")" && _plan_name_ok "${ref%%/*}" && _task_id_ok "${ref#*/}" || return 1
     plan="${ref%%/*}"
     _plan_lock "$plan" || return 1
     trap '_plan_unlock "$plan"; _osrc_guarded_mutex_release "$jd/resume-recovery"' EXIT
-    # Attachment may have completed just before a crash. Never reclaim a
-    # reservation once the task has changed hands.
-    jq -e --arg old "${1##*/}" '.job==$old' "$OSRC_HOME/plans/$plan/tasks/${ref#*/}.json" >/dev/null || return 1
+    _cap_undo_transfer "$1" "$jd" "$ref" ||
+      { echo "resume: task $ref changed. Cannot safely undo the transfer to $child." >&2; return 1; }
     rm -f "$OSRC_HOME/plans/$plan/token-legs/$child" || return 1
   fi
   mv "$claim" "$jd/resume-refused" || return 1

@@ -32,6 +32,8 @@ while [ "$i" -lt 60 ]; do
     [ "$mode" = exit ] && exit 0
     sleep 300; exit 0
   fi
+  # Hold the cooperative stub exactly at its cap until the watchdog polls.
+  case "$mode:$spent" in cooperate:2.00|exit:1.00) sleep 1; continue ;; esac
   i=$((i+1)); spent="$(awk -v s="$spent" -v d="$step" 'BEGIN{printf "%.2f", s+d}')"
   echo "OSRC::COST $spent"
   echo "OSRC::PROGRESS 2/3 editing file $i"
@@ -50,9 +52,7 @@ if [ "$(cc coop .parked)" = true ] && [ "$(cc coop .note_from)" = delegate ] && 
 if grep -q '^Left: file' "$OSRC_JOBS/coop/wrapup.md" && grep -q 'resume coop --cash-cap 4.00' "$OSRC_JOBS/coop/wrapup.md" && cmp -s "$OSRC_JOBS/coop/wrapup.md" "$OSRC_JOBS/coop/last.txt"; then ok "wrapup.md holds the delegate's Done/Left/Resume note + resume command, and is the job's result"; else bad "coop wrapup: $(cat "$OSRC_JOBS/coop/wrapup.md" 2>/dev/null)"; fi
 if grep -q '"kind":"limit".*"target":"coop".*cash-cap:\$2 spent' "$OSRC_HOME/lanes/events.jsonl" && grep -q 'cash-cap parked' "$OSRC_HOME/lanes/events.jsonl"; then ok "80% warning and park both land as EVENT limit rows"; else bad "coop events: $(cat "$OSRC_HOME/lanes/events.jsonl" 2>/dev/null)"; fi
 if [ "$(grep -c '"target":"coop".*cash-cap:\$2 spent' "$OSRC_HOME/lanes/events.jsonl")" = 1 ]; then ok "80% warning fires once"; else bad "80% warning count"; fi
-# The cap is checked once per watchdog poll, so the stub's $0.50/s can run past $2 before the note
-# lands. What must hold: it parked only after reaching the cap, and the record is the TRUE spend
-# (the highest cost the lane reported), never the cap figure.
+# The receipt must agree with the highest cost the lane reported.
 sp="$(cc coop .spent_at_park)"; top="$(grep -oE '^OSRC::COST [0-9.]+' "$OSRC_JOBS/coop/out.log" | awk '{print $2}' | sort -n | tail -1)"
 if awk -v s="$sp" -v t="$top" 'BEGIN{exit !(s>=2 && s==t)}'; then ok "parked after reaching the cap and recorded the true spend (\$$sp of \$2)"; else bad "coop spent_at_park=$sp top=$top"; fi
 [ -f "$OSRC_JOBS/coop/WRAPUP_NOW" ] && bad "WRAPUP_NOW left behind" || ok "WRAPUP_NOW cleared after the park"

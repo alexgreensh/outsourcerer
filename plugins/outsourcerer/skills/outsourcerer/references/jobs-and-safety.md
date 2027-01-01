@@ -805,7 +805,12 @@ attempt and have a recorded base for its worktree. A retry may start at
 the best previous commit if it still matches
 the attempt history and descends from the task's original base.
 The old job reserves one resume while the new supervisor waits for a slot.
-If the supervisor exits before arming, retry the original resume command.
+If the launcher exits before binding a job or the supervisor exits before
+arming, retry the original resume command. Cancellation before dispatch
+leaves the original job parked. If someone edited the task during recovery,
+check its owner and attempt before retrying. Unpriced OpenRouter calls
+block cash resume until you can verify the full total. A reading at the
+overshoot limit stops the worker immediately, even on the first poll.
 Cleanup accepts either job ID and refuses even forced removal while a
 continuation is active.
 

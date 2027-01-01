@@ -401,6 +401,13 @@ jobs skip that reservation. Factory resumes always attach under the lock.
 The launcher records the detached process and the supervisor acknowledges
 startup. A live supervisor waiting for a slot keeps the claim. A confirmed
 exit before arming releases it on the launch check or the next resume.
+Collection and claim creation share a guard. Before binding, a retry can
+reclaim a dead launcher's claim. Under the plan lock the supervisor saves
+the prior task and checks cancellation before and after transferring it.
+Cancellation before dispatch or recovery of a dead supervisor restores the
+unchanged transfer and releases the reservation. A conflicting edit stops
+recovery for inspection. Unpriced calls block cash resume. A first reading
+at or above the overshoot threshold ends the wrap-up wait immediately.
 Once armed, only the new job can resume. Cleanup follows the original
 worktree owner and waits for the last continuation to stop.
 

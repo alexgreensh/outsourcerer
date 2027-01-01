@@ -300,11 +300,29 @@ _osrc_cashcap_missing() {
   local tries="${OSRC_CASHCAP_UNPRICED_TRIES:-6}" secs="${OSRC_CASHCAP_UNPRICED_SECS:-300}"
   case "$tries" in ''|*[!0-9]*) tries=6 ;; esac
   case "$secs" in ''|*[!0-9]*) secs=300 ;; esac
-  [ -s "$1/.cashcap.miss" ] || { printf 0; return 0; }
-  awk -v cf="$1/.cashcap.gens" -v t="$tries" -v s="$secs" -v now="$(date +%s)" '
+  local log="" miss="$1/.cashcap.miss"
+  # The final poll can run out of lookups or miss output written during
+  # shutdown. At resume every current generation needs a cached price.
+  if [ "${_cap_check_all:-0}" = 1 ] && [ -s "$1/out.log" ]; then log="$1/out.log"; fi
+  if [ ! -s "$miss" ]; then
+    [ -n "$log" ] || { printf 0; return 0; }
+    miss=/dev/null
+  fi
+  awk -v cf="$1/.cashcap.gens" -v logpath="$log" -v t="$tries" -v s="$secs" -v now="$(date +%s)" '
     BEGIN{ while((getline l < cf)>0){ split(l,A," "); done[A[1]]=1 } }
     { split($1,P,"-"); old=(length(P[2])==10 && P[2]+0 < $3-86400)
-      if(!($1 in done) && !old && $2+0>=t && now-$3>=s) n++ } END{ print n+0 }' "$1/.cashcap.miss"
+      if(old) done[$1]=1
+      if(!($1 in done) && $2+0>=t && now-$3>=s) n++ }
+    END{
+      while(logpath!="" && (rc=(getline l < logpath))>0){
+        while(match(l,/gen-[0-9]+-[a-zA-Z0-9]+/)){
+          id=substr(l,RSTART,RLENGTH)
+          if(!(id in done)){print 1; exit}
+          l=substr(l,RSTART+RLENGTH)
+        }
+      }
+      print (rc<0 ? 1 : n+0)
+    }' "$miss"
 }
 
 _osrc_cashcap_money() { awk -v v="$1" 'BEGIN{printf "%.2f", v+0}'; }
@@ -334,12 +352,12 @@ _osrc_cashcap_poll() {
 
 _cap_wrap() {
   local jd="$1" pid="$2" cap="$3" spent="$4" why="$5" kind="$6" op="$7"
-  local now; now="$(date +%s)"
+  local now first=0; now="$(date +%s)"
   if [ ! -f "$jd/.cashcap.req" ]; then
     printf '%s %s\n' "$(wc -c < "$jd/out.log" 2>/dev/null | tr -d ' ')" "$now" > "$jd/.cashcap.req"
     printf '%s. Stop new work now. Print your wrap-up note between OSRC::WRAPUP and OSRC::WRAPUP_END lines (Done / Left / Resume), then stop.\n' "$why" > "$jd/WRAPUP_NOW"
     printf '>>> [%s-cap] job %s: %s. Requested wrap-up within %ss.\n' "$kind" "${jd##*/}" "$why" "${OSRC_CASHCAP_GRACE:-90}" >&2
-    [ "$op" = finish ] || return 0
+    first=1
   fi
   local off t_req grace over seg note_src=log
   read -r off t_req < "$jd/.cashcap.req"
@@ -350,7 +368,8 @@ _cap_wrap() {
   local trigger
   if grep -aqE '^[[:space:]]*OSRC::WRAPUP_END' <<<"$seg"; then note_src=delegate; trigger=note
   elif [ "$op" = finish ]; then trigger=exit
-  elif ! awk -v s="$spent" -v c="$cap" -v o="$over" 'BEGIN{exit !(s < c*(1+o/100))}'; then trigger=overshoot
+  elif ! awk -v s="$spent" -v c="$cap" -v o="$over" 'BEGIN{exit !(100*s < c*(100+o))}'; then trigger=overshoot
+  elif [ "$first" = 1 ]; then return 0
   elif [ $(( now - ${t_req:-$now} )) -ge "$grace" ]; then trigger=grace
   else return 0
   fi
@@ -414,19 +433,29 @@ _osrc_cashcap_park() {
       printf '# Wrap-up note: job %s parked at its cash cap\n\n' "$id"
       printf 'Spent $%s of a $%s cap%s (note from: %s).\n\n' "$(_osrc_cashcap_money "$spent")" "$cap" "$gap" "$src"
       printf '%s\n\n' "$note"
-      printf 'Resume (raise the cap; the new cap counts total spend across both legs):\n  %s resume %s --cash-cap %s --spend-ok\n' "$0" "$id" "$more"
+      if [ -n "$gap" ]; then
+        printf 'Resume is blocked until the unpriced calls and total spend are verified.\n'
+      else
+        printf 'Resume (raise the cap; the new cap counts total spend across both legs):\n  %s resume %s --cash-cap %s --spend-ok\n' "$0" "$id" "$more"
+      fi
     } > "$jd/wrapup.md"
   fi
   cp -f "$jd/wrapup.md" "$jd/last.txt" 2>/dev/null; chmod 600 "$jd/wrapup.md" "$jd/last.txt" 2>/dev/null
   local ts; ts="$(date +%s)"
   jq --argjson s "$spent" --argjson ts "$ts" --argjson un "${n:-0}" --arg src "$src" --arg tr "$trigger" '.parked=true | if $s==null then .used=null | .in_tokens=null | .out_tokens=null else . end | .spent_at_park=$s | .parked_at=$ts | .note_from=$src | .park_trigger=$tr | if $un > 0 then .unpriced_calls=$un else . end' \
-    "$state" > "$state.tmp" 2>/dev/null && mv -f "$state.tmp" "$state"
-  rm -f "$jd/WRAPUP_NOW" 2>/dev/null
+    "$state" > "$state.tmp" 2>/dev/null && mv -f "$state.tmp" "$state" &&
+    rm -f "$jd/WRAPUP_NOW" 2>/dev/null
   echo blocked > "$jd/status"
   echo 3 > "$jd/exit"
   if [ "$kind" = token ]; then
     printf 'token-cap-parked: %s. See wrapup.md. %s\n' "$summary" "$next" > "$jd/reason"
     _osrc_event limit "$id" "token-cap parked: $summary" "$0 result $id" tokencap >&2
+    return 0
+  fi
+  if [ -n "$gap" ]; then
+    printf 'cash-cap-parked: recorded $%s of $%s cap%s. Verify total spend before resuming.\n' "$(_osrc_cashcap_money "$spent")" "$cap" "$gap" > "$jd/reason"
+    _osrc_event limit "$id" "cash-cap parked: unpriced calls block resume" "$0 result $id" cashcap >&2
+    cat "$jd/reason" >&2
     return 0
   fi
   printf 'cash-cap-parked: spent $%s of $%s cap%s; wrap-up note in wrapup.md; resume with: resume %s --cash-cap <more>\n' \
@@ -504,7 +533,9 @@ osrc_cashcap_resume() (
   else
     [ -f "$jd/cashcap.json" ] && [ "$(_osrc_cashcap_get "$jd" .parked)" = true ] \
       || die "resume: job $id is not parked at a cash cap (only cash-cap parks resume this way)"
-    spent="$(_osrc_cashcap_get "$jd" .spent_at_park)"
+    spent="$(jq -er 'select((.unpriced_calls // 0)==0) | .spent_at_park | numbers | select(.>=0)' "$state")" &&
+      [ "$(_cap_check_all=1 OSRC_CASHCAP_UNPRICED_TRIES=0 OSRC_CASHCAP_UNPRICED_SECS=0 _osrc_cashcap_unpriced "$jd")" = 0 ] ||
+      die "resume: prior spend is unknown. Resolve unpriced OpenRouter calls and verify the parked total first."
   fi
   local -a lead=()
   if [ -f "$jd/team.json" ]; then
@@ -524,22 +555,21 @@ osrc_cashcap_resume() (
   prov="$(cat "$jd/cashcap.provider" 2>/dev/null)"; [ -n "$prov" ] && pre=(--provider "$prov")
   [ "$ok" = 1 ] && args=(--spend-ok ${args[@]+"${args[@]}"})
   _cap_resume_context "$jd" || die "resume: cannot verify the original checkout and task"
-  # One resume per parked leg: the carry is this leg's spend, so a second resume would spend the
-  # raised cap again on top of the first (5.2 + 3 x 4.8 against $10). mkdir is the atomic claim;
-  # .resumed covers legs resumed before the claim existed. A launch that fails releases the claim.
+  # A second resume would spend the same remaining balance twice.
   [ "$(jq -r .resumed "$state")" = true ] \
     && die "resume: job $id was already resumed. Resume the newer leg instead if it parked too ($0 status)."
   if [ -d "$jd/.resume.claim" ]; then _cap_recover_claim "$jd" || true; fi
   if [ -n "${OSRC_TOKEN_PLAN:-}" ]; then
     _plan_can_claim "$OSRC_TOKEN_PLAN" || die "resume: check the plan budget first"
   fi
-  _osrc_atomic_mkdir "$jd/.resume.claim" \
-    || die "resume: job $id was already resumed ($(cat "$jd/.resume.claim/at" 2>/dev/null || echo 'in progress')). Resume the newer leg instead if it parked too ($0 status)."
-  date '+%Y-%m-%dT%H:%M:%S' > "$jd/.resume.claim/at" 2>/dev/null
+  local -x OSRC_CAP_LAUNCHER
+  _osrc_mutex_self_pid "$OSRC_JOBS" || die "resume: cannot identify the launcher"
+  OSRC_CAP_LAUNCHER="$_OSRC_MUTEX_SELF"
+  _cap_claim "$jd" "$state" || die "resume: job $id was already resumed, is being collected or could not be claimed. Check status before retrying."
   if [ "$OSRC_WORKTREE" = 1 ]; then
     local owner
     if ! owner="$(_cap_owner "$id")" || [ -d "$OSRC_JOBS/$owner/.cap-cleaning.mx" ] || [ ! -f "$OSRC_JOBS/$owner/worktree.json" ]; then
-      rm -f "$jd/.resume.claim/at"; rmdir "$jd/.resume.claim"
+      _cap_release_unbound "$jd" "$OSRC_CAP_LAUNCHER"
       die "resume: original checkout is being cleaned or is missing"
     fi
   fi
@@ -562,7 +592,7 @@ osrc_cashcap_resume() (
       echo "resume: waiting for job $child to arm. Check status $child." >&2
     fi
   elif [ "$rc" != 0 ]; then
-    rm -rf "$jd/.resume.claim" 2>/dev/null
+    _cap_release_unbound "$jd" "$OSRC_CAP_LAUNCHER" || return 1
     echo "resume: the relaunch of $id failed (rc $rc); the job is still parked and can be resumed again." >&2
   else
     [ -f "$jd/.resume.claim/armed" ] || return 1

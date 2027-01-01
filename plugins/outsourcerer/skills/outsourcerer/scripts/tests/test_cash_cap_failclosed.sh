@@ -84,6 +84,92 @@ cat > "$T/self.sh" <<'EOF'
 sleep "${SELF_SLEEP:-0}"; echo launched >> "$RESUME_LOG"; echo "job leg-$$"
 EOF
 chmod +x "$T/self.sh"
+park unknown
+jq '.unpriced_calls=1' "$OSRC_JOBS/unknown/cashcap.json" > "$T/state" && cp "$T/state" "$OSRC_JOBS/unknown/cashcap.json"
+( OSRC_CASHCAP_SELF="$T/self.sh" osrc_cashcap_resume unknown --cash-cap 9 ) 2>"$T/unknown.err"; rc=$?
+[ "$rc" != 0 ] && grep -qi unpriced "$T/unknown.err" && ok "resume refuses partial spend" || bad "unpriced resume"
+park late
+echo gen-123-late > "$OSRC_JOBS/late/out.log"
+( OSRC_CASHCAP_SELF="$T/self.sh" osrc_cashcap_resume late --cash-cap 9 ) 2>"$T/late.err"; rc=$?
+[ "$rc" != 0 ] && grep -qi unpriced "$T/late.err" && ok "resume checks calls beyond the poll limit" || bad "missed late call"
+(
+  mkdir -p "$T/over"; : > "$T/over/out.log"
+  _osrc_cashcap_park() { echo "$7" > "$T/trigger"; }
+  OSRC_CASHCAP_OVER_PCT=10 _cap_wrap "$T/over" 0 10 12 limit cash poll
+) 2>/dev/null; rc=$?
+[ "$rc" = 3 ] && [ "$(cat "$T/trigger")" = overshoot ] && ok "first poll stops overshoot" || bad "first overshoot"
+(
+  park stale
+  d="$OSRC_JOBS/stale"
+  OSRC_CAP_LAUNCHER=123 _cap_claim "$d" "$d/cashcap.json" || exit 1
+  [ "$(cat "$d/.resume.claim/launcher")" = 123 ] || exit 1
+  _factory_owner_dead() { [ "$1" = 456 ]; }
+  if _cap_recover_claim "$d"; then exit 1; fi
+  echo 456 > "$d/.resume.claim/launcher"
+  _cap_recover_claim "$d" && [ ! -e "$d/.resume.claim" ]
+) && ok "only a dead launcher loses its unbound claim" || bad "unbound claim recovery"
+(
+  park collecting
+  d="$OSRC_JOBS/collecting"
+  _osrc_cleanup_guard() { touch "$T/removed"; }
+  mkdir "$d/.resume.claim"
+  if _cap_gc_remove "$d" pin; then exit 1; fi
+  [ ! -e "$T/removed" ] || exit 1
+  : > "$d/.resume.claim/armed"
+  _cap_gc_remove "$d" pin && [ -e "$T/removed" ]
+) && ok "collection rechecks a claim before removal" || bad "collection during resume"
+(
+  park legacy; job follow or
+  d="$OSRC_JOBS/legacy"; mkdir "$d/.resume.claim"; echo date > "$d/.resume.claim/at"
+  if _cap_cleanup_owner legacy; then exit 1; fi
+  echo '{"resumed":true}' > "$d/cashcap.json"
+  echo '{"resumed_from":"legacy"}' > "$OSRC_JOBS/follow/cashcap.json"
+  echo running > "$OSRC_JOBS/follow/status"
+  if _cap_cleanup_owner legacy; then exit 1; fi
+  echo done > "$OSRC_JOBS/follow/status"
+  [ "$(_cap_cleanup_owner legacy)" = legacy ]
+) && ok "legacy cleanup waits for the continuation" || bad "legacy cleanup"
+(
+  park prior; job next or
+  d="$OSRC_JOBS/prior"; jd="$OSRC_JOBS/next"; pd="$OSRC_HOME/plans/retry"
+  mkdir -p "$pd/tasks" "$pd/token-legs" "$d/.resume.claim"
+  echo '{}' > "$pd/plan.json"
+  echo next > "$d/.resume.claim/job"
+  for leg in "$d" "$jd"; do echo retry/t1 > "$leg/task_ref"; echo a > "$leg/task_attempt"; done
+  echo '{"job":"prior","id":"t1","jobs":["prior"],"state":"held","hold":{"generated":true,"reason":"cash-cap-parked"},"attempt_token":"a"}' > "$pd/tasks/t1.json"
+  echo '{"applied":true,"resumed_from":"prior","cap":5,"carry":2.1}' > "$jd/cashcap.json"
+  OSRC_CAP_PARENT=prior
+  # Publish cancel exactly when the lock wait ends. Model the token meter
+  # reserving a leg before the supervisor sees that cancellation.
+  (
+    _plan_lock() { : > "$jd/cancel-requested"; }
+    _plan_unlock() { :; }
+    _plan_can_claim() { :; }
+    _token_start() { : > "$pd/token-legs/next"; _token_active=1; }
+    if _token_arm "$jd" x explore task; then exit 1; fi
+    [ ! -e "$pd/token-legs/next" ]
+  ) || exit 1
+  jq -e '.job=="prior"' "$pd/tasks/t1.json" && [ ! -f "$d/.resume.claim/armed" ] &&
+    jq -e '.resumed!=true' "$d/cashcap.json" || exit 1
+  rm "$jd/cancel-requested"
+  (
+    _osrc_job_cancel_requested() { jq -e '.job=="next"' "$pd/tasks/t1.json" >/dev/null; }
+    if _cap_ack "$jd"; then exit 1; fi
+    jq -e '.job=="prior" and .state=="held"' "$pd/tasks/t1.json"
+  ) || exit 1
+  : > "$pd/token-legs/next"
+  ( _cap_attach "$jd" "$d" ) || exit 1
+  jq -e '.job=="next"' "$pd/tasks/t1.json" || exit 1
+  echo 456 > "$jd/resume-started"
+  _factory_owner_dead() { [ "$1" = 456 ]; }
+  cp "$pd/tasks/t1.json" "$pd/transferred"
+  jq '.state="canceled"' "$pd/transferred" > "$pd/tasks/t1.json"
+  if _cap_recover_claim "$d"; then exit 1; fi
+  jq -e '.state=="canceled"' "$pd/tasks/t1.json" && [ -e "$pd/token-legs/next" ] || exit 1
+  cp "$pd/transferred" "$pd/tasks/t1.json"
+  _cap_recover_claim "$d" && [ ! -e "$pd/token-legs/next" ] && [ ! -d "$d/.resume.claim" ] &&
+    jq -e '.job=="prior" and .jobs==["prior"] and .state=="held" and .hold.generated' "$pd/tasks/t1.json"
+) && ok "cancel or crash before dispatch preserves the parked task" || bad "resume transfer recovery"
 park p1
 ( RESUME_LOG="$T/p1.log" OSRC_CASHCAP_SELF="$T/self.sh" osrc_cashcap_resume p1 --cash-cap 5 ) >/dev/null 2>&1
 ( RESUME_LOG="$T/p1.log" OSRC_CASHCAP_SELF="$T/self.sh" osrc_cashcap_resume p1 --cash-cap 9 ) >/dev/null 2>"$T/p1b.err"; rc=$?

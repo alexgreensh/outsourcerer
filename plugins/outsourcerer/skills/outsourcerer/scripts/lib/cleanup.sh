@@ -952,7 +952,7 @@ cmd_gc() {
     # proportional shell walk as history grows.
     if [ "$auto" = 1 ] && [ "$checked" -ge "$cap" ]; then break; fi
     # Kept jobs stay the oldest, so they do not use up the sample (they get their own bound).
-    if _osrc_wt_receipt_live "$d"; then
+    if _osrc_wt_receipt_live "$d" || { [ -d "$d/.resume.claim" ] && _cap_claim_active "$d"; }; then
       kept=$((kept+1)); skipped=$((skipped+1))
       if [ "$auto" = 1 ] && [ "$kept" -ge $((cap * 10)) ]; then break; fi
       continue
@@ -983,8 +983,10 @@ cmd_gc() {
         skipped=$((skipped+1)); continue
       fi
       if [ -n "$warning" ]; then printf '%s\n' "$warning" >&2; skip_trim=1; fi
-      if [ "$(cat "$d/status" 2>/dev/null)" != "$st" ] || ! _osrc_job_collected "$owner" ||
-         ! _osrc_cleanup_guard gc "$d" "$token"; then skipped=$((skipped+1)); continue; fi
+      if [ "$(cat "$d/status" 2>/dev/null)" != "$st" ] || ! _osrc_job_collected "$owner"; then skipped=$((skipped+1)); continue; fi
+      if [ -f "$d/cashcap.json" ] || [ -f "$d/tokencap.json" ] || [ -d "$d/.resume.claim" ]; then
+        _cap_gc_remove "$d" "$token"
+      else _osrc_cleanup_guard gc "$d" "$token"; fi || { skipped=$((skipped+1)); continue; }
       removed=$((removed+1))
     else
       skipped=$((skipped+1))
