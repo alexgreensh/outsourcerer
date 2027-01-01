@@ -97,8 +97,8 @@ def live_meter(jd, state):
     try:
         if not 0 <= time.time() - state["checked_at"] <= 30:
             return False
-        pid = (jd / "supervisor_pid").read_text().strip()
-        start = (jd / "supervisor_pid_start.utc").read_text().strip()
+        pid = (jd / "supervisor_pid").read_text(encoding="utf-8").strip()
+        start = (jd / "supervisor_pid_start.utc").read_text(encoding="utf-8").strip()
         if not re.fullmatch(r"[1-9][0-9]*", pid) or not start:
             return False
         row = subprocess.check_output(

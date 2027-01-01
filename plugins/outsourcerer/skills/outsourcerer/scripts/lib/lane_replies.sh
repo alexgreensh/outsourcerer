@@ -163,7 +163,7 @@ _ol_reply_state() {
 # One snapshot for all pending sessions. Keep the harness identity across
 # engine renewals. Never feed record delimiters from the registry to read.
 _ol_history_stamp() {
-  stat -c '%d:%i:%s:%y:%z' "$1" 2>/dev/null || stat -f '%d:%i:%z:%.9Fm:%.9Fc' "$1" 2>/dev/null
+  stat -c '%d:%i:%s:%y:%z' "$1" 2>/dev/null || stat -f'%d:%i:%z:%.9Fm:%.9Fc' "$1" 2>/dev/null
 }
 
 _ol_session_snapshot() {

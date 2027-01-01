@@ -377,9 +377,12 @@ if "first" not in balance(pd, None)[1]:
 PY
 echo 'PASS ledger additions count once'
 
-# A tiny local checkout shares objects and never checks out the repository files.
-git clone -q --shared --no-checkout "$(git -C "$DIR" rev-parse --show-toplevel)" "$T/repo"
-git -C "$T/repo" worktree add -q --no-checkout -b cap-test "$T/tree" HEAD
+# A tiny two-commit repository. CI checks out one commit, so the history is built here.
+git init -q "$T/repo"
+for n in one two; do
+  git -C "$T/repo" -c user.name=test -c user.email=test@example.invalid commit -q --allow-empty -m "$n"
+done
+git -C "$T/repo" worktree add -q -b cap-test "$T/tree" HEAD
 base="$(git -C "$T/tree" rev-parse HEAD)"
 echo unfinished > "$T/tree/change"
 pd="$OSRC_HOME/plans/ship"
