@@ -20,10 +20,15 @@ A worker that asked a question now hears when no answer is coming, and a Codex j
 - **`plan start --token-cap 2m` shares one budget** across every job and retry in a plan. `lane token-cap cx 2m` sets a default.
 - **A cap that cannot be measured is refused.** Only local Codex jobs have a verified live count. Other lanes, teams and remote jobs are turned away before launch.
 - **A turn already in progress can run past the cap.** Lost or unreadable usage stops the job and counts as unknown.
+- **A plan only spends against a live reading.** If a job's meter stops reporting, new launches wait.
+- **Token caps need macOS or Linux.** On Windows a capped job is refused before it starts.
 
 **Also fixed**
 
 - **Resuming a capped job uses its original checkout**, and factory tasks follow the new job. This covers dollar caps too.
+- **An interrupted resume can be retried**, cancelling wins over a resume that has not started, and cleanup leaves resumed jobs alone.
+- **A dollar cap will not resume on an unknown total.** Unpriced OpenRouter calls hold it until the full spend is verified.
+- **A question delivered just before a crash is still tracked.** A job whose identity cannot be read refuses direct messages.
 - **A standing dollar or token cap holds when a job hops to another lane.** A hop that cannot be metered is refused.
 - **A sandboxed worker's finished files are committed when the plan runs from a linked Git worktree.** The plan used to see no commits and run the whole task again.
 - **That commit refuses more credential files** such as `.npmrc`, `.netrc` and client secret files, and the secret scan now knows npm and PyPI tokens.
