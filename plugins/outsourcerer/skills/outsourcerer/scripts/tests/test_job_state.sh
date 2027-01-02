@@ -22,9 +22,9 @@ mk c1 launching; cmd_cancel c1 >/dev/null
 ( _supervise "$J/c1" 60 120 300 -- sh -c "$WORK" ) >/dev/null 2>&1; rc=$?
 [ ! -f "$J/c1/RAN" ] && [ "$(cat "$J/c1/status")" = canceled ] && [ "$rc" = 130 ] \
   && ok "a job canceled while launching never starts" || bad "canceled launch ran: status=$(cat "$J/c1/status") rc=$rc"
-# The gap: cancel lands after the first check and before the pid is on record, so cancel has nothing to kill.
+# The gap: cancel lands after the last check and just as the worker's pid is recorded, so cancel has nothing to kill.
 mk c2 launching
-( _pid_start_identity() { : > "$J/c2/cancel-requested"; return 1; }
+( _pid_start_identity() { [ ! -s "$J/c2/pid" ] || : > "$J/c2/cancel-requested"; return 1; }
   _supervise "$J/c2" 60 120 300 -- sh -c 'sleep 30; echo ran > "$OSRC_JOB_DIR/RAN"' ) >/dev/null 2>&1
 p="$(cat "$J/c2/pid" 2>/dev/null)"
 [ "$(cat "$J/c2/status")" = canceled ] && [ -n "$p" ] && ! kill -0 "$p" 2>/dev/null && [ ! -f "$J/c2/RAN" ] \
