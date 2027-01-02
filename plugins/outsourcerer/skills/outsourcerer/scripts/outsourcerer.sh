@@ -10586,7 +10586,7 @@ run_job() {
   # Post-process: extract last.txt from cc stream-json; text fallback otherwise.
   # (umask 077 already set at run_job start -- covers this and the earlier Codex --output-last-message write.)
   if [ ! -s "$jd/last.txt" ] && grep -aq '"type":"result"' "$jd/out.log" 2>/dev/null && have jq; then
-    jq -r 'select(.type=="result")|.result' "$jd/out.log" 2>/dev/null > "$jd/last.txt"
+    _osrc_cc_answer "$jd/out.log" > "$jd/last.txt"   # lib/job_state.sh
   fi
   [ -s "$jd/last.txt" ] || cp "$jd/out.log" "$jd/last.txt" 2>/dev/null || true
   [ -f "$jd/last.txt" ] && chmod 600 "$jd/last.txt" 2>/dev/null || true

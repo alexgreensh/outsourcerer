@@ -148,9 +148,12 @@ mt3="$(_devin_live_mtime "$$")" || mt3=""
 # Upkeep lines go on while a job is stuck, so only other lines count as work.
 up='INFO chisel_agent::skills_loading: skills discovery: cwd=/x'
 db='INFO session_db_call: chisel_agent::session_db: close time.busy=1ms time.idle=1ms'
+us='INFO connect_post{path="/exa.seat_management_pb.SeatManagementService/GetUserStatus"}: connect_rpc::client: close'
+pl='INFO connect_post{path="/exa.api_server_pb.ApiServerService/GetAccountManagedPlugins"}: connect_rpc::client: close'
 wl="$TMP/work.log"
 printf '%s\n' '2026-07-22T10:00:00.123456Z  INFO connect_post{path="/GetChatMessage"}: client: close' \
-  "2026-07-22T10:00:15.000000Z  $up" "2026-07-22T10:01:00.000000Z  $db" > "$wl"
+  "2026-07-22T10:00:15.000000Z  $up" "2026-07-22T10:01:00.000000Z  $db" \
+  "2026-07-22T10:20:00.000000Z  $us" "2026-07-22T10:20:01.000000Z  $pl" > "$wl"
 [ "$(_devin_log_worked "$wl")" = 1784714400 ] && ok "upkeep after the last real line does not count as work" \
   || bad "last real work read as '$(_devin_log_worked "$wl")'"
 printf '%s\n' "2026-07-22T10:00:15.000000Z  $up" "2026-07-22T10:01:00.000000Z  $db" > "$wl"
@@ -238,10 +241,17 @@ echo "\$(date -u +%Y-%m-%dT%H:%M:%S.000000Z)  INFO connect_post: client: close" 
 for i in \$(seq 1 25); do sleep 1; echo "\$(date -u +%Y-%m-%dT%H:%M:%S.000000Z)  $up" >> "\$log"; done
 EOF
 chmod +x "$TMP/silent_upkeep.sh"
+# Its twin does real work between the upkeep lines and must live.
+jdw="$TMP/jobs/job-working"; mkdir -p "$jdw"; cp "$jdu/meta.json" "$jdw/meta.json"
+sed 's/seq 1 25/seq 1 12/; s/^done$//; s/ >> "$log"; done$/ >> "$log"; echo "$(date -u +%Y-%m-%dT%H:%M:%S.000000Z)  INFO session_db: Saved 1 message nodes" >> "$log"; done/' "$TMP/silent_upkeep.sh" > "$TMP/working.sh"
+( OSRC_CPU_LIVENESS=0 OSRC_NOINIT_SECS=30 OSRC_POLL=1 _supervise "$jdw" 2 6 60 -- bash "$TMP/working.sh" >/dev/null 2>&1; echo $? > "$jdw/rc" ) & working=$!
 OSRC_CPU_LIVENESS=0 OSRC_NOINIT_SECS=30 OSRC_POLL=1 _supervise "$jdu" 2 6 60 -- bash "$TMP/silent_upkeep.sh" >/dev/null 2>&1
 rc_up=$?
 [ "$rc_up" = 125 ] && ok "a hung job whose log only shows upkeep is stall-killed (rc=125)" \
                    || bad "upkeep lines kept a hung job alive (rc=$rc_up)"
+wait "$working"
+[ "$(cat "$jdw/rc")" != 125 ] && grep -q 'Saved 1' "$DLOGS"/devin_20260722-333333_*.log && ok "the same job with real log lines lives" \
+                   || bad "a working job was stall-killed (rc=$(cat "$jdw/rc"))"
 
 # ------------------------------------------------------- NO POST-MORTEM WEDGE
 # Sibling watchdog defect found while fixing the above. The poll loop only re-tests its while

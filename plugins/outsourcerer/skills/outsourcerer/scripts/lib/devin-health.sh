@@ -62,15 +62,16 @@ _devin_doctor_health() {
 
 # _devin_log_worked <log> -> when Devin last did something, from its own CLI log (epoch seconds). Empty when
 # the log holds only upkeep. Current versions look for skills every 15 s and tidy their session store every
-# minute even when stuck, so the file's age alone called every hung job alive until the hard limit. A healthy
-# job was quiet for 1251 s here; the Devin stall window (_stall_floor) is 1800 s. A log without readable
+# minute even when stuck, and ask for the account's status and plugins every 20 minutes, so the file's age alone called every hung job alive until the hard limit. A healthy
+# job was quiet for 1592 s here; the Devin stall window (_stall_floor) is 2700 s. A log without readable
 # times, or a host without jq, falls back to the file's age.
 _devin_log_worked() {
   local last
   have jq && last="$(tail -n 4000 "$1" 2>/dev/null | LC_ALL=C awk '
     !/^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9:]+[.0-9]*Z / { next }
     { timed = 1 }
-    /::skills_loading: skills discovery:/ || /::session_db: close time/ { next }
+    /::skills_loading: skills discovery:/ || /::session_db: close time/ ||
+      /\/(GetUserStatus|GetAccountManagedPlugins|BatchRecordAnalyticsEvents)"/ { next }
     { at = substr($1, 1, 19) "Z" }
     END { if (timed) print (at == "" ? "upkeep" : at) }')" || last=""
   case "$last" in

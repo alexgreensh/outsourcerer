@@ -25,13 +25,13 @@ def dialect(path):
         found = SHEBANG.match(stream.readline(200))
     if found:
         return "bash" if found.group(1) == b"ba" else "sh"
-    return "bash" if path.suffix == ".sh" else None   # a sourced library has no shebang
+    return "bash" if path.suffix in (".sh", ".bash") else None   # a sourced library has no shebang
 
 
 def tracked():
     out = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z"], check=True, stdout=subprocess.PIPE).stdout
     paths = (ROOT / os.fsdecode(name) for name in out.split(b"\0") if name)
-    return [p for p in paths if p.suffix in ("", ".sh") and p.is_file() and not p.is_symlink()]
+    return [p for p in paths if p.is_file() and not p.is_symlink()]
 
 
 def batches(paths):

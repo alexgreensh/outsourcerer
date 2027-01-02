@@ -4,6 +4,7 @@ import contextlib
 import io
 import pathlib
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -70,6 +71,18 @@ class Shell(unittest.TestCase):
             self.assertEqual(code, 1, name)
             self.assertIn(name, err)
         self.assertEqual(self.run_on("good.sh", "#!/usr/bin/env bash\necho hi\n"), (0, ""))
+
+    def test_every_tracked_shell_script_is_found_whatever_its_name(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = pathlib.Path(folder)
+            for name, text in (("a.sh", "x\n"), ("lib.bash", "x\n"), ("noext", "#!/bin/sh\n"),
+                               ("run.command", "#!/usr/bin/env bash\n"), ("b.py", "#!/usr/bin/env python3\n")):
+                (root / name).write_text(text, encoding="utf-8")
+            subprocess.run(["git", "init", "-q", folder], check=True)
+            subprocess.run(["git", "-C", folder, "add", "."], check=True)
+            with mock.patch.object(check_shell, "ROOT", root):
+                found = [pathlib.Path(f).name for _, files in check_shell.batches(check_shell.tracked()) for f in files]
+        self.assertEqual(sorted(found), ["a.sh", "lib.bash", "noext", "run.command"])
 
     def test_a_missing_tool_or_nothing_to_check_fails(self):
         with mock.patch.object(check_shell.shutil, "which", return_value=None):

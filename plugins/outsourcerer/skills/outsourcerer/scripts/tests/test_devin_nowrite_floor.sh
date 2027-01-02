@@ -154,7 +154,7 @@ window() ( # <provider> <model> [env=value...]
   lane="$(_effective_lane "$(resolve_model_row "$m" | awk -F'|' '{print $2}')" "$p" "$m" 1)"; _stall_floor "$p" "$lane"; echo "$warn $kill $hard" )
 [ "$(window gemini gemini-pro)" = "950 1900 1900" ] && ok "a Gemini job outlasts the 30 minutes agy is given" || bad "gemini window: $(window gemini gemini-pro)"
 [ "$(window gemini gemini-pro OSRC_AGY_STALL_KILL=0)" = "90 240 900" ] && ok "0 turns the Gemini floor off" || bad "gemini floor off: $(window gemini gemini-pro OSRC_AGY_STALL_KILL=0)"
-[ "$(window devin swe)" = "900 1800 1800" ] && ok "a Devin job keeps its floor" || bad "devin window: $(window devin swe)"
+[ "$(window devin swe)" = "1350 2700 2700" ] && ok "a Devin job keeps its floor" || bad "devin window: $(window devin swe)"
 [ "$(window claude opus)" = "90 240 900" ] && ok "a lane that streams keeps its tier window" || bad "claude window: $(window claude opus)"
 
 echo "== $pass passed, $fail failed =="

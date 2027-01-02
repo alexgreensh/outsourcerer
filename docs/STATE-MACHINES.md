@@ -432,6 +432,7 @@ minute prints a warning, and again every five minutes, until the record exists o
 The supervisor records a job's processes in `children` while they can still be traced. This is separate
 from the job's own state, which never changes because of it. A process counts only when its number and its
 start time both match the record. If `ps` cannot be read, the record and the processes stay as they are.
+Only the supervisor writes the record while the job runs. After that readers add to it, or empty it once nothing in it runs.
 
 <!-- machine: strays; files: lib/strays.sh; start: traced; final: none; derived: left -->
 
@@ -444,6 +445,7 @@ start time both match the record. If `ps` cannot be read, the record and the pro
 | left | `result`, `cancel` or `cleanup` names it | left | `_osrc_strays_report` |
 | left | `cancel --strays` | none | `_osrc_strays_stop` |
 | left | `cancel --strays`, a process survives (exit 1) | left | `_osrc_strays_stop` |
+| left | `cancel --strays` from under one of them: that one stays (exit 1) | left | `_osrc_strays_stop` |
 | left | `cancel --strays`, `ps` unreadable (exit 2) | left | `_osrc_strays_stop` |
 
 ## Difference cards

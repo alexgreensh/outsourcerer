@@ -39,7 +39,7 @@ writes down the job's processes while it runs. Afterwards `result`, `cancel` and
 still alive, with their age and CPU use. Nothing stops them by itself, because a worker may have been asked to
 leave a server up: if nobody needs them, run `cancel $ID --strays`. It checks each process's start time first,
 so a reused number is never touched. The job's folder is kept until they are gone. Not covered: a process that
-detached within one check (`OSRC_POLL`, 10 seconds), anything under tmux or screen, and Windows.
+started after the last check (`OSRC_POLL`, every 10 seconds) and detached, anything under tmux or screen, and Windows.
 
 **Parallel fan-out** builds directly on this: `fanout` launches N of these supervised jobs at once
 (concurrency-capped), tracks them as a group, and collects their final messages. Same watchdog, same

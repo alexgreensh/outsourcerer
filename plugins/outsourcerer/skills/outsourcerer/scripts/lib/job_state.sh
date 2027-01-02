@@ -79,6 +79,10 @@ _osrc_job_group_left() {
 # in the local zone for versions before 0.20. Write this one first: readers go by <start-file> being there.
 _osrc_start_utc() { ( export TZ=UTC0; _pid_start_identity "$1" 2>/dev/null ) > "$2.utc" 2>/dev/null || :; }
 
+# _osrc_cc_answer <out.log>: Claude's final message from its event stream. The log opens with plain launch lines,
+# so each line is parsed alone: one that is not JSON used to fail the whole read and print the raw log instead.
+_osrc_cc_answer() { jq -Rr 'fromjson? | objects | select(.type == "result") | .result // empty' "$1" 2>/dev/null; }
+
 # _osrc_piped_task: the task text for `bg ... -`. A worker that gets a bare dash has nothing to do. A text that
 # starts with a dash gets a line break first, so it is never read as a flag.
 _osrc_piped_task() {
@@ -149,22 +153,22 @@ cmd_cancel() {
   local id="${1:-}"; [ -n "$id" ] || die "cancel needs a job id"
   case "$id" in .|..|*/*) die "not a job id: $id" ;; esac
   local jd="$OSRC_JOBS/$id"; [ -d "$jd" ] || die "no such job: $id"
-  local st pid now ended=0 guess=0 left=0 rc=0 warn=0; st="$(_reconcile_status "$id" 2>/dev/null)"
+  local st pid now ended=0 guess=0 left=0 rc=0 warn=0 grp=0; st="$(_reconcile_status "$id" 2>/dev/null)"
   # A launch with no process after its grace time reads as failed, but that is a guess: the worker may still
   # come up. No pid, no exit code and the "stillborn" note say it is the guess, so it is canceled like a live one.
   if [ "$st" = failed ] && [ ! -e "$jd/pid" ] && [ ! -e "$jd/exit" ]; then
     case "$(head -c 9 "$jd/error" 2>/dev/null)" in stillborn) guess=1 ;; esac
   fi
   [ "$guess" = 1 ] || ! _osrc_job_ended "$st" || ended=1
+  if [ "${2:-}" = --strays ] && [ "$ended" = 1 ]; then
+    if [ -s "$jd/children" ]; then _osrc_strays_stop "$jd"; else echo "$id left nothing running that was recorded"; fi; return
+  fi
   if [ -f "$jd/t3-job" ]; then
     if [ "$ended" = 1 ]; then echo "$id had already ended ($st)"; return 0; fi
     if [ "${2:-}" = --let-go ]; then _t3_let_go "$jd"; else _t3_stop "$jd"; fi; return
   fi
   [ "${2:-}" != --let-go ] || die "--let-go is only for T3 jobs"
   case "${2:-}" in ''|--strays) ;; *) die "cancel does not know $2 (only --strays)" ;; esac
-  if [ "${2:-}" = --strays ] && [ "$ended" = 1 ]; then
-    if [ -s "$jd/children" ]; then _osrc_strays_stop "$jd"; else echo "$id left nothing running that was recorded"; fi; return
-  fi
   # Marker first, then the pid: _supervise writes the pid, then reads the marker, so one of the two
   # always sees the other and a job canceled while it launches cannot start.
   if [ "$ended" = 0 ] && ! { : > "$jd/cancel-requested"; } 2>/dev/null; then
@@ -187,7 +191,7 @@ cmd_cancel() {
     rm -f "$jd/cancel-requested" 2>/dev/null; echo "$id ended by itself first ($now); its result is unchanged"
   elif ! _osrc_job_mark_canceled "$jd" 2>/dev/null; then
     echo "stopped $id, but its status could not be written ($jd)" >&2; rc=1
-  elif [ "$warn" = 1 ]; then warn=0
+  elif [ "$warn" = 1 ]; then warn=0 grp=1
     [ -f "$jd/tokencap.json" ] || printf 'kill-survivors-remain\n' >> "$jd/reason" 2>/dev/null
     echo "canceled $id, but some of its processes are still running (group $(cat "$jd/pgid" 2>/dev/null))" >&2; rc=1
   else echo "canceled $id"; fi
@@ -200,7 +204,11 @@ cmd_cancel() {
   case "$_clane" in
     cline) echo "  warning: Cline uses detached hub/spoke processes, and a spoke may survive this cancel. Look: ps -axo pid,command | awk '/[c]line/'" >&2 ;;
   esac
-  if [ "${2:-}" = --strays ] && [ -s "$jd/children" ]; then _osrc_strays_stop "$jd" || rc=$?; else _osrc_strays_report "$jd" >&2; fi
+  if [ "${2:-}" = --strays ] && [ -s "$jd/children" ]; then
+    # What survived in its group is one of those: once it is stopped too, the cancel worked after all.
+    local gone=0; _osrc_strays_stop "$jd" || gone=$?
+    if [ "$gone" != 0 ]; then rc="$gone"; elif [ "$grp" = 1 ] && ! _osrc_job_group_left "$jd"; then rc=0; fi
+  else _osrc_strays_report "$jd" >&2; fi
   return "$rc"
 }
 _OSRC_LIBEND_JOBSTATE=1   # last line: the loader proves this lib loaded whole (_osrc_spend_libs_ok)

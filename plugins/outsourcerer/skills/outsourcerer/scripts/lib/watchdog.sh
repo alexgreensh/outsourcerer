@@ -62,13 +62,13 @@ _printmode_rejected() {
 }
 
 # _stall_floor <provider> <lane>: widens the caller's $warn, $kill and $hard on lanes that print only at the end.
-# Devin's print mode and agy -p write nothing while the model answers, up to about 1450 s on hard tasks, so the
+# Devin's print mode and agy -p write nothing while the model answers, up to about 1600 s on hard tasks, so the
 # tier window would stop a healthy job. The floor never lowers a window; $hard stays the real backstop.
 # Overrides: OSRC_DEVIN_STALL_KILL, OSRC_AGY_STALL_KILL (longer than the wait agy itself is given). 0 = no floor.
 _stall_floor() {
   local floor
   if _is_agy_lane "$2"; then floor="${OSRC_AGY_STALL_KILL:-1900}"
-  elif [ "$1" = devin ] || [ "$2" = dv ]; then floor="${OSRC_DEVIN_STALL_KILL:-1800}"
+  elif [ "$1" = devin ] || [ "$2" = dv ]; then floor="${OSRC_DEVIN_STALL_KILL:-2700}"
   else return 0; fi
   case "$floor" in ''|*[!0-9]*) floor=1900 ;; esac
   [ "$floor" -eq 0 ] || [ "$kill" -ge "$floor" ] || kill="$floor"

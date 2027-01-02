@@ -64,12 +64,13 @@ check "without stopping anything" alive "$kid"
 out="$(cmd_cancel left --strays 2>&1)"; rc=$?
 check "cancel --strays stops it" gone "$kid"
 check "and says so" [ "$rc:$out" = "0:stopped 1 process(es) that left left running" ]
-check "the record is gone with it" [ ! -e "$jd/children" ]
+check "the record is empty after it" [ ! -s "$jd/children" ]
+check "and clearing it does not make the old folder look new" [ ! "$jd/children" -nt "$jd/status" ]
 check "its folder is free again" eval '! _osrc_strays_hold "$jd"'
 
 # What is traced, from a fixed process list. Job 100 leads group 100; 9000 lost its parent but kept the group.
 job trace; echo 100 > "$jd/pgid"
-D="Mon Jan 4 10:00:00 2027"
+D="Mon Jan 4 10:00:00 2027"; echo "$D" > "$jd/pid_start.utc"
 _osrc_strays_ps() { cat "$T/ps"; }
 cat > "$T/ps" <<P
 1 0 1 S $D init
@@ -84,10 +85,32 @@ cat > "$T/ps" <<P
 301 300 301 S $D claude
 104 101 100 Z $D (gone)
 500 1 500 S $D stranger
+110 100 110 S $D python3 -I /x/lib/team_guard.py work /j one n bash /x/outsourcerer.sh run
+111 110 110 S $D bash /x/outsourcerer.sh run
+112 111 112 S $D vite
 P
+ids() { cut -d'|' -f1 | tr '\n' ' '; }
 _osrc_strays_note "$jd" 100
-check "children, grandchildren and the group are traced; shared, other jobs and strangers are not" \
-  [ "$(cut -d'|' -f1 "$jd/children" | tr '\n' ' ')" = "101 102 103 9000 " ]
+check "children, grandchildren, the group and team workers are traced; shared, other jobs and strangers are not" \
+  [ "$(ids < "$jd/children")" = "101 102 103 9000 110 111 112 " ]
+cp "$T/ps" "$T/ps.live"; cp "$jd/children" "$T/traced"
+
+# The main process is gone and its number went to another program within one poll: none of its children are ours.
+echo "101|$D|node" > "$jd/children"
+cat > "$T/ps" <<P
+100 1 100 S Mon Jan 4 12:00:00 2027 another-program
+120 100 100 S $D its-child
+P
+_osrc_strays_note "$jd" 100; check "a reused main process brings in nothing" [ ! -s "$jd/children" ]
+cp "$T/traced" "$jd/children"; _osrc_strays_ps() { head -2 "$T/ps.live"; return 1; }
+_osrc_strays_note "$jd" 100; rc=0; _osrc_strays_left "$jd" >/dev/null || rc=$?
+check "a ps that fails halfway changes nothing and counts as unknown" eval '[ "$rc" = 2 ] && cmp -s "$T/traced" "$jd/children"'
+_osrc_strays_ps() { cat "$T/ps"; }
+
+# While the job runs only its supervisor writes the record, so a reader cannot undo it.
+echo running > "$jd/status"; cp "$T/ps.live" "$T/ps"; echo "102|$D|zsh" > "$jd/children"
+_osrc_strays_hold "$jd"; check "a reader never writes the record of a running job" [ "$(ids < "$jd/children")" = "102 " ]
+echo done > "$jd/status"; cp "$T/traced" "$jd/children"
 # The worker and its parents are gone; 102 runs on and has a new child.
 cat > "$T/ps" <<P
 1 0 1 S $D init
@@ -97,12 +120,18 @@ cat > "$T/ps" <<P
 600 1 100 S $D newcomer-in-a-reused-group
 P
 check "what counts as left is the recorded process and the child it started since" \
-  [ "$(_osrc_strays_left "$jd" | cut -d'|' -f1 | tr '\n' ' ')" = "102 105 " ]
-check "and the record follows" \
-  [ "$(cut -d'|' -f1 "$jd/children" | tr '\n' ' ')" = "102 105 " ]
+  [ "$(_osrc_strays_left "$jd" | ids)" = "102 105 " ]
+check "and the record gains that child" grep -q '^105|' "$jd/children"
+
+# 102 calls Outsourcerer itself. It must not be stopped by its own command, and its folder must stay.
+sed "s/^105 .*/$$ 102 102 S $D bash/" "$T/ps" > "$T/ps.me"
+( _osrc_strays_ps() { cat "$T/ps.me"; }; rc=0; _osrc_strays_left "$jd" others >/dev/null || rc=$?
+  out="$(_osrc_strays_stop "$jd" 2>&1)"; r2=$?
+  _osrc_strays_hold "$jd" && [ -s "$jd/children" ] && [ "$rc:$r2" = 3:1 ] && has "$out" "This command runs under" )
+check "the caller's own parents are neither stopped nor forgotten" [ "$?" = 0 ]
 
 # The recorded loop turned into a shared server: neither it nor what runs under it is ours any more.
-sed -i.bak "s/zsh -c loop/python3 hub_server.py/" "$T/ps"; echo "102|$D|zsh" > "$jd/children"
+sed -i.bak "s/zsh -c loop/python3 hub_server.py/" "$T/ps"; printf '%s\n' "102|$D|zsh" "105|$D|sleep" > "$jd/children"
 check "a leftover that became a shared server is let go" eval '! _osrc_strays_left "$jd" >/dev/null'
 
 # The number changed hands between the look and the signal.
@@ -119,6 +148,15 @@ check "a 5,900-deep chain is traced in seconds" [ "$(grep -c . "$jd/children"):$
 job quiet; : > "$jd/.fsmark"; touch -t 202001010000 "$jd/.fsmark" "$jd/meta.json"; echo x > "$jd/children"
 check "the record does not count as progress" eval '! _agy_fs_activity "$jd" ""'
 echo x > "$jd/real-output"; check "a real file still does" _agy_fs_activity "$jd" ""
+
+# An ended T3 job can have leftovers too, and the report names this very command.
+job t3; echo done > "$jd/status"; : > "$jd/t3-job"; echo "102|$D|zsh" > "$jd/children"
+out="$(_osrc_strays_stop() { echo reached; }; cmd_cancel t3 --strays 2>&1)"
+check "cancel --strays works on an ended T3 job" has "$out" reached
+
+# Claude's log opens with plain launch lines; the answer must still be found.
+printf '%s\n' '>>> [route] RESOLVED lane=ccnative' '{"type":"system"}' 7 '{"type":"result","result":"the answer"}' > "$T/out.log"
+check "a Claude job's answer is read from its log" [ "$(_osrc_cc_answer "$T/out.log")" = "the answer" ]
 
 echo "RESULT: $pass passed, $fail failed"
 [ "$fail" = 0 ]
