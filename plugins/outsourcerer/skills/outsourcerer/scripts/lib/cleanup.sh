@@ -983,7 +983,7 @@ cmd_gc() {
         skipped=$((skipped+1)); continue
       fi
       if [ -n "$warning" ]; then printf '%s\n' "$warning" >&2; skip_trim=1; fi
-      if [ "$(cat "$d/status" 2>/dev/null)" != "$st" ] || ! _osrc_job_collected "$owner"; then skipped=$((skipped+1)); continue; fi
+      if [ "$(cat "$d/status" 2>/dev/null)" != "$st" ] || ! _osrc_job_collected "$owner" || _osrc_strays_hold "$d"; then skipped=$((skipped+1)); continue; fi
       if [ -f "$d/cashcap.json" ] || [ -f "$d/tokencap.json" ] || [ -d "$d/.resume.claim" ]; then
         _cap_gc_remove "$d" "$token"
       else _osrc_cleanup_guard gc "$d" "$token"; fi || { skipped=$((skipped+1)); continue; }

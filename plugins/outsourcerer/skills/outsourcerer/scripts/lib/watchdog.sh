@@ -561,12 +561,17 @@ _supervise_run() {
     # (issue #48). A delegate tree still burning CPU is working; a wedged one waiting on a dead
     # socket burns none. The hard cap still bounds a process that spins forever.
     # OSRC_CPU_LIVENESS=0 disables.
+    local _cpu_wait=0 _cpu_span
     if [ "$idle" -ge "$warn" ] && [ "${OSRC_CPU_LIVENESS:-1}" = "1" ]; then
       local _cpu _cpu_min="${OSRC_CPU_LIVENESS_MIN:-5}"; _cpu="$(_tree_cpu_centis "$pid")"
       # A stuck Devin still ticks (about 0.1% of a core) and Linux counts CPU in whole seconds, so one poll proves
-      # nothing there. It has to use 2.5% of a core over at least a minute.
-      if [ "$_jlane" = dv ] && [ -z "${OSRC_CPU_LIVENESS_MIN:-}" ] && [ -n "$_last_cpu" ]; then
-        if [ $((now - _cpu_at)) -lt 60 ]; then _cpu=""; else _cpu_min=$(( (now - _cpu_at) * 5 / 2 )); fi
+      # nothing there. It has to use 2.5% of a core over a full minute (half the stall window when that is shorter),
+      # and the stall kill waits for that minute: work that only just resumed is in it.
+      if [ "$_jlane" = dv ] && [ -z "${OSRC_CPU_LIVENESS_MIN:-}" ] && [ -n "$_cpu" ]; then
+        _cpu_span=$((kill_after / 2)); [ "$_cpu_span" -le 60 ] || _cpu_span=60
+        if [ -z "$_last_cpu" ]; then _cpu_wait=1
+        elif [ $((now - _cpu_at)) -lt "$_cpu_span" ]; then _cpu=""; _cpu_wait=1
+        else _cpu_min=$(( (now - _cpu_at) * 5 / 2 )); fi
       fi
       # Non-agy lanes compare against the previous poll, so a delegate must burn more than
       # OSRC_CPU_LIVENESS_MIN within one poll to count as alive; a keepalive timer ticking slowly
@@ -580,8 +585,9 @@ _supervise_run() {
           _last_cpu="$_cpu"; _cpu_at=$now
         fi
       fi
+    elif [ "$_jlane" = dv ]; then _last_cpu=""   # each quiet spell is measured from its own start
     fi
-    if [ "$idle" -ge "$kill_after" ]; then
+    if [ "$idle" -ge "$kill_after" ] && [ "$_cpu_wait" = 0 ]; then
       # A job that never emitted ANYTHING past the launch banner is a different failure from one that
       # produced work and then went quiet, and it has a different fix. The usual cause is a prompt that
       # told the delegate to stay silent (write to a file, print only at the end) — advice this tool

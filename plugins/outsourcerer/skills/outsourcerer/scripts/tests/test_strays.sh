@@ -4,7 +4,7 @@
 . "$(dirname "${BASH_SOURCE[0]}")/lib_scratch.sh"
 set -uo pipefail
 DIR="$(cd "$(dirname "$0")" && pwd)"
-T="$(mktemp -d "$TMPDIR/osrc-strays.XXXXXX")" || exit 1
+T="$(mktemp -d "$TMPDIR/osrc strays.XXXXXX")" || exit 1
 export HOME="$T" OSRC_HOME="$T/state" OSRC_HEARTBEAT_DISABLED=1 OSRC_POLL=1
 mine=""
 finish() { local p; for p in $mine; do kill -KILL "$p" 2>/dev/null; done; rm -rf "$T"; }
@@ -64,8 +64,8 @@ check "without stopping anything" alive "$kid"
 out="$(cmd_cancel left --strays 2>&1)"; rc=$?
 check "cancel --strays stops it" gone "$kid"
 check "and says so" [ "$rc:$out" = "0:stopped 1 process(es) that left left running" ]
-check "the record is empty after it" [ ! -s "$jd/children" ]
-check "and clearing it does not make the old folder look new" [ ! "$jd/children" -nt "$jd/status" ]
+check "the record holds nothing open after it" eval '! _osrc_strays_any "$jd"'
+check "and clearing it does not make the old folder look new" eval '[ ! "$jd/children" -nt "$jd/status" ] && [ ! "$jd/children.none" -nt "$jd/status" ]'
 check "its folder is free again" eval '! _osrc_strays_hold "$jd"'
 
 # What is traced, from a fixed process list. Job 100 leads group 100; 9000 lost its parent but kept the group.
@@ -91,6 +91,11 @@ cat > "$T/ps" <<P
 112 111 112 S $D vite
 130 100 100 S $D bash /x/outsourcerer.sh --osrc-pinned-route cc opus __runjob another-job claude run
 131 130 100 S $D claude
+140 100 100 S $D bash $T/.local/bin/outsourcerer __runjob linked-job claude run
+141 140 141 S $D claude
+150 1 100 S $D bash /x/outsourcerer.sh watcher run
+151 100 151 S $D /x/MacOS/Python -I $T/lib/hub_server.py 8790
+152 151 152 S $D git status
 P
 ids() { cut -d'|' -f1 | tr '\n' ' '; }
 _osrc_strays_note "$jd" 100
@@ -118,16 +123,35 @@ _osrc_strays_hold "$jd"; check "a reader never writes the record of a running jo
 echo wedged > "$jd/status"; cp "$T/traced" "$jd/children"
 check "a job that is being stopped still shows what it recorded" [ "$(_osrc_strays_left "$jd" | ids)" = "101 102 103 9000 110 111 112 " ]
 echo "700|$D|gone" > "$jd/children"; _osrc_strays_left "$jd" >/dev/null
-check "and its record is not emptied while the supervisor lives" [ -s "$jd/children" ]
+check "and nothing is called finished while the supervisor lives" _osrc_strays_any "$jd"
 echo done > "$jd/status"
 
 # Another reader adds a child between this one's look and its emptying of the record.
 echo "102|$D|zsh" > "$jd/children"; : > "$T/looks"
 ( _osrc_strays_ps() {
     echo x >> "$T/looks"; echo "1 0 1 S $D init"
-    [ "$(grep -c . "$T/looks")" = 1 ] || { echo "105 1 102 S $D sleep 1"; echo "105|$D|sleep" >> "$jd/children"; }
-  }; _osrc_strays_left "$jd" >/dev/null )
-check "a child another reader just added is not wiped" grep -q '^105|' "$jd/children"
+    if [ "$(grep -c . "$T/looks")" = 1 ]; then echo "105|$D|sleep" >> "$jd/children"; else echo "105 1 102 S $D sleep 1"; fi
+  }; _osrc_strays_left "$jd" | ids > "$T/found"; : > "$T/looks"; _osrc_strays_hold "$jd"; echo $? >> "$T/found" )
+check "a child another reader just added is found, and its folder is held" [ "$(cat "$T/found")" = "105 0" ]
+# The slower reader writes its "nothing left" after that child was added.
+echo "102|$D|zsh" > "$jd/children.none"
+check "an older look never hides what was added after it" _osrc_strays_any "$jd"
+
+# A worker's prompt or shell code can name our programs. Only the program a process runs decides what it is.
+long="$(head -c 9000 /dev/zero | tr '\0' x)"
+cat > "$T/ps" <<P
+50 1 50 S $D bash /x/outsourcerer.sh __runjob trace claude run
+100 50 100 S $D bash outsourcerer.sh run
+101 100 100 S $D claude -p $long fix lib/hub_server.py and outsourcerer.sh __heartbeat-beacon, see tmux
+102 101 102 S $D zsh -lc bash /x/outsourcerer.sh run a; server
+103 102 103 S $D bash -c tail -f hub_server.py
+104 103 104 S $D tail -f hub_server.py
+105 101 105 S $D python3 -c import os # team_guard.py hub_server.py
+106 101 106 S $D bash -o pipefail /x/build.sh /x/outsourcerer.sh __runjob other
+107 101 107 S $D vim /x/outsourcerer.sh
+P
+echo running > "$jd/status"; : > "$jd/children"; _osrc_strays_note "$jd" 100; echo done > "$jd/status"
+check "a prompt or shell code that names our programs hides nothing" [ "$(ids < "$jd/children")" = "101 102 103 104 105 106 107 " ]
 
 # A team worker whose guard was killed is known from the record.
 echo "111|$D|bash" > "$jd/children"; printf '%s\n' "111 1 110 S $D bash /x/outsourcerer.sh run" "112 111 112 S $D vite" > "$T/ps"
@@ -201,6 +225,10 @@ job early; echo done > "$jd/status"; cp "$T/out.log" "$jd/out.log"
 check "result finds it before the job has saved it" [ "$(cmd_result early 2>/dev/null)" = "the answer" ]
 { echo '{"type":"result","result":"first try failed"}'; cat "$T/out.log"; } > "$T/two.log"
 check "after a retry only the last answer counts" [ "$(_osrc_cc_answer "$T/two.log")" = "the answer" ]
+printf '%s\n' '>>> [receipt] $0 cash' '' '{"type":"system"}' '[keycard] withheld X' >> "$T/out.log"
+check "our own lines after the answer do not hide it" [ "$(_osrc_cc_answer "$T/out.log")" = "the answer" ]
+{ echo '{"type":"result","result":"an example"}'; echo "The real answer."; echo "OSRC::DONE ok"; } > "$T/plain.log"
+check "an example or a failed try before a plain-text answer is not the answer" [ -z "$(_osrc_cc_answer "$T/plain.log")" ]
 
 echo "RESULT: $pass passed, $fail failed"
 [ "$fail" = 0 ]

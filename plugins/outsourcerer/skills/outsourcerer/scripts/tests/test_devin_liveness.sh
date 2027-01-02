@@ -246,13 +246,20 @@ jdw="$TMP/jobs/job-working"; mkdir -p "$jdw"; cp "$jdu/meta.json" "$jdw/meta.jso
 sed 's/seq 1 25/seq 1 12/; s/^done$//; s/ >> "$log"; done$/ >> "$log"; echo "$(date -u +%Y-%m-%dT%H:%M:%S.000000Z)  INFO session_db: Saved 1 message nodes" >> "$log"; done/' "$TMP/silent_upkeep.sh" > "$TMP/working.sh"
 echo 'echo "all finished"; echo "OSRC::DONE ok"' >> "$TMP/working.sh"
 ( OSRC_CPU_LIVENESS=0 OSRC_NOINIT_SECS=30 OSRC_POLL=1 _supervise "$jdw" 2 6 60 -- bash "$TMP/working.sh" >/dev/null 2>&1; echo $? > "$jdw/rc" ) & working=$!
-# It also burns a little CPU, as a stuck Devin does; on Linux that shows up as whole seconds.
-( _tree_cpu_centis() { echo $(( $(date +%s) * 10 )); }
+# The same silence with real CPU work, resumed just before the stall kill: it must live.
+jdb="$TMP/jobs/job-busy"; mkdir -p "$jdb"; cp "$jdu/meta.json" "$jdb/meta.json"
+printf 'sleep 16; echo "all finished"; echo "OSRC::DONE ok"\n' > "$TMP/busy.sh"
+( began="$(date +%s)"; _tree_cpu_centis() { local n=$(( $(date +%s) - began - 7 )); [ "$n" -gt 0 ] || n=0; echo $((n * 50)); }
+  OSRC_NOINIT_SECS=30 OSRC_POLL=1 _supervise "$jdb" 2 8 60 -- bash "$TMP/busy.sh" >/dev/null 2>&1; echo $? > "$jdb/rc" ) & busy=$!
+# The stuck one also burns a little CPU, about 1% of a core here.
+( _tree_cpu_centis() { date +%s; }
   OSRC_NOINIT_SECS=30 OSRC_POLL=1 _supervise "$jdu" 2 6 60 -- bash "$TMP/silent_upkeep.sh" >/dev/null 2>&1 )
 rc_up=$?
 [ "$rc_up" = 125 ] && ok "a hung job whose log only shows upkeep is stall-killed (rc=125)" \
                    || bad "upkeep lines kept a hung job alive (rc=$rc_up)"
-wait "$working"
+wait "$working"; wait "$busy"
+[ "$(cat "$jdb/rc"):$(cat "$jdb/status")" = 0:done ] && ok "a silent job that is really computing lives" \
+                   || bad "a computing job was stall-killed (rc=$(cat "$jdb/rc"))"
 [ "$(cat "$jdw/rc"):$(cat "$jdw/status")" = 0:done ] && grep -q 'Saved 1' "$DLOGS"/devin_20260722-333333_*.log && ok "the same job with real log lines lives" \
                    || bad "a working job was stall-killed (rc=$(cat "$jdw/rc"))"
 

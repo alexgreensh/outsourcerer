@@ -81,9 +81,12 @@ _osrc_start_utc() { ( export TZ=UTC0; _pid_start_identity "$1" 2>/dev/null ) > "
 
 # _osrc_cc_answer <out.log>: Claude's final message from its event stream. The log opens with plain launch lines,
 # so each line is parsed alone: one that is not JSON used to fail the whole read and print the raw log instead.
-# The last one counts: a failed try and its retry can share a log.
+# It counts only as the last thing the job said: our own lines and more events may follow it, other text may not.
+# So a failed try before a plain-text retry, or an example a text-only worker printed, is never taken for the answer.
 _osrc_cc_answer() {
-  jq -nRr 'reduce (inputs | fromjson? | objects | select(.type == "result") | .result // empty) as $r (null; $r) // empty' "$1" 2>/dev/null
+  jq -nRr 'reduce inputs as $l (null; [$l | fromjson? | objects] as $o
+    | if $o != [] then (if $o[0].type == "result" then $o[0].result else . end)
+      elif ($l | test("^(>>> |\\[(keycard|outsourcerer)\\]|\\s*$)")) then . else null end) // empty' "$1" 2>/dev/null
 }
 
 # _osrc_piped_task: the task text for `bg ... -`. A worker that gets a bare dash has nothing to do. A text that
@@ -164,7 +167,7 @@ cmd_cancel() {
   fi
   [ "$guess" = 1 ] || ! _osrc_job_ended "$st" || ended=1
   if [ "${2:-}" = --strays ] && [ "$ended" = 1 ]; then
-    if [ -s "$jd/children" ]; then _osrc_strays_stop "$jd"; else echo "$id left nothing running that was recorded"; fi; return
+    if _osrc_strays_any "$jd"; then _osrc_strays_stop "$jd"; else echo "$id left nothing running that was recorded"; fi; return
   fi
   if [ -f "$jd/t3-job" ]; then
     if [ "$ended" = 1 ]; then echo "$id had already ended ($st)"; _osrc_strays_report "$jd" >&2; return 0; fi
@@ -209,7 +212,7 @@ cmd_cancel() {
   case "$_clane" in
     cline) echo "  warning: Cline uses detached hub/spoke processes, and a spoke may survive this cancel. Look: ps -axo pid,command | awk '/[c]line/'" >&2 ;;
   esac
-  if [ "${2:-}" = --strays ] && [ -s "$jd/children" ]; then
+  if [ "${2:-}" = --strays ] && _osrc_strays_any "$jd"; then
     # What survived in its group is one of those: once it is stopped too, the cancel worked after all.
     local gone=0; _osrc_strays_stop "$jd" || gone=$?
     if [ "$gone" != 0 ]; then rc="$gone"; elif [ "$grp" = 1 ]; then _osrc_job_group_left "$jd" || gone=$?; [ "$gone" != 1 ] || rc=0; fi

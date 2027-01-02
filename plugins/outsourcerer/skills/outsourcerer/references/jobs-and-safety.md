@@ -59,7 +59,8 @@ verify before trusting) · `3` blocked / needs-input (read `result`, answer or e
 hard timeout · `125` wedged (stall-killed) · other = the delegate's own failure. On `wedged`/`timeout`
 do NOT silently re-run the same model on a half-mutated tree; report the last progress line, then
 escalate one tier up or do it yourself. Stall/kill/timeout windows: budget 90/240/900s,
-mid 150/420/1800s, frontier 300/900/3600s (override with `OSRC_STALL_WARN`/`OSRC_STALL_KILL`/`OSRC_TIMEOUT`).
+mid 150/420/1800s, frontier 300/900/3600s. Devin prints little while it works, so on its lane the quiet
+limits are at least 1350/2700s whatever the tier, and the hard limit is never below 2700s (override with `OSRC_STALL_WARN`/`OSRC_STALL_KILL`/`OSRC_TIMEOUT`).
 
 **One cap per machine.** Background jobs from every orchestrator share one set of slots (`lib/job_slots.sh`):
 two thirds of the cores, 4 to 16, or `OSRC_JOBS_MAX` (0 = no cap). It covers `bg`, `fanout`, crews, plan tasks
