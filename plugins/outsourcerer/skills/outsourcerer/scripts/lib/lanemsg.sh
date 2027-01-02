@@ -73,7 +73,7 @@ _ol_pid_is_job() {
   local live
   if [ -s "$1_start.utc" ]; then
     live="$(LC_ALL=C TZ=UTC0 ps -o lstart= -p "$2" 2>/dev/null | awk '{$1=$1; print}')"
-    [ -z "$live" ] || [ "$live" = "$(cat "$1_start.utc")" ]; return
+    [ -z "$live" ] || { [ "$live" = "$(cat "$1_start.utc")" ]; return; }
   fi
   declare -F _osrc_job_ended >/dev/null || . "$(dirname "${BASH_SOURCE[0]}")/job_state.sh"
   ! _osrc_job_ended "$(cat "${1%/*}/status" 2>/dev/null)"
@@ -417,7 +417,8 @@ _ol_inbox_sig() { # <self> <kind>
 osrc_lane_inbox() {
   if [ "${1:-}" = --job ]; then
     [ "$#" = 2 ] && _ol_job_over "$2" || die "lane inbox --job needs a finished job id"
-    _ol_mail_render "$2" show
+    have python3 || die "lane inbox --job needs python3"
+    python3 -I "${BASH_SOURCE[0]%/*}/worker_mail.py" "$OSRC_HOME/msgs" "$2" show
     return
   fi
   local session_rows="" session_stamp="" archive_rows="" archive_stamp=""

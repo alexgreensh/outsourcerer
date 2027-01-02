@@ -75,9 +75,13 @@ stderr after the command. A preview shows up to 3 messages and 1,500 characters.
 Each message can appear once every 10 minutes. Run `outsourcerer lane inbox`
 to read them all and mark them read. A preview leaves them unread.
 
-The job directory and process ancestry must agree. People, orchestrators,
-machine output such as `--json` and `hub export`, and internal commands get
-no preview.
+The launcher names the job, and process ancestry must agree. Where processes are
+hidden (the Codex sandbox) or cannot be followed (Windows), the command must run
+inside that job's own folder. People, orchestrators, machine output such as
+`--json`, `hub export` and `hub limits`, and internal commands get no preview.
+
+A sandboxed worker can read its mail but not mark it read. A read-only one cannot
+record what it was shown either, so the preview repeats on every command.
 
 After the job ends, `result`, the finished event in `supervise` and `land` show
 the unread count and the command to inspect it. Mail never blocks landing.

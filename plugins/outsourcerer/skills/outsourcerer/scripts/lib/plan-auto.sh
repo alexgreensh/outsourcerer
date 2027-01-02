@@ -246,7 +246,7 @@ _pa_ensure() { # <plan>: start its driver unless one is alive
   _pa_fresh "$pd" || { _pa_eval "$1"; [ "$PA_MOVE" = 1 ]; } || return 0
   : > "$pd/keeper.spawn" 2>/dev/null || return 0
   # A launcher's own job, worktree and one-command consent never reach the plan's workers.
-  ( unset OSRC_JOB_DIR OSRC_WORKTREE OSRC_WORKTREE_BASE OSRC_WORKTREE_REQUIRED OSRC_TASK_REF OSRC_TASK_ATTEMPT OSRC_TASK_SHAPE \
+  ( unset OSRC_JOB_DIR OSRC_WORKER_ID OSRC_WORKTREE OSRC_WORKTREE_BASE OSRC_WORKTREE_REQUIRED OSRC_TASK_REF OSRC_TASK_ATTEMPT OSRC_TASK_SHAPE \
       OSRC_SPEND_OK OSRC_SPEND_NEXT OSRC_SOURCED OSRC_FACTORY_ROOT
     export OUTSOURCERER_DEPTH="$(_ff_num "$(_pa_get "$1" depth)" 0)" CLAUDE_CODE_SESSION_ID="$(_pa_owner "$1")"
     [ -n "$CLAUDE_CODE_SESSION_ID" ] || unset CLAUDE_CODE_SESSION_ID

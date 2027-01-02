@@ -197,7 +197,7 @@ _supervise_run() {
   local _mon=0; case "$-" in *m*) _mon=1 ;; esac
   [ "$_mon" = 1 ] || set -m
   _ran=1
-  ( OSRC_JOB_DIR="$jd" exec "$@" </dev/null >> "$jd/out.log" 2>&1 ) &
+  ( OSRC_JOB_DIR="$jd" OSRC_WORKER_ID="${jd##*/}" exec "$@" </dev/null >> "$jd/out.log" 2>&1 ) &
   local pid=$! _pgid="" _shell_pgid=""
   _pgid="$(ps -o pgid= -p "$pid" 2>/dev/null | tr -d ' ')"
   [ "$_mon" = 1 ] || set +m

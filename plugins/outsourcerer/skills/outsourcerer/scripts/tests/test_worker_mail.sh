@@ -6,7 +6,7 @@ src="$(cd "$(dirname "$0")/.." && pwd)"
 root="$(mktemp -d)" || exit 1
 trap 'rm -rf "$root"' EXIT
 export HOME="$root/home" OSRC_HOME="$root/state"
-export OSRC_JOB_DIR="$OSRC_HOME/jobs/alpha"
+export OSRC_JOB_DIR="$OSRC_HOME/jobs/alpha" OSRC_WORKER_ID=alpha
 box="$OSRC_HOME/msgs/alpha.jsonl"
 mkdir -p "$HOME/.local/bin" "$OSRC_JOB_DIR" "$OSRC_HOME/msgs" "$OSRC_HOME/owners/boss"
 printf '#!/bin/sh\nexit 1\n' > "$HOME/.local/bin/tmux"
@@ -63,9 +63,9 @@ cli --version
 check spoof quiet
 echo 99999998 > "$OSRC_HOME/jobs/other/pid"
 cp "$box" "$OSRC_HOME/msgs/boss.jsonl"
-OSRC_JOB_DIR= cli --version
+OSRC_JOB_DIR= OSRC_WORKER_ID= cli --version
 check person quiet
-OSRC_JOB_DIR= CLAUDE_CODE_SESSION_ID=boss cli --version
+OSRC_JOB_DIR= OSRC_WORKER_ID= CLAUDE_CODE_SESSION_ID=boss cli --version
 check orchestrator quiet
 echo done > "$OSRC_JOB_DIR/status"
 echo 'worker output' > "$OSRC_JOB_DIR/last.txt"
@@ -94,7 +94,7 @@ check delivered grep -q 'late' "$box"
   OSRC_JOB_DIR="$OSRC_JOBS/new" _osrc_cashcap_prompt > "$out"
   check resume grep -q '^> beta.*check parcel' "$out"
   _osrc_exit_chain() { echo unexpected; }
-  for args in 'hub export' 'lane msg-drain' '__runjob' '--osrc-job-child-internal run' 'status --json'; do
+  for args in 'hub export' 'hub limits' '--cash-cap 5 hub export' '--token-cap=9 lane inbox' 'lane msg-drain' '__runjob' '--osrc-job-child-internal run' 'status --json'; do
     _ol_arm_preview $args > "$out"
     check "silent $args" test ! -s "$out"
   done
@@ -145,6 +145,7 @@ check symlink cli --version
 (
   OSRC_SOURCED=1 . "$src/outsourcerer.sh" || exit 1
   OSRC_JOB_DIR="$OSRC_JOBS/empty"
+  OSRC_WORKER_ID=empty
   mkdir -p "$OSRC_JOB_DIR"
   echo running > "$OSRC_JOB_DIR/status"
   _osrc_exit_chain '_osrc_engine_exit'

@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import stat
 import sys
+import tempfile
 import time
 import unicodedata
 
@@ -63,6 +64,31 @@ def preview_lock(path):
     return stream
 
 
+def shown_record(folder, job):
+    """Where to note what was shown. A sandbox keeps the mailbox read-only, so fall back to temp.
+    A read-only worker has neither: it sees its mail on every command."""
+    for place in (lambda: folder / (job + ".shown"),
+                  lambda: Path(tempfile.gettempdir()) / f"osrc-mail-{job}.shown"):
+        try:
+            return preview_lock(place())
+        except BlockingIOError:
+            raise
+        except OSError:
+            continue
+    return None
+
+
+def here(job_dir):
+    """True when the current folder is inside the folder this job was given."""
+    meta = json.loads(read_file(job_dir / "meta.json", 1024 * 1024))
+    receipt = json.loads(read_file(job_dir / "worktree.json", 1024 * 1024) or b"{}")
+    root = meta.get("worktree") or receipt.get("path") or meta.get("cwd")
+    if not isinstance(root, str) or not os.path.isabs(root):
+        return False
+    root, cwd = Path(root).resolve(), Path.cwd().resolve()
+    return cwd == root or root in cwd.parents
+
+
 def quoted(sender, stamp, text, now):
     age = max(0, now - int(stamp))
     label = f"{age}s" if age < 60 else f"{age // 60}m"
@@ -77,6 +103,10 @@ def quoted(sender, stamp, text, now):
 
 def render(folder, job, mode):
     now = int(time.time())
+    if mode == "preview-here":
+        if not here(folder.parent / "jobs" / job):
+            return
+        mode = "preview"
     rows = unread(folder, job)
     command = f"outsourcerer lane inbox --job {job}"
     if mode == "count":
@@ -87,8 +117,8 @@ def render(folder, job, mode):
     seen = {}
     lock = None
     if mode == "preview":
-        lock = preview_lock(folder / (job + ".shown"))
-        for line in lock.read(1024 * 1024).splitlines():
+        lock = shown_record(folder, job)
+        for line in lock.read(1024 * 1024).splitlines() if lock else ():
             if re.fullmatch(rb"[0-9]{1,16} [0-9]{1,12}", line):
                 number, when = map(int, line.split())
                 if now - 600 < when <= now:
