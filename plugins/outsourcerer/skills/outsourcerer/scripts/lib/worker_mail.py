@@ -174,6 +174,6 @@ def render(folder, job, mode):
 
 if __name__ == "__main__":
     directory, target, action = sys.argv[1:]
-    sys.stdout.reconfigure(encoding="utf-8")
+    sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     if NAME.fullmatch(target) and not Path(directory).is_symlink():
         render(Path(directory), target, action)
