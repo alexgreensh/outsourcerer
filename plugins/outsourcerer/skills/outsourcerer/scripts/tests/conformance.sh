@@ -119,7 +119,7 @@ _ALL_SUITES="$_ALL_SUITES test_loop_escalate test_loop_orphans test_second_opini
 _ALL_SUITES="$_ALL_SUITES test_value_router"
 _ALL_SUITES="$_ALL_SUITES test_advise_dynamic_pool"
 _ALL_SUITES="$_ALL_SUITES test_advise_fixtures"
-_ALL_SUITES="$_ALL_SUITES test_bg_provider_after_verb"
+_ALL_SUITES="$_ALL_SUITES test_bg_provider_after_verb test_bg_piped_task"
 _ALL_SUITES="$_ALL_SUITES test_tmux_headless_fallback"
 _ALL_SUITES="$_ALL_SUITES test_devin_catalog_free_tier"
 _ALL_SUITES="$_ALL_SUITES test_devin_launch_gate"   # gated Devin id == launched id

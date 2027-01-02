@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 S="$(cd "$(dirname "$0")/.." && pwd -P)"
-. "$S/tests/lib_scratch.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/lib_scratch.sh"
 scratch="$(mktemp -d "${TMPDIR%/}/.choice-history.XXXXXXXX")"
 trap 'rm -rf "$scratch"' EXIT
 export HOME="$scratch/home" OSRC_HOME="$scratch/state" TMPDIR="$scratch"
