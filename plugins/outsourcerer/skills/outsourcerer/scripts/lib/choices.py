@@ -207,7 +207,7 @@ def schema(db):
     db.execute("""CREATE TABLE IF NOT EXISTS choices (
         id TEXT PRIMARY KEY, scope TEXT, state TEXT, created INTEGER, data TEXT)""")
     # Which repository a listing covered, so its token still works after a checkout is gone.
-    db.execute("CREATE TABLE IF NOT EXISTS choice_views (scope TEXT PRIMARY KEY, repo TEXT)")
+    db.execute("CREATE TABLE IF NOT EXISTS choice_repos (scope TEXT PRIMARY KEY, repo TEXT)")
 
 
 def withdraw(cid):
@@ -355,13 +355,13 @@ def snapshot(db, repo, names):
     scope = digest(repo) if repo else "*"
     ids = shown(db, end, scope, names)
     if repo:
-        db.execute("INSERT OR IGNORE INTO choice_views VALUES(?,?)", (scope, repo))
+        db.execute("INSERT OR IGNORE INTO choice_repos VALUES(?,?)", (scope, repo))
     return f"{end}.{scope}.{digest(ids)}"
 
 
 def view(db, token):
     """The checkouts a listing covered. None for a listing of everything, or one made by 0.26.0."""
-    row = db.execute("SELECT repo FROM choice_views WHERE scope=?", (token.split(".")[1:2] or [""])).fetchone()
+    row = db.execute("SELECT repo FROM choice_repos WHERE scope=?", (token.split(".")[1:2] or [""])).fetchone()
     return history.checkouts(Path(row[0])) if row else None
 
 
