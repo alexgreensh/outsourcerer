@@ -26,6 +26,7 @@ Workers now see what was decided before them and the messages waiting for them. 
 - **`bg run - < brief.md` reads the task from the pipe.** The worker used to get a bare dash. An empty pipe, or a text too long to pass on, is refused with the reason and nothing starts.
 - **A Gemini run that stops because a tool was refused says which tool.** It used to say only "empty output".
 - **`choice list --repo` finds choices made in any checkout**, including one deleted since.
+- **Recorded choices work on Windows.** Every one was refused as a possible secret when Windows had its own `bash`, which also held up landing.
 
 **Known limits**
 
