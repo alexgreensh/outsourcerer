@@ -183,6 +183,6 @@ _sg_ps_waits() {
 _sv_scrollback_turn() { # <id> <engine>
   local g
   case "$2" in agy|gemini) g='> ' ;; devin) g='❭ ' ;; codex) g='› ' ;; cc|claude) g='❯ ' ;; *) return 1 ;; esac
-  tmux capture-pane -p -t "$1:" -S -2000 -E -1 2>/dev/null | LC_ALL="$(_osrc_utf8_locale)" grep -q "^$g[^[:space:]]"
+  tmux capture-pane -p -t "$1:" -S -2000 -E -1 2>/dev/null | LC_ALL="$(_osrc_utf8_locale)" grep -q "^${g}[^[:space:]]"
 }
 

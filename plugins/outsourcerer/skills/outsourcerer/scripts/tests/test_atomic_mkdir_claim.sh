@@ -6,6 +6,7 @@ DIR="$(cd "$(dirname "$0")" && pwd)"
 TMP="$(mktemp -d "${TMPDIR%/}/osrc-atomic-claim.XXXXXX")" || exit 1
 trap 'rm -rf "$TMP"' EXIT
 export OSRC_HOME="$TMP/home" HOME="$TMP/home" OSRC_HEARTBEAT_DISABLED=1
+# shellcheck disable=SC2218  # the real mkdir; the stand-in comes later on purpose
 mkdir -p "$HOME"
 set --
 . "$DIR/../outsourcerer.sh" >/dev/null 2>&1

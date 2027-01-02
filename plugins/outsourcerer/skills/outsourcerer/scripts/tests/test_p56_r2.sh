@@ -72,7 +72,7 @@ for mode in scoped allowall; do
 done
 # Simulate tty detection only; stdin carries two answers in one shell.
 _tty_two() (
-  [() { if test "${1:-}" = -t; then return 0; fi; builtin [ "$@"; }
+  function [ { if test "${1:-}" = -t; then return 0; fi; builtin [ "$@"; }
   unset OSRC_SPEND_OK _OSRC_SPEND_BOUND_LANE _OSRC_SPEND_BOUND_MODEL
   _osrc_spend_gate opencode opencode-go/model opencode first || exit
   _failover_rebuild_argv or provider/model 0 opencode opencode-go/model || exit
@@ -295,7 +295,7 @@ _unresolved_preflight() (
 if _unresolved_preflight; then echo 'FAIL: incomplete preflight reused stale route'; fail=$((fail+1)); else echo 'PASS: incomplete preflight refused'; pass=$((pass+1)); fi
 # Exercise the terminal prompt branch even where the sandbox cannot allocate a pty.
 _buffered_prompt() (
-  [() { if test "${1:-}" = -t; then test "${2:-}" != 2; else builtin [ "$@"; fi; }
+  function [ { if test "${1:-}" = -t; then test "${2:-}" != 2; else builtin [ "$@"; fi; }
   unset OSRC_SPEND_OK _OSRC_SPEND_BOUND_LANE _OSRC_SPEND_BOUND_MODEL
   OSRC_PREFLIGHT=1; _OSRC_PREFLIGHT_FD=1
   _osrc_spend_gate opencode opencode-go/model opencode test 5>"$T/tty-prompt" <<< 'y' >/dev/null 2>&1 || exit 1

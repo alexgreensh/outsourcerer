@@ -167,6 +167,7 @@ STUB
     jq -e '.head=="def" and .head_ready' "$lane" >/dev/null
   )
   echo 'PASS unreadable results retry, only an absent result permits review'
+  # shellcheck disable=SC2218  # the real git; the stand-in comes later on purpose
   (
     . lib/handin_local.sh
     lane="$OSRC_HOME/remote/local.json"

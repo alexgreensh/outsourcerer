@@ -692,7 +692,7 @@ _osrc_hub_sessions_total() {
     local jm="$_OSRC_HUB_MEMO/jobown.tsv"
     if [ ! -f "$jm" ]; then
       jq -r '[(.owner // ""), (input_filename | sub("/meta.json$"; "") | sub(".*/"; ""))] | @tsv' \
-        "$OSRC_JOBS"/*/meta.json 2>/dev/null > "$jm" 2>/dev/null || : > "$jm"
+        "$OSRC_JOBS"/*/meta.json 2>/dev/null > "$jm" || : > "$jm"
     fi
     ids="$ids $(awk -F'\t' -v s="$slug" '$1 == s { print $2 }' "$jm" 2>/dev/null)"
   else

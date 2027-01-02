@@ -46,7 +46,7 @@ calls _state_jsonl_read "$T/reg.jsonl"
 { head -2 "$T/reg.jsonl"; echo 'not json'; tail -1 "$T/reg.jsonl"; } > "$T/bad.jsonl"; calls _state_jsonl_read "$T/bad.jsonl"
 [ "$rc" = 1 ] && [ "$(wc -l < "$T/out" | tr -d ' ')" = 2 ] && grep -q 'invalid state record' "$T/err" && ok "a corrupt record in the middle still stops the read" || no "corrupt: rc=$rc $(cat "$T/err")"
 odd=""
-for x in null false ''; do { head -1 "$T/reg.jsonl"; printf '%s\n' "$x"; tail -1 "$T/reg.jsonl"; } > "$T/v.jsonl"; calls _state_jsonl_read "$T/v.jsonl"; [ "$rc" = 1 ] || odd="$odd[$x]"; done
+for x in null false ''; do { head -1 "$T/reg.jsonl"; printf '%s\n' "$x"; tail -1 "$T/reg.jsonl"; } > "$T/v.jsonl"; calls _state_jsonl_read "$T/v.jsonl"; [ "$rc" = 1 ] || odd="${odd}[$x]"; done
 [ -z "$odd" ] && ok "null, false and empty records are still refused" || no "accepted: $odd"
 # A registry that cannot be read is an error, not an empty list: compaction writes back what it read.
 ( cat() { [ "${1:-}" = "$T/reg.jsonl" ] && return 1; command cat "$@"; }; _state_jsonl_read "$T/reg.jsonl" > "$T/out" 2> "$T/err" ); rc=$?

@@ -4,9 +4,9 @@
 # _osrc_git_exclude_state <repo-root> writes this block to the repo's local .git/info/exclude (never the
 # tracked .gitignore):
 #   /.outsourcerer/*            worker worktrees and lane state stay ignored
-#   !/.outsourcerer/guards/     repo guards (lib/guards.sh), incl. guards/slop.allow
-#   !/.outsourcerer/guards.conf
-#   !/.outsourcerer/verify      the repo's verify command
+#   then !/.outsourcerer/guards/     repo guards (lib/guards.sh), incl. guards/slop.allow
+#   then !/.outsourcerer/guards.conf
+#   then !/.outsourcerer/verify      the repo's verify command
 # Migration: the old single `/.outsourcerer/` line (and any copy of the block lines) is replaced by one
 # block at the first such line; every other line stays as it was, in order. Rerunning is a no-op (the
 # file is not rewritten). An old line ending in CRLF migrates too. The file is rewritten in place, so a

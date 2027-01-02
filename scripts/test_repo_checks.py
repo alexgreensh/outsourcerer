@@ -1,12 +1,18 @@
 #!/usr/bin/env python3
-"""Tests for check_workflows.py, check_cla.py and check_public_tree.py. No network."""
+"""Tests for check_workflows.py, check_cla.py, check_public_tree.py and check_shell.py. No network."""
+import contextlib
+import io
 import pathlib
+import shutil
 import sys
+import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
 import check_cla
 import check_public_tree
+import check_shell
 import check_workflows
 
 
@@ -43,6 +49,33 @@ class Cla(unittest.TestCase):
     def test_an_author_github_cannot_name_is_unsigned(self):
         self.assertEqual(self.names(None), ["unknown author of abcdef01"])
 
+
+
+class Shell(unittest.TestCase):
+    def run_on(self, name, text):
+        with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stderr(io.StringIO()) as err, \
+                contextlib.redirect_stdout(io.StringIO()):
+            path = pathlib.Path(folder, name)
+            path.write_text(text, encoding="utf-8")
+            return check_shell.main(["", str(path)]), err.getvalue()
+
+    @unittest.skipUnless(shutil.which("shellcheck"), "needs shellcheck")
+    def test_a_broken_script_fails_and_a_good_one_passes(self):
+        for name, text in (
+            ("open.sh", "if true; then\n  echo hi\n"),
+            ("space.sh", "#!/bin/sh\nif [ -n hi]; then echo; fi\n"),
+            ("noext", "#!/usr/bin/env bash\ncase x in\n"),
+        ):
+            code, err = self.run_on(name, text)
+            self.assertEqual(code, 1, name)
+            self.assertIn(name, err)
+        self.assertEqual(self.run_on("good.sh", "#!/usr/bin/env bash\necho hi\n"), (0, ""))
+
+    def test_a_missing_tool_or_nothing_to_check_fails(self):
+        with mock.patch.object(check_shell.shutil, "which", return_value=None):
+            self.assertEqual(self.run_on("good.sh", "echo hi\n")[0], 2)
+        with mock.patch.object(check_shell.shutil, "which", return_value="shellcheck"):
+            self.assertEqual(self.run_on("notes", "plain words\n")[0], 2)
 
 
 class PublicTree(unittest.TestCase):

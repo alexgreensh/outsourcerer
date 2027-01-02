@@ -60,7 +60,7 @@ wait "$dead" 2>/dev/null
   _osrc_screen_analyze_text() { OSRC_SCR_STATE="$menu"; OSRC_SCR_COMPOSER="survive a crash"; }
   tmux() { menu=approval; }
   menu=menu-unsent
-  _osrc_composer_unblock_locked lane-s cc ) && [ ! -e "$OSRC_HOME/sendq/lane-s/"*.msg ] \
+  _osrc_composer_unblock_locked lane-s cc ) && ! ls "$OSRC_HOME/sendq/lane-s/"*.msg >/dev/null 2>&1 \
   && ok "answering a menu preserves the claimed draft without adding a copy" || bad "answer duplicated the interrupted send"
 ( _managed_session_send() { printf '%s\n' "$2" > "$TMP/typed4"; return 0; }; osrc_sendq_flush lane-s ) 2>/dev/null
 [ ! -e "$TMP/typed4" ] && [ "$(cat "$OSRC_HOME"/sendq/lane-s/.review-*/uncertain)" = "survive a crash" ] \

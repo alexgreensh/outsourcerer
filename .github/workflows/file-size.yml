@@ -30,3 +30,15 @@ jobs:
       - name: No workflow uses an elevated trigger
         shell: bash
         run: python3 scripts/check_workflows.py && python3 scripts/test_repo_checks.py
+  shellcheck:
+    # The runner image ships ShellCheck. If it ever stops, the check fails instead of passing unseen.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: No broken shell scripts
+        shell: bash
+        run: |
+          shellcheck --version
+          python3 scripts/test_repo_checks.py Shell
+          python3 scripts/check_shell.py

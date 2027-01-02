@@ -26,7 +26,7 @@ ln -s "$D/outsourcerer.sh" "$T/osrc"
 check bash -c 'export OSRC_SOURCED=1; . "$1" >/dev/null 2>&1; type lane_descriptor_opencode >/dev/null' _ "$T/osrc"
 # Exercise the interactive decision logic without requiring a pseudo-terminal.
 _tty_gate() (
-  [() { if test "${1:-}" = -t; then return 0; fi; builtin [ "$@"; }
+  function [ { if test "${1:-}" = -t; then return 0; fi; builtin [ "$@"; }
   unset OSRC_SPEND_OK
   _osrc_spend_gate opencode opencode/model opencode test >/dev/null 2>&1
 )

@@ -6,10 +6,12 @@ DIR="$(cd "$(dirname "$0")" && pwd)"
 TMP="$(mktemp -d "${TMPDIR%/}/osrc-lock-paths.XXXXXX")" || exit 1
 trap 'rm -rf "$TMP"' EXIT
 export OSRC_HOME="$TMP/state" HOME="$TMP/home" OSRC_HEARTBEAT_DISABLED=1 OSRC_FORCE_MKDIR_ELECTION=1 OSRC_PLAN_LOCK_TRIES=2
+# shellcheck disable=SC2218  # the real mkdir; the stand-in comes later on purpose
 mkdir -p "$HOME" "$OSRC_HOME"
 set --
 . "$DIR/../outsourcerer.sh" >/dev/null 2>&1
 trap 'rm -rf "$TMP"' EXIT
+# shellcheck disable=SC2218  # the real mkdir; the stand-in comes later on purpose
 mkdir -p "$OSRC_HOME/done" "$OSRC_HEARTBEAT" "$(_plan_dir race)"
 
 # Every mkdir invocation lies about an existing directory, just like the
