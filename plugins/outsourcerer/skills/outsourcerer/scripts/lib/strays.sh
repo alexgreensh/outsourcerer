@@ -5,7 +5,7 @@
 # is gone nothing links it to the job. So the supervisor writes down the job's processes while they can
 # still be traced, in <job-dir>/children, one "pid|start time in UTC|name" per line. Empty means none.
 #
-#   traced      _osrc_strays_note, every supervisor poll and once at the end: only processes alive now stay in the file
+#   traced      _osrc_strays_note, every supervisor poll, around every stop and once at the end: only processes alive now stay in the file
 #   left behind the job ended and a traced process still runs with the same start time
 #   stopped     `cancel <id> --strays`, the only thing that stops one: a worker may have been asked to
 #               leave a server running, so the end of the job never does
@@ -24,6 +24,7 @@
 # the job's group, in a team worker's, or when it was recorded before. What a process is comes from the program it
 # runs, never from its other arguments: a worker's prompt can name any of these.
 
+unset _OSRC_LIBEND_STRAYS   # set again on the last line: every stop of a job goes through this file
 _osrc_strays_ps() { ( export LC_ALL=C TZ=UTC0; ps -axww -o pid=,ppid=,pgid=,stat=,lstart=,command= 2>/dev/null ); }
 
 # _osrc_strays_awk <mode> <job-dir> [root-pid]: reads _osrc_strays_ps. rc 2 when it was empty, 4 when nothing was
@@ -207,3 +208,4 @@ _osrc_strays_stop() {
   if [ "$rc" = 0 ]; then echo "some processes ${1##*/} left behind are still running" >&2; _osrc_strays_report "$1" >&2; return 1; fi
   echo "stopped $n process(es) that ${1##*/} left running"
 }
+_OSRC_LIBEND_STRAYS=1   # last line: the loader proves this lib loaded whole (_osrc_spend_libs_ok)

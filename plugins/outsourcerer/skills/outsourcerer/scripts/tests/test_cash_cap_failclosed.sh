@@ -60,6 +60,12 @@ fresh "$T/inst1/outsourcerer.sh" _osrc_spend_gate x >/dev/null 2>&1; rc=$?
 [ "$rc" = 70 ] && ok "H2 missing cashcap.sh turns the spend gate into a refusal (rc 70)" || bad "H2 gate rc=$rc"
 cp -R "$DIR/.." "$T/inst2"; L="$T/inst2/lib/cashcap.sh"; head -n "$(( $(wc -l < "$L") / 2 ))" "$L" > "$L.cut" && mv "$L.cut" "$L"
 fresh "$T/inst2/outsourcerer.sh" _osrc_spend_libs_ok && bad "H2 libs_ok passes with a truncated cashcap.sh" || ok "H2 truncated cashcap.sh fails the spend-lib check"
+# lib/strays.sh holds the one way a supervisor stops a job, so without it a cap could not stop anything.
+cp -R "$DIR/.." "$T/inst3"; fresh "$T/inst3/outsourcerer.sh" _osrc_spend_libs_ok && ok "H2 a whole copy passes the lib check" || bad "H2 a whole copy fails the lib check"
+L="$T/inst3/lib/strays.sh"; head -n "$(( $(wc -l < "$L") / 2 ))" "$L" > "$L.cut" && mv "$L.cut" "$L"
+fresh "$T/inst3/outsourcerer.sh" _osrc_spend_libs_ok && bad "H2 libs_ok passes with a truncated strays.sh" || ok "H2 truncated strays.sh fails the lib check"
+rm -f "$L"; fresh "$T/inst3/outsourcerer.sh" _osrc_spend_gate x >/dev/null 2>&1; rc=$?
+[ "$rc" = 70 ] && ok "H2 missing strays.sh turns the spend gate into a refusal (rc 70)" || bad "H2 strays gate rc=$rc"
 job nojq or
 ( have() { [ "$1" != jq ] && command -v "$1" >/dev/null; }; OSRC_CASH_CAP=2 OSRC_JOB_VERB=explore _supervise "$OSRC_JOBS/nojq" 60 120 30 -- "$T/ran.sh" ) >/dev/null 2>&1; rc=$?
 refused nojq "$rc" && ok "H2 no jq: capped job refused, not run uncapped" || bad "H2 nojq rc=$rc ran=$([ -e "$OSRC_JOBS/nojq/DELEGATE_RAN" ] && echo yes)"
