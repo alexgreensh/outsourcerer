@@ -398,6 +398,7 @@ _osrc_cashcap_text_after() {
   printf '%s\n' "$txt" | sed -E 's/^[[:space:]]*(OSRC::[A-Z_]+)#[0-9A-Fa-f]+/\1/'
 }
 
+declare -F _osrc_strays_kill >/dev/null || _osrc_strays_kill() { _kill_job "$1" "$2"; }   # lib/strays.sh has the full one; a half-finished update must still stop its jobs
 _osrc_cashcap_park() {
   local jd="$1" pid="$2" cap="$3" spent="$4" src="$5" seg="$6" trigger="${7:-}" id="${1##*/}" note="" gap="" n
   n="$(_osrc_cashcap_unpriced "$jd")"

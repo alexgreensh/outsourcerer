@@ -67,12 +67,18 @@ fresh "$T/inst3/outsourcerer.sh" _osrc_spend_libs_ok && bad "H2 libs_ok passes w
 rm -f "$L"; fresh "$T/inst3/outsourcerer.sh" _osrc_spend_gate x >/dev/null 2>&1; rc=$?
 [ "$rc" = 70 ] && ok "H2 missing strays.sh turns the spend gate into a refusal (rc 70)" || bad "H2 strays gate rc=$rc"
 ( export _OSRC_LIBEND_STRAYS=1 _OSRC_LIBEND_CAPS=1; fresh "$T/inst3/outsourcerer.sh" _osrc_spend_libs_ok ) && bad "H2 an inherited marker hides a missing strays.sh" || ok "H2 an inherited marker does not hide a missing strays.sh"
-fresh "$T/inst3/outsourcerer.sh" cmd_image "a cat" -m gpt-image >"$T/img.out" 2>&1; rc=$?
+fresh "$T/inst3/outsourcerer.sh" cmd_image -m gpt-image "a cat" >"$T/img.out" 2>&1; rc=$?
 [ "$rc" != 0 ] && grep -q 'no image was started' "$T/img.out" && ok "H2 missing strays.sh refuses an image too" || bad "H2 image rc=$rc $(head -c 200 "$T/img.out")"
 job nostop or
 ( unset _OSRC_LIBEND_STRAYS; OSRC_JOB_VERB=explore _supervise "$OSRC_JOBS/nostop" 60 120 30 -- "$T/ran.sh" ) >/dev/null 2>&1; rc=$?
 [ "$rc" = 1 ] && [ ! -e "$OSRC_JOBS/nostop/DELEGATE_RAN" ] && [ "$(cat "$OSRC_JOBS/nostop/status")" = failed ] && grep -q '^install-incomplete:' "$OSRC_JOBS/nostop/reason" \
   && ok "H2 a supervisor without strays.sh starts nothing" || bad "H2 supervisor without strays.sh rc=$rc ran=$([ -e "$OSRC_JOBS/nostop/DELEGATE_RAN" ] && echo yes)"
+# An update can stop between any two files: each one that stops a job must manage without lib/strays.sh.
+for f in cashcap watchdog; do
+  out="$(bash -c '_kill_job() { echo "stop $1 $2"; }; . "$0" >/dev/null 2>&1; _osrc_strays_kill jd 42' "$T/inst3/lib/$f.sh" 2>&1)"
+  [ "$out" = "stop jd 42" ] && ok "H2 $f.sh alone can still stop a job" || bad "H2 $f.sh alone cannot stop a job: $out"
+done
+fresh "$DIR/../outsourcerer.sh" type _osrc_strays_kill 2>/dev/null | grep -q _osrc_strays_note && ok "H2 a whole install uses the full stop" || bad "H2 a whole install kept the short stop"
 job nojq or
 ( have() { [ "$1" != jq ] && command -v "$1" >/dev/null; }; OSRC_CASH_CAP=2 OSRC_JOB_VERB=explore _supervise "$OSRC_JOBS/nojq" 60 120 30 -- "$T/ran.sh" ) >/dev/null 2>&1; rc=$?
 refused nojq "$rc" && ok "H2 no jq: capped job refused, not run uncapped" || bad "H2 nojq rc=$rc ran=$([ -e "$OSRC_JOBS/nojq/DELEGATE_RAN" ] && echo yes)"

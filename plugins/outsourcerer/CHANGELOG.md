@@ -4,7 +4,7 @@ All notable changes to the Outsourcerer plugin are documented here.
 
 ## 0.28.0
 
-Finished jobs no longer leave things running without telling you, and stuck Devin jobs are stopped again.
+Outsourcerer tells you what a finished job left running, and stuck Devin jobs are stopped again.
 
 **Nothing left running unseen**
 
@@ -15,8 +15,12 @@ Finished jobs no longer leave things running without telling you, and stuck Devi
 
 **Under the hood**
 
-- **A half-finished update cannot start a job it has no way to stop.** Launches are refused until the install is whole.
-- **Every shell script is checked with ShellCheck on each change.** A broken script fails the automatic checks.
+- **A half-finished update can still stop its jobs.** Each part that stops a job works without the new code, and an install that is missing it starts no new ones.
+- **Shell scripts are checked with ShellCheck** on pull requests and release branches. An error fails the check.
+
+**Known limits**
+
+- A process that separates from its job and loses its parent between two checks cannot be traced, so it is not named.
 
 ## 0.27.0
 

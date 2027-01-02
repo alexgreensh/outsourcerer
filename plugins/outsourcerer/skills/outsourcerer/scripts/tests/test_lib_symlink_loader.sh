@@ -33,5 +33,11 @@ out="$(OSRC_SOURCED=1 bash -c '. "$1" >/dev/null 2>&1; type _supervise >/dev/nul
 n="$(grep -c '^_supervise()' "$SRC" "$HERE/../lib/watchdog.sh" | awk -F: '{s+=$2} END{print s}')"
 [ "$n" = "1" ] && ok "_supervise has exactly one definition" || bad "_supervise defined $n times"
 
+# 5. A whole lib/ beside the launcher proves nothing about the real install it links to.
+cp -R "$HERE/.." "$TMP/real"; rm -f "$TMP/real/lib/strays.sh"; mkdir "$TMP/front"; cp -R "$HERE/../lib" "$TMP/front/lib"
+ln -s "$TMP/real/outsourcerer.sh" "$TMP/front/outsourcerer.sh"
+out="$(OSRC_SOURCED=1 bash -c '. "$0" >/dev/null 2>&1; _osrc_spend_libs_ok && echo WHOLE || echo REFUSED' "$TMP/front/outsourcerer.sh")"
+[ "$out" = REFUSED ] && ok "a real install without strays.sh is refused behind a whole launcher folder" || bad "second loader kept the launcher folder's markers: $out"
+
 echo "== $pass passed, $fail failed =="
 [ "$fail" -eq 0 ]

@@ -115,6 +115,7 @@ _agy_fs_activity() {
 # _supervise <job-dir> <stall_warn> <stall_kill> <hard_timeout> -- <cmd...>
 # Byte-growth watchdog + OSRC:: semantic layer + exit contract (0 done / 2 done? / 3 blocked /
 # 124 timeout / 125 wedged / other = delegate rc).
+declare -F _osrc_strays_kill >/dev/null || _osrc_strays_kill() { _kill_job "$1" "$2"; }   # lib/strays.sh has the full one; a half-finished update must still stop its jobs
 _supervise() {
   local rc=0 _ran=1
   _supervise_run "$@" || rc=$?
