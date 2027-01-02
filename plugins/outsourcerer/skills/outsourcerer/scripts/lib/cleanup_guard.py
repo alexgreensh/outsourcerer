@@ -125,10 +125,10 @@ def checked(home, action, raw, token, age="0"):
         info = tree.lookup(parent, path.name)
         if info is None or tree.identity(info) != expected[2]:
             raise ValueError("target changed during verification")
-        newest, entries = inspect(path, info, worktree=action == "worktree",
-                                  job=action == "gc" or path.parent == home / "jobs")
+        job = action == "gc" or path.parent == home / "jobs"
+        newest, entries = inspect(path, info, worktree=action == "worktree", job=job)
         # After the inventory: a line added later changes the file, and the removal then refuses it.
-        if action == "gc" and left_running(path):
+        if job and left_running(path):
             raise ValueError("something the job started may still be running")
         if newest // 10**9 + int(age) > int(time.time()):
             raise ValueError("recently changed")

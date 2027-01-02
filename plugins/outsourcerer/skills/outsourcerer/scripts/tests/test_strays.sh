@@ -75,13 +75,15 @@ OSRC_POLL=2 _supervise "$jd" 60 90 120 bash "$T/short.sh" "$T/pid2" >/dev/null 2
 kid="$(cat "$T/pid2")"; mine="$mine $kid"
 check "what a very short job left is recorded too" grep -q "^$kid|" "$jd/children"
 token="$(_osrc_cleanup_guard pin "$jd")"; touch -t 202001010000 "$jd"/* "$jd"
-check "the last step of cleanup refuses a folder with an open record" eval '! _osrc_cleanup_guard gc "$jd" "$token" 2>/dev/null && [ -s "$jd/children" ]'
+check "the last step of cleanup refuses a folder with an open record" eval '! _osrc_cleanup_guard gc "$jd" "$token" 2>/dev/null && ! _osrc_cleanup_guard remove "$jd" "$token" 3600 2>/dev/null && [ -s "$jd/children" ]'
 cmd_cancel short --strays >/dev/null 2>&1; check "and cancel --strays stops it" gone "$kid"
 token="$(_osrc_cleanup_guard pin "$jd")"; touch -t 202001010000 "$jd"/* "$jd"
 check "then the folder can go" eval '_osrc_cleanup_guard gc "$jd" "$token" && [ ! -e "$jd" ]'
 
 # What is traced, from a fixed process list. Job 100 leads group 100; 9000 lost its parent but kept the group.
 job trace; echo 100 > "$jd/pgid"
+I="$T/outsourcerer 2/Other Install"; mkdir -p "$I/lib" "$T/.local/bin" "$T/lib"
+for f in "$I/outsourcerer.sh" "$I/lib/team_guard.py" "$T/.local/bin/outsourcerer" "$T/lib/hub_server.py"; do echo x > "$f"; done
 D="Mon Jan 4 10:00:00 2027"; echo "$D" > "$jd/pid_start.utc"
 _osrc_strays_ps() { cat "$T/ps"; }
 cat > "$T/ps" <<P
@@ -106,10 +108,10 @@ cat > "$T/ps" <<P
 140 100 100 S $D bash $T/.local/bin/outsourcerer __runjob linked-job claude run
 141 140 141 S $D claude
 150 1 100 S $D bash /x/outsourcerer.sh watcher run
-160 100 100 S $D bash /opt/Other Install - 2/outsourcerer.sh __runjob elsewhere claude run
+160 100 100 S $D bash $I/outsourcerer.sh __runjob elsewhere claude run
 161 160 161 S $D claude
-170 100 170 S $D python3 -I /opt/Other Install/lib/team_guard.py work /j two n bash /opt/Other Install/outsourcerer.sh run
-171 170 170 S $D bash /opt/Other Install/outsourcerer.sh run fix lib/hub_server.py
+170 100 170 S $D python3 -I $I/lib/team_guard.py work /j two n bash $I/outsourcerer.sh run
+171 170 170 S $D bash $I/outsourcerer.sh run fix lib/hub_server.py
 172 171 172 S $D vite
 180 100 180 S $D $T/pyenv/bin/python3 -I $T/lib/hub_server.py 8790
 151 100 151 S $D /x/MacOS/Python -I $T/lib/hub_server.py 8790
@@ -168,9 +170,10 @@ cat > "$T/ps" <<P
 106 101 106 S $D bash -o pipefail /x/build.sh /x/outsourcerer.sh __runjob other
 107 101 107 S $D vim /x/outsourcerer.sh
 108 101 108 S $D bash /x/worker.sh fix lib/hub_server.py
+109 101 109 S $D python3 /x/bin/watchmedo auto-restart lib/hub_server.py
 P
 echo running > "$jd/status"; : > "$jd/children"; _osrc_strays_note "$jd" 100; echo done > "$jd/status"
-check "a prompt or shell code that names our programs hides nothing" [ "$(ids < "$jd/children")" = "101 102 103 104 105 106 107 108 " ]
+check "a prompt or shell code that names our programs hides nothing" [ "$(ids < "$jd/children")" = "101 102 103 104 105 106 107 108 109 " ]
 
 # A team worker whose guard was killed is known from the record.
 echo "111|$D|bash" > "$jd/children"; printf '%s\n' "111 1 110 S $D bash /x/outsourcerer.sh run" "112 111 112 S $D vite" > "$T/ps"

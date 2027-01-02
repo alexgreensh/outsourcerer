@@ -52,8 +52,9 @@ _osrc_strays_awk() {
       }
     }
     function word() { match(args " ", / /); w = substr(args, 1, RSTART - 1); args = substr(args, RSTART + 1); sub(/^ +/, "", args); return w }
+    function exists(f) { if (!(f in found)) { found[f] = ((getline line < f) > 0); close(f) } return found[f] }
     # The name of the script or program a line runs, with what follows it in args. "" for code given with -c or -m.
-    function program(   i, at, sh, py) {
+    function program(   i, at, sh, py, from) {
       args = $0; for (i = 1; i <= 9; i++) sub(/^ *[^ ]+/, "", args); sub(/^ +/, "", args); args = substr(args, 1, 4000)
       at = ENVIRON["HOME"]; if (at != "" && index(args, at "/") == 1) args = substr(args, length(at) + 1)   # it can hold spaces
       at = args; sub(/ .*/, "", at)
@@ -65,10 +66,13 @@ _osrc_strays_awk() {
           if (w ~ (py ? "^-[WX]$" : "^[-+][oO]$")) word()
         }
       }
-      # An install folder can hold spaces. Another option, path or script before our name means it is only an argument.
-      if ((sh || py) && match(args, /\/(outsourcerer(\.sh)?|hub_server\.py|team_guard\.py)( |$)/)) {
-        at = substr(args, 1, RSTART - 1)
-        if (at ~ /^(\/[^ ]*( ([^\/ -][^ ]*|-))*)?$/ && at !~ /\.[a-z]+ /) args = substr(args, RSTART + 1)
+      # A path can hold spaces, and ps does not show where it ends. So a longer one counts only when that file exists.
+      at = args; sub(/ .*/, "", at)
+      if ((sh || py) && args ~ /^\// && !exists(at)) {
+        for (from = 1; match(substr(args, from), /\/(outsourcerer(\.sh)?|hub_server\.py|team_guard\.py)( |$)/); from += RLENGTH) {
+          from += RSTART - 1; at = substr(args, 1, from + RLENGTH - 1); sub(/ $/, "", at)
+          if (exists(at)) { args = substr(args, from + 1); break }
+        }
       }
       at = word(); sub(/.*\//, "", at)
       if (at ~ /^outsourcerer/ && args ~ /^--osrc-pinned-route /) { word(); word(); word() }

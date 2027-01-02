@@ -250,8 +250,9 @@ echo 'echo "all finished"; echo "OSRC::DONE ok"' >> "$TMP/working.sh"
 jdb="$TMP/jobs/job-busy"; mkdir -p "$jdb"; cp "$jdu/meta.json" "$jdb/meta.json"
 printf 'sleep 20; echo "all finished"; echo "OSRC::DONE ok"\n' > "$TMP/busy.sh"
 ( _tree_cpu_centis() {   # runs inside the supervisor, so it sees that check coming
-    [ -f "$jdb/began" ] || { [ "$idle" -ge "$kill_after" ] && [ $((now - _cpu_at)) -ge 4 ] && echo $((now - 1)) > "$jdb/began"; }
-    if [ -f "$jdb/began" ]; then echo $(( (now - $(cat "$jdb/began")) * 6 )); else echo 0; fi; }
+    [ -f "$jdb/began" ] || { [ "$idle" -ge "$kill_after" ] && [ $((now - _cpu_at)) -ge 4 ] &&
+      echo "$now $(( (now - _cpu_prev_at) * 5 / 2 + 2 ))" > "$jdb/began"; }   # work since the last check, too little for the window
+    local at=0 first=0; ! read -r at first 2>/dev/null < "$jdb/began" || first=$((first + (now - at) * 50)); echo "$first"; }
   OSRC_NOINIT_SECS=30 OSRC_POLL=1 _supervise "$jdb" 2 8 60 -- bash "$TMP/busy.sh" >/dev/null 2>&1; echo $? > "$jdb/rc" ) & busy=$!
 # The stuck one also burns a little CPU, about 1% of a core here.
 ( _tree_cpu_centis() { date +%s; }
