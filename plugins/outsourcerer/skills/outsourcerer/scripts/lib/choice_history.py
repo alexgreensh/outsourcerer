@@ -9,6 +9,7 @@ import sys
 import unicodedata
 
 from hub_cards import scan_words
+from native_path import native
 
 
 def git(root, *args):
@@ -20,11 +21,6 @@ def git(root, *args):
 
 def checkout(root):
     return Path(os.fsdecode(git(root, "rev-parse", "--show-toplevel")[:-1])).resolve()
-
-
-def native(text, windows=os.name == "nt"):
-    """Git Bash writes C:/repo as /c/repo, which Windows Python does not read as a full path."""
-    return re.sub(r"^/([a-zA-Z])(?=/|$)", r"\1:", text) if windows else text
 
 
 def outside(path):
@@ -50,8 +46,20 @@ def checkouts(root):
         except (OSError, subprocess.SubprocessError):
             continue
         if found:
-            return found
+            return [found[0], *(p for p in found[1:] if ours(Path(p), Path(found[0])))]
     return [str(outside(root))]
+
+
+def ours(path, main):
+    """Git keeps listing a deleted checkout, and another repository may have taken its place."""
+    try:
+        if not path.exists():
+            return True
+        owner = os.fsdecode(git(path, "rev-parse", "--git-common-dir")[:-1])
+        return (path / native(owner)).resolve() == (
+            main / native(os.fsdecode(git(main, "rev-parse", "--git-common-dir")[:-1]))).resolve()
+    except (OSError, subprocess.SubprocessError):
+        return False
 
 
 def project(root):
@@ -67,7 +75,7 @@ def changed(job):
         base = meta.get("base_sha") or wt.get("base_sha")
         if not path or not re.fullmatch(r"[a-fA-F0-9]{40}(?:[a-fA-F0-9]{24})?", base or ""):
             return None
-        root = Path(path).resolve()
+        root = Path(native(path)).resolve()
         if checkout(root) != root:
             return None
         raw = git(root, "diff", "--no-ext-diff", "--no-textconv", "--no-renames",
@@ -118,7 +126,7 @@ def status(state, data):
 def relative(path, root, cwd):
     if not path:
         return ""
-    full = os.path.abspath(cwd / path)
+    full = os.path.abspath(cwd / native(path))
     # The second form finds a repository reached through a linked folder, such as /tmp on a Mac.
     for name in (full, os.path.join(os.path.realpath(os.path.dirname(full)), os.path.basename(full))):
         try:

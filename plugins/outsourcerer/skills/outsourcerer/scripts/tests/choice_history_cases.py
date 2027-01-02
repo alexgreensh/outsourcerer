@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path, PureWindowsPath
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -88,6 +89,7 @@ class History(unittest.TestCase):
 
     def test_windows_paths(self):
         self.assertEqual(h.native("/c/Users/dev/repo", True), "c:/Users/dev/repo")
+        self.assertEqual(h.native("/c", True), "c:/")
         self.assertEqual(h.native("/code/repo", True), "/code/repo")
         self.assertEqual(h.native("/c/Users/dev/repo", False), "/c/Users/dev/repo")
         self.assertEqual(h.outside(PureWindowsPath(r"C:\repo\.outsourcerer\worktrees\job")), PureWindowsPath(r"C:\repo"))
@@ -145,8 +147,36 @@ class History(unittest.TestCase):
         with sqlite3.connect(state / "rules.sqlite") as db:
             for cid, scope in (("old", side), ("stranger", self.home / "other")):
                 db.execute("INSERT INTO choices VALUES(?,?,?,?,?)", (cid, str(scope), "open", 1, json.dumps(data)))
+        def scopes():
+            with sqlite3.connect(state / "rules.sqlite") as db:
+                return db.execute("SELECT id,scope FROM choices ORDER BY id").fetchall()
+        before = scopes()
         for repo in (self.root, side, self.root):
             self.assertEqual(blocking(repo), ["old"])
+        self.assertEqual(scopes(), before)
+        # The page a person is reading can still be approved after someone else lists.
+        view = json.loads(subprocess.check_output([sys.executable, str(tool), str(state), "list", "{}", "--json",
+                                                   "--repo", str(self.root)], env=env, stdin=subprocess.DEVNULL))
+        blocking(side)
+        self.assertEqual(json.loads(json.dumps(view["token"])).count("."), 2)
+        shown = subprocess.check_output([sys.executable, "-c", "import sys,sqlite3; sys.path.insert(0,sys.argv[1]);"
+            "sys.argv=['x',sys.argv[2],sys.argv[3]]; import choices as c;"
+            "e,s,d=sys.argv[2].split('.'); db=sqlite3.connect(sys.argv[1]+'/rules.sqlite');"
+            "print(c.digest(c.shown(db,int(e),s))==d)", str(tool.parent), str(state), view["token"]], env=env, text=True)
+        self.assertEqual(shown.strip(), "True")
+
+    def test_reused_folder(self):
+        # Another repository now lives where a deleted side checkout was.
+        side = self.home / "side"
+        h.git(self.root, "-c", "user.name=t", "-c", "user.email=t@example.com",
+              "commit", "-q", "--allow-empty", "-m", "start")
+        h.git(self.root, "worktree", "add", "-q", str(side), "-b", "side")
+        self.assertEqual(h.checkouts(self.root), [str(self.root), str(side)])
+        shutil.rmtree(side)
+        self.assertEqual(h.checkouts(self.root), [str(self.root), str(side)])
+        side.mkdir()
+        h.git(side, "init", "-q")
+        self.assertEqual(h.checkouts(self.root), [str(self.root)])
 
     def test_linked_path(self):
         link = self.home / "link"

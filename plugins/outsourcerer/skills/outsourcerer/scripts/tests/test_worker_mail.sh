@@ -93,11 +93,26 @@ check delivered grep -q 'late' "$box"
   echo '{"applied":true,"cap":12,"resumed_from":"alpha"}' > "$OSRC_JOBS/new/cashcap.json"
   OSRC_JOB_DIR="$OSRC_JOBS/new" _osrc_cashcap_prompt > "$out"
   check resume grep -q '^> beta.*check parcel' "$out"
-  _osrc_exit_chain() { echo unexpected; }
   for args in 'hub export' 'hub limits' '--cash-cap 5 hub export' '--token-cap=9 lane inbox' 'lane msg-drain' '__runjob' '--osrc-job-child-internal run' 'status --json'; do
-    _ol_arm_preview $args > "$out"
-    check "silent $args" test ! -s "$out"
+    _OSRC_CALLER_EXIT=""
+    _ol_arm_preview $args
+    check "silent $args" test -z "$_OSRC_CALLER_EXIT"
   done
+  _OSRC_CALLER_EXIT=""
+  # A helper that outlives the worker, and a team worker, are not the worker.
+  OSRC_WORKER_ID=alpha; _ol_arm_preview __watch
+  check helper test -z "${OSRC_WORKER_ID:-}"
+  check team_worker python3 -I -c 'import os,sys,pathlib; sys.path.insert(0,sys.argv[1])
+import team_guard as g; g.mail.sandboxed=lambda t: False; os.environ["OSRC_WORKER_ID"]="alpha"
+j=pathlib.Path("/x/jobs/alpha"); t={"exclude":""}
+assert "OSRC_WORKER_ID" not in g.environment(j,t,"bob") and g.environment(j,t)["OSRC_WORKER_ID"]=="alpha"' "$src/lib"
+  # Cleanup first, mail last, also when a command adds its own cleanup later. The exit code stays.
+  OSRC_WORKER_ID=alpha; _OSRC_ARMED_LVL="$BASH_SUBSHELL"
+  _ol_arm_preview status
+  _osrc_exit_chain 'echo own'
+  check order test "$(trap -p EXIT | grep -c 'own.*_osrc_engine_exit')" = 1
+  check kept grep -q _ol_worker_preview <<< "$_OSRC_CALLER_EXIT"
+  trap - EXIT
   exit "$failed"
 ) || failed=1
 echo $$ > "$OSRC_JOB_DIR/pid"

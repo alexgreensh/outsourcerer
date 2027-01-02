@@ -20,6 +20,10 @@ i=0; while [ ! -e "$T/sent" ] && [ "$i" -lt 600 ]; do sleep 0.1; i=$((i+1)); don
 osrc() { bash "$SRC" --version; }   # any command a worker might run
 osrc > "$T/open.out" 2> "$T/open"
 osrc > /dev/null 2> "$T/again"
+# A detached helper keeps the worker's environment, not its place in the process tree.
+rm -f "$OSRC_HOME/msgs/$OSRC_WORKER_ID.shown"
+( ( sleep 1; osrc > /dev/null 2> "$T/detached"; touch "$T/detached.done" ) & )
+i=0; while [ ! -e "$T/detached.done" ] && [ "$i" -lt 300 ]; do sleep 0.1; i=$((i+1)); done
 # Sealed like the Codex sandbox: no process list, and a mailbox that is read-only.
 rm -f "$OSRC_HOME/msgs/$OSRC_WORKER_ID.shown"; chmod 500 "$OSRC_HOME/msgs"
 mkdir -p "$HOME/.local/bin"; cp "$T/no-ps" "$HOME/.local/bin/ps"
@@ -41,6 +45,7 @@ has open && ok "a real worker sees its mail" || bad "a real worker saw nothing: 
 has open.out && bad "mail reached stdout" || ok "stdout stays clean"
 has again && bad "shown twice in ten minutes" || ok "shown once in ten minutes"
 [ ! -s "$TMP/leak" ] && ok "the private job folder variable stays private" || bad "the worker got OSRC_JOB_DIR"
+[ -e "$TMP/detached.done" ] && ! has detached && ok "a detached helper sees nothing" || bad "a detached helper saw the worker's mail"
 has elsewhere && bad "sealed, outside its own folder, mail still showed" || ok "sealed, outside its own folder: nothing"
 has sealed && ok "a sealed worker sees its mail" || bad "a sealed worker saw nothing: $(head -2 "$TMP/sealed")"
 has sealed-again && bad "sealed: shown twice" || ok "sealed: shown once in ten minutes"

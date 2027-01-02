@@ -1,4 +1,5 @@
 """Worker decisions, with exact review snapshots in the existing rules database."""
+import functools
 import argparse
 from contextlib import nullcontext
 import hashlib
@@ -294,9 +295,9 @@ def ingest(job, final):
                             raise Refusal("Invalid choice witness.")
             path.unlink()
 
-    # Git can be slow here, and nobody who wants to list choices should wait for it.
+    # Git can be slow here, and nobody who wants to list choices should wait for it. A landing does wait.
     if final and witness(job / "choices").is_dir() and rules.database_path().is_file():
-        with rules.database() as db:
+        with locked(job / "choice-files"), rules.database() as db:
             history.save_files(job, db)
 
 
@@ -347,6 +348,16 @@ def digest(value):
     return hashlib.sha256(json.dumps(value).encode("utf-8")).hexdigest()[:32]
 
 
+def home_of(db):
+    """Each project name on file and its repository. 0.26.0 filed a choice under the checkout it was made in."""
+    return {row[0]: repository(row[0]) for row in db.execute("SELECT DISTINCT scope FROM choices")}
+
+
+@functools.lru_cache(maxsize=None)
+def repository(name):
+    return history.project(Path(name)) if os.path.isdir(name) else name
+
+
 def snapshot(db, repo):
     # A row boundary and digest reconstruct the exact open set without expiring older pages.
     end = db.execute("SELECT coalesce(max(rowid),0) FROM choices").fetchone()[0]
@@ -356,22 +367,22 @@ def snapshot(db, repo):
 
 
 def shown(db, end, scope):
+    homes = {} if scope == "*" else home_of(db)
     return [cid for cid, repo in db.execute(
         "SELECT id,scope FROM choices WHERE state='open' AND rowid<=? ORDER BY rowid", (end,))
-        if scope == "*" or digest(repo) == scope]
+        if scope == "*" or digest(homes.get(repo, repo)) == scope]
 
 
 def listing(db, args, errors):
-    query = "SELECT id,state,created,data FROM choices"
-    params = ()
-    if args.repo:
-        query += " WHERE scope=?"
-        params = (args.repo,)
+    homes = home_of(db) if args.repo else {}
     groups = dict(blocking=errors, open=[], flagged=[])
     if not args.since_review:
         groups["history"] = []
     last = None
-    for cid, state, created, raw in db.execute(query + " ORDER BY created DESC,rowid DESC", params):
+    for cid, state, created, raw, scope in db.execute(
+            "SELECT id,state,created,data,scope FROM choices ORDER BY created DESC,rowid DESC"):
+        if args.repo and homes.get(scope, scope) != args.repo:
+            continue
         data = json.loads(raw)
         if data["reviewed_at"]:
             last = max(last or 0, data["reviewed_at"])
@@ -448,7 +459,7 @@ def main(action, proof, *argv):
             return "usage: choice for [--json] [--] PATH [PATH...]"
         return history.lookup(rules.database_path(), argv)
     if action == "brief":
-        root = Path(argv[0]).resolve()
+        root = Path(history.native(argv[0])).resolve()
         files = [history.declared(p) for p in json.load(sys.stdin).get("files", [])]
         return history.brief(history.matches(rules.database_path(), root, files, root))
     if action == "import":
@@ -511,18 +522,21 @@ def main(action, proof, *argv):
     if action in ("list", "review"):
         # Apply queued withdrawals before validating the snapshot. New rows are
         # outside its boundary, and failed imports remain visible on the next list.
-        errors, older = [], []
+        errors = []
         if getattr(args, "repo", None):
-            args.repo, *older = history.checkouts(Path(args.repo))
+            args.repo = history.project(Path(args.repo))
         collect(errors=errors, repo=getattr(args, "repo", None))
     elif action == "withdraw":
         return withdraw(args.id)
+    if getattr(args, "repo", None) or (action == "review" and ".*." not in args.seen):
+        # Ask Git before taking the write lock. The answers are kept for the steps below.
+        with rules.database() as db:
+            schema(db)
+            home_of(db)
     with guard, rules.database() as db:
         db.execute("BEGIN IMMEDIATE")
         schema(db)
         if action == "list":
-            # 0.26.0 filed choices under the checkout they were made in. File them under the repository.
-            db.executemany("UPDATE choices SET scope=? WHERE scope=?", [(args.repo, name) for name in older])
             return listing(db, args, errors)
         if action == "review" and args.flags_stdin:
             rec = saved_reply(cards, [])

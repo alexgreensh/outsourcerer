@@ -16,9 +16,17 @@ _ol_arm_preview() {
     esac
   done
   case "${1:-}:${2:-}" in
-    __*|hub:export|hub:limits|tap:run|watcher:run|lane:msg-*|lane:inbox|lane:events|supervise:*|stop-guard:*) return 0 ;;
+    __*) unset OSRC_WORKER_ID; return 0 ;;   # a helper that outlives the worker is not the worker
+    hub:export|hub:limits|tap:run|watcher:run|lane:msg-*|lane:inbox|lane:events|supervise:*|stop-guard:*) return 0 ;;
   esac
-  _osrc_exit_chain '[ "${BASH_SUBSHELL:-0}" != 0 ] || ( _ol_worker_preview ) >&2 2>/dev/null || true'
+  # Last in the exit handler, after every cleanup, and kept when a command adds its own cleanup.
+  # A subshell: no error in here can change how the command ends.
+  case "$_OSRC_CALLER_EXIT" in *_ol_worker_preview*) return 0 ;; esac
+  _OSRC_CALLER_EXIT="${_OSRC_CALLER_EXIT:+$_OSRC_CALLER_EXIT; }( _ol_worker_preview ) >&2 2>/dev/null || true"
+  case "$(trap -p EXIT)" in
+    *_osrc_engine_exit*) ;;
+    *) _OSRC_ARMED_LVL="${BASH_SUBSHELL:-0}"; trap '_osrc_rc=$?; _osrc_engine_exit; exit "$_osrc_rc"' EXIT ;;
+  esac
 }
 
 _ol_worker_preview() {
@@ -40,7 +48,7 @@ _ol_worker_preview() {
   [ -f "$dir/status" ] && [ ! -L "$dir" ] || return 0
   IFS= read -r status < "$dir/status" || [ -n "$status" ] || return 0
   case "$status" in running|'stalled?'|'exploring?'|no-progress-writes) ;; *) return 0 ;; esac
-  if [ "${OSRC_PLATFORM:-}" = windows ] || [ -z "$(_osrc_lane_ancestors)" ]; then
+  if [ "${OSRC_PLATFORM:-}" = windows ] || [ -z "$(ps -o ppid= -p $$ 2>/dev/null | tr -d '[:space:]')" ]; then
     mode=preview-here
   else
     _osrc_lane_self worker && [ "$_OL_SELF_KIND" = lane ] && [ "$_OL_SELF" = "$id" ] || return 0

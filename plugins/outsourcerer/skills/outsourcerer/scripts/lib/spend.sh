@@ -950,7 +950,7 @@ _osrc_envrun() {
 # the job env (a nested outsourcerer call would see THIS job's .spend-ok marker and
 # cap-dedupe state as its own consent context). See _osrc_envrun for the mechanism
 # and the trap caveat (vars are unset in this shell while the command runs).
-_osrc_nojob() { _osrc_envrun -u OSRC_JOB_DIR -u OSRC_JOB_TOKEN "$@"; }
+_osrc_nojob() { _osrc_envrun -u OSRC_JOB_DIR -u OSRC_WORKER_ID -u OSRC_JOB_TOKEN "$@"; }
 
 # _osrc_claude_plan_login lives in lib/cc-plan-read.sh (the probe, its retry and its last-good reading).
 # The lib glob loads it first; a caller that sources spend.sh alone still gets it (missing file: unknown).

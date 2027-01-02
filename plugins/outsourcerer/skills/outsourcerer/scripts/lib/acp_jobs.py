@@ -73,7 +73,7 @@ def child_env():
                OSRC_LANE_READ_TRUST="0", OSRC_FALLBACK="0", OSRC_FALLBACK_PINNED="0",
                OSRC_ALLOW_DOWNGRADE="0", OSRC_ADVISE_AUTO_REFRESH="0", OSRC_ADVISE_NET="0",
                OSRC_ACP_CHILD="1")
-    for key in ("OSRC_MARK", "OSRC_SPEND_OK", "OSRC_CLOUD_ACKED", "OSRC_SOURCED",
+    for key in ("OSRC_MARK", "OSRC_SPEND_OK", "OSRC_CLOUD_ACKED", "OSRC_SOURCED", "OSRC_WORKER_ID",
                 "BASH_ENV", "ENV", "OSRC_TRUST_LANE_ONCE"):
         env.pop(key, None)
     return env

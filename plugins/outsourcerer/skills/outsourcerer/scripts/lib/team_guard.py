@@ -47,6 +47,7 @@ def environment(jd, team, name=None):
         env["OSRC_TEAM_REQUEST"] = str(mail.prepare(jd, team, name or "lead"))
     if name:
         env.pop("OSRC_JOB_TOKEN", None)
+        env.pop("OSRC_WORKER_ID", None)   # the lead's mail is not this worker's
         env.update(OSRC_JOB_DIR=str(jd / "workers" / name), OSRC_RUN_ID=jd.name + "-" + name)
     return env
 
