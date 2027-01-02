@@ -2,6 +2,36 @@
 
 All notable changes to the Outsourcerer plugin are documented here.
 
+## 0.27.0
+
+Workers now see what was decided before them and the messages waiting for them. Jobs that are just starting, or canceled early, report correctly.
+
+**Decisions that reach the next worker**
+
+- **A worker's brief lists earlier choices about the files it will touch.** Each shows what was picked, what was rejected and why, and whether a person reviewed it. Up to eight, flagged ones first.
+- **`outsourcerer choice for PATH` shows the same on demand**, from any checkout of the repository.
+- **`choice add --revisit "..."` notes when a decision is worth another look.**
+- **The reasons are saved with the work.** Landing adds up to eight choices to the merge message, pull request or crew commit. Flagged and withdrawn ones stay out, and one that looks like it holds a secret is skipped with a warning. Set `OSRC_LAND_CHOICES=0` to leave them out.
+
+**Messages that reach a working worker**
+
+- **Any Outsourcerer command a running worker uses shows its unread messages** after the command's own output, up to three, each at most once every ten minutes. They stay unread until `lane inbox`.
+- **Messages a job never read are not lost.** `result`, `supervise` and `land` give the count, and a retry or resume gets them in its brief.
+
+**Also fixed**
+
+- **A job that is still starting is no longer reported as interrupted.** This could happen when its status was read in the moment before its process was on record.
+- **A job canceled during launch stays canceled.** Its worker could start anyway while spending, team or token limits were being set up.
+- **A job stopped before its worker starts counts as zero tokens.** It used to read as "token usage unknown", which held every other task in a plan with a token cap.
+- **`bg run - < brief.md` reads the task from the pipe.** The worker used to get a bare dash. An empty pipe, or a text too long to pass on, is refused with the reason and nothing starts.
+- **A Gemini run that stops because a tool was refused says which tool.** It used to say only "empty output".
+- **`choice list --repo` finds choices made in any checkout**, including one deleted since.
+
+**Known limits**
+
+- A worker that never runs an Outsourcerer command sees no messages until it ends.
+- A sandboxed worker cannot mark messages as read. A read-only one may see the same message on every command.
+
 ## 0.26.0
 
 Model advice now learns from work that passed its checks, and the choices workers make on their own reach you as cards you can answer from a phone.
