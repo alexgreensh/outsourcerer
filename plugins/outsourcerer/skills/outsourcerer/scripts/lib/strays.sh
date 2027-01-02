@@ -18,48 +18,47 @@
 _osrc_strays_ps() { ( export LC_ALL=C TZ=UTC0; ps -axww -o pid=,ppid=,pgid=,stat=,lstart=,command= 2>/dev/null ); }
 
 # _osrc_strays_awk <mode> <job-dir> [root-pid]: reads _osrc_strays_ps. rc 2 when it was empty.
-#   note: every live process of the job, for the file. left: the recorded ones that still run.
+#   note: every live process of the job, for the file. left: the recorded ones, without the caller's own parents.
 _osrc_strays_awk() {
   local group; group="$(cat "$2/pgid" 2>/dev/null)" || group=""
   LC_ALL=C awk -v mode="$1" -v root="${3:-}" -v group="$group" -v me="$$" -v known="$2/children" '
-    BEGIN { while ((getline line < known) > 0) { split(line, f, "|"); rec[f[1]] = f[2]; label[f[1]] = f[3] } }
+    BEGIN { while ((getline line < known) > 0) { split(line, f, "|"); rec[f[1]] = f[2] } }
     $9 ~ /^[0-9][0-9][0-9][0-9]$/ {
-      p = $1; parent[p] = $2; grp[p] = $3; dead[p] = ($4 ~ /^Z/); start[p] = $5 " " $6 " " $7 " " $8 " " $9
+      p = $1; parent[p] = $2; kids[$2] = kids[$2] " " p
+      dead[p] = ($4 ~ /^Z/); start[p] = $5 " " $6 " " $7 " " $8 " " $9
       first = $10; sub(/.*\//, "", first); gsub(/[|]/, "", first); name[p] = first
       shared[p] = (first ~ /^(tmux|screen|SCREEN)(:|$)/) || ($0 ~ /outsourcerer\.sh|hub_server\.py/ && $3 != group)
-      order[++n] = p
+      ours[p] = (group != "" && $3 == group); order[++n] = p
     }
-    function same(p) { return (p in rec) && rec[p] == start[p] }
+    # A recorded process can turn into a shared one (exec), so that is asked every time.
+    function add(p) { if (!(p in job) && !shared[p]) { job[p] = 1; todo[++last] = p } }
     END {
       if (!n) exit 2
-      if (mode == "left") {
-        for (p = me; (p in parent) && !(p in mine); p = parent[p]) mine[p] = 1
-        for (i = 1; i <= n; i++) { p = order[i]; if (same(p) && !dead[p] && !(p in mine)) print p "|" start[p] "|" label[p] }
-        exit 0
-      }
-      for (i = 1; i <= n; i++) { p = order[i]; if (p == root || same(p) || ((root in parent) && group != "" && grp[p] == group)) job[p] = 1 }
-      do {
-        more = 0
-        for (i = 1; i <= n; i++) { p = order[i]; if (!(p in job) && (parent[p] in job) && !shared[p]) { job[p] = 1; more = 1 } }
-      } while (more)
-      for (i = 1; i <= n; i++) { p = order[i]; if ((p in job) && p != root && !dead[p]) print p "|" start[p] "|" (same(p) ? label[p] : name[p]) }
+      for (p = me; mode == "left" && (p in parent) && !(p in mine); p = parent[p]) mine[p] = 1
+      if (mode == "note" && (root in parent)) { job[root] = 1; todo[++last] = root }
+      for (i = 1; i <= n; i++) { p = order[i]; if (((p in rec) && rec[p] == start[p]) || ((root in parent) && ours[p])) add(p) }
+      for (at = 1; mode == "note" && at <= last; at++) { m = split(kids[todo[at]], f, " "); for (i = 1; i <= m; i++) add(f[i]) }
+      for (i = 1; i <= n; i++) { p = order[i]; if ((p in job) && p != root && !dead[p] && !(p in mine)) print p "|" start[p] "|" name[p] }
     }'
 }
 
-# _osrc_strays_note <job-dir> <root-pid>: rewrite the record. Never fails the supervisor.
+# _osrc_strays_note <job-dir> [root-pid] [ps-rows]: rewrite the record. Without a root, what is recorded and
+# everything below it: a leftover keeps starting children after the job ends. Never fails the supervisor.
 _osrc_strays_note() {
-  local rows
-  rows="$(_osrc_strays_ps | _osrc_strays_awk note "$1" "$2")" || return 0
+  local rows new="$1/children.$$"
+  rows="$(if [ "$#" -gt 2 ]; then printf '%s\n' "$3"; else _osrc_strays_ps; fi | _osrc_strays_awk note "$1" "${2:-}")" || return 0
   if [ -z "$rows" ]; then rm -f "$1/children" 2>/dev/null; return 0; fi
-  { printf '%s\n' "$rows" > "$1/children.new" && mv -f "$1/children.new" "$1/children"; } 2>/dev/null || rm -f "$1/children.new" 2>/dev/null
+  { printf '%s\n' "$rows" > "$new" && mv -f "$new" "$1/children"; } 2>/dev/null || rm -f "$new" 2>/dev/null
   return 0
 }
 
 # _osrc_strays_left <job-dir> -> "pid|start|name" lines. rc 0 some, 1 none, 2 cannot tell.
 _osrc_strays_left() {
-  local rows
+  local rows ps
   [ -s "$1/children" ] || return 1
-  rows="$(_osrc_strays_ps | _osrc_strays_awk left "$1")" || return 2
+  ps="$(_osrc_strays_ps)"; [ -n "$ps" ] || return 2
+  _osrc_strays_note "$1" "" "$ps"
+  rows="$(_osrc_strays_awk left "$1" <<<"$ps")" || return 2
   [ -n "$rows" ] || return 1
   printf '%s\n' "$rows"
 }
@@ -95,20 +94,21 @@ _osrc_strays_hold() {
 # _osrc_strays_stop <job-dir>: rc 0 when none is left, 1 when one survived, 2 when nothing could be checked.
 # The start time is read again before each signal, so a number that now belongs to another program is skipped.
 _osrc_strays_stop() {
-  local sig left rc pid n=0 tries
+  local sig left rc pid start n=0 tries
   for sig in TERM KILL; do
     rc=0; left="$(_osrc_strays_left "$1")" || rc=$?
     case "$rc" in
       1) break ;;
       2) echo "could not check what ${1##*/} left running, so nothing was stopped" >&2; return 2 ;;
     esac
-    while IFS='|' read -r pid _ _; do
-      kill "-$sig" "$pid" 2>/dev/null && [ "$sig" = TERM ] && n=$((n+1))
+    while IFS='|' read -r pid start _; do
+      _osrc_disk_same "$pid" "$start" utc && kill "-$sig" "$pid" 2>/dev/null && [ "$sig" = TERM ] && n=$((n+1))
     done <<<"$left"
     tries=0; while [ "$tries" -lt 10 ] && _osrc_strays_left "$1" >/dev/null; do sleep 0.2; tries=$((tries+1)); done
   done
   rc=0; _osrc_strays_left "$1" >/dev/null || rc=$?
-  if [ "$rc" != 1 ]; then echo "some processes ${1##*/} left behind are still running" >&2; _osrc_strays_report "$1" >&2; return 1; fi
+  if [ "$rc" = 2 ]; then echo "could not check whether what ${1##*/} left running has stopped" >&2; return 2; fi
+  if [ "$rc" = 0 ]; then echo "some processes ${1##*/} left behind are still running" >&2; _osrc_strays_report "$1" >&2; return 1; fi
   rm -f "$1/children" 2>/dev/null
   echo "stopped $n process(es) that ${1##*/} left running"
 }

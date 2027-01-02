@@ -105,7 +105,7 @@ _agy_fs_activity() {
              ! -name '*pid_start' ! -name '*pid_start.utc' ! -name 'supervisor_pid' \
              ! -name 'meta.json' ! -name 'meta.json.tmp' ! -name 'reason' ! -name 'exit' \
              ! -name 'progress' ! -name '.fsmark' ! -name '.startmark' \
-             ! -name 'nowrite_age' ! -name 'children' ! -name 'children.new' ! -name 'started_at' ! -name 'lockwait' \
+             ! -name 'nowrite_age' ! -name 'children' ! -name 'children.*' ! -name 'started_at' ! -name 'lockwait' \
              ! -name 'worktree.json' ! -name 'last.txt' ! -name 'agy-staged-home' ! -name 'agy.log' -print 2>/dev/null | head -1)"
     [ -n "$hit" ] && return 0
   fi

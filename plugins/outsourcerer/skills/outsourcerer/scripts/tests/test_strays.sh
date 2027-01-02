@@ -41,8 +41,11 @@ check "result gives the command that stops it" has "$out" "cancel left --strays"
 check "the report never shows the full command" hasnt "$out" "sleep 300"
 out="$(_osrc_strays_all)"; check "cleanup lists it" has "$out" "(pid $kid"
 check "its folder is held while it runs" _osrc_strays_hold "$jd"
-echo 1 > "$jd/exit"; touch -t 202001010000 "$jd/status"; cmd_gc >/dev/null 2>&1
-check "old-job cleanup keeps the folder while it runs" [ -s "$jd/children" ]
+# A copy of the same old job without a leftover is removed, so only the leftover can be what keeps this one.
+cp -R "$jd" "$OSRC_JOBS/twin"; rm "$OSRC_JOBS/twin/children"
+touch -t 202001010000 "$jd/status" "$OSRC_JOBS/twin/status"; cmd_gc >/dev/null 2>&1
+check "old-job cleanup removes the same job with nothing left" [ ! -d "$OSRC_JOBS/twin" ]
+check "and keeps this one while it runs" [ -s "$jd/children" ]
 cmd_cancel left >/dev/null 2>&1; check "a plain cancel of an ended job stops nothing" alive "$kid"
 
 # The number now belongs to another program: same pid, another start time.
@@ -54,8 +57,8 @@ cp "$T/saved" "$jd/children"
 # ps says nothing: unknown is not "none".
 ( _osrc_strays_ps() { :; }; _osrc_strays_note "$jd" 1; cmp -s "$T/saved" "$jd/children" ); rc=$?
 check "an empty ps keeps the record" [ "$rc" = 0 ]
-( _osrc_strays_ps() { :; }; cmd_cancel left --strays >/dev/null 2>&1 ); rc=$?
-check "and cancel says it could not check" [ "$rc" = 2 ]
+out="$(_osrc_strays_ps() { :; }; cmd_cancel left --strays 2>&1)"; rc=$?
+check "and cancel says it could not check" [ "$rc:$out" = "2:could not check what left left running, so nothing was stopped" ]
 check "without stopping anything" alive "$kid"
 
 out="$(cmd_cancel left --strays 2>&1)"; rc=$?
@@ -93,10 +96,24 @@ cat > "$T/ps" <<P
 101 1 101 S Mon Jan 4 11:11:11 2027 someone-else
 600 1 100 S $D newcomer-in-a-reused-group
 P
-check "only the recorded process counts as left" [ "$(_osrc_strays_left "$jd" | cut -d'|' -f1)" = 102 ]
-_osrc_strays_note "$jd" 100
-check "a later look follows its new child and drops the rest" \
+check "what counts as left is the recorded process and the child it started since" \
+  [ "$(_osrc_strays_left "$jd" | cut -d'|' -f1 | tr '\n' ' ')" = "102 105 " ]
+check "and the record follows" \
   [ "$(cut -d'|' -f1 "$jd/children" | tr '\n' ' ')" = "102 105 " ]
+
+# The recorded loop turned into a shared server: neither it nor what runs under it is ours any more.
+sed -i.bak "s/zsh -c loop/python3 hub_server.py/" "$T/ps"; echo "102|$D|zsh" > "$jd/children"
+check "a leftover that became a shared server is let go" eval '! _osrc_strays_left "$jd" >/dev/null'
+
+# The number changed hands between the look and the signal.
+sleep 300 & other=$!; mine="$mine $other"
+echo "$other|$D|zsh" > "$jd/children"; echo "$other 1 $other S $D zsh" > "$T/ps"
+_osrc_strays_stop "$jd" >/dev/null 2>&1; check "each process is checked again right before the signal" alive "$other"
+
+# A long chain listed child first must not slow the supervisor.
+awk -v d="$D" 'BEGIN { for (i = 6000; i > 100; i--) print i, i-1, i, "S", d, "sh"; print "100 1 100 S " d " root" }' > "$T/ps"
+began=$SECONDS; _osrc_strays_note "$jd" 100
+check "a 5,900-deep chain is traced in seconds" [ "$(grep -c . "$jd/children"):$((SECONDS - began < 5))" = 5900:1 ]
 
 # The record is our bookkeeping, not work: it must not keep a silent Gemini job alive.
 job quiet; : > "$jd/.fsmark"; touch -t 202001010000 "$jd/.fsmark" "$jd/meta.json"; echo x > "$jd/children"

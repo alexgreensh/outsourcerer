@@ -200,7 +200,7 @@ cmd_cancel() {
   case "$_clane" in
     cline) echo "  warning: Cline uses detached hub/spoke processes, and a spoke may survive this cancel. Look: ps -axo pid,command | awk '/[c]line/'" >&2 ;;
   esac
-  if [ "${2:-}" = --strays ] && [ -s "$jd/children" ]; then _osrc_strays_stop "$jd" || rc=1; else _osrc_strays_report "$jd" >&2; fi
+  if [ "${2:-}" = --strays ] && [ -s "$jd/children" ]; then _osrc_strays_stop "$jd" || rc=$?; else _osrc_strays_report "$jd" >&2; fi
   return "$rc"
 }
 _OSRC_LIBEND_JOBSTATE=1   # last line: the loader proves this lib loaded whole (_osrc_spend_libs_ok)
