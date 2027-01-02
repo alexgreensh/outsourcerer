@@ -119,8 +119,28 @@ mkdir -p "$OSRC_HOME/jobs/J-order"
   set -T; trap seen DEBUG
   OSRC_POLL=1 _supervise "$OSRC_HOME/jobs/J-order" 30 60 60 -- true; trap - DEBUG ) >/dev/null 2>&1
 [ -s "$TMP/order" ] && ok "the supervisor is on record before the job says running" || bad "the job said running with no supervisor on record"
-[ -s "$OSRC_HOME/jobs/J-order/supervisor_pid_start" ] && [ -s "$OSRC_HOME/jobs/J-order/pid" ] && ok "the start time and worker pid are recorded too" || bad "start time or worker pid missing"
+started=1; [ -z "$(LC_ALL=C ps -o lstart= -p $$ 2>/dev/null)" ] || [ -s "$OSRC_HOME/jobs/J-order/supervisor_pid_start" ] || started=0   # a machine without that ps keeps none
+[ "$started" = 1 ] && [ -s "$OSRC_HOME/jobs/J-order/pid" ] && ok "the start time and worker pid are recorded too" || bad "start time or worker pid missing"
 [ -z "$(ls "$OSRC_HOME/jobs/J-order/"*.new 2>/dev/null)" ] && ok "no half-written pid file is left" || bad "a .new pid file was left behind"
+
+# 14. cancel lands during each step of a launch: the job ends canceled and its worker never starts
+canceled_at() { # <case> <function that the cancel arrives in> <its result>
+  local jd="$OSRC_HOME/jobs/J-c-$1" ran="$TMP/ran-$1" step="$2" rc="$3"; mkdir -p "$jd"; echo launching > "$jd/status"
+  [ "$1" != team ] || echo '{}' > "$jd/team.json"
+  [ "$1" != token ] || echo plan/t1 > "$jd/task_ref"
+  ( set --; OSRC_SOURCED=1 . "$SRC" >/dev/null 2>&1
+    _osrc_cashcap_arm() { :; }; _team_arm() { :; }; _token_arm() { :; }; _token_finalize() { :; }; _team_record() { :; }; _osrc_cashcap_spent() { :; }
+    eval "$step() { : > '$jd/cancel-requested'; echo canceled > '$jd/status'; return $rc; }"
+    OSRC_POLL=1 _supervise "$jd" 30 60 60 -- touch "$ran" ) >/dev/null 2>&1
+  local st; st="$(cat "$jd/status")"
+  [ "$st" = canceled ] && [ ! -e "$ran" ] && ok "cancel during $step (rc $rc) wins" \
+    || bad "cancel during $step (rc $rc): status '$st', worker $([ -e "$ran" ] && echo started || echo 'not started')"
+}
+canceled_at record _osrc_supervisor_record 0
+canceled_at cash _osrc_cashcap_arm 1
+canceled_at cashok _osrc_cashcap_arm 0
+canceled_at team _team_arm 1
+canceled_at token _token_arm 1
 
 echo "----"
 echo "RESULT: $pass passed, $fail failed"

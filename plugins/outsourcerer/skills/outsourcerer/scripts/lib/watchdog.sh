@@ -140,9 +140,10 @@ _supervise_run() {
   : > "$jd/out.log"; chmod 600 "$jd/out.log" 2>/dev/null || true
   # One cap for the whole machine (lib/job_slots.sh): may wait here, before the clock of this job starts.
   _osrc_slots_wait "$jd" || true
-  if _osrc_job_cancel_requested "$jd"; then _osrc_job_mark_canceled "$jd"; echo 130 > "$jd/exit"; return 130; fi
-  # Before `running`, never after: a reader that sees `running` must find a live process on record.
+  # Before `running`, never after: a reader that sees `running` must find a live process on record. It starts
+  # a few programs, so the cancel check comes after it, right next to the line that says `running`.
   _osrc_supervisor_record "$jd"
+  if _osrc_cancel_wins "$jd"; then return 130; fi
   echo running > "$jd/status"
   # Launch the delegate as its OWN process-group leader so a wedged descendant that
   # re-parents to PID 1 when its parent dies can still be reached by `kill -- -PGID`.
@@ -164,11 +165,13 @@ _supervise_run() {
   if declare -F _osrc_cashcap_arm >/dev/null; then _osrc_cashcap_arm "$jd" -- "$@" || _ccr="${_OSRC_CC_REFUSED:-the cash cap could not be armed}"
   elif [ -n "${OSRC_CASH_CAP:-}" ] || [ -s "${OSRC_HOME:-/nonexistent}/lane-cash-caps" ]; then _ccr="lib/cashcap.sh is not loaded, so the cash cap cannot be enforced; reinstall outsourcerer"; fi
   if [ -n "$_ccr" ]; then
+    if _osrc_cancel_wins "$jd"; then return 130; fi
     printf 'cash-cap-refused: %s\n' "$_ccr" > "$jd/reason" 2>/dev/null || true; echo failed > "$jd/status"; echo 1 > "$jd/exit"
     printf '>>> [cash-cap] job %s refused before launch: %s\n' "${jd##*/}" "$_ccr" >&2; return 1
   fi
   if [ -f "$jd/team.json" ]; then
     if ! _team_arm "$jd"; then
+      if _osrc_cancel_wins "$jd"; then return 130; fi
       echo team-policy-refused > "$jd/reason"; echo failed > "$jd/status"; echo 1 > "$jd/exit"; return 1
     fi
     set -- python3 -I "$_OSRC_FACTORY_DIR/lib/team_guard.py" serve "$jd" "$@"
@@ -176,9 +179,7 @@ _supervise_run() {
   local _token_active=0
   if [ -n "${OSRC_CAP_PARENT:-}${OSRC_TOKEN_CAP:-}${OSRC_TOKEN_PLAN:-}" ] || [ -f "$jd/task_ref" ] || [ -s "$OSRC_HOME/lane-token-caps" ]; then
     if ! _token_arm "$jd" "$@" 2>"$jd/.token-check"; then
-      if [ -n "${OSRC_CAP_PARENT:-}" ] && _osrc_job_cancel_requested "$jd"; then
-        _osrc_job_mark_canceled "$jd"; echo 130 > "$jd/exit"; return 130
-      fi
+      if _osrc_cancel_wins "$jd"; then return 130; fi
       printf 'token-cap-refused: %s\n' "$(cat "$jd/.token-check")" > "$jd/reason"
       cat "$jd/reason" >&2
       echo failed > "$jd/status"; echo 1 > "$jd/exit"; return 1
@@ -188,6 +189,7 @@ _supervise_run() {
       local -x OSRC_FALLBACK=0
     fi
   fi
+  if _osrc_cancel_wins "$jd"; then return 130; fi   # the limits above take time: never start a worker that was canceled
   local _mon=0; case "$-" in *m*) _mon=1 ;; esac
   [ "$_mon" = 1 ] || set -m
   ( OSRC_JOB_DIR="$jd" exec "$@" </dev/null >> "$jd/out.log" 2>&1 ) &

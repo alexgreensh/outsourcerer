@@ -50,6 +50,11 @@ _osrc_job_mark_canceled() {
   printf 'canceled:operator\n' > "$1/reason" 2>/dev/null || true
   if [ -f "$1/kill-survivors-remain" ]; then printf 'kill-survivors-remain\n' >> "$1/reason"; fi
 }
+# _osrc_cancel_wins <job-dir>: rc 0 when this launch was canceled, and then says so in the job's status.
+_osrc_cancel_wins() {
+  _osrc_job_cancel_requested "$1" || return 1
+  _osrc_job_mark_canceled "$1"; echo 130 > "$1/exit"
+}
 # Return 0 for survivors, 1 for an empty group and 2 if we cannot tell.
 _osrc_job_group_left() {
   local group rows
@@ -74,7 +79,8 @@ _osrc_piped_task() {
 
 # _osrc_pid_write <pid> <file>: the file appears with the pid already in it, never empty.
 _osrc_pid_write() {
-  { printf '%s\n' "$1" > "$2.new" && mv -f "$2.new" "$2"; } 2>/dev/null || printf '%s\n' "$1" > "$2"
+  { printf '%s\n' "$1" > "$2.new" && mv -f "$2.new" "$2"; } 2>/dev/null && return 0
+  rm -f "$2.new" 2>/dev/null; printf '%s\n' "$1" > "$2"   # Windows refuses the move while someone reads the old file
 }
 
 # _osrc_supervisor_record <job-dir>: this process watches the job. If it dies while the worker runs on, no stall
