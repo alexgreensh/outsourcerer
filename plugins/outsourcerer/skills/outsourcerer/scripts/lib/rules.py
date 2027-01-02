@@ -14,6 +14,7 @@ import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import decision_memory as memory
+from native_path import bash
 from rules_history import changed_test, check_commit, committed_hits, git, relation, sources
 
 
@@ -487,7 +488,7 @@ _owner_sid() { printf '%s' "${CLAUDE_CODE_SESSION_ID:-}"; }
 . "$1/proof.sh" && . "$1/lanemsg.sh" && . "$1/rules.sh" && _rules_unmanaged "$3"
 """
     if (not sys.stdin.isatty() or not sys.stderr.isatty() or
-            subprocess.run(["bash", "-c", check, "rules", str(Path(__file__).resolve().parent),
+            subprocess.run([bash(), "-c", check, "rules", str(Path(__file__).resolve().parent),
                             str(HOME), terminal_ancestors()],
                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL).returncode):
         raise ValueError("a person must confirm in a local terminal")

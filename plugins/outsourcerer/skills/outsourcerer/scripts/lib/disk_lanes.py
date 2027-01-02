@@ -12,6 +12,7 @@ import disk_discovery as discovery
 import disk_own as own
 import disk_space as space
 import disk_sweep as claims
+from native_path import bash
 
 
 def old_enough(home, owner):
@@ -56,7 +57,7 @@ def reclaim(home, path, found, problems, preview, scope):
         env.pop(key, None)
     mode = "sweep-preview" if preview else "sweep"
     command = '. "$1" >/dev/null && _osrc_sweep_lane "$2" "$3" "$4" "$5"'
-    process = subprocess.run(["bash", "--noprofile", "--norc", "-c", command, "disk", str(script),
+    process = subprocess.run([bash(), "--noprofile", "--norc", "-c", command, "disk", str(script),
                               json.dumps(item), mode, json.dumps(identity), str(claims.DEADLINE)],
                              env=env, cwd=home, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                              timeout=max(0.1, claims.DEADLINE - time.monotonic()))

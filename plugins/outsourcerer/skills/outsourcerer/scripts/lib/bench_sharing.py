@@ -17,6 +17,7 @@ import uuid
 LIB = Path(__file__).resolve().parent
 sys.path.insert(0, str(LIB))
 import loop_guard as guard
+from native_path import bash
 from sharing_tasks import ARMS, KINDS, VARIANTS, exchange, fixture, parse, prompt, score
 
 MODEL = "gpt-5.6-luna"
@@ -126,7 +127,7 @@ def pair(root, start_at, prompts, draft, args):
                  "OSRC_PROVIDER", "OUTSOURCERER_PROVIDER", "OSRC_PROVIDER_EXPLICIT",
                  "OSRC_PROVIDER_ARG", "OSRC_PROVIDER_INJECTED"):
         env.pop(name, None)
-    command = ["bash", args.script, "run", "--foreground", "--no-advise", "-m", MODEL, "--effort", "low"]
+    command = [bash(), args.script, "run", "--foreground", "--no-advise", "-m", MODEL, "--effort", "low"]
     if args.spend_ok:
         command.append("--spend-ok")
     if args.cloud_ack:

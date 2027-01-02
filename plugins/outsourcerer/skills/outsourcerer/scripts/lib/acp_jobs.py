@@ -9,6 +9,8 @@ import subprocess
 import sys
 import threading
 
+from native_path import bash
+
 HOME = Path(os.environ.get("OSRC_HOME") or Path.home() / ".outsourcerer").resolve()
 ENDED = {"done", "done?", "blocked", "permission-blocked", "failed", "wedged",
          "timeout", "interrupted", "canceled"}
@@ -82,7 +84,7 @@ def child_env():
 def cancel_detached(session, job):
     """Ask for a stop in a process of its own, so our death cannot take it back."""
     try:
-        subprocess.Popen(["bash", session.conn.engine, "cancel", job], cwd=HOME, env=child_env(),
+        subprocess.Popen([bash(), session.conn.engine, "cancel", job], cwd=HOME, env=child_env(),
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                          stderr=subprocess.DEVNULL, start_new_session=True)
     except OSError:
@@ -92,7 +94,7 @@ def cancel_detached(session, job):
 def cli(session, *args, launch_pair=None, timeout=30):
     env = child_env()
     engine = session.conn.engine
-    command = ["bash", engine, *args]
+    command = [bash(), engine, *args]
     # Cleanup still works if the client deleted the workspace mid-turn.
     cwd = session.cwd
     try:
@@ -105,7 +107,7 @@ def cli(session, *args, launch_pair=None, timeout=30):
         cwd = HOME
     if launch_pair:
         # Consent stays the CLI's call. An approval here may be T3 answering itself.
-        command = ["bash", "-c", LAUNCH, engine, *launch_pair, *args]
+        command = [bash(), "-c", LAUNCH, engine, *launch_pair, *args]
     output, diagnostics = bytearray(), bytearray()
     try:
         proc = subprocess.Popen(command, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,

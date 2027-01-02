@@ -458,7 +458,7 @@ def main(action, proof, *argv):
         return history.lookup(rules.database_path(), argv)
     if action == "brief":
         root = Path(history.native(argv[0])).resolve()
-        files = [history.declared(p) for p in json.load(sys.stdin).get("files", [])]
+        files = [history.declared(p) for p in json.load(sys.stdin.buffer).get("files", [])]
         return history.brief(history.matches(rules.database_path(), root, files, root))
     if action == "import":
         collect(*argv, final=True)

@@ -431,6 +431,13 @@ printf 'import os\nimport fcntl\n' > "$TMP/unix-top.py"
 _tops="$(_unix_top "$_libs"/*.py)"
 [ -z "$_tops" ] && ok "no shipped Python imports a Unix-only module at the top" || bad "Unix-only module imported at the top (import it inside the non-Windows branch): $_tops"
 
+# Windows Python finds the Linux bash before Git's when it is started by its bare name.
+_bare_bash() { grep -lE "\\[[[:space:]]*[\"']bash[\"']" "$@"; }
+printf 'run(["bash", "-c", x])\n' > "$TMP/bare.py"
+[ -n "$(_bare_bash "$TMP/bare.py")" ] && ok "the check sees bash started by name" || bad "the check missed bash started by name"
+_bare="$(_bare_bash "$_libs"/*.py || true)"
+[ -z "$_bare" ] && ok "Python starts the bash it found on PATH" || bad "start bash with native_path.bash() in $_bare"
+
 echo "---"
 echo "passed=$pass failed=$fail"
 [ "$fail" -eq 0 ]

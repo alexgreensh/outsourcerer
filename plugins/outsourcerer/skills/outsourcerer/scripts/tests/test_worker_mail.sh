@@ -24,6 +24,7 @@ chmod +x "$HOME/.local/bin/tmux" "$HOME/.local/bin/ps"
 unset CLAUDE_CODE_SESSION_ID TMUX TMUX_PANE
 echo running > "$OSRC_JOB_DIR/status"
 echo $$ > "$OSRC_JOB_DIR/pid"
+jq -n --arg cwd "$PWD" '{cwd:$cwd}' > "$OSRC_JOB_DIR/meta.json"
 out="$root/out"; err="$root/err"
 cli() { bash "$src/outsourcerer.sh" "$@" > "$out" 2> "$err"; }
 failed=0
@@ -31,6 +32,7 @@ check() {
   local name="$1"; shift
   if "$@"; then echo "ok $name"; else echo "FAIL $name"; failed=1; fi
 }
+chars() { python3 -I -c 'import sys; print(len(sys.stdin.buffer.read().decode()))'; }   # wc -m counts bytes in the C locale
 quiet() { ! grep -Eq 'check parcel|never permission' "$err"; }
 cli --version || exit 1
 cp "$out" "$root/base"
@@ -59,7 +61,8 @@ mkdir -p "$OSRC_HOME/jobs/other"
 echo running > "$OSRC_HOME/jobs/other/status"
 echo $$ > "$OSRC_HOME/jobs/other/pid"
 echo 99999999 > "$OSRC_JOB_DIR/pid"
-cli --version
+# Windows has no process tree to ask, so there the job's folder says who is calling.
+case "$(uname -s)" in MINGW*|MSYS*) (cd "$root" && cli --version) ;; *) cli --version ;; esac
 check spoof quiet
 echo 99999998 > "$OSRC_HOME/jobs/other/pid"
 cp "$box" "$OSRC_HOME/msgs/boss.jsonl"
@@ -157,7 +160,7 @@ check next_three test "$(grep -c '^> beta' "$err")" = 3
 check brief_limit test "$(grep -c '^> beta' "$out")" = 5
 printf '{"id":17,"from":"beta","ts":1,"text":"%04000d"}\n' 0 >> "$box"
 cli --version
-check bounded test "$(wc -m < "$err")" -le 1500
+check bounded test "$(chars < "$err")" -le 1500
 check shortened grep -q '…"' "$err"
 echo 'alpha 16' > "$OSRC_HOME/msgs/alpha.read"
 (
@@ -165,7 +168,7 @@ echo 'alpha 16' > "$OSRC_HOME/msgs/alpha.read"
   . "$src/lib/worker_mail.sh"
   _ol_mail_render alpha brief
 ) > "$out"
-check brief_length test "$(wc -m < "$out")" -le 3000
+check brief_length test "$(chars < "$out")" -le 3000
 check brief_shortened grep -q '…"' "$out"
 cli lane inbox
 check read grep -qx 'alpha 17' "$OSRC_HOME/msgs/alpha.read"

@@ -7,6 +7,7 @@ import subprocess
 
 import drive
 import drive_map
+from native_path import bash
 
 CLI = Path(__file__).resolve().parents[1] / "outsourcerer.sh"
 REVIEW = "Please confirm the drafted check matches the report."
@@ -79,7 +80,7 @@ def known(check, base):
 def draft(scratch, model, text, doc, deadline):
     packet = dict(operations=drive_map.ARITY, jobs=doc["entries"], untrusted_report=text)
     prompt = INSTRUCTIONS + json.dumps(packet, ensure_ascii=False)
-    argv = ["bash", str(CLI), "run", "-m", model, "--wait", "--tier", "raw", prompt]
+    argv = [bash(), str(CLI), "run", "-m", model, "--wait", "--tier", "raw", prompt]
     env = dict(os.environ, OSRC_STREAM="0", OSRC_NO_AUTODETACH="1", OSRC_FALLBACK_MAX="1",
                OSRC_FALLBACK_PINNED="0", OSRC_FAILOVER_MAX="0", OSRC_SOURCED="0")
     drive.left(deadline)

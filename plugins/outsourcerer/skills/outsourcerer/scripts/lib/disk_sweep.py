@@ -14,6 +14,9 @@ import time
 import uuid
 from contextlib import contextmanager
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from native_path import bash
+
 LIMIT = 4
 DEADLINE = None  # Optional outer budget for a batch of inventory checks.
 HELP = "job:ID, session:ID, merged:BRANCH, tag:NAME, date:ISO or idle:DAYS"
@@ -400,7 +403,7 @@ def job_end(home, owner, record=None, *, archive=False, skip_trim=False):
         return False, "job " + word
     # Keep terminal words in job_state.sh, including done? and permission-blocked.
     script = Path(__file__).with_name("job_state.sh").as_posix()
-    result = subprocess.run(["bash", "--noprofile", "--norc", "-c",
+    result = subprocess.run([bash(), "--noprofile", "--norc", "-c",
                              '. "$1" && _osrc_job_ended "$2"', "disk", script, word],
                             env={k: os.environ[k] for k in ("PATH", "SYSTEMROOT") if k in os.environ},
                             timeout=remaining())

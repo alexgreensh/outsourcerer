@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import loop_guard as guard
 import team_mail as mail
 from loop_guard import require
+from native_path import bash
 
 LEASE = 15
 LIVE = ("reserved", "running")
@@ -400,7 +401,7 @@ def report(jd, owner, args):
     script = Path(__file__).resolve().parents[1] / "outsourcerer.sh"
     # Pass question fields directly to the report parser, never to global launch flags.
     run = 'OSRC_SOURCED=1 . "$0" && cmd_hub_report "$@"'
-    proc = subprocess.run(["bash", "-c", run, str(script), *args], env=env,
+    proc = subprocess.run([bash(), "-c", run, str(script), *args], env=env,
                           capture_output=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=10)
     require(proc.returncode == 0, proc.stderr.strip() or "cannot send question to Mission Control")
     print(proc.stdout, end="")

@@ -30,6 +30,7 @@ echo x > src/a/x
 git add .
 git commit -qm change
 odd=$'-space "é\nend'
+case "$(uname -s)" in MINGW*|MSYS*) odd='-space é end' ;; esac   # Windows names hold no quote or newline
 touch -- "$odd"
 cmd_choice add --choice UTC --why zones --undo yes --rejected local --revisit daylight
 if cmd_choice add --choice bad --undo yes --revisit "$(printf '%0501d' 0)"; then exit 1; fi

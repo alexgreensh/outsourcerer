@@ -19,6 +19,7 @@ if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from hub_life import norm, question, questions, state
+from native_path import bash
 
 RECENT = 300
 FILLER = set("a an the this that these those is are be do does did can could should shall would will may i we you me us "
@@ -159,7 +160,7 @@ _RULES_PY="$1/rules.py"
 words="$(cat)" || exit 1
 _rules_scan "$words"
 '''
-    result = subprocess.run(["bash", "-c", script, "hub", str(Path(__file__).resolve().parent)],
+    result = subprocess.run([bash(), "-c", script, "hub", str(Path(__file__).resolve().parent)],
                             input=text.encode(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
     if result.returncode:
         raise ValueError("Possible secret. Answer not saved.")
