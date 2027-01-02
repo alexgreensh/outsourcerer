@@ -1,7 +1,7 @@
 """Worker decisions, with exact review snapshots in the existing rules database."""
-import functools
 import argparse
 from contextlib import nullcontext
+import functools
 import hashlib
 import json
 import os
@@ -350,12 +350,23 @@ def digest(value):
 
 def home_of(db):
     """Each project name on file and its repository. 0.26.0 filed a choice under the checkout it was made in."""
-    return {row[0]: repository(row[0]) for row in db.execute("SELECT DISTINCT scope FROM choices")}
+    names = {row[0] for row in db.execute("SELECT DISTINCT scope FROM choices")}
+    homes = {}
+    for name in names:
+        found = checkouts(name)
+        if found[0] != name:
+            homes[name] = found[0]
+        # Git still lists a deleted checkout, which cannot speak for itself.
+        homes.update((old, found[0]) for old in found[1:] if old in names and not os.path.isdir(old))
+    return {**{name: name for name in names}, **homes}
 
 
 @functools.lru_cache(maxsize=None)
-def repository(name):
-    return history.project(Path(name)) if os.path.isdir(name) else name
+def checkouts(name):
+    path = Path(name)
+    if os.path.isdir(name):
+        return history.checkouts(path)
+    return [str(history.outside(path)) if path.is_absolute() else name]
 
 
 def snapshot(db, repo):

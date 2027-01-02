@@ -1591,6 +1591,9 @@ keeps the question open for another poll.
 | awaiting | Peer tries to reply before reading, question stays open | awaiting | `_ol_check_unread_peer` |
 | unread | Peek, cancel wait, failed output or crash before marking, may repeat | unread | `_ol_inbox_drain` |
 | unread | Preview once per message per worker every 600 seconds, inspect after exit or quote in a retry or resume | unread | `_ol_mail_render` |
+| unread | Team worker, detached helper, nested job, or a hidden process list outside the job's own folder. Show nothing | unread | `_ol_worker_preview` |
+| unread | Read-only mailbox keeps the shown record in temp. Without either, or with a record owned by someone else, the preview repeats | unread | `shown_record` |
+| unread | Another command from the same worker holds the record. Show nothing, the next command tries again | unread | `preview_lock` |
 | unread | Save high water mark after printing | read | `_ol_read_set` |
 | read | Resume with missing or damaged cursor | unread | `_ol_read_get` |
 | read | Second reader sees saved cursor | read | `_ol_inbox_drain` |
@@ -2014,8 +2017,9 @@ and publication. Review tokens cover the open IDs through a fixed database row.
 | unknown | Final import records up to 200 paths changed since the worker base, including uncommitted files | recorded | `save_files` |
 | unknown | No worktree or base. Look up paths in touches | unknown | `matches` |
 | recorded | Later imports keep the original paths | recorded | `save_files` |
+| unknown | Landing starts while the exit import is saving. Wait for it, then keep its paths | recorded | `save_files` |
 
-Lookup is read only. Withdrawn choices stay hidden. Flags come first.
+Lookup and listing never change which repository a choice is filed under. Withdrawn choices stay hidden. Flags come first.
 An unreadable history adds a note to the brief and the worker can start.
 After the last gate, merge, PR and crew use the same approved snapshot.
 They omit withdrawn and flagged choices and warn when skipping possible secrets.

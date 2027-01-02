@@ -158,6 +158,12 @@ class History(unittest.TestCase):
         view = json.loads(subprocess.check_output([sys.executable, str(tool), str(state), "list", "{}", "--json",
                                                    "--repo", str(self.root)], env=env, stdin=subprocess.DEVNULL))
         blocking(side)
+        # The side checkout is gone and the repository has a choice of its own.
+        with sqlite3.connect(state / "rules.sqlite") as db:
+            db.execute("INSERT INTO choices VALUES(?,?,?,?,?)",
+                       ("main", str(self.root), "open", 1, json.dumps(data)))
+        shutil.rmtree(side)
+        self.assertEqual(sorted(blocking(self.root)), ["main", "old"])
         self.assertEqual(json.loads(json.dumps(view["token"])).count("."), 2)
         shown = subprocess.check_output([sys.executable, "-c", "import sys,sqlite3; sys.path.insert(0,sys.argv[1]);"
             "sys.argv=['x',sys.argv[2],sys.argv[3]]; import choices as c;"
