@@ -5,7 +5,7 @@
 # is gone nothing links it to the job. So the supervisor writes down the job's processes while they can
 # still be traced, in <job-dir>/children, one "pid|start time in UTC|name" per line. Empty means none.
 #
-#   traced      _osrc_strays_note, every supervisor poll: only processes alive now stay in the file
+#   traced      _osrc_strays_note, every supervisor poll and once at the end: only processes alive now stay in the file
 #   left behind the job ended and a traced process still runs with the same start time
 #   stopped     `cancel <id> --strays`, the only thing that stops one: a worker may have been asked to
 #               leave a server running, so the end of the job never does
@@ -29,12 +29,13 @@ _osrc_strays_ps() { ( export LC_ALL=C TZ=UTC0; ps -axww -o pid=,ppid=,pgid=,stat
 # _osrc_strays_awk <mode> <job-dir> [root-pid]: reads _osrc_strays_ps. rc 2 when it was empty, 4 when nothing was
 # found but the job's own supervisor still runs.
 #   trace: the job's live processes, from its main process, its group and the record. The main process counts
-#          only with the start time written at launch, since its number can be reused within one poll.
+#          only with the start time written at launch, since its number can be reused within one poll. Once it is
+#          gone, a group without a leader is still the job's: its number is not reused while anyone is in it.
 #   left:  the recorded ones and everything below them. others: the same without the caller, its parents and its helpers.
 _osrc_strays_awk() {
   local group born; group="$(cat "$2/pgid" 2>/dev/null)" || group=""
   born="$(cat "$2/pid_start.utc" 2>/dev/null)" || born=""
-  LC_ALL=C _strays_self="${SCRIPT_PATH:-}" awk -v mode="$1" -v root="${3:-}" -v group="$group" -v born="$born" -v me="$$" -v id="${2##*/}" -v known="$2/children" '
+  LC_ALL=C awk -v mode="$1" -v root="${3:-}" -v group="$group" -v born="$born" -v me="$$" -v id="${2##*/}" -v known="$2/children" '
     BEGIN { while ((getline line < known) > 0) { split(line, f, "|"); rec[f[1] "|" f[2]] = 1 } }
     $9 ~ /^[0-9][0-9][0-9][0-9]$/ {
       p = $1; parent[p] = $2; kids[$2] = kids[$2] " " p; pgid[p] = $3; order[++n] = p
@@ -52,9 +53,11 @@ _osrc_strays_awk() {
     }
     function word() { match(args " ", / /); w = substr(args, 1, RSTART - 1); args = substr(args, RSTART + 1); sub(/^ +/, "", args); return w }
     # The name of the script or program a line runs, with what follows it in args. "" for code given with -c or -m.
-    function program(   i, at, sh, py, self, home) {
+    function program(   i, at, sh, py) {
       args = $0; for (i = 1; i <= 9; i++) sub(/^ *[^ ]+/, "", args); sub(/^ +/, "", args); args = substr(args, 1, 4000)
-      sh = ($10 ~ /(^|\/|-)(ba|da|z|k)?sh[-0-9.]*$/); py = ($10 ~ /(^|\/)[Pp]ython[0-9.]*$/)
+      at = ENVIRON["HOME"]; if (at != "" && index(args, at "/") == 1) args = substr(args, length(at) + 1)   # it can hold spaces
+      at = args; sub(/ .*/, "", at)
+      sh = (at ~ /(^|\/|-)(ba|da|z|k)?sh[-0-9.]*$/); py = (at ~ /(^|\/)[Pp]ython[0-9.]*$/)
       if (sh || py) {
         word()
         while (args ~ /^[-+]/) {
@@ -62,9 +65,11 @@ _osrc_strays_awk() {
           if (w ~ (py ? "^-[WX]$" : "^[-+][oO]$")) word()
         }
       }
-      self = ENVIRON["_strays_self"]; home = ENVIRON["HOME"]   # either may hold spaces
-      if (self != "" && index(args, self " ") == 1) args = "outsourcerer.sh" substr(args, length(self) + 1)
-      else if (home != "" && index(args, home "/") == 1) args = substr(args, length(home) + 1)
+      # An install folder can hold spaces. Another option, path or script before our name means it is only an argument.
+      if ((sh || py) && match(args, /\/(outsourcerer(\.sh)?|hub_server\.py|team_guard\.py)( |$)/)) {
+        at = substr(args, 1, RSTART - 1)
+        if (at ~ /^(\/[^ ]*( ([^\/ -][^ ]*|-))*)?$/ && at !~ /\.[a-z]+ /) args = substr(args, RSTART + 1)
+      }
       at = word(); sub(/.*\//, "", at)
       if (at ~ /^outsourcerer/ && args ~ /^--osrc-pinned-route /) { word(); word(); word() }
       return at
@@ -76,8 +81,9 @@ _osrc_strays_awk() {
       alive = (mode == "trace" && root != "" && (root in parent) && born != "" && start[root] == born)
       for (i = 1; i <= n; i++) { p = order[i]; if (mux[p] || service[p] || (own[p] && pgid[p] != group && !(pgid[p] in team) && !((p "|" start[p]) in rec))) share(p) }
       for (at = 1; at <= many; at++) { m = split(kids[line_up[at]], f, " "); for (i = 1; i <= m; i++) share(f[i]) }
+      grouped = (group != "" && (alive || (mode == "trace" && root != "" && !(root in parent) && !(group in parent))))
       if (alive) { job[root] = 1; todo[++last] = root }
-      for (i = 1; i <= n; i++) { p = order[i]; if (((p "|" start[p]) in rec) || (alive && group != "" && pgid[p] == group)) add(p) }
+      for (i = 1; i <= n; i++) { p = order[i]; if (((p "|" start[p]) in rec) || (grouped && pgid[p] == group)) add(p) }
       for (at = 1; at <= last; at++) { m = split(kids[todo[at]], f, " "); for (i = 1; i <= m; i++) add(f[i]) }
       for (p = me; mode == "others" && (p in parent) && !(p in mine); p = parent[p]) mine[p] = 1
       if (mode == "others") { below[1] = me; end = 1 }
@@ -121,7 +127,7 @@ _osrc_strays_left() {
     [ -z "$rows" ] || break
     _osrc_job_ended "$st" || return 1
     new="$(mktemp "$1/children.XXXXXX" 2>/dev/null)" || return 2
-    { printf '%s\n' "$seen" > "$new" && touch -r "$1/status" "$new" "$1/children" && mv -f "$new" "$1/children.none"; } 2>/dev/null || { rm -f "$new"; return 2; }
+    { printf '%s\n' "$seen" > "$new" && touch -r "$1/status" "$new" "$1/children" && mv -f "$new" "$1/children.none" && touch -r "$1/status" "$1"; } 2>/dev/null || { rm -f "$new"; return 2; }
   done
   [ -n "$rows" ] || return 2
   ! _osrc_job_ended "$st" || _osrc_strays_add "$1" "$rows"

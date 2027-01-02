@@ -103,6 +103,16 @@ def inspect(path, info, *, worktree=False, job=False):
     return newest, entries
 
 
+def left_running(job):
+    """lib/strays.sh: the record is open while it differs from the copy saved when nothing in it ran."""
+    def read(name):
+        try:
+            return (job / name).read_bytes()
+        except FileNotFoundError:
+            return b""
+    return read("children") not in (b"", read("children.none"))
+
+
 def checked(home, action, raw, token, age="0"):
     expected = json.loads(token)
     if pin(raw) != expected:
@@ -117,6 +127,9 @@ def checked(home, action, raw, token, age="0"):
             raise ValueError("target changed during verification")
         newest, entries = inspect(path, info, worktree=action == "worktree",
                                   job=action == "gc" or path.parent == home / "jobs")
+        # After the inventory: a line added later changes the file, and the removal then refuses it.
+        if action == "gc" and left_running(path):
+            raise ValueError("something the job started may still be running")
         if newest // 10**9 + int(age) > int(time.time()):
             raise ValueError("recently changed")
 

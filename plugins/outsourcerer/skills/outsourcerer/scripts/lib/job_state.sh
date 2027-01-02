@@ -84,7 +84,7 @@ _osrc_start_utc() { ( export TZ=UTC0; _pid_start_identity "$1" 2>/dev/null ) > "
 # It counts only as the last thing the job said: our own lines and more events may follow it, other text may not.
 # So a failed try before a plain-text retry, or an example a text-only worker printed, is never taken for the answer.
 _osrc_cc_answer() {
-  jq -nRr 'reduce inputs as $l (null; [$l | fromjson? | objects] as $o
+  jq -nRr 'reduce inputs as $l (null; [$l | fromjson? | objects | select(.type | type == "string")] as $o
     | if $o != [] then (if $o[0].type == "result" then $o[0].result else . end)
       elif ($l | test("^(>>> |\\[(keycard|outsourcerer)\\]|\\s*$)")) then . else null end) // empty' "$1" 2>/dev/null
 }

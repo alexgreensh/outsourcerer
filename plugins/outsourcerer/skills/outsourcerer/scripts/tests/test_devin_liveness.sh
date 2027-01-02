@@ -246,10 +246,12 @@ jdw="$TMP/jobs/job-working"; mkdir -p "$jdw"; cp "$jdu/meta.json" "$jdw/meta.jso
 sed 's/seq 1 25/seq 1 12/; s/^done$//; s/ >> "$log"; done$/ >> "$log"; echo "$(date -u +%Y-%m-%dT%H:%M:%S.000000Z)  INFO session_db: Saved 1 message nodes" >> "$log"; done/' "$TMP/silent_upkeep.sh" > "$TMP/working.sh"
 echo 'echo "all finished"; echo "OSRC::DONE ok"' >> "$TMP/working.sh"
 ( OSRC_CPU_LIVENESS=0 OSRC_NOINIT_SECS=30 OSRC_POLL=1 _supervise "$jdw" 2 6 60 -- bash "$TMP/working.sh" >/dev/null 2>&1; echo $? > "$jdw/rc" ) & working=$!
-# The same silence with real CPU work, resumed just before the stall kill: it must live.
+# The same silence, but the job starts computing one second before the check that would stop it: it must live.
 jdb="$TMP/jobs/job-busy"; mkdir -p "$jdb"; cp "$jdu/meta.json" "$jdb/meta.json"
-printf 'sleep 16; echo "all finished"; echo "OSRC::DONE ok"\n' > "$TMP/busy.sh"
-( began="$(date +%s)"; _tree_cpu_centis() { local n=$(( $(date +%s) - began - 7 )); [ "$n" -gt 0 ] || n=0; echo $((n * 50)); }
+printf 'sleep 20; echo "all finished"; echo "OSRC::DONE ok"\n' > "$TMP/busy.sh"
+( _tree_cpu_centis() {   # runs inside the supervisor, so it sees that check coming
+    [ -f "$jdb/began" ] || { [ "$idle" -ge "$kill_after" ] && [ $((now - _cpu_at)) -ge 4 ] && echo $((now - 1)) > "$jdb/began"; }
+    if [ -f "$jdb/began" ]; then echo $(( (now - $(cat "$jdb/began")) * 6 )); else echo 0; fi; }
   OSRC_NOINIT_SECS=30 OSRC_POLL=1 _supervise "$jdb" 2 8 60 -- bash "$TMP/busy.sh" >/dev/null 2>&1; echo $? > "$jdb/rc" ) & busy=$!
 # The stuck one also burns a little CPU, about 1% of a core here.
 ( _tree_cpu_centis() { date +%s; }
@@ -257,8 +259,8 @@ printf 'sleep 16; echo "all finished"; echo "OSRC::DONE ok"\n' > "$TMP/busy.sh"
 rc_up=$?
 [ "$rc_up" = 125 ] && ok "a hung job whose log only shows upkeep is stall-killed (rc=125)" \
                    || bad "upkeep lines kept a hung job alive (rc=$rc_up)"
-wait "$working"; wait "$busy"
-[ "$(cat "$jdb/rc"):$(cat "$jdb/status")" = 0:done ] && ok "a silent job that is really computing lives" \
+wait "$working" $busy
+[ -f "$jdb/began" ] && [ "$(cat "$jdb/rc"):$(cat "$jdb/status")" = 0:done ] && ok "a silent job that just started computing lives" \
                    || bad "a computing job was stall-killed (rc=$(cat "$jdb/rc"))"
 [ "$(cat "$jdw/rc"):$(cat "$jdw/status")" = 0:done ] && grep -q 'Saved 1' "$DLOGS"/devin_20260722-333333_*.log && ok "the same job with real log lines lives" \
                    || bad "a working job was stall-killed (rc=$(cat "$jdw/rc"))"
@@ -368,18 +370,19 @@ OSRC_NOWRITE_WARN=3 OSRC_NOWRITE_KILL=3 OSRC_NOINIT_SECS=3 OSRC_POLL=1 \
   || bad "warm log disabled the no-write guard (reason=$(cat "$jd8/reason" 2>/dev/null))"
 
 # SLOW WRITER: the no-init check must measure age AFTER the push, not against the previous
-# poll's mtime — a delegate whose log advances every 2s inside a 3s window is alive.
+# poll's mtime — a delegate whose log advances every 2s inside a 5s window is alive.
+# One poll is as long as the window, so the old way fails at the first poll; the right way has 3s to spare.
 jd9="$TMP/jobs/job-slow-writer"; mkdir -p "$jd9"
 printf '{"verb":"explore","lane":"dv","cwd":"%s"}\n' "$WORK" > "$jd9/meta.json"
 cat > "$TMP/slow_writer.sh" <<EOF
 #!/usr/bin/env bash
-for i in \$(seq 1 5); do touch "$DLOGS/devin_20260722-666666_\$\$.log"; sleep 2; done
+for i in \$(seq 1 6); do touch "$DLOGS/devin_20260722-666666_\$\$.log"; sleep 2; done
 EOF
 chmod +x "$TMP/slow_writer.sh"
-OSRC_NOINIT_SECS=3 OSRC_POLL=1 _supervise "$jd9" 30 45 60 -- bash "$TMP/slow_writer.sh" >/dev/null 2>&1
+OSRC_NOINIT_SECS=5 OSRC_POLL=5 _supervise "$jd9" 30 45 60 -- bash "$TMP/slow_writer.sh" >/dev/null 2>&1
 rc_sw=$?
 if grep -aq '^no-init' "$jd9/reason" 2>/dev/null; then
-  bad "a 2s-cadence devin log was killed by no-init inside a 3s window (rc=$rc_sw)"
+  bad "a 2s-cadence devin log was killed by no-init inside a 5s window (rc=$rc_sw)"
 else
   ok "devin log advancing every 2s keeps no-init off (rc=$rc_sw)"
 fi

@@ -196,10 +196,12 @@ _supervise_run() {
   if _osrc_cancel_wins "$jd"; then return 130; fi   # the limits above take time: never start a worker that was canceled
   local _mon=0; case "$-" in *m*) _mon=1 ;; esac
   [ "$_mon" = 1 ] || set -m
-  _ran=1
+  _ran=1; rm -f "$jd/pgid" 2>/dev/null   # an earlier run's group is not this one's
   ( OSRC_JOB_DIR="$jd" OSRC_WORKER_ID="${jd##*/}" exec "$@" </dev/null >> "$jd/out.log" 2>&1 ) &
   local pid=$! _pgid="" _shell_pgid=""
   _pgid="$(ps -o pgid= -p "$pid" 2>/dev/null | tr -d ' ')"
+  # Already over? Under job control its group has its own number, and whoever it started is still in it.
+  [ -n "$_pgid" ] || ! ps -axo pgid= 2>/dev/null | tr -d ' ' | grep -x "$pid" >/dev/null || _pgid="$pid"
   [ "$_mon" = 1 ] || set +m
   case "$_pgid" in ''|*[!0-9]*) _pgid="" ;; esac
   _shell_pgid="$(ps -o pgid= -p "$$" 2>/dev/null | tr -d ' ')"
@@ -284,7 +286,7 @@ _supervise_run() {
   # and parked cloud lanes can leave the child alive forever with only our disclosure header in the
   # log. Give initialization its own short, lane-agnostic deadline; after any real delegate output,
   # this arm is permanently disarmed and the existing stall/false-stall logic remains authoritative.
-  local noinit="${OSRC_NOINIT_SECS:-150}" initialized=0 qt0="$t0" ni0="$t0" ni_start="$t0" ni_cap dp_seen=0 _dp _dd _ni_last_cpu="" _last_cpu="" _cpu_at=0
+  local noinit="${OSRC_NOINIT_SECS:-150}" initialized=0 qt0="$t0" ni0="$t0" ni_start="$t0" ni_cap dp_seen=0 _dp _dd _ni_last_cpu="" _last_cpu="" _cpu_at=0 _cpu_prev="" _cpu_prev_at=0
   case "$noinit" in ''|*[!0-9]*|??????????*) noinit=150 ;; *) noinit=$((10#$noinit)) ;; esac
   while kill -0 "$pid" 2>/dev/null; do
     # PID-reuse guard: verify the process is still ours.
@@ -309,7 +311,7 @@ _supervise_run() {
     now=$(date +%s)
     # Time frozen by the disk policy (lib/disk_policy.sh) is not the job's: shift every clock past it.
     _dp="$(_osrc_disk_paused_secs "$jd" 2>/dev/null)"; case "$_dp" in ''|*[!0-9]*) _dp=0 ;; esac
-    [ "$_dp" -gt "$dp_seen" ] && { _dd=$(( _dp - dp_seen )); dp_seen=$_dp; t0=$((t0+_dd)); qt0=$((qt0+_dd)); ni0=$((ni0+_dd)); ni_start=$((ni_start+_dd)); last_change=$((last_change+_dd)); }
+    [ "$_dp" -gt "$dp_seen" ] && { _dd=$(( _dp - dp_seen )); dp_seen=$_dp; t0=$((t0+_dd)); qt0=$((qt0+_dd)); ni0=$((ni0+_dd)); ni_start=$((ni_start+_dd)); last_change=$((last_change+_dd)); _cpu_at=$((_cpu_at+_dd)); _cpu_prev_at=$((_cpu_prev_at+_dd)); }
     size=$(wc -c < "$jd/out.log" 2>/dev/null || echo 0)
     # L7 add-on: per-lane usage cap on every supervise poll. A lane that crosses its cap gets ONE
     # EVENT limit + wrap-up NEXT (deduped per job+spec inside _osrc_cap_poll); the job is never
@@ -561,17 +563,21 @@ _supervise_run() {
     # (issue #48). A delegate tree still burning CPU is working; a wedged one waiting on a dead
     # socket burns none. The hard cap still bounds a process that spins forever.
     # OSRC_CPU_LIVENESS=0 disables.
-    local _cpu_wait=0 _cpu_span
+    local _cpu_wait=0 _cpu_span _cpu_now=""
     if [ "$idle" -ge "$warn" ] && [ "${OSRC_CPU_LIVENESS:-1}" = "1" ]; then
       local _cpu _cpu_min="${OSRC_CPU_LIVENESS_MIN:-5}"; _cpu="$(_tree_cpu_centis "$pid")"
       # A stuck Devin still ticks (about 0.1% of a core) and Linux counts CPU in whole seconds, so one poll proves
       # nothing there. It has to use 2.5% of a core over a full minute (half the stall window when that is shorter),
-      # and the stall kill waits for that minute: work that only just resumed is in it.
+      # and the stall kill waits for that minute, or for the next one when the last poll alone shows work.
       if [ "$_jlane" = dv ] && [ -z "${OSRC_CPU_LIVENESS_MIN:-}" ] && [ -n "$_cpu" ]; then
         _cpu_span=$((kill_after / 2)); [ "$_cpu_span" -le 60 ] || _cpu_span=60
+        _cpu_now="$_cpu"
         if [ -z "$_last_cpu" ]; then _cpu_wait=1
         elif [ $((now - _cpu_at)) -lt "$_cpu_span" ]; then _cpu=""; _cpu_wait=1
-        else _cpu_min=$(( (now - _cpu_at) * 5 / 2 )); fi
+        else
+          _cpu_min=$(( (now - _cpu_at) * 5 / 2 ))
+          [ -z "$_cpu_prev" ] || [ "$_cpu" -le $(( _cpu_prev + (now - _cpu_prev_at) * 5 / 2 )) ] || _cpu_wait=1
+        fi
       fi
       # Non-agy lanes compare against the previous poll, so a delegate must burn more than
       # OSRC_CPU_LIVENESS_MIN within one poll to count as alive; a keepalive timer ticking slowly
@@ -587,6 +593,7 @@ _supervise_run() {
       fi
     elif [ "$_jlane" = dv ]; then _last_cpu=""   # each quiet spell is measured from its own start
     fi
+    _cpu_prev="$_cpu_now"; _cpu_prev_at=$now
     if [ "$idle" -ge "$kill_after" ] && [ "$_cpu_wait" = 0 ]; then
       # A job that never emitted ANYTHING past the launch banner is a different failure from one that
       # produced work and then went quiet, and it has a different fix. The usual cause is a prompt that
@@ -612,6 +619,7 @@ _supervise_run() {
       echo "[outsourcerer] WARN job $(basename "$jd"): no output for ${idle}s (kill at ${kill_after}s)" >&2
     fi
   done
+  _osrc_strays_note "$jd" "$pid"   # a job can start something and end before the first check
   local rc=0
   wait "$pid" || rc=$?
   if [ -f "$jd/team.json" ] && [ -s "$jd/lead.exit" ]; then rc="$(cat "$jd/lead.exit")"; fi
