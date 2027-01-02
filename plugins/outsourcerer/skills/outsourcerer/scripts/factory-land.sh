@@ -636,6 +636,7 @@ _land_run() {
     [ -f "$wj" ] || die "land: job $jid did not run in its own worktree, so there is no branch to land (launch it with --worktree)"
     title="$(_fl_jq -r '.task_summary // .task // ""' "$OSRC_JOBS/$jid/meta.json" 2>/dev/null | head -1 | cut -c1-72)"
   fi
+  _choice_unread "$jid" notice >&2
   if [ -n "$jid" ] && ! _factory_job_ok "$jid"; then
     die "land: not landing. $(_factory_job_wait_reason "$jid")"
   fi
@@ -820,8 +821,9 @@ _land_run() {
   git -C "$root" -c "core.hooksPath=$nohooks" worktree add -q --detach "$_LAND_IWT" "$before" >/dev/null 2>&1 \
     || { _LAND_IWT=""; rm -f "$OSRC_HOME/land/active/$lid"; die "land: could not create a scratch worktree to merge in (under $root/.outsourcerer/worktrees)"; }
   local -a gc=(-c "core.hooksPath=$nohooks" -c commit.gpgsign=false)
+  local -a commit_opts=(-c commit.gpgsign=false)
   if [ -z "$(git -C "$root" config user.email 2>/dev/null)" ]; then
-    gc+=(-c user.name=outsourcerer -c user.email=outsourcerer@users.noreply.github.com)
+    commit_opts+=(-c user.name=outsourcerer -c user.email=outsourcerer@users.noreply.github.com); gc+=("${commit_opts[@]}")
   fi
   local rec_evf="$evf"; [ "$dry" = 1 ] && rec_evf="$out_dir/evidence.json"
   local mlog="$out_dir/land-merge.log"; mkdir -p "$out_dir" 2>/dev/null
@@ -906,7 +908,12 @@ _land_run() {
   fi
 
   # ---- 5b. --pr: push the verified head to its branch and open a PR (explicit opt-in only) ----
-  _choice_gate "$plan" "$tid" "$jid" || exit 1
+  local reasons
+  reasons="$(_choices reasons '{}' "$plan" "$tid" "$jid")" || exit 1
+  if [ -n "$reasons" ] && [ "$pr" != 1 ]; then
+    # Reuse the verified tree even if the check left staged files.
+    merged="$(git -C "$_LAND_IWT" "${commit_opts[@]}" commit-tree "$merged^{tree}" -p "$before" -p "$head" -m "$msg" -m "$reasons")" || exit 1
+  fi
   if [ "$pr" = 1 ]; then
     have gh || die "land --pr needs the GitHub CLI (gh); install it, or land without --pr"
     [ -n "$branch" ] || die "land --pr: no branch name is on record to push"
@@ -917,6 +924,7 @@ _land_run() {
     local body url
     body="$(printf 'Landed by outsourcerer.\n\n- work: %s\n- head: %s\n- %s (merged against %s at %s)\n' "$label" "$head" "$cnote" "$into" "${before:0:12}")"
     [ "$mode" = task ] && _land_scope_current
+    [ -z "$reasons" ] || body="$body"$'\n\n'"$reasons"
     url="$(cd "$root" && gh pr create --base "$into" --head "$branch" --title "$msg" --body "$body" 2>&1)" \
       || die "land --pr: gh could not open the pull request: $(printf '%s' "$url" | tail -1)"
     url="$(printf '%s\n' "$url" | grep -Eo 'https?://[^[:space:]]+' | tail -1)"

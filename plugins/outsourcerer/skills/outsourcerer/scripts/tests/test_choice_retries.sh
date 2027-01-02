@@ -59,6 +59,9 @@ cmd_choice review --seen "$(jq -er .token view)" --flag "$flagged" Check --flag 
 cmd_choice resolve "$resolved" --said confirmed
 mv withdraw-* "$OSRC_JOBS/y/choice-inbox/"
 _choice_gate p t1 y || failed withdrawal
+message="$(_choices reasons '{}' p t1 y)"
+case "$message" in *"decision: Export"*) ;; *) failed resolved_reason ;; esac
+case "$message" in *"decision: Index"*|*"decision: Resume"*) failed hidden_reason ;; esac
 cmd_choice list --json | jq -e --arg id "$id" --arg f "$flagged" --arg r "$resolved" '
   any(.history[]; .id==$id and .state=="reviewed") and .blocking==[] and
   any(.flagged[]; .id==$f and .flag=="Check") and

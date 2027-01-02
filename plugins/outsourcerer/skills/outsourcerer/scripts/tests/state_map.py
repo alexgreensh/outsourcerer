@@ -117,6 +117,7 @@ WRITES = {
     "mistakes": r'(?:\["status"\] = "|setdefault\("status", "|update\(status=")' + WORD + r'"',
     "decision_memory": r'\bstate = "' + WORD + r'"',
     "choices": r'\bstate = "' + WORD + r'"',
+    "choice_files": r'(?P<recorded>dict\(data, files=files\))',
     "review": JSON_STATE + r'|\bstate:"(queued)"',
     "sent": JSON_STATE + r'|(?P<local>_bg_on="")',
     "hosted": JSON_STATE + r'|_mhost_end "\$id" ' + WORD,
@@ -243,6 +244,8 @@ def check(doc, scripts):
         required = {
             "task": [("done", "done", "_review_revisions"), ("failed", "done", "_review_force_done")],
             "landing": [("land_intent", "pending", "recover_sync")],
+            "inbox": [("unread", "unread", "_choice_unread")],
+            "choice_files": [("unknown", "recorded", "save_files")],
             "lane": [("live", "live", "_osrc_lane_evidence_error")],
             "account_reserve": [("protected", "protected", "_osrc_account_rank")],
             "registry": [(s, s, "_osrc_session_relaunch_gated") for s in ("started", "running", "advisory")],

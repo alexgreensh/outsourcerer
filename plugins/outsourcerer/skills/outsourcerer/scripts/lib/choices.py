@@ -13,6 +13,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import rules
+import choice_history as history
 from budget_store import locked
 from choice_inbox import Refusal, claim, enqueue, load_request, publish, read_bytes, requests
 
@@ -115,7 +116,7 @@ def identity(job, cwd=None):
     if cwd is not None and running_owner(cwd, job).resolve() != job.resolve():
         raise Refusal("This directory does not belong to the running job.")
     plan, task = task_ref(job)
-    scope = rules.scope({"plan": plan}) if plan else str(root).rsplit("/.outsourcerer/worktrees/", 1)[0]
+    scope = history.project(Path(rules.scope({"plan": plan})) if plan else root)
     model = meta.get("model") or ""
     if any(not isinstance(v, str) or len(v) > 500 for v in (job.name, plan, task, scope, model)):
         raise Refusal("Invalid job metadata.")
@@ -182,7 +183,8 @@ def gate(plan, task, job):
         raise Refusal("Choice history missing. Restore rules.sqlite before landing.")
     with rules.database() as db:
         db.execute("BEGIN")
-        for cid in ids:
+        accepted = []
+        for cid in sorted(ids):
             row = db.execute("SELECT state,data FROM choices WHERE id=?", (cid,)).fetchone()
             if not row:
                 raise Refusal("Incomplete choice history. Restore rules.sqlite before landing.")
@@ -196,6 +198,9 @@ def gate(plan, task, job):
             if data["undo"] != "yes" and not (state in ("reviewed", "resolved") and data["reviewed_at"]):
                 raise Refusal("Landing blocked. A person must review or resolve " + ascii(cid) +
                               ". Run outsourcerer choice list --since-review.")
+            if state not in ("withdrawn", "flagged"):
+                accepted.append(data)
+    return accepted
 
 
 def schema(db):
@@ -286,9 +291,13 @@ def ingest(job, final):
                             raise Refusal("Invalid choice witness.")
             path.unlink()
 
+        if final and witness(job / "choices").is_dir() and rules.database_path().is_file():
+            with rules.database() as db:
+                history.save_files(job, db)
+
 
 ERRORS = (Refusal, OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError,
-          sqlite3.Error, subprocess.TimeoutExpired)
+          sqlite3.Error, subprocess.SubprocessError)
 
 
 def collect(jid="", plan="", task="", final=False, errors=None, repo=None):
@@ -304,7 +313,8 @@ def collect(jid="", plan="", task="", final=False, errors=None, repo=None):
             jobs.add(job.name)
     for name in sorted(jobs, key=lambda name: name != jid):
         job = JOBS / name
-        if not any(os.path.lexists(job / key) for key in ("choice-inbox", "choice-pending", "choice-overflow")):
+        if not (final and (job / "choices").exists()) and not any(
+                os.path.lexists(job / key) for key in ("choice-inbox", "choice-pending", "choice-overflow")):
             continue
         try:
             if job.is_symlink() or job.resolve().parent != JOBS.resolve():
@@ -424,8 +434,19 @@ def main(action, proof, *argv):
             return check_writable_roots(HOME)
         except ValueError as exc:
             raise Refusal(str(exc)) from exc
-    if action == "gate":
-        return gate(*argv)
+    if action in ("gate", "reasons"):
+        accepted = gate(*argv)
+        if action == "reasons" and accepted:
+            return history.reasons(accepted)
+        return
+    if action == "for":
+        if not argv or argv in (("--help",), ("-h",)):
+            return "usage: choice for [--json] [--] PATH [PATH...]"
+        return history.lookup(rules.database_path(), argv)
+    if action == "brief":
+        root = Path(argv[0]).resolve()
+        files = json.load(sys.stdin).get("files", [])
+        return history.brief(history.matches(rules.database_path(), root, files, root))
     if action == "import":
         collect(*argv, final=True)
         return
@@ -443,6 +464,7 @@ def main(action, proof, *argv):
         parser.add_argument("--rejected", action="append", default=[])
         parser.add_argument("--touches", action="append", default=[])
         parser.add_argument("--why", default="")
+        parser.add_argument("--revisit", default="")
         parser.add_argument("--commit")
     elif action == "list":
         parser.add_argument("--repo")
