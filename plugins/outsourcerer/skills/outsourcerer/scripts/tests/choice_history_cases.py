@@ -136,7 +136,7 @@ class History(unittest.TestCase):
         tool = Path(__file__).resolve().parents[1] / "lib" / "choices.py"
 
         def blocking(repo):
-            out = subprocess.check_output([sys.executable, str(tool), "list", "{}", "--json", "--repo", str(repo)],
+            out = subprocess.check_output([sys.executable, str(tool), str(state), "list", "{}", "--json", "--repo", str(repo)],
                                           env=env, stdin=subprocess.DEVNULL)
             return [row["id"] for row in json.loads(out)["blocking"]]
         self.assertEqual(blocking(self.root), [])
