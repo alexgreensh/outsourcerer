@@ -95,6 +95,33 @@ LC_ALL=C ps -o lstart= -p 1 2>/dev/null | sed 's/^[[:space:]]*//;s/[[:space:]]*$
 v="$(rc_of J-reuse)"; kill "$faker" 2>/dev/null; wait "$faker" 2>/dev/null
 [ "$v" = interrupted ] && ok "recycled pid with mismatched start still reconciles interrupted" || bad "pid-reuse job verdict '$v', want interrupted"
 
+# 11. a pid file that exists but is still empty is a launch in progress, not a death
+mkjob J-empty now; : > "$OSRC_HOME/jobs/J-empty/pid"
+v="$(rc_of J-empty)"
+[ "$v" = running ] && ok "an empty pid file on a young job stays running" || bad "an empty pid file read as '$v'"
+
+# 12. both pid files land between the reader's look and its verdict: still running
+mkjob J-late now; sleep 60 & late=$!
+cat_then_land() { # the real cat, then both files land, as if the launch caught up right after the look
+  command cat "$@"; local rc=$?
+  case "${1:-}" in */J-late/supervisor_pid) echo "$late" > "$OSRC_HOME/jobs/J-late/pid"; echo "$late" > "$OSRC_HOME/jobs/J-late/supervisor_pid" ;; esac
+  return "$rc"
+}
+late_check() { ( set --; OSRC_SOURCED=1 . "$SRC" >/dev/null 2>&1; cat() { cat_then_land "$@"; }; _reconcile_status J-late ); }
+v="$(late_check)"; kill "$late" 2>/dev/null; wait "$late" 2>/dev/null
+[ "$v" = running ] && ok "pid files that land during the check do not read as a death" || bad "pid files landing mid-check read as '$v'"
+
+# 13. a real supervised job: the supervisor is on record, whole and alive, by the time anything can read `running`
+mkdir -p "$OSRC_HOME/jobs/J-order"
+( set --; OSRC_SOURCED=1 . "$SRC" >/dev/null 2>&1
+  seen() { [ "$(command cat "$OSRC_HOME/jobs/J-order/status" 2>/dev/null)" = running ] || return 0
+           [ -e "$TMP/order" ] || command cat "$OSRC_HOME/jobs/J-order/supervisor_pid" > "$TMP/order" 2>/dev/null || : > "$TMP/order"; }
+  set -T; trap seen DEBUG
+  OSRC_POLL=1 _supervise "$OSRC_HOME/jobs/J-order" 30 60 60 -- true; trap - DEBUG ) >/dev/null 2>&1
+[ -s "$TMP/order" ] && ok "the supervisor is on record before the job says running" || bad "the job said running with no supervisor on record"
+[ -s "$OSRC_HOME/jobs/J-order/supervisor_pid_start" ] && [ -s "$OSRC_HOME/jobs/J-order/pid" ] && ok "the start time and worker pid are recorded too" || bad "start time or worker pid missing"
+[ -z "$(ls "$OSRC_HOME/jobs/J-order/"*.new 2>/dev/null)" ] && ok "no half-written pid file is left" || bad "a .new pid file was left behind"
+
 echo "----"
 echo "RESULT: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

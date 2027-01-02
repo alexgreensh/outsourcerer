@@ -10678,7 +10678,7 @@ _reconcile_status() {
           [ "$_mrc" != 1 ] && _alive=1
         fi
       fi
-      if [ "$_alive" = "0" ] && [ ! -f "$jd/pid" ] && [ ! -f "$jd/supervisor_pid" ]; then
+      if [ "$_alive" = "0" ] && [ -z "$_jpid" ] && [ -z "$_spid" ]; then   # the values read above: the files can land since
         # LAUNCH WINDOW: run_job writes status=running BEFORE it spawns the delegate and records
         # pid/supervisor_pid, and the delegate can print its first bytes before either pid file
         # lands. A reconcile (status/result/watch, or the heartbeat's read-only _heartbeat_active_work

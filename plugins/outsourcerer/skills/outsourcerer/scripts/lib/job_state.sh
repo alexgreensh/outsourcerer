@@ -64,6 +64,21 @@ _osrc_job_group_left() {
 # in the local zone for versions before 0.20. Write this one first: readers go by <start-file> being there.
 _osrc_start_utc() { ( export TZ=UTC0; _pid_start_identity "$1" 2>/dev/null ) > "$2.utc" 2>/dev/null || :; }
 
+# _osrc_pid_write <pid> <file>: the file appears with the pid already in it, never empty.
+_osrc_pid_write() {
+  { printf '%s\n' "$1" > "$2.new" && mv -f "$2.new" "$2"; } 2>/dev/null || printf '%s\n' "$1" > "$2"
+}
+
+# _osrc_supervisor_record <job-dir>: this process watches the job. If it dies while the worker runs on, no stall
+# or time limit can fire, so readers check it too. The start time is in the C locale, as _pid_start_identity
+# prints it; readers use _pid_start_file_match, which also accepts records from older versions.
+_osrc_supervisor_record() {
+  rm -f "$1/supervisor_pid_start" "$1/supervisor_pid_start.utc" 2>/dev/null   # an earlier run's would call us a stranger
+  _osrc_pid_write "$$" "$1/supervisor_pid"
+  _osrc_start_utc "$$" "$1/supervisor_pid_start"
+  _pid_start_identity "$$" > "$1/supervisor_pid_start" 2>/dev/null || true
+}
+
 # _osrc_job_pid_alive <job-dir> <pid> -> 0 while the job's own process still runs: not a zombie, and not
 # another program that was given the same pid later.
 _osrc_job_pid_alive() {

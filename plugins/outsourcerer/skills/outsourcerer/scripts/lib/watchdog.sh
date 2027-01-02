@@ -141,6 +141,8 @@ _supervise_run() {
   # One cap for the whole machine (lib/job_slots.sh): may wait here, before the clock of this job starts.
   _osrc_slots_wait "$jd" || true
   if _osrc_job_cancel_requested "$jd"; then _osrc_job_mark_canceled "$jd"; echo 130 > "$jd/exit"; return 130; fi
+  # Before `running`, never after: a reader that sees `running` must find a live process on record.
+  _osrc_supervisor_record "$jd"
   echo running > "$jd/status"
   # Launch the delegate as its OWN process-group leader so a wedged descendant that
   # re-parents to PID 1 when its parent dies can still be reached by `kill -- -PGID`.
@@ -204,20 +206,7 @@ _supervise_run() {
   local t0 last_size=0 last_change now size idle age _jcwd="" _idmt=""
   t0=$(date +%s); last_change=$t0
   rm -f "$jd/pid_start" "$jd/pid_start.utc" 2>/dev/null   # an earlier run's start time would call this new process a stranger
-  echo "$pid" > "$jd/pid"
-  # Persist the SUPERVISOR's own pid + start-time too. If this watchdog process is killed
-  # but the delegate it spawned is orphaned and keeps running, none of the stall/timeout/print-mode
-  # guards below can fire — and _status_line's delegate-pid `kill -0` would still report "running".
-  # Recording the supervisor pid lets _status_line detect a dead watchdog over a live orphan.
-  echo "$$" > "$jd/supervisor_pid"
-  # Both start-time files are written under LC_ALL=C in the exact normalized form
-  # _pid_start_identity produces, so every reader agrees regardless of the user's locale
-  # (ps localizes lstart; a plain-locale write vs a C-locale read never matches). Job dirs
-  # written by the previous release (plain-locale records) are still read correctly: the
-  # readers go through _pid_start_file_match, which accepts either rendering of the SAME
-  # live process.
-  _osrc_start_utc "$$" "$jd/supervisor_pid_start"
-  LC_ALL=C ps -o lstart= -p "$$" 2>/dev/null | sed 's/^[[:space:]]*//;s/[[:space:]]*$//;s/[[:space:]][[:space:]]*/ /g' > "$jd/supervisor_pid_start" 2>/dev/null || true
+  _osrc_pid_write "$pid" "$jd/pid"
   # Record start time for PID-reuse detection through the one canonical helper (_pid_start_identity).
   # NO epoch fallback (#60): when the read fails the baseline stays UNKNOWN until the first real lstart
   # latches it in the loop below. An epoch placeholder can never equal a real lstart, so the first poll
