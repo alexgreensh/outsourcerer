@@ -2017,9 +2017,10 @@ and publication. Review tokens cover the open IDs through a fixed database row.
 | unknown | Final import records up to 200 paths changed since the worker base, including uncommitted files | recorded | `save_files` |
 | unknown | No worktree or base. Look up paths in touches | unknown | `matches` |
 | recorded | Later imports keep the original paths | recorded | `save_files` |
-| unknown | Landing starts while the exit import is saving. Wait for it, then keep its paths | recorded | `save_files` |
+| unknown | Landing starts while the exit import is still asking Git. The first one saved wins, the other keeps it | recorded | `save_files` |
 
-Lookup and listing never change which repository a choice is filed under. Withdrawn choices stay hidden. Flags come first.
+Lookup and listing never change which repository a choice is filed under.
+A listing with `--repo` notes its repository, so its review token survives a deleted checkout. Withdrawn choices stay hidden. Flags come first.
 An unreadable history adds a note to the brief and the worker can start.
 After the last gate, merge, PR and crew use the same approved snapshot.
 They omit withdrawn and flagged choices and warn when skipping possible secrets.

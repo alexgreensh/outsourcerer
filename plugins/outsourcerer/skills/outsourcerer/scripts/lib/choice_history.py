@@ -43,23 +43,30 @@ def checkouts(root):
             found = [str(Path(os.fsdecode(line[9:])).resolve())
                      for line in git(root, "worktree", "list", "--porcelain", *flags).split(end)
                      if line.startswith(b"worktree ")]
+        except subprocess.TimeoutExpired:
+            break
         except (OSError, subprocess.SubprocessError):
             continue
         if found:
-            return [found[0], *(p for p in found[1:] if ours(Path(p), Path(found[0])))]
+            home = owner(Path(found[0]))
+            return [found[0], *(p for p in found[1:] if not os.path.exists(p) or owner(Path(p)) == home)]
     return [str(outside(root))]
 
 
-def ours(path, main):
+def owner(path):
     """Git keeps listing a deleted checkout, and another repository may have taken its place."""
     try:
-        if not path.exists():
-            return True
-        owner = os.fsdecode(git(path, "rev-parse", "--git-common-dir")[:-1])
-        return (path / native(owner)).resolve() == (
-            main / native(os.fsdecode(git(main, "rev-parse", "--git-common-dir")[:-1]))).resolve()
+        return (path / native(os.fsdecode(git(path, "rev-parse", "--git-common-dir")[:-1]))).resolve()
     except (OSError, subprocess.SubprocessError):
-        return False
+        return None
+
+
+def filed_under(names):
+    """0.26.0 filed a choice under the checkout it was made in, which may be a job's own worktree."""
+    def check(scope):
+        path = Path(native(scope))
+        return scope in names or path.is_absolute() and str(outside(path.resolve())) in names
+    return check
 
 
 def project(root):
@@ -155,12 +162,11 @@ def matches(database, root, paths, cwd):
     with sqlite3.connect(database.absolute().as_uri() + "?mode=ro", uri=True, timeout=.25) as db:
         if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='choices'").fetchone():
             return []
-        # 0.26.0 filed a choice under the checkout it was made in, not under the main one.
-        scopes = set(checkouts(root))
+        ours = filed_under(checkouts(root))
         rows = db.execute("SELECT id,state,created,data,scope FROM choices WHERE state!='withdrawn' "
                           "ORDER BY created DESC,rowid DESC")
         for cid, state, created, raw, scope in rows:
-            if scope not in scopes:
+            if not ours(scope):
                 continue
             data = json.loads(raw)
             names = list(data.get("files", []))

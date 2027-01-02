@@ -297,6 +297,11 @@ _agy_launch_prepare() {
   AGY_TRUST_FLAGS=()
   AGY_STAGED_HOME=""
   _agy_trust_flags "$PWD" || die "agy launch: failed to build workspace trust settings"
+  # A job keeps its own log: agy explains a refused tool there and nowhere else. Older builds lack the flag.
+  if [ "$scope" = headless ] && [ -n "${OSRC_JOB_DIR:-}" ] && [ -d "$OSRC_JOB_DIR" ] \
+    && _timeout 5 agy --help 2>/dev/null < /dev/null | grep -e --log-file > /dev/null; then
+    ( umask 077; : > "$OSRC_JOB_DIR/agy.log" ) 2>/dev/null && AGY_TRUST_FLAGS+=(--log-file "$OSRC_JOB_DIR/agy.log")
+  fi
 
   local mode="${OSRC_SESSION_MCP:-lean}"
   [ "${OSRC_AGY_USER_CONFIG:-0}" != 1 ] || mode=full
@@ -365,6 +370,15 @@ _session_launch_gm() {
   _agy_launch_prepare session
   SESSION_LAUNCH=(env "${AGY_ENV_ARGS[@]}" "$gveh" ${AGY_TRUST_FLAGS[@]+"${AGY_TRUST_FLAGS[@]}"})
   if [ "$MODEL_EXPLICIT" = "1" ]; then SESSION_LAUNCH+=(--model "$MODEL"); fi
+}
+
+# _agy_refused <job-dir> -> one sentence naming the tool agy refused, or nothing. Headless agy cannot ask
+# anyone, so it refuses the tool, ends the turn without an answer and still exits 0.
+_agy_refused() {
+  local tool
+  [ -f "$1/agy.log" ] && [ ! -L "$1/agy.log" ] || return 0
+  tool="$(sed -n 's/.*soft-denying tool confirmation "\([A-Za-z0-9_.-]\{1,64\}\)".*/\1/p' "$1/agy.log" 2>/dev/null | tail -n 1)"
+  [ -z "$tool" ] || printf 'Gemini asked to use %s, was refused and stopped without an answer. Keep it to files in its folder, or paste what it needs into the brief.\n' "$tool"
 }
 
 # How long `agy -p` waits for its answer. Someone at a terminal gets five minutes; a supervised job has its own

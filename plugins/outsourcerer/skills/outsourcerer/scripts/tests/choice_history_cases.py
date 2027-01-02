@@ -154,22 +154,38 @@ class History(unittest.TestCase):
         for repo in (self.root, side, self.root):
             self.assertEqual(blocking(repo), ["old"])
         self.assertEqual(scopes(), before)
-        # The page a person is reading can still be approved after someone else lists.
+        # A page can still be approved after someone else lists and after the side checkout is deleted.
         view = json.loads(subprocess.check_output([sys.executable, str(tool), str(state), "list", "{}", "--json",
                                                    "--repo", str(self.root)], env=env, stdin=subprocess.DEVNULL))
         blocking(side)
-        # The side checkout is gone and the repository has a choice of its own.
-        with sqlite3.connect(state / "rules.sqlite") as db:
-            db.execute("INSERT INTO choices VALUES(?,?,?,?,?)",
-                       ("main", str(self.root), "open", 1, json.dumps(data)))
         shutil.rmtree(side)
-        self.assertEqual(sorted(blocking(self.root)), ["main", "old"])
-        self.assertEqual(json.loads(json.dumps(view["token"])).count("."), 2)
-        shown = subprocess.check_output([sys.executable, "-c", "import sys,sqlite3; sys.path.insert(0,sys.argv[1]);"
-            "sys.argv=['x',sys.argv[2],sys.argv[3]]; import choices as c;"
-            "e,s,d=sys.argv[2].split('.'); db=sqlite3.connect(sys.argv[1]+'/rules.sqlite');"
-            "print(c.digest(c.shown(db,int(e),s))==d)", str(tool.parent), str(state), view["token"]], env=env, text=True)
-        self.assertEqual(shown.strip(), "True")
+        self.assertEqual(blocking(self.root), ["old"])
+        check = ("import sys; sys.path.insert(0, sys.argv[1]); token = sys.argv[3]; sys.argv = sys.argv[1:3]\n"
+                 "import choices as c\n"
+                 "with c.rules.database() as db:\n"
+                 "    end, scope, ids = token.split('.')\n"
+                 "    print(c.digest(c.shown(db, int(end), scope, c.view(db, token))) == ids)")
+        out = subprocess.check_output([sys.executable, "-c", check, str(tool.parent), str(state), view["token"]],
+                                      env=env, text=True)
+        self.assertEqual(out.strip(), "True")
+
+    def test_job_worktree_scope(self):
+        # 0.26.0 filed choices under the job's own worktree, which cleanup later removes.
+        ours = h.filed_under([str(self.root)])
+        self.assertTrue(ours(str(self.root / ".outsourcerer" / "worktrees" / "gone")))
+        self.assertFalse(ours(str(self.home / "other" / ".outsourcerer" / "worktrees" / "gone")))
+
+    def test_stuck_git(self):
+        def stuck(*args):
+            calls.append(args)
+            raise subprocess.TimeoutExpired("git", 10)
+        calls, real = [], h.git
+        h.git = stuck
+        try:
+            self.assertEqual(h.checkouts(self.root), [str(self.root)])
+        finally:
+            h.git = real
+        self.assertEqual(len(calls), 1)
 
     def test_reused_folder(self):
         # Another repository now lives where a deleted side checkout was.

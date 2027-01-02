@@ -6,6 +6,10 @@
 _ol_arm_preview() {
   local arg
   for arg in "$@"; do
+    # A helper that outlives the worker is not the worker.
+    case "$arg" in __*) unset OSRC_WORKER_ID; return 0 ;; esac
+  done
+  for arg in "$@"; do
     case "$arg" in --json|--json=*|--jsonl|--osrc-*) return 0 ;; esac
   done
   while [ "$#" -gt 0 ]; do
@@ -16,16 +20,15 @@ _ol_arm_preview() {
     esac
   done
   case "${1:-}:${2:-}" in
-    __*) unset OSRC_WORKER_ID; return 0 ;;   # a helper that outlives the worker is not the worker
     hub:export|hub:limits|tap:run|watcher:run|lane:msg-*|lane:inbox|lane:events|supervise:*|stop-guard:*) return 0 ;;
   esac
-  # Last in the exit handler, after every cleanup, and kept when a command adds its own cleanup.
-  # A subshell: no error in here can change how the command ends.
-  case "$_OSRC_CALLER_EXIT" in *_ol_worker_preview*) return 0 ;; esac
-  _OSRC_CALLER_EXIT="${_OSRC_CALLER_EXIT:+$_OSRC_CALLER_EXIT; }( _ol_worker_preview ) >&2 2>/dev/null || true"
+  # The engine's exit handler prints the mail after its own cleanup and before a caller's handler,
+  # which may exit or delete the mailbox. Commands that add their own cleanup keep that handler.
+  _OSRC_WORKER_PREVIEW=1
   case "$(trap -p EXIT)" in
     *_osrc_engine_exit*) ;;
-    *) _OSRC_ARMED_LVL="${BASH_SUBSHELL:-0}"; trap '_osrc_rc=$?; _osrc_engine_exit; exit "$_osrc_rc"' EXIT ;;
+    ''|*with-mcp*) _OSRC_ARMED_LVL="${BASH_SUBSHELL:-0}"; trap '_osrc_rc=$?; _osrc_engine_exit; exit "$_osrc_rc"' EXIT ;;
+    *) _osrc_exit_chain _osrc_engine_exit ;;
   esac
 }
 

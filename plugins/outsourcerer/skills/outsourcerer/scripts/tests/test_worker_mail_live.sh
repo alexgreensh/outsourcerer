@@ -49,4 +49,22 @@ has again && bad "shown twice in ten minutes" || ok "shown once in ten minutes"
 has elsewhere && bad "sealed, outside its own folder, mail still showed" || ok "sealed, outside its own folder: nothing"
 has sealed && ok "a sealed worker sees its mail" || bad "a sealed worker saw nothing: $(head -2 "$TMP/sealed")"
 has sealed-again && bad "sealed: shown twice" || ok "sealed: shown once in ten minutes"
+# Every engine has its own launch path, and one of them once dropped the worker's name.
+cat > "$HOME/.local/bin/codex" <<'C'
+#!/bin/bash
+case "$1" in exec|-*) ;; *) exit 0 ;; esac
+case " $* " in *' --help '*|*' --version '*) exit 0 ;; esac
+env | grep '^OSRC_JOB_DIR=' > "$T/codex-leak"
+i=0; while [ ! -e "$T/codex-sent" ] && [ "$i" -lt 600 ]; do sleep 0.1; i=$((i+1)); done
+bash "$SRC" --version > /dev/null 2> "$T/codex-mail"
+touch "$T/codex-finished"
+echo 'OSRC::DONE fixture'
+C
+chmod +x "$HOME/.local/bin/codex"
+id="$( cd "$TMP/work" && OSRC_POLL=1 bash "$SRC" --provider codex-native bg --spend-ok run -m sol 'MAIL-JOB' 2>"$TMP/err" | awk 'NF==1 && /^[0-9]+-[0-9]+-/ {print; exit}')"
+[ -n "$id" ] || { bad "no codex job: $(tail -2 "$TMP/err")"; exit 1; }
+printf '{"id":1,"from":"beta","to":"%s","ts":1,"text":"schema changed"}\n' "$id" > "$OSRC_HOME/msgs/$id.jsonl"; touch "$TMP/codex-sent"
+i=0; while [ ! -e "$TMP/codex-finished" ] && [ "$i" -lt 900 ]; do sleep 0.1; i=$((i+1)); done
+[ -e "$TMP/codex-finished" ] && has codex-mail && ok "a Codex worker sees its mail" || bad "a Codex worker saw nothing: $(head -2 "$TMP/codex-mail") $(tail -3 "$OSRC_HOME/jobs/$id/out.log")"
+[ ! -s "$TMP/codex-leak" ] && ok "a Codex worker's job folder variable stays private" || bad "a Codex worker got OSRC_JOB_DIR"
 exit "$fail"

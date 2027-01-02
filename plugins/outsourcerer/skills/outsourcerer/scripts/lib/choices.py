@@ -1,7 +1,6 @@
 """Worker decisions, with exact review snapshots in the existing rules database."""
 import argparse
 from contextlib import nullcontext
-import functools
 import hashlib
 import json
 import os
@@ -45,7 +44,7 @@ def job_root(job, meta):
     receipt = job / "worktree.json"
     if not worktree and receipt.exists():
         worktree = json.loads(read(receipt)).get("path")
-    return Path(worktree or meta["cwd"]).resolve()
+    return Path(history.native(worktree or meta["cwd"])).resolve()
 
 
 def running_owner(cwd, supplied=None):
@@ -207,6 +206,8 @@ def gate(plan, task, job):
 def schema(db):
     db.execute("""CREATE TABLE IF NOT EXISTS choices (
         id TEXT PRIMARY KEY, scope TEXT, state TEXT, created INTEGER, data TEXT)""")
+    # Which repository a listing covered, so its token still works after a checkout is gone.
+    db.execute("CREATE TABLE IF NOT EXISTS choice_views (scope TEXT PRIMARY KEY, repo TEXT)")
 
 
 def withdraw(cid):
@@ -295,9 +296,9 @@ def ingest(job, final):
                             raise Refusal("Invalid choice witness.")
             path.unlink()
 
-    # Git can be slow here, and nobody who wants to list choices should wait for it. A landing does wait.
+    # Git can be slow here, and nobody who wants to list choices should wait for it.
     if final and witness(job / "choices").is_dir() and rules.database_path().is_file():
-        with locked(job / "choice-files"), rules.database() as db:
+        with rules.database() as db:
             history.save_files(job, db)
 
 
@@ -348,51 +349,37 @@ def digest(value):
     return hashlib.sha256(json.dumps(value).encode("utf-8")).hexdigest()[:32]
 
 
-def home_of(db):
-    """Each project name on file and its repository. 0.26.0 filed a choice under the checkout it was made in."""
-    names = {row[0] for row in db.execute("SELECT DISTINCT scope FROM choices")}
-    homes = {}
-    for name in names:
-        found = checkouts(name)
-        if found[0] != name:
-            homes[name] = found[0]
-        # Git still lists a deleted checkout, which cannot speak for itself.
-        homes.update((old, found[0]) for old in found[1:] if old in names and not os.path.isdir(old))
-    return {**{name: name for name in names}, **homes}
-
-
-@functools.lru_cache(maxsize=None)
-def checkouts(name):
-    path = Path(name)
-    if os.path.isdir(name):
-        return history.checkouts(path)
-    return [str(history.outside(path)) if path.is_absolute() else name]
-
-
-def snapshot(db, repo):
+def snapshot(db, repo, names):
     # A row boundary and digest reconstruct the exact open set without expiring older pages.
     end = db.execute("SELECT coalesce(max(rowid),0) FROM choices").fetchone()[0]
     scope = digest(repo) if repo else "*"
-    ids = shown(db, end, scope)
+    ids = shown(db, end, scope, names)
+    if repo:
+        db.execute("INSERT OR IGNORE INTO choice_views VALUES(?,?)", (scope, repo))
     return f"{end}.{scope}.{digest(ids)}"
 
 
-def shown(db, end, scope):
-    homes = {} if scope == "*" else home_of(db)
+def view(db, token):
+    """The checkouts a listing covered. None for a listing of everything, or one made by 0.26.0."""
+    row = db.execute("SELECT repo FROM choice_views WHERE scope=?", (token.split(".")[1:2] or [""])).fetchone()
+    return history.checkouts(Path(row[0])) if row else None
+
+
+def shown(db, end, scope, names):
+    ours = history.filed_under(names) if names else lambda repo: scope == "*" or digest(repo) == scope
     return [cid for cid, repo in db.execute(
-        "SELECT id,scope FROM choices WHERE state='open' AND rowid<=? ORDER BY rowid", (end,))
-        if scope == "*" or digest(homes.get(repo, repo)) == scope]
+        "SELECT id,scope FROM choices WHERE state='open' AND rowid<=? ORDER BY rowid", (end,)) if ours(repo)]
 
 
-def listing(db, args, errors):
-    homes = home_of(db) if args.repo else {}
+def listing(db, args, errors, names):
+    ours = history.filed_under(names or [])
     groups = dict(blocking=errors, open=[], flagged=[])
     if not args.since_review:
         groups["history"] = []
     last = None
     for cid, state, created, raw, scope in db.execute(
             "SELECT id,state,created,data,scope FROM choices ORDER BY created DESC,rowid DESC"):
-        if args.repo and homes.get(scope, scope) != args.repo:
+        if args.repo and not ours(scope):
             continue
         data = json.loads(raw)
         if data["reviewed_at"]:
@@ -403,20 +390,20 @@ def listing(db, args, errors):
         elif not args.since_review:
             groups["history"].append(dict(data, id=cid, state=state, created=created))
     groups["blocking"].sort(key=lambda row: row["created"], reverse=True)
-    token = snapshot(db, args.repo)
+    token = snapshot(db, args.repo, names)
     if args.json:
         return json.dumps(dict(groups, token=token, generated_at=int(time.time()), last_review_at=last))
     lines = [name + " " + json.dumps(row) for name, rows in groups.items() for row in rows]
     return "\n".join(lines + ["Review with outsourcerer choice review --seen " + token])
 
 
-def change(db, action, args, relay):
+def change(db, action, args, relay, names):
     flags = {}
     if action == "review":
         if not re.fullmatch(r"[0-9]{1,19}\.(?:[*]|[0-9a-f]{32})\.[0-9a-f]{32}", args.seen):
             raise Refusal("Unknown or used review. List choices again.")
         end, scope, checksum = args.seen.split(".")
-        ids = shown(db, int(end), scope)
+        ids = shown(db, int(end), scope, names)
         if not ids or digest(ids) != checksum:
             raise Refusal("Choices changed. Unknown or used review. List choices again.")
         # Restrict the verified snapshot inside the same transaction that consumes it.
@@ -512,7 +499,7 @@ def main(action, proof, *argv):
     if action in ("review", "resolve"):
         relay = rules.relay_receipt(action, proof)
         rules.require_person(relay)
-    guard = nullcontext()
+    guard, names = nullcontext(), None
     if action == "review" and args.flags_stdin:
         from hub_cards import Cards, scan_words
         from hub_choices import COMMIT_LOCK, saved_reply
@@ -535,27 +522,28 @@ def main(action, proof, *argv):
         # outside its boundary, and failed imports remain visible on the next list.
         errors = []
         if getattr(args, "repo", None):
-            args.repo = history.project(Path(args.repo))
+            names = history.checkouts(Path(args.repo))
+            args.repo = names[0]
         collect(errors=errors, repo=getattr(args, "repo", None))
     elif action == "withdraw":
         return withdraw(args.id)
-    if getattr(args, "repo", None) or (action == "review" and ".*." not in args.seen):
-        # Ask Git before taking the write lock. The answers are kept for the steps below.
+    if action == "review":
+        # Git runs here, before the write lock.
         with rules.database() as db:
             schema(db)
-            home_of(db)
+            names = view(db, args.seen)
     with guard, rules.database() as db:
         db.execute("BEGIN IMMEDIATE")
         schema(db)
         if action == "list":
-            return listing(db, args, errors)
+            return listing(db, args, errors, names)
         if action == "review" and args.flags_stdin:
             rec = saved_reply(cards, [])
             if (rec.get("state") != "waiting" or rec["id"] != os.getenv("OSRC_CHOICE_REPLY")
                     or not relay or rec.get("owner") != relay["relayed_by"]
                     or rec["seen"] != args.seen or rec["ids"] != args.answered or rec["notes"] != notes):
                 raise Refusal("This saved reply is no longer waiting. Check choices.")
-        return change(db, action, args, relay)
+        return change(db, action, args, relay, names)
 
 
 if __name__ == "__main__":

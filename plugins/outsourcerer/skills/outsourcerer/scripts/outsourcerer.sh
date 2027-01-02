@@ -337,7 +337,7 @@ _osrc_engine_exit() {
   [ "${BASH_SUBSHELL:-0}" -eq 0 ] && [ "${BASH_SUBSHELL:-0}" = "${_OSRC_ARMED_LVL:-0}" ] || return 0  # bash 3.2 fires a $( ) EXIT trap one level low; only the arming level may run the chain
   _devin_skills_lock_release 2>/dev/null
   type _agy_lean_home_cleanup >/dev/null 2>&1 && _agy_lean_home_cleanup "${AGY_STAGED_HOME:-}" 2>/dev/null
-  rm -f "$OSRC_HOME/with-mcp-$$.json" "$OSRC_HOME/.hdr.$$."* 2>/dev/null; ! declare -F _team_leave >/dev/null || _team_leave
+  rm -f "$OSRC_HOME/with-mcp-$$.json" "$OSRC_HOME/.hdr.$$."* 2>/dev/null; ! declare -F _team_leave >/dev/null || _team_leave; [ -z "${_OSRC_WORKER_PREVIEW:-}" ] || ( _ol_worker_preview ) >&2 2>/dev/null || true
   if [ -n "$_OSRC_CALLER_EXIT" ]; then
     # Re-assert the pending status the script was exiting with: the caller's handler must
     # see it in $? (e.g. `rc=$?; ...; exit $rc`), not the engine cleanup's last-command
@@ -11380,7 +11380,7 @@ cmd_result() {
   # reason here rather than making `result` look like a successful empty response.
   if [ "$(cat "$jd/reason" 2>/dev/null || true)" = "empty-output" ]; then
     printf '\n>>> [outsourcerer] FAILED: empty-output — the delegate exited without output beyond launcher/disclosure lines; there is no result to trust.\n' >&2
-    [ "$rc" -eq 0 ] && rc=1
+    _job_error "$jd" >&2; [ "$rc" -eq 0 ] && rc=1
   fi
   ! declare -F _ol_ended_mail >/dev/null || _ol_ended_mail "$id" >&2
   # If this is a failed devin job and the recognizable TLS/proxy hint is not

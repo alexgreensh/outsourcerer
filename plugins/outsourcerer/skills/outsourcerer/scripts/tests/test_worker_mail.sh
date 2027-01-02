@@ -94,27 +94,40 @@ check delivered grep -q 'late' "$box"
   OSRC_JOB_DIR="$OSRC_JOBS/new" _osrc_cashcap_prompt > "$out"
   check resume grep -q '^> beta.*check parcel' "$out"
   for args in 'hub export' 'hub limits' '--cash-cap 5 hub export' '--token-cap=9 lane inbox' 'lane msg-drain' '__runjob' '--osrc-job-child-internal run' 'status --json'; do
-    _OSRC_CALLER_EXIT=""
+    _OSRC_WORKER_PREVIEW=""
     _ol_arm_preview $args
-    check "silent $args" test -z "$_OSRC_CALLER_EXIT"
+    check "silent $args" test -z "$_OSRC_WORKER_PREVIEW"
   done
-  _OSRC_CALLER_EXIT=""
   # A helper that outlives the worker, and a team worker, are not the worker.
-  OSRC_WORKER_ID=alpha; _ol_arm_preview __watch
-  check helper test -z "${OSRC_WORKER_ID:-}"
+  for args in "__watch" "--osrc-pinned-route codex sol __runjob x"; do
+    OSRC_WORKER_ID=alpha; _ol_arm_preview $args
+    check "helper $args" test -z "${OSRC_WORKER_ID:-}"
+  done
   check team_worker python3 -I -c 'import os,sys,pathlib; sys.path.insert(0,sys.argv[1])
 import team_guard as g; g.mail.sandboxed=lambda t: False; os.environ["OSRC_WORKER_ID"]="alpha"
 j=pathlib.Path("/x/jobs/alpha"); t={"exclude":""}
 assert "OSRC_WORKER_ID" not in g.environment(j,t,"bob") and g.environment(j,t)["OSRC_WORKER_ID"]=="alpha"' "$src/lib"
-  # Cleanup first, mail last, also when a command adds its own cleanup later. The exit code stays.
-  OSRC_WORKER_ID=alpha; _OSRC_ARMED_LVL="$BASH_SUBSHELL"
-  _ol_arm_preview status
-  _osrc_exit_chain 'echo own'
-  check order test "$(trap -p EXIT | grep -c 'own.*_osrc_engine_exit')" = 1
-  check kept grep -q _ol_worker_preview <<< "$_OSRC_CALLER_EXIT"
-  trap - EXIT
   exit "$failed"
 ) || failed=1
+# Engine cleanup, then mail, then the caller's own handler, whatever that handler looks like.
+exits() { # <when> <handler>
+  rm -f "$root/exits"
+  LOG="$root/exits" OSRC_SOURCED=1 bash -c '
+    src="$1"; when="$2"; handler="$3"; set --
+    [ "$when" = after ] || trap "$handler" EXIT
+    . "$src" >/dev/null 2>&1
+    _team_leave() { echo cleanup >> "$LOG"; }; _ol_worker_preview() { echo mail >> "$LOG"; }
+    [ "$when" != after ] || trap "$handler" EXIT
+    OSRC_WORKER_ID=alpha; _ol_arm_preview status; _osrc_exit_chain "echo own >> \"\$LOG\""
+    exit 7' _ "$src/outsourcerer.sh" "$1" "$2"
+  got="$? $(tr '\n' ' ' < "$root/exits")"
+}
+for when in before after; do
+  for handler in 'echo caller >> "$LOG";' 'echo caller >> "$LOG" # note' 'rc=$?; echo caller >> "$LOG"; exit $rc'; do
+    exits "$when" "$handler"
+    check "$when: $handler" test "$got" = "7 own cleanup mail caller "
+  done
+done
 echo $$ > "$OSRC_JOB_DIR/pid"
 echo running > "$OSRC_JOB_DIR/status"
 printf 'broken\n' > "$box"

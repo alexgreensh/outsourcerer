@@ -106,7 +106,7 @@ _agy_fs_activity() {
              ! -name 'meta.json' ! -name 'meta.json.tmp' ! -name 'reason' ! -name 'exit' \
              ! -name 'progress' ! -name '.fsmark' ! -name '.startmark' \
              ! -name 'nowrite_age' ! -name 'started_at' ! -name 'lockwait' \
-             ! -name 'worktree.json' ! -name 'last.txt' ! -name 'agy-staged-home' -print 2>/dev/null | head -1)"
+             ! -name 'worktree.json' ! -name 'last.txt' ! -name 'agy-staged-home' ! -name 'agy.log' -print 2>/dev/null | head -1)"
     [ -n "$hit" ] && return 0
   fi
   return 1
@@ -635,6 +635,7 @@ _supervise_finish() {
     printf 'empty-output\n' > "$jd/reason" 2>/dev/null || true
     echo failed > "$jd/status"
     echo "[outsourcerer] job $(basename "$jd") exited without any delegate output beyond launcher/disclosure lines; marking it failed (empty-output). Do not treat this as a result." >&2
+    _job_error "$jd" >&2
     [ "$rc" -eq 0 ] && rc=1
     echo "$rc" > "$jd/exit"
     return "$rc"
@@ -730,8 +731,12 @@ _job_no_reply() { # <job dir>
   ! grep -aqvE '^(>>> |\[(outsourcerer|keycard)\] |    tier=|OSRC::PROGRESS|[[:space:]]*$)' "$1/out.log" 2>/dev/null
 }
 
-# The last line of a failed job, when it is Outsourcerer's own refusal. Empty for anything else.
+# The last line of a failed job, when it is Outsourcerer's own refusal, or the tool Gemini was refused.
+# Empty for anything else.
 _job_error() { # <job dir>
+  if [ "$(cat "$1/reason" 2>/dev/null)" = empty-output ] && declare -F _agy_refused >/dev/null; then
+    _agy_refused "$1"; return 0
+  fi
   [ -f "$1/exit" ] && [ "$(head -c 4 "$1/exit")" != 0 ] || return 0
   tail -c 2000 "$1/out.log" 2>/dev/null | awk 'NF { l = $0 } END { if (sub(/^ERROR: /, "", l)) print l }'
 }

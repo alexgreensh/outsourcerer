@@ -233,6 +233,7 @@ fi
 # A1. Staged HOME must not leak when a supervised headless agy job is killed (no-init / timeout / cancel)
 cat > "$TMP/bin/agy" <<'FAKEHANG'
 #!/bin/sh
+[ "$*" != --help ] || exit 0
 printf 'HOME=%s\n' "$HOME" > "${AGY_CAPTURE:?}"
 sleep 30
 FAKEHANG
@@ -258,6 +259,40 @@ if [ "$rc_kill" -eq 125 ] && [ -n "$staged_kill" ] && [ "$staged_kill" != "$FAKE
 else
   bad "A1: staged HOME leaked after kill (rc=$rc_kill staged=$staged_kill leaked=$leaked_homes)"
 fi
+
+# A2. A refused tool ends the run with exit 0 and no answer. The job says which tool it was.
+for log in yes no; do
+  cat > "$TMP/bin/agy" <<'FAKEREFUSE'
+#!/bin/sh
+case "$*" in --help) [ "$AGY_LOG" = no ] || echo '  --log-file   Override CLI log file path'; exit 0 ;; esac
+log=""
+while [ "$#" -gt 0 ]; do case "$1" in --log-file) log="$2"; shift ;; esac; shift; done
+printf '%s\n' "$log" > "${AGY_CAPTURE:?}"
+[ -z "$log" ] || echo 'I0102 06:55:30.165566 706 tool_confirmation_manager.go:285] Print mode: soft-denying tool confirmation "ReadFile" at step 10' >> "$log"
+echo 'OSRC::PROGRESS#1 Reading the brief'
+FAKEREFUSE
+  chmod +x "$TMP/bin/agy"
+  jd="$OSRC_HOME/jobs/gm-refused-$log"; mkdir -p "$jd" "$TMP/wt-refused"
+  printf '{"verb":"run","lane":"gm","cwd":"%s"}\n' "$TMP/wt-refused" > "$jd/meta.json"
+  AGY_LOG="$log" OSRC_NOINIT_SECS=8 _supervise "$jd" 20 30 25 -- /bin/bash -c '
+    _s="$1"; _w="$2"; _c="$3"; set --
+    . "$_s" >/dev/null 2>&1
+    cd "$_w" || exit 1
+    export AGY_CAPTURE="$_c"
+    RESOLVED_ID="gemini-3.8-flash-medium"; TTIER="mid"; EFFORT="medium"; REST=(probe)
+    record_ledger() { :; }
+    delegate_gmnative auto
+  ' _ "$SRC" "$TMP/wt-refused" "$TMP/cap-refused" >/dev/null 2>&1
+  said="$(_job_error "$jd")"; got="$(cat "$jd/status") $(cat "$jd/reason") $(cat "$TMP/cap-refused")"
+  if [ "$log" = yes ]; then
+    [ "$got" = "failed empty-output $jd/agy.log" ] && [[ "$said" == "Gemini asked to use ReadFile, was refused"* ]] \
+      && ok "A2: an empty Gemini run names the tool it was refused" || bad "A2: refused tool: got='$got' said='$said'"
+    said="$(cmd_result "gm-refused-$log" 2>&1)"; [[ "$said" == *"asked to use ReadFile"* ]] && ok "A2: result says it too" || bad "A2: result hides the refused tool"
+  else
+    [ "$got" = "failed empty-output " ] && [ -z "$said" ] \
+      && ok "A2: an older agy without --log-file still runs" || bad "A2: older agy: got='$got' said='$said'"
+  fi
+done
 
 # A1b. Stale agy-home.* directories from dead PIDs are swept on next launch
 mkdir -p "$OSRC_HOME/agy-home.STALE1/.gemini/config"
