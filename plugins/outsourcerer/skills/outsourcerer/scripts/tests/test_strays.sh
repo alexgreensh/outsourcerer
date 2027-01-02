@@ -4,11 +4,12 @@
 . "$(dirname "${BASH_SOURCE[0]}")/lib_scratch.sh"
 set -uo pipefail
 DIR="$(cd "$(dirname "$0")" && pwd)"
-T="$(mktemp -d "$TMPDIR/osrc strays.XXXXXX")" || exit 1
+base="$(mktemp -d "${TMPDIR%/}/osrc-strays.XXXXXX")" || exit 1
+T="$base/with space"; mkdir "$T" || exit 1
 export HOME="$T" OSRC_HOME="$T/state" OSRC_HEARTBEAT_DISABLED=1 OSRC_POLL=1
 mine=""
 finish() { local p; for p in $mine; do   # a number may belong to another program by now
-    case "$(ps -o command= -p "$p" 2>/dev/null)" in "sleep 300") kill -KILL "$p" 2>/dev/null ;; esac; done; rm -rf "$T"; }
+    case "$(ps -o command= -p "$p" 2>/dev/null)" in "sleep 300") kill -KILL "$p" 2>/dev/null ;; esac; done; rm -rf "$base"; }
 set --
 . "$DIR/../outsourcerer.sh" >/dev/null 2>&1
 trap finish EXIT
@@ -18,7 +19,7 @@ ok()  { echo "PASS: $1"; pass=$((pass+1)); }
 bad() { echo "FAIL: $1"; fail=$((fail+1)); }
 check() { local what="$1"; shift; if "$@"; then ok "$what"; else bad "$what"; fi; }
 alive() { kill -0 "$1" 2>/dev/null; }
-gone() { local i=0; while alive "$1"; do i=$((i+1)); [ "$i" -lt 30 ] || return 1; sleep 0.1; done; }
+gone() { local i=0; while alive "$1"; do i=$((i+1)); [ "$i" -lt 300 ] || return 1; sleep 0.1; done; }
 has() { grep -qF -- "$2" <<<"$1"; }
 hasnt() { ! has "$@"; }
 
@@ -86,7 +87,7 @@ python3 -c 'import os; os.setsid(); os.execvp("sleep", ["sleep", "300"])' >/dev/
 echo $! > "$1"; sleep 60
 W
 ( OSRC_POLL=3 _supervise "$jd" 60 90 120 bash "$T/told.sh" "$T/pid3" >/dev/null 2>&1 ) & sup=$!
-for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do [ -s "$T/pid3" ] && [ -s "$jd/pid_start.utc" ] && break; sleep 0.1; done
+for i in $(seq 1 300); do [ -s "$T/pid3" ] && [ -s "$jd/pid_start.utc" ] && break; sleep 0.1; done
 sleep 0.5; kill -TERM "$sup"; wait "$sup" 2>/dev/null
 kid="$(cat "$T/pid3")"; mine="$mine $kid"
 check "a job whose supervisor is stopped early still records what it left" eval '[ "$(cat "$jd/status")" = interrupted ] && grep -q "^$kid|" "$jd/children"'

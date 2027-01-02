@@ -29,7 +29,7 @@ out="$(OSRC_AUTO_GC_MAX=2 cmd_gc --auto)"
 [ -d "$J/a-quoted" ] && [ -d "$J/a-broken" ] && ok "an escaped path is read, and an unreadable record is kept" || bad "removed a record it could not read"
 [ ! -d "$J/b-gone" ] && [ ! -d "$J/c-plain" ] && ok "kept jobs do not use up the auto sample; the rest go" || bad "old jobs left: $(ls "$J" | tr '\n' ' ') ($out)"
 out="$(cmd_gc --older-than 1)"
-[ -d "$J/a-live" ] && case "$out" in *"3 with a worktree still there"*) true ;; *) false ;; esac && ok "typed gc keeps them too and says so" || bad "typed gc: $out"
+[ -d "$J/a-live" ] && case "$out" in *"3 with a worktree, a resume or a process still there"*) true ;; *) false ;; esac && ok "typed gc keeps them too and says so" || bad "typed gc: $out"
 rm -rf "$TMP/wt/live"; cmd_gc --auto >/dev/null
 [ ! -d "$J/a-live" ] && ok "once the worktree is gone the job goes" || bad "job kept after its worktree went"
 
