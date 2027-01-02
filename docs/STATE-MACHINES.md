@@ -384,6 +384,7 @@ One delegated run. State: `$OSRC_JOBS/<id>/status`. Words and readers: `lib/job_
 | running | clean exit without the marker | done? | `_supervise` |
 | running | trusted BLOCKED or NEED_INPUT (signed for this job, anchored for older unsigned jobs), or parked at its cash or token cap | blocked | `_supervise` |
 | running | cannot arm the requested token meter before dispatch | failed | `_supervise` |
+| running | the code that stops a job did not load (`lib/strays.sh`), so its worker never starts | failed | `_supervise` |
 | running | an approval nobody can answer | permission-blocked | `_supervise` |
 | running | nonzero exit or empty output | failed | `_supervise` |
 | stalled? | silent past the kill floor | wedged | `_supervise` |

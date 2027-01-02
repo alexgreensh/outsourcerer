@@ -8,7 +8,7 @@ Finished jobs no longer leave things running without telling you, and stuck Devi
 
 **Nothing left running unseen**
 
-- **When a job ends but something it started is still running, Outsourcerer says so.** `result`, `cancel` and `cleanup` name each process with its age and CPU use. Before, a forgotten loop could use the computer for hours.
+- **When a job ends but something it started is still running, Outsourcerer says so.** `result`, `cancel` and `cleanup` name each process they could trace, with its age and CPU use. Before, a forgotten loop could use the computer for hours.
 - **`cancel ID --strays` stops them.** It never happens by itself, since a worker may have been asked to leave a server up, and it never touches a process it cannot prove is the job's.
 - **A stuck Devin job is stopped after 45 quiet minutes again.** Newer Devin versions keep writing to their log while stuck, which made those jobs look alive until the overall time limit.
 - **`result` shows a Claude job's answer.** It could print the raw event log instead.

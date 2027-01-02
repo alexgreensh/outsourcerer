@@ -300,7 +300,7 @@ if [ "${OSRC_SOURCED:-}" != 1 ] && [ "${1:-}" = acp ]; then
   exec python3 -I -B "$(dirname "$_acp")/lib/acp.py" "$_acp" "$OSRC_VERSION"; fi
 OSRC_HOME="${OSRC_HOME:-$HOME/.outsourcerer}"
 OSRC_JOBS="$OSRC_HOME/jobs"
-for _osrc_lib in "$SCRIPT_DIR"/lib/*.sh; do [ -r "$_osrc_lib" ] && . "$_osrc_lib"; done; unset _osrc_lib; declare -F _osrc_provider_alias >/dev/null || _osrc_provider_alias() { printf '%s' "${1:-}"; }; _osrc_spend_failclosed() { _osrc_spend_libs_ok 2>/dev/null && return 0; for _osrc_lib in ${_OSRC_SPEND_GATE_FNS:-_osrc_spend_gate _osrc_session_spend_gate _osrc_spend_ok _osrc_lane_spendable _osrc_dv_launch_prepare _osrc_dv_launch_id _osrc_session_relaunch_gated _osrc_session_model_gate _osrc_or_member_gate _osrc_cap_gate _osrc_session_cap_gate}; do eval "$_osrc_lib() { echo \"ERROR: a spend/cap gate library under \$SCRIPT_DIR/lib is missing or damaged; refusing to launch anything. Reinstall outsourcerer.\" >&2; exit 70; }"; done; unset _osrc_lib; }; _osrc_spend_failclosed  # re-run after the last lib load (line ~18616)
+unset ${!_OSRC_LIBEND_@}; for _osrc_lib in "$SCRIPT_DIR"/lib/*.sh; do [ -r "$_osrc_lib" ] && . "$_osrc_lib"; done; unset _osrc_lib; declare -F _osrc_provider_alias >/dev/null || _osrc_provider_alias() { printf '%s' "${1:-}"; }; _osrc_spend_failclosed() { _osrc_spend_libs_ok 2>/dev/null && return 0; for _osrc_lib in ${_OSRC_SPEND_GATE_FNS:-_osrc_spend_gate _osrc_session_spend_gate _osrc_spend_ok _osrc_lane_spendable _osrc_dv_launch_prepare _osrc_dv_launch_id _osrc_session_relaunch_gated _osrc_session_model_gate _osrc_or_member_gate _osrc_cap_gate _osrc_session_cap_gate}; do eval "$_osrc_lib() { echo \"ERROR: a spend/cap gate library under \$SCRIPT_DIR/lib is missing or damaged; refusing to launch anything. Reinstall outsourcerer.\" >&2; exit 70; }"; done; unset _osrc_lib; }; _osrc_spend_failclosed  # re-run after the last lib load (line ~18616)
 if [ "${OSRC_SOURCED:-}" != 1 ] && [ -z "${OSRC_WORKER_ID:-}" ] && [ "${1:-}" = heavy ] && declare -F cmd_heavy >/dev/null && ! _osrc_has_machines; then
   _OSRC_FACTORY_DIR="$SCRIPT_DIR"; shift; cmd_heavy "$@"; exit $?
 fi
@@ -12990,7 +12990,7 @@ cmd_image_openrouter() {
 # `doctor` reports which one resolves right now. `-m gpt-image`/`-m codex-image` forces codex; `-m
 # nano-banana` (or any *flash-image* id) forces gemini; any other id forces OpenRouter.
 cmd_image() {
-  _consume_flags "$@"
+  _osrc_spend_libs_ok 2>/dev/null || die "a library under $SCRIPT_DIR/lib is missing or damaged, so no image was started. Reinstall outsourcerer."; _consume_flags "$@"
   [ "${#REST[@]}" -gt 0 ] || die "image needs a prompt (e.g. image \"a red panda skateboarding, watercolor\" out.png)"
   local n="${#REST[@]}"
   local last="${REST[$((n-1))]}" out="" args=("${REST[@]}")
@@ -17537,7 +17537,7 @@ $feedback"
 # Resolve BASH_SOURCE since $0 can name a symlink or the caller when sourced.
 _OSRC_FACTORY_DIR="$(_osrc_realpath "${BASH_SOURCE[0]:-$0}" 2>/dev/null)" && _OSRC_FACTORY_DIR="$(dirname "$_OSRC_FACTORY_DIR")" || _OSRC_FACTORY_DIR="$SCRIPT_DIR"
 for _f in factory-tasks factory-land factory-flow; do [ -f "$_OSRC_FACTORY_DIR/$_f.sh" ] && . "$_OSRC_FACTORY_DIR/$_f.sh"; done; unset _f
-[ "$_OSRC_FACTORY_DIR" = "$SCRIPT_DIR" ] || { unset _OSRC_LIBEND_SPEND _OSRC_LIBEND_SPENDPATHS _OSRC_LIBEND_JOBSTATE _OSRC_LIBEND_DEVINFREE _OSRC_LIBEND_CAPS; for _osrc_lib in "$_OSRC_FACTORY_DIR"/lib/*.sh; do [ -r "$_osrc_lib" ] && . "$_osrc_lib"; done; _osrc_spend_failclosed; if declare -F _codex_names_apply >/dev/null; then _codex_names_apply; fi; ! declare -F _live_glm_load >/dev/null || _live_glm_load; _OSRC_LT_KEY=stale; _lane_table; }; unset _osrc_lib   # libs loaded late: rebuild the lane table so lib-defined lanes (opencode) are in it
+[ "$_OSRC_FACTORY_DIR" = "$SCRIPT_DIR" ] || { unset ${!_OSRC_LIBEND_@}; for _osrc_lib in "$_OSRC_FACTORY_DIR"/lib/*.sh; do [ -r "$_osrc_lib" ] && . "$_osrc_lib"; done; _osrc_spend_failclosed; if declare -F _codex_names_apply >/dev/null; then _codex_names_apply; fi; ! declare -F _live_glm_load >/dev/null || _live_glm_load; _OSRC_LT_KEY=stale; _lane_table; }; unset _osrc_lib   # libs loaded late: rebuild the lane table so lib-defined lanes (opencode) are in it
 
 main() {
   [ -z "${OSRC_WORKER_ID:-}" ] || ! declare -F _ol_arm_preview >/dev/null || _ol_arm_preview "$@"

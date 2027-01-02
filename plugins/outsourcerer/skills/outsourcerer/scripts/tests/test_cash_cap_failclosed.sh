@@ -66,6 +66,13 @@ L="$T/inst3/lib/strays.sh"; head -n "$(( $(wc -l < "$L") / 2 ))" "$L" > "$L.cut"
 fresh "$T/inst3/outsourcerer.sh" _osrc_spend_libs_ok && bad "H2 libs_ok passes with a truncated strays.sh" || ok "H2 truncated strays.sh fails the lib check"
 rm -f "$L"; fresh "$T/inst3/outsourcerer.sh" _osrc_spend_gate x >/dev/null 2>&1; rc=$?
 [ "$rc" = 70 ] && ok "H2 missing strays.sh turns the spend gate into a refusal (rc 70)" || bad "H2 strays gate rc=$rc"
+( export _OSRC_LIBEND_STRAYS=1 _OSRC_LIBEND_CAPS=1; fresh "$T/inst3/outsourcerer.sh" _osrc_spend_libs_ok ) && bad "H2 an inherited marker hides a missing strays.sh" || ok "H2 an inherited marker does not hide a missing strays.sh"
+fresh "$T/inst3/outsourcerer.sh" cmd_image "a cat" -m gpt-image >"$T/img.out" 2>&1; rc=$?
+[ "$rc" != 0 ] && grep -q 'no image was started' "$T/img.out" && ok "H2 missing strays.sh refuses an image too" || bad "H2 image rc=$rc $(head -c 200 "$T/img.out")"
+job nostop or
+( unset _OSRC_LIBEND_STRAYS; OSRC_JOB_VERB=explore _supervise "$OSRC_JOBS/nostop" 60 120 30 -- "$T/ran.sh" ) >/dev/null 2>&1; rc=$?
+[ "$rc" = 1 ] && [ ! -e "$OSRC_JOBS/nostop/DELEGATE_RAN" ] && [ "$(cat "$OSRC_JOBS/nostop/status")" = failed ] && grep -q '^install-incomplete:' "$OSRC_JOBS/nostop/reason" \
+  && ok "H2 a supervisor without strays.sh starts nothing" || bad "H2 supervisor without strays.sh rc=$rc ran=$([ -e "$OSRC_JOBS/nostop/DELEGATE_RAN" ] && echo yes)"
 job nojq or
 ( have() { [ "$1" != jq ] && command -v "$1" >/dev/null; }; OSRC_CASH_CAP=2 OSRC_JOB_VERB=explore _supervise "$OSRC_JOBS/nojq" 60 120 30 -- "$T/ran.sh" ) >/dev/null 2>&1; rc=$?
 refused nojq "$rc" && ok "H2 no jq: capped job refused, not run uncapped" || bad "H2 nojq rc=$rc ran=$([ -e "$OSRC_JOBS/nojq/DELEGATE_RAN" ] && echo yes)"

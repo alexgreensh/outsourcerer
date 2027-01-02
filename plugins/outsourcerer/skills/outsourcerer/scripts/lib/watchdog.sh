@@ -165,6 +165,12 @@ _supervise_run() {
   # mis-recorded value therefore degrades to the old behaviour instead of mis-killing.
   # Per-job cash cap (lib/cashcap.sh): resolve it BEFORE the delegate starts so its prompt carries the wrap-up rule.
   # Fail closed: a cap that cannot be armed (or a missing cashcap lib while a cap is asked for) refuses the job.
+  # Every stop below goes through lib/strays.sh. This process may have loaded while an update was half done.
+  if [ "${_OSRC_LIBEND_STRAYS:-}" != 1 ]; then
+    if _osrc_cancel_wins "$jd"; then return 130; fi
+    echo "install-incomplete: lib/strays.sh is not loaded, so this job could not be stopped; reinstall outsourcerer" > "$jd/reason"
+    cat "$jd/reason" >&2; echo failed > "$jd/status"; echo 1 > "$jd/exit"; return 1
+  fi
   local _ccr=""
   if declare -F _osrc_cashcap_arm >/dev/null; then _osrc_cashcap_arm "$jd" -- "$@" || _ccr="${_OSRC_CC_REFUSED:-the cash cap could not be armed}"
   elif [ -n "${OSRC_CASH_CAP:-}" ] || [ -s "${OSRC_HOME:-/nonexistent}/lane-cash-caps" ]; then _ccr="lib/cashcap.sh is not loaded, so the cash cap cannot be enforced; reinstall outsourcerer"; fi
