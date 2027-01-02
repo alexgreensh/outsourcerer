@@ -13,7 +13,9 @@ def bash(windows=os.name == "nt"):
     Not shutil.which: it also takes a bash.bat from the current folder, which may be someone else's repository."""
     if windows:
         for folder in os.environ.get("PATH", "").split(os.pathsep):
+            folder = folder.strip('"')
             found = os.path.join(folder, "bash.exe")
             if os.path.isabs(folder) and os.path.isfile(found):
                 return found
+        raise FileNotFoundError("No bash.exe on PATH. Run Outsourcerer from Git Bash.")
     return "bash"

@@ -461,10 +461,14 @@ mkdir -p "$TMP/repo" "$TMP/git"; touch "$TMP/repo/bash.exe" "$TMP/repo/bash.bat"
 import os, sys
 sys.path.insert(0, sys.argv[1])
 from native_path import bash
-os.environ["PATH"] = os.pathsep.join(["", ".", sys.argv[2]])
+os.environ["PATH"] = os.pathsep.join(["", ".", '"' + sys.argv[2] + '"'])
 assert os.path.samefile(bash(True), os.path.join(sys.argv[2], "bash.exe"))
 os.environ["PATH"] = "."
-assert bash(True) == "bash" and bash(False) == "bash"
+assert bash(False) == "bash"
+try:
+    sys.exit("started " + bash(True))   # a bare name would let Windows pick the one in this folder
+except FileNotFoundError:
+    pass
 PY
 _bare="$(_bare_bash "$_libs"/*.py "$_libs"/guards/*.py)" || _bare="the check itself failed"
 [ -z "$_bare" ] && ok "Python starts the bash it found on PATH" || bad "start bash with native_path.bash() in $_bare"
