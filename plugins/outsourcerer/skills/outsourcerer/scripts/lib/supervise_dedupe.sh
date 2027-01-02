@@ -281,6 +281,9 @@ _sv_print_rows() {
       detail="$detail$(_rules_event "$tgt" "$next" "$detail")"
     fi
     printf 'EVENT %s %s %s %s\nNEXT %s\n' "$kind" "$tgt" "$ts" "$detail" "$next" || return 1
+    case "$kind" in
+      done|failed|approval|question|limit) ! declare -F _ol_ended_mail >/dev/null || _ol_ended_mail "$tgt" ;;
+    esac
   done <<< "$rows"
 }
 

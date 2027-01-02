@@ -301,7 +301,7 @@ if [ "${OSRC_SOURCED:-}" != 1 ] && [ "${1:-}" = acp ]; then
 OSRC_HOME="${OSRC_HOME:-$HOME/.outsourcerer}"
 OSRC_JOBS="$OSRC_HOME/jobs"
 for _osrc_lib in "$SCRIPT_DIR"/lib/*.sh; do [ -r "$_osrc_lib" ] && . "$_osrc_lib"; done; unset _osrc_lib; declare -F _osrc_provider_alias >/dev/null || _osrc_provider_alias() { printf '%s' "${1:-}"; }; _osrc_spend_failclosed() { _osrc_spend_libs_ok 2>/dev/null && return 0; for _osrc_lib in ${_OSRC_SPEND_GATE_FNS:-_osrc_spend_gate _osrc_session_spend_gate _osrc_spend_ok _osrc_lane_spendable _osrc_dv_launch_prepare _osrc_dv_launch_id _osrc_session_relaunch_gated _osrc_session_model_gate _osrc_or_member_gate _osrc_cap_gate _osrc_session_cap_gate}; do eval "$_osrc_lib() { echo \"ERROR: a spend/cap gate library under \$SCRIPT_DIR/lib is missing or damaged; refusing to launch anything. Reinstall outsourcerer.\" >&2; exit 70; }"; done; unset _osrc_lib; }; _osrc_spend_failclosed  # re-run after the last lib load (line ~18616)
-if [ "${OSRC_SOURCED:-}" != 1 ] && [ "${1:-}" = heavy ] && declare -F cmd_heavy >/dev/null && ! _osrc_has_machines; then
+if [ "${OSRC_SOURCED:-}" != 1 ] && [ -z "${OSRC_JOB_DIR:-}" ] && [ "${1:-}" = heavy ] && declare -F cmd_heavy >/dev/null && ! _osrc_has_machines; then
   _OSRC_FACTORY_DIR="$SCRIPT_DIR"; shift; cmd_heavy "$@"; exit $?
 fi
 OSRC_MODELS_JSON="$OSRC_HOME/models.json"
@@ -11395,11 +11395,11 @@ cmd_result() {
     printf '\n>>> [outsourcerer] FAILED: empty-output — the delegate exited without output beyond launcher/disclosure lines; there is no result to trust.\n' >&2
     [ "$rc" -eq 0 ] && rc=1
   fi
-  # Diagnostics-only: if this is a failed devin job and the recognizable TLS/proxy hint is not
+  ! declare -F _ol_ended_mail >/dev/null || _ol_ended_mail "$id" >&2
+  # If this is a failed devin job and the recognizable TLS/proxy hint is not
   # already in the surfaced text, re-scan devin's own log and append it to STDERR (the cause lives
   # in ~/.local/share/devin/cli/logs/, not out.log; stderr keeps it out of the result payload).
-  # No retry/routing change. `|| true` keeps the helper's no-match exit (1) from becoming this
-  # function's return code -- result/logs must stay 0 on a successful print (regression guard).
+  # A missing hint must preserve the result's exit code.
   _devin_job_tls_hint "$id" "$shown" >/dev/null || true
   return "$rc"
 }
@@ -17553,6 +17553,7 @@ for _f in factory-tasks factory-land factory-flow; do [ -f "$_OSRC_FACTORY_DIR/$
 [ "$_OSRC_FACTORY_DIR" = "$SCRIPT_DIR" ] || { unset _OSRC_LIBEND_SPEND _OSRC_LIBEND_SPENDPATHS _OSRC_LIBEND_JOBSTATE _OSRC_LIBEND_DEVINFREE _OSRC_LIBEND_CAPS; for _osrc_lib in "$_OSRC_FACTORY_DIR"/lib/*.sh; do [ -r "$_osrc_lib" ] && . "$_osrc_lib"; done; _osrc_spend_failclosed; if declare -F _codex_names_apply >/dev/null; then _codex_names_apply; fi; ! declare -F _live_glm_load >/dev/null || _live_glm_load; _OSRC_LT_KEY=stale; _lane_table; }; unset _osrc_lib   # libs loaded late: rebuild the lane table so lib-defined lanes (opencode) are in it
 
 main() {
+  [ -z "${OSRC_JOB_DIR:-}" ] || ! declare -F _ol_arm_preview >/dev/null || _ol_arm_preview "$@"
   local _mhost_claim=""
   unset _team_registered _team_old _team_limit
   if [ -n "${OSRC_TEAM_REQUEST:-}" ] && _team_client_command "$@"; then shift; _team_command "$@"; return; fi
@@ -17572,7 +17573,6 @@ main() {
   if [ "${1:-}" = room ]; then _team_boundary "$@"; shift; cmd_room "$@"; return; fi
   # Only a private argv sentinel exempts a supervised child from the blind-turn guard.
   local _job_child=0
-  # Consume leading internal sentinels in any order.
   while :; do
     case "${1:-}" in
       --osrc-preflight-internal)   OSRC_PREFLIGHT=1; shift ;;

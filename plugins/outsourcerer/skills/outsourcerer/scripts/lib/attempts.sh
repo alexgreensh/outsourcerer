@@ -156,6 +156,9 @@ _att_task_brief() {
   n=""
   if [ -n "${start:-}" ] && [ "$start" != "${base:-}" ] && b="$(_att_best "$arch")"; then n="$(printf '%s' "$b" | cut -f1)"; fi
   _att_tried "$arch" "$n"
+  if declare -F _ol_mail_render >/dev/null; then
+    _ol_mail_render "$(awk -F'\t' 'END {print $2}' "$arch")" brief
+  fi
   [ -n "$n" ] && printf 'Your worktree starts from attempt %s (commit %s), the best so far by checks passing, not from the base. Its commits are already on your branch: keep what works, change what the check says is wrong.\n\n' "$n" "${start:0:12}"
   return 0
 }

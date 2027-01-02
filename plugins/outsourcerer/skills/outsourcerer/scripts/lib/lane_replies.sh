@@ -143,12 +143,16 @@ _ol_direct_locked() {
   fi
   seq="$(_ol_msg_write "$@" track "$sender" "$peer")" || return 1
   printf '%s' "$seq"
-  case "$state" in
-    '') ;;
-    blocked|permission-blocked|parked|ready)
-      printf 'lane msg: %s is waiting (%s) and may need help to resume\n' "$to" "$state" >&2 ;;
-    *) printf 'lane msg: %s has ended (%s) and will not read this message unless resumed\n' "$to" "$state" >&2 ;;
-  esac
+  if [ -d "$OSRC_JOBS/$to" ] && _osrc_job_ended "$state"; then
+    _ol_saved_mail_notice "$to" "$state"
+  else
+    case "$state" in
+      '') ;;
+      blocked|permission-blocked|parked|ready)
+        printf 'lane msg: %s is waiting (%s) and may need help to resume\n' "$to" "$state" >&2 ;;
+      *) printf 'lane msg: %s has ended (%s) and will not read this message unless resumed\n' "$to" "$state" >&2 ;;
+    esac
+  fi
   _ol_publish_intent "$to" "$incoming" committed && _ol_publish_intent "$from" "$outgoing" committed ||
     printf 'lane msg: message delivered. Reply tracking will retry on the next inbox read.\n' >&2
 }

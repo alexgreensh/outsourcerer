@@ -1578,7 +1578,7 @@ The engine identity takes priority over the pane shell. Compaction keeps the
 original launch time for the 600-second renewal window. A failed renewal check
 keeps the question open for another poll.
 
-<!-- machine: inbox; files: lib/lanemsg.sh lib/lane_replies.sh; start: absent; final: read; derived: absent unread awaiting paused notice -->
+<!-- machine: inbox; files: lib/lanemsg.sh lib/lane_replies.sh lib/worker_mail.sh lib/worker_mail.py; start: absent; final: read; derived: absent unread awaiting paused notice -->
 
 | From | Event | To | Code |
 |---|---|---|---|
@@ -1587,6 +1587,7 @@ keeps the question open for another poll.
 | unread | Peer mail in personal or shared inbox, exit 3 until read | unread | `_ol_check_unread_peer` |
 | awaiting | Peer tries to reply before reading, question stays open | awaiting | `_ol_check_unread_peer` |
 | unread | Peek, cancel wait, failed output or crash before marking, may repeat | unread | `_ol_inbox_drain` |
+| unread | Preview once per message per worker every 600 seconds, inspect after exit or quote in a retry or resume | unread | `_ol_mail_render` |
 | unread | Save high water mark after printing | read | `_ol_read_set` |
 | read | Resume with missing or damaged cursor | unread | `_ol_read_get` |
 | read | Second reader sees saved cursor | read | `_ol_inbox_drain` |
