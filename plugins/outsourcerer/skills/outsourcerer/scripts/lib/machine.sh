@@ -83,7 +83,7 @@ _machine_offer() {
   jq -cn --arg id "$1" --arg m "$2" --argjson job "$3" --arg target "${4:-$2}" --arg root "${5:-}" \
     '{id:$id,machine:$m,job:$job,target:$target,root:$root,known:"offered",cancel:false} | .state="offered"' > "$tmp" 2>/dev/null \
     && ln "$tmp" "$f" 2>/dev/null || { rm -f "$tmp"; return 2; }
-  rm -f "$tmp"
+  rm -f "$tmp"; ! type _launch_watch_stop >/dev/null 2>&1 || _launch_watch_stop
   _machine_ask "$1" offer
 }
 

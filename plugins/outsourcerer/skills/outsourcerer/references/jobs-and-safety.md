@@ -209,6 +209,8 @@ distinct handling:
   A devin `edit` prompt says this up front: edits first, no test/build commands, end with the
   verification commands to run. Use `session` when the delegate itself must run tests.
   `OSRC_DEVIN_EDIT_NOTE=0` drops the note.
+- **`!! Still starting after 60s` on a launch.** The job has no record yet, so `status` and `supervise` cannot see it.
+  Keep waiting. Do not launch it again, it could run twice. `OSRC_LAUNCH_WARN_SECS` sets the delay, 0 turns it off.
 - **`launching` that never reaches `running` → `failed` (stillborn).** The launcher detached but the
   worker never wrote a process/log within the grace window (`OSRC_LAUNCH_GRACE`, default 45s), usually a
   sandbox that reaps detached background jobs (e.g. running inside another agent's exec sandbox). `status`

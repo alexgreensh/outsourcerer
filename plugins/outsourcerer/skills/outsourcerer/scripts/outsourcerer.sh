@@ -9819,7 +9819,7 @@ _bg_launch() {
   # NOTE: the cloud preack is intentionally NOT called here -- _bg_launch runs inside `id=$(_bg_launch ...)`
   # command substitution, where a `die` only kills the subshell (fake-success launch). Callers (cmd_bg /
   # cmd_fanout) MUST call _bg_cloud_preack in the parent shell BEFORE the substitution.
-  _mkdir_private "$OSRC_JOBS" || true
+  _mkdir_private "$OSRC_JOBS" || true; _launch_watch_start
   _osrc_disk_gate job || die "disk gate not loaded; refusing launch"   # before the job-dir claim
   local id jd tries=0 _arm_rc=0 _bpid
   # Claim the job dir ATOMICALLY -- `mkdir` (no -p) fails if the dir already exists, so two
@@ -9857,7 +9857,7 @@ _bg_launch() {
   if ! echo launching > "$jd/status" 2>/dev/null; then
     rm -rf "$jd" 2>/dev/null; echo "bg: cannot write job status under $jd (filesystem full/unwritable?)" >&2; return 1
   fi
-  _owner_record "$id" || { echo "bg: cannot register owner for $id" >&2; rm -rf "$jd"; return 1; }
+  _owner_record "$id" || { echo "bg: cannot register owner for $id" >&2; rm -rf "$jd"; return 1; }; _launch_watch_stop
   [ -z "${_mhost_claim:-}" ] || _mhost_link "$_mhost_claim" "$id" || { _osrc_job_mark_canceled "$jd"; return 1; }
   if [ -n "${_team_limit:-}${_team_old:-}" ]; then _team_create "$jd" "$1" || { _osrc_job_mark_canceled "$jd"; return 1; }; fi
   _osrc_pin_internal_args
@@ -10136,7 +10136,7 @@ cmd_bg() {
   set -- "${_CLOUD_CHILD_ARGV[@]}"
   if [ -n "$_bg_on" ]; then _machine_route "$@" || return $?; [ -z "$_bg_on" ] || return 0; fi
   [ -z "${_mhost_claim:-}" ] || _mhost_pin "$_mhost_claim" || die "machine: worker route differs from the approved route"
-  local id; id="$(_bg_launch "$@")"
+  local id; id="$(_bg_launch "$@")"; _launch_watch_stop
   [ -n "$id" ] || die "bg: launch failed -- no job id was minted (nothing was started)."
   echo "$id"
   echo "[outsourcerer] job $id launched on lane $PROVIDER, model $_OSRC_PIN_MODEL ('$0 status $id' shows what it ran)." >&2
@@ -11816,7 +11816,7 @@ $body"
     fi
   done
 
-  _osrc_fanout_preflight "$verb"; local i jid em ee et ep jprov rtag   # spend/cap/route, once per pair, before any job
+  _launch_watch_start; _osrc_fanout_preflight "$verb"; local i jid em ee et ep jprov rtag   # spend/cap/route, once per pair, before any job
   local -a jfwd=(); local _fail=0 _ok=0
   for i in "${!labels[@]}"; do
     while [ "$(_fanout_running "$gid")" -ge "$maxpar" ]; do sleep "${OSRC_POLL:-10}"; done
@@ -11828,7 +11828,7 @@ $body"
     jfwd=(); [ -n "$em" ] && jfwd+=(-m "$em"); [ -n "$ee" ] && jfwd+=(--effort "$ee"); [ -n "$et" ] && jfwd+=(--tier "$et")
     jprov="${ep:-$PROVIDER}"
     _dc_body="${cards[$i]-}"
-    jid="$(PROVIDER="$jprov" _bg_launch "$verb" ${jfwd[@]+"${jfwd[@]}"} ${fwd[@]+"${fwd[@]}"} "${prompts[$i]}")"
+    jid="$(PROVIDER="$jprov" _bg_launch "$verb" ${jfwd[@]+"${jfwd[@]}"} ${fwd[@]+"${fwd[@]}"} "${prompts[$i]}")"; _launch_watch_stop
     if [ -z "$jid" ]; then echo "  ! launch FAILED for ${labels[$i]} (no job id minted); skipping" >&2; _fail=$((_fail+1)); continue; fi
     printf '%s\t%s\n' "$jid" "${labels[$i]}" >> "$gd/members.tsv"; _ok=$((_ok+1))
     rtag=""; [ -z "$g_model" ] && [ -n "${a_model[$i]}" ] && rtag=" [${a_model[$i]}${a_prov[$i]:+ @${a_prov[$i]}}]"
@@ -17655,7 +17655,7 @@ main() {
     research)    route_delegate "autonomous" "$cmd" "$@" ;;      # exec tools inside a sandbox (devin/codex), see header
     edit)        route_delegate "accept-edits" "$cmd" "$@" ;;
     yolo)        route_delegate "dangerous" "$cmd" "$@" ;;
-    bg)          _osrc_hub_daily_hint; cmd_bg "$@" ;;                            # background: detach a supervised job, print id
+    bg)          _launch_watch_start; _osrc_hub_daily_hint; cmd_bg "$@" ;;                            # background: detach a supervised job, print id
     plan) _factory_global_flags "$@"; set -- ${_FGF_ARGS[@]+"${_FGF_ARGS[@]}"}; cmd_plan "$@" ;;                          # factory: durable plan graph (plan new|ls|show|use|rm|run)
     task) _factory_global_flags "$@"; set -- ${_FGF_ARGS[@]+"${_FGF_ARGS[@]}"}; _sv_result_command task cmd_task "$@" ;;                          # factory: tasks in a plan (add|ls|show|ready|start|hold|release|done|fail|cancel|retry)
     fanout)      cmd_fanout "$@" ;;                        # parallel N-way multi-subagent (+ status|wait|collect|list)

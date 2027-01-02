@@ -420,6 +420,10 @@ holds new claims until the receipt is repaired.
 A job waiting for a slot stays `launching`. When none of our jobs runs and only outside load is in the way, the
 first in line starts after ten minutes (`lib/job_slots.sh`). `cancel` ends the wait.
 
+Before `launching` a job has no record, so `status` and `supervise` cannot see it. A launch still there after a
+minute prints a warning, and again every five minutes, until the record exists or the launcher ends
+(`lib/launch_watch.sh`). It never stops or retries a launch.
+
 ## Difference cards
 
 The assignment stays in the saved prompt or plan task. Coverage is derived per attempt.

@@ -401,7 +401,8 @@ _ff_dispatch() {   # <plan> <max-parallel>
       _task_update "$plan" "$tid" 'if .state != "todo" then error("moved") else . end | .model = $m' --arg m "$m" >/dev/null 2>&1 \
         && printf '  %s: model %s is excluded now; using %s\n' "$tid" "$(printf '%s' "$t" | _ff_jq -r '.model // "(none)"')" "${m:-whatever the router picks}"
     fi
-    out="$( _task_dispatch "$plan" "$tid" 2>&1 )"; rc=$?
+    # The launch output is kept for the plan. Only the slow-launch warning goes straight to the person.
+    { out="$( ! type _launch_watch_start >/dev/null 2>&1 || _launch_watch_start 2>&6; _task_dispatch "$plan" "$tid" 2>&1 6>&- )"; rc=$?; } 6>&2
     printf '%s\n' "$out" | grep -F -e "  $tid: review family" -e 'Sharing findings:' >&2 || true
     if [ "$rc" -eq 0 ]; then
       active=$((active + 1))

@@ -744,7 +744,7 @@ _task_dispatch() {
 
   errf="$(_task_dir "$plan" "$tid")/launch.log"
   : >"$errf" || { _task_dispatch_fail "$plan" "$tid" "cannot open $errf" "$tok"; return 1; }
-  out="$( export OSRC_WORKTREE="$wt" OSRC_TASK_REF="$plan/$tid" OSRC_TASK_ATTEMPT="$tok" OSRC_TASK_SHAPE="$shape"
+  out="$( ! type _launch_watch_start >/dev/null 2>&1 || _launch_watch_start; export OSRC_WORKTREE="$wt" OSRC_TASK_REF="$plan/$tid" OSRC_TASK_ATTEMPT="$tok" OSRC_TASK_SHAPE="$shape"
           if [[ "$t" == *'"difference_card"'* ]]; then _dc_body="$(printf '%s' "$t" | _ft_jq -r '.difference_card.body // ""')" || exit 1; fi
           if [ "$wt" = 1 ]; then
             OSRC_WORKTREE_BASE="$(_att_task_start "$plan" "$tid" "$repo" "$base_sha")" && [ -n "$OSRC_WORKTREE_BASE" ] || exit 1

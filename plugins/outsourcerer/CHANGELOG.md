@@ -36,6 +36,7 @@ Model advice now learns from work that passed its checks, and the choices worker
 - **`supervise --stop` no longer races with a watcher that is starting**, and it says so when one is still running.
 - **Commands that printed nothing now explain themselves**, such as `machine ls` on an empty list and `fleet open --help`.
 - **Background checks report when they are late or failing.** Healthy ones stay quiet.
+- **A background job that is slow to start says so after a minute**, and names what it is waiting for when it can. Nothing is stopped. Set `OSRC_LAUNCH_WARN_SECS` to change the minute, or to 0 to turn it off.
 - **A command whose output is captured returns without waiting for background work it started**, such as a model list refresh or your own check command.
 - **A Gemini run that fails partway is reported as failed**, even when its CLI exits normally.
 - **Personal approvals in tmux need someone attached to that session, and not from a job.** They are refused in `screen`, which cannot show who is attached. Use a plain terminal or tmux.
