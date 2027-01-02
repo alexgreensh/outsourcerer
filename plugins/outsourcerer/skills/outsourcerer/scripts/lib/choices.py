@@ -252,9 +252,11 @@ def apply_withdrawal(job, path):
 
 
 def ingest(job, final):
+    who = None
     with locked(job / "choice-import"):
         for path in requests(job, final):
-            actor = identity(job)
+            who = who or identity(job)
+            actor = dict(who)
             if path.name.startswith("withdraw-"):
                 apply_withdrawal(job, path)
                 path.unlink()
@@ -292,9 +294,10 @@ def ingest(job, final):
                             raise Refusal("Invalid choice witness.")
             path.unlink()
 
-        if final and witness(job / "choices").is_dir() and rules.database_path().is_file():
-            with rules.database() as db:
-                history.save_files(job, db)
+    # Git can be slow here, and nobody who wants to list choices should wait for it.
+    if final and witness(job / "choices").is_dir() and rules.database_path().is_file():
+        with rules.database() as db:
+            history.save_files(job, db)
 
 
 ERRORS = (Refusal, OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError,
@@ -508,9 +511,9 @@ def main(action, proof, *argv):
     if action in ("list", "review"):
         # Apply queued withdrawals before validating the snapshot. New rows are
         # outside its boundary, and failed imports remain visible on the next list.
-        errors = []
+        errors, older = [], []
         if getattr(args, "repo", None):
-            args.repo = history.project(Path(args.repo))
+            args.repo, *older = history.checkouts(Path(args.repo))
         collect(errors=errors, repo=getattr(args, "repo", None))
     elif action == "withdraw":
         return withdraw(args.id)
@@ -518,6 +521,8 @@ def main(action, proof, *argv):
         db.execute("BEGIN IMMEDIATE")
         schema(db)
         if action == "list":
+            # 0.26.0 filed choices under the checkout they were made in. File them under the repository.
+            db.executemany("UPDATE choices SET scope=? WHERE scope=?", [(args.repo, name) for name in older])
             return listing(db, args, errors)
         if action == "review" and args.flags_stdin:
             rec = saved_reply(cards, [])

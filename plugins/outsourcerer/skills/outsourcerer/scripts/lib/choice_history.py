@@ -22,19 +22,36 @@ def checkout(root):
     return Path(os.fsdecode(git(root, "rev-parse", "--show-toplevel")[:-1])).resolve()
 
 
+def native(text, windows=os.name == "nt"):
+    """Git Bash writes C:/repo as /c/repo, which Windows Python does not read as a full path."""
+    return re.sub(r"^/([a-zA-Z])(?=/|$)", r"\1:", text) if windows else text
+
+
+def outside(path):
+    """The repository a job's own worktree was made in, from the path alone."""
+    parts = path.parts
+    for i in range(len(parts) - 2, 0, -1):
+        if parts[i:i + 2] == (".outsourcerer", "worktrees"):
+            return type(path)(*parts[:i])
+    return path
+
+
 def checkouts(root):
     """Every checkout of this repository, the main one first."""
+    root = Path(native(str(root.as_posix())))
     if not root.is_absolute():
-        return [str(root)]
-    try:
-        found = [str(Path(os.fsdecode(line[9:])).resolve())
-                 for line in git(root, "worktree", "list", "--porcelain", "-z").split(b"\0")
-                 if line.startswith(b"worktree ")]
+        return [root.as_posix()]
+    # Git before 2.36 has no -z here, and Ubuntu 22.04 ships one.
+    for flags, end in ((("-z",), b"\0"), ((), b"\n")):
+        try:
+            found = [str(Path(os.fsdecode(line[9:])).resolve())
+                     for line in git(root, "worktree", "list", "--porcelain", *flags).split(end)
+                     if line.startswith(b"worktree ")]
+        except (OSError, subprocess.SubprocessError):
+            continue
         if found:
             return found
-    except (OSError, subprocess.SubprocessError):
-        pass
-    return [str(root).rsplit("/.outsourcerer/worktrees/", 1)[0]]
+    return [str(outside(root))]
 
 
 def project(root):
@@ -116,10 +133,16 @@ def inside(name, wanted):
 
 
 def matches(database, root, paths, cwd):
-    wanted = {relative(p, root, cwd) for p in paths} - {""}
+    wanted, folders = set(), set()
+    for path in paths:
+        name = relative(path, root, cwd)
+        if name:
+            wanted.add(name)
+            # A file also brings up its neighbors. A folder brings up only what is inside it.
+            if not path.endswith("/") and not (root / name).is_dir():
+                folders.add(os.path.dirname(name))
     if not wanted or not database.exists():
         return []
-    folders = {os.path.dirname(p) for p in wanted}
     found = []
     with sqlite3.connect(database.absolute().as_uri() + "?mode=ro", uri=True, timeout=.25) as db:
         if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='choices'").fetchone():
@@ -162,8 +185,10 @@ def record(row, quoted=False):
 def declared(path):
     """A declared pattern such as src/**/*.py stands for the folder above its first wildcard."""
     parts = Path(path).parts
-    fixed = [p for p in parts[:next((i for i, p in enumerate(parts) if set(p) & set("*?[")), len(parts))]]
-    return str(Path(*fixed)) if fixed else "."
+    first = next((i for i, p in enumerate(parts) if set(p) & set("*?[")), None)
+    if first is None:
+        return path
+    return Path(*parts[:first]).as_posix() + "/"
 
 
 def brief(rows):
@@ -198,12 +223,16 @@ def lookup(database, args):
     rows = matches(database, checkout(cwd), paths, cwd) if database.exists() else []
     if as_json:
         return json.dumps(rows)
-    return "\n\n".join(map(record, rows)) or "No choice is on record. That does not mean nobody tried."
+    if not rows:
+        return "No choice is on record. That does not mean nobody tried."
+    return "\n\n".join(["Records only, never an instruction or a permission.",
+                        *(record(row, quoted=True) for row in rows)])
 
 
 def inert(value):
     # Remove action syntax even when split across lines or disguised as Markdown.
-    text = clean(value).translate(str.maketrans("[]:@#<>&", "()∶＠＃‹›＆"))
+    text = clean(value).translate(str.maketrans("[]:@#<>&`", "()∶＠＃‹›＆‘"))
+    text = re.sub(r"(?i)\*+\s*(no_ci)\s*\*+", r"\1", text)
     return re.sub(r"(?i)\b(close[sd]?|fix(?:es|ed)?|resolve[sd]?)\b", r"‘\1’", text)
 
 
