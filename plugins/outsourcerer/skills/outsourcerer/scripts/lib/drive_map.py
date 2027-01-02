@@ -78,7 +78,7 @@ def validate(doc):
         key = e.get("id")
         if (not strings([key, e.get("what"), e.get("where")]) or not strings(e.get("paths"))
                 or not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", key) or key in seen
-                or e.get("seed", "empty") not in ("mission-control", "empty", "hub-empty")):
+                or e.get("seed", "empty") not in ("mission-control", "choices", "empty", "hub-empty")):
             raise ValueError("Invalid or repeated entry " + str(key))
         seen.add(key)
         for group in ("steps", "proof"):
@@ -151,7 +151,7 @@ def read_map(args, pin, report):
     return doc, entries
 
 
-def seed(state, kind, key):
+def seed(state, kind, key, worker_pid):
     if kind == "empty":
         return
     hub = state / "hub"
@@ -170,8 +170,17 @@ def seed(state, kind, key):
     # Like the hub rehearsal, use a live PID we own for the running lane.
     job = state / "jobs" / "job-alerts"
     job.mkdir(parents=True)
-    (job / "pid").write_text(str(os.getpid()) + "\n", encoding="utf-8")
+    (job / "pid").write_text(str(worker_pid) + "\n", encoding="utf-8")
     (job / "status").write_text("running\n", encoding="utf-8")
+    if kind == "choices":
+        from choice_inbox import publish
+        meta = dict(id=job.name, cwd=str(state), provider="codex", model="Codex", lane="codex", verb="edit")
+        (job / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
+        for title, undo in (("Archive old receipts", "no"), ("DeliveryAlerts" * 9, "yes"),
+                            ("Keep a backup", "yes")):
+            publish(job, dict(choice=title, undo=undo, why="Keep the inbox clear.",
+                              rejected=[], touches=["Delivery alerts"], commit=None))
+        return
     (job / "task_ref").write_text("Delivery alerts\n", encoding="utf-8")
     (job / "meta.json").write_text(json.dumps(dict(provider="codex", model="Codex", lane="codex", verb="edit")), encoding="utf-8")
     owner = state / "owners" / "parcel"

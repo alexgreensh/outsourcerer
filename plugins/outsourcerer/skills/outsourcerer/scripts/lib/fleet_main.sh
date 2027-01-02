@@ -336,14 +336,17 @@ _main_queue() {
 }
 
 _main_sent() {
-  local f
+  local f rows
   [ ! -L "$OSRC_HOME/sendq" ] && [ ! -L "$OSRC_HOME/sendq/.fleet" ] || return 1
-  for f in "$OSRC_HOME"/sendq/.fleet/*/*.msg{,.sent}; do
+  rows="$(for f in "$OSRC_HOME"/sendq/.fleet/*/*.msg{,.sent}; do
     [ ! -L "${f%/*}" ] && [ -f "$f" ] && [ ! -L "$f" ] || continue
     jq -c . "$f" 2>/dev/null || :
-  done | jq -sr --arg n "$name" 'sort_by(.at)[] | select($n=="" or .name==$n) |
-    [.at,.name,.sender,(if .state=="undelivered" then "not delivered" else .state end),
-     .kind,.words,.reason] | @tsv'
+  done | jq -sc --arg n "$name" 'sort_by(.at) | map(select($n=="" or .name==$n) |
+    {at,name,sender,state,kind,words,reason})')" || return 1
+  [ "$rows" != '[]' ] || echo 'No matching messages. Try outsourcerer fleet tell --help.' >&2
+  if [ "$sent_json" = 1 ]; then printf '%s\n' "$rows"
+  else jq -r '.[] | [.at,.name,.sender,(if .state=="undelivered" then "not delivered" else .state end),
+     .kind,.words,.reason] | @tsv' <<<"$rows"; fi
 }
 
 _main_peer_proof() {
@@ -376,6 +379,10 @@ _main_peer() {
 
 _main_dispatch() {
   local rows row peers count peer
+  # Without the pane backend we can read history, but cannot infer lost sessions.
+  if [ "$action" = sent ] && { [ "$OSRC_PLATFORM" = windows ] || ! have tmux; }; then
+    _main_sent; return
+  fi
   _main_sweep || return 1
   case "$action" in tick|reconcile) return 0 ;; sent) _main_sent; return ;; esac
   rows="$(_main_rows | jq -c --arg n "$name" '[.[] | select(.main.name==$n and .event!="end")]')" || return 1
@@ -421,7 +428,10 @@ _main_locked() (
   umask 077
   _mkdir_private "$OSRC_SESSIONS" || return 1
   [ "$action" != tick ] || _OSRC_LOCK_WAIT=1
-  _state_lock_acquire "$lock" || { echo "fleet: another main operation is in progress" >&2; return 1; }
+  _state_lock_acquire "$lock" || {
+    if [ "$action" = tick ] && [ "${_STATE_LOCK_KIND:-}" = busy ]; then return 75; fi
+    echo "fleet: another main operation is in progress" >&2; return 1
+  }
   trap '_state_lock_release "$OSRC_HOME/sessions/fleet-main"' EXIT
   (_main_dispatch) 9>&-
 )
@@ -444,10 +454,16 @@ _main_worker() {
 _main_command() (
   local action="$1" name="${2:-}" dir="" words="" brief="" model="" door="${OSRC_DOOR:-}" force=0
   local _main_sender _owner
+  shift; [ "$#" = 0 ] || shift
+  if [ "$action" = sent ]; then
+    local sent_json=0
+    if [ "$name" = --json ]; then sent_json=1; name=""
+    elif [ "${1:-}" = --json ]; then sent_json=1; shift; fi
+    [ "$#" = 0 ] || die 'usage: fleet sent [NAME] [--json]'
+    _main_locked sent; return
+  fi
   [ "$OSRC_PLATFORM" != windows ] && have tmux ||
     { echo "fleet $action requires tmux. The Windows winpty broker cannot prove a main pane." >&2; return 1; }
-  shift; [ "$#" = 0 ] || shift
-  if [ "$action" = sent ]; then [ "$#" = 0 ] || die 'usage: fleet sent [NAME]'; _main_locked sent; return; fi
   _team_boundary session start
   if _main_worker; then
     die 'fleet: workers and jobs cannot control main sessions'

@@ -13,7 +13,7 @@ outsourcerer land <task-id|job-id> [--plan P] [--check CMD | --no-check] [--setu
 | Flag | Meaning | Default |
 |---|---|---|
 | `<task-id>` | a plan task, `t<N>` | required (or a job id) |
-| `<job-id>` | an ad-hoc `bg`/`fanout --worktree` job (no task) | |
+| `<job-id>` | a linked task job or an ad-hoc `bg`/`fanout --worktree` job | |
 | `--plan P` | plan the task belongs to | the current plan (`plan use`) |
 | `--check CMD` | shell check run in the worker worktree and again on the merged result | the task's `check`; a bare job has none, so it needs `--check` or `--no-check` |
 | `--no-check` | land with no check at all (explicit opt-out; required for an unchecked bare job) | off |
@@ -24,6 +24,11 @@ outsourcerer land <task-id|job-id> [--plan P] [--check CMD | --no-check] [--setu
 | `--force` | land a task marked `failed`, or one whose review has not started (after the full gate). Never lands a held or canceled task, and never overrides a review that has started | off |
 
 `--pr` and `--dry-run` together are refused, as are `--check` and `--no-check`. Exit 0 = landed / branch verified / PR opened / dry run green / already landed. Exit 1 = refused, with one plain line saying why and what to do next.
+
+A job with `task_ref` uses the current task and its checks. A previous attempt
+cannot land by job ID. The gate checks [declared files](factory-tasks-cli.md#declared-files-before-landing)
+against the selected target, including `--into`, and checks again before publishing.
+Neither `--force` nor `--no-check` skips ownership checks.
 
 The task's `--deliver` choice is consumed by `land`: `local` uses the merge path below,
 `branch` verifies and records branch delivery without merging, and `pr` requests the PR path.

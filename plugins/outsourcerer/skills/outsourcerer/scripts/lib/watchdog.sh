@@ -308,6 +308,7 @@ _supervise_run() {
     # gets killed post-mortem and reported `wedged` instead of `done`. Break and let the normal
     # `wait` + OSRC:: classification below decide what actually happened.
     kill -0 "$pid" 2>/dev/null || break
+    _choice_tick "$jd"
     now=$(date +%s)
     # Time frozen by the disk policy (lib/disk_policy.sh) is not the job's: shift every clock past it.
     _dp="$(_osrc_disk_paused_secs "$jd" 2>/dev/null)"; case "$_dp" in ''|*[!0-9]*) _dp=0 ;; esac

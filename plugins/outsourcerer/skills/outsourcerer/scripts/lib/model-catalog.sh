@@ -48,7 +48,7 @@ _models_refresh_if_stale() {
   fi
   _osrc_atomic_mkdir "$lock" 2>/dev/null || return 0
   # The redirections cover the whole subshell: one inherited pipe would make `$(... advise)` wait.
-  ( refresh_models && rmdir "$lock" ) </dev/null >/dev/null 2>&1 &
+  ( ! type _osrc_disk_close_fds >/dev/null 2>&1 || _osrc_disk_close_fds; refresh_models && rmdir "$lock" ) </dev/null >/dev/null 2>&1 &
   return 0
 }
 

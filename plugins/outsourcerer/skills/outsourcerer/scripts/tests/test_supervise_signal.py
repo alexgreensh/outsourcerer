@@ -22,10 +22,10 @@ class SuperviseSignal(unittest.TestCase):
             shutil.copytree(SCRIPT.parent / 'lib', scripts / 'lib')
             for name in ('factory-tasks.sh', 'factory-land.sh', 'factory-flow.sh'):
                 shutil.copy2(SCRIPT.parent / name, scripts / name)
-            source = (SCRIPT.parent / 'lib/supervise.sh').read_text()
+            source = (SCRIPT.parent / 'lib/supervise.sh').read_text(encoding='utf-8')
             changes = {
-                r'''trap 'if [ "$signalled" = 0 ]; then if [ -e "$stopmark" ]; then signalled=3; rm -f "$stopmark"; printf "[outsourcerer] supervise: stopped by supervise --stop\\n" >&2; else signalled=1; _sv_fail "killed by a signal" "$rearm"; fi; fi; kill -TERM "$child" 2>/dev/null' TERM INT HUP''': '''trap 'kill -TERM "$child" 2>/dev/null' TERM INT HUP''',
-                '''[ "$signalled" != 1 ] || return 2''': ':',
+                "trap '_sv_signal' TERM INT HUP": '''trap 'kill -TERM "$child" 2>/dev/null' TERM INT HUP''',
+                '''[ "$signalled" = 0 ] || return 2''': ':',
                 '''10) _sv_fail "killed by a signal" "$rearm"; return 2 ;;''': '10) return 2 ;;',
                 "trap 'exit 10' TERM INT HUP": '''trap '_sv_fail "killed by a signal" "$SCRIPT_PATH supervise"; exit 10' TERM INT HUP''',
                 # the old code also ran the refresh in the worker's foreground (now it is bounded in a child)
@@ -34,13 +34,21 @@ class SuperviseSignal(unittest.TestCase):
             for before, after in changes.items():
                 self.assertEqual(source.count(before), 1)
                 source = source.replace(before, after)
-            (scripts / 'lib/supervise.sh').write_text(source)
+            (scripts / 'lib/supervise.sh').write_text(source, encoding='utf-8')
             with mock.patch.dict(globals(), {'SCRIPT': scripts / 'outsourcerer.sh'}):
                 result = unittest.TestResult()
                 SuperviseSignal('test_signal_during_redirected_refresh_reports_once').run(result)
-            self.assertTrue(result.failures or result.errors, 'old signal handler survived the regression test')
+            self.assertFalse(result.errors, result.errors)
+            self.assertEqual(len(result.failures), 1, 'old signal handler survived the regression test')
+            self.assertIn('signal event waited', result.failures[0][1])
 
     def test_signal_during_redirected_refresh_reports_once(self):
+        self.blocked_refresh(False)
+
+    def test_stop_interrupts_refresh_before_delivery(self):
+        self.blocked_refresh(True)
+
+    def blocked_refresh(self, stop):
         with tempfile.TemporaryDirectory(prefix='.signal-test-', dir=str(ROOT)) as d:
             p = Path(d); home = p / 'home'; state = p / "state with ' $x"; watch = p / 'watch'; bindir = p / 'bin'
             for x in (home, state, watch, bindir): x.mkdir()
@@ -57,7 +65,7 @@ for f in "$OSRC_HOME"/supervise/orch/hub.json.tmp.*; do
   fi
 done
 exec "$REAL_JQ" "$@"
-'''); shim.chmod(0o755)
+''', encoding='utf-8'); shim.chmod(0o755)
             env = dict(os.environ, HOME=str(home), OSRC_HOME=str(state), CLAUDE_CODE_SESSION_ID='orch', OSRC_HEARTBEAT_DISABLED='1', REAL_JQ=jq, PATH=str(bindir) + os.pathsep + os.environ['PATH'])
             proc = subprocess.Popen(['/bin/bash', str(SCRIPT), 'supervise', '--session', 'orch', '--watch', str(watch)], cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
             try:
@@ -65,6 +73,16 @@ exec "$REAL_JQ" "$@"
                 while not (state / 'tick-entered').exists() and proc.poll() is None and time.monotonic() < deadline:
                     time.sleep(0.05)
                 self.assertTrue((state / 'tick-entered').exists(), 'refresh did not start')
+                if stop:
+                    report = subprocess.run(['/bin/bash', str(SCRIPT), 'supervise', '--session', 'orch', '--stop'],
+                                            env=env, cwd=ROOT, capture_output=True, encoding='utf-8', timeout=30)
+                    self.assertIn('stopped 1', report.stderr)
+                    out, err = proc.communicate(timeout=5)
+                    self.assertEqual(proc.returncode, 0, err)
+                    self.assertNotIn('EVENT ', out)
+                    for name in ('armed.' + str(proc.pid), 'cursor', 'delivered'):
+                        self.assertFalse((state / 'supervise/orch' / name).exists(), name)
+                    return
                 proc.send_signal(signal.SIGTERM)
                 ready, _, _ = select.select([proc.stdout], [], [], 5)
                 prefix = os.read(proc.stdout.fileno(), 4096).decode(errors='replace') if ready else ''
@@ -79,6 +97,8 @@ exec "$REAL_JQ" "$@"
                 self.assertEqual(list((state / 'supervise/orch').glob('armed.*')), [], 'terminated waiter left an armed marker')
                 self.assertNotIn('unbound variable', err)
             finally:
+                if proc.poll() is None:
+                    os.write(release, b'continue\n')
                 os.close(release)
                 if proc.poll() is None:
                     proc.kill(); proc.communicate()

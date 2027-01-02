@@ -89,7 +89,7 @@ _OSRC_HUB_TITLE_JQ='def agentclean: gsub("\\[[^\\]]*\\]"; " ") | gsub("\\s+"; " 
 def words($n): split(" ") | if length > $n then .[0:$n] | join(" ") | sub("[ ,;:.-]+$"; "") + "…" else join(" ") end;'
 
 # _osrc_hub_session_detail <sid> -> the session's title: the LAST custom-title (/rename,
-# wins unless it is a slug like "total-recall-85" or "osrc-orch2", idlike), else the last ai-title (Claude's own task title), else the last agent-name cleaned of
+# wins unless it is a slug like "garden-notes-85" or "osrc-orch2", idlike), else the last ai-title (Claude's own task title), else the last agent-name cleaned of
 # tags/owner/ids, else the first real prompt cut to ~6 words; "" when nothing usable. Titles are appended,
 # so only the transcript's tail is read (OSRC_HUB_TITLE_TAIL bytes, 4 MB); the first prompt comes from
 # the first matching lines only. An old-format "summary" line is a last fallback after all four. Cached in $OSRC_HOME/hub/titles-v4/<sid> (v4: hex fragments of 4+ dropped) as "<size> <text>"

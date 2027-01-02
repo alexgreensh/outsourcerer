@@ -29,6 +29,10 @@ reg() { # <session> <iso-ts>
   jq -cn --arg id "$1" --arg ts "$2" '{event:"start",session_id:$id,provider:"cc",ts:$ts}' >> "$OSRC_HOME/sessions/registry.jsonl"; }
 rows() { grep -c "\"target\":\"$1\"" "$OSRC_HOME/lanes/events.jsonl" 2>/dev/null || echo 0; }
 lib() { ( OSRC_SOURCED=1; . "$SRC" >/dev/null 2>&1; "$@" ); }
+fresh birth
+for invalid in '' nonsense; do
+  ( ps() { echo "$invalid"; }; ! lib _sv_birth "$$" ) || no "accepted invalid birth '$invalid'"
+done
 
 echo "=== a delivered row is never delivered again, whatever cursor the next supervise holds ==="
 fresh 1; own S i1; pane i1 cc-idle-after-work.txt

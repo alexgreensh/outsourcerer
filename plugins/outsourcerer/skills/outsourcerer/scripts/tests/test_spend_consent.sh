@@ -427,7 +427,7 @@ fi
 unset _r9noval
 
 # ---------------------------------------------------------------------------------------------------
-# ROUND 3.4 (Instinct re-review note A): the gate-resolves-the-launched-id invariant proven
+# The gate-resolves-the-launched-id invariant proven
 # END TO END through route_delegate — not by grepping the source. A pinned `-m swe` on a
 # post-promo catalog where every swe variant is PAID must refuse non-interactively, and the
 # refusal must name the RESOLVED launch id (swe-2-1-high), never the raw token (swe) or the
@@ -515,7 +515,7 @@ case "$out" in
        || bad "r3.4 e2e: free-max run rc=$rc launched: $(grep -- '--model' "$TMP/devin-stub.log" | head -1)" ;;
 esac
 
-# A4: mixed-case/dot paid variant — Instinct's round-1 ask. SWE-2.1-Max exact-matches
+# Mixed-case and dotted paid variant. SWE-2.1-Max exact-matches
 # the paid catalog variant through case/dot normalization and must refuse naming it.
 : > "$TMP/devin-stub.log"
 out="$( cd "$TMP" && DEVIN_STUB_LOG="$TMP/devin-stub.log" DEVIN_STUB_CATALOG="$PACAT/osrc/catalogs/dv.raw.json" \

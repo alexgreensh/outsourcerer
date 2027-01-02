@@ -23,6 +23,8 @@ eq "rc 0 passes" "$(vo 0)" "passed|"; eq "rc 1 fails" "$(vo 1 "$TMP/real")" "fai
 eq "rc 124 is a timeout" "$(vo 124)" "blocked|timeout"; eq "rc 137 is a kill" "$(vo 137)" "blocked|external_kill"
 for c in 125 126 127; do eq "rc $c is not the worker's fault" "$(vo $c)" "blocked|missing_tool"; done
 eq "a missing command behind make" "$(vo 2 "$TMP/hid")" "blocked|missing_tool"
+awk 'BEGIN { print "PASS: command not found"; for(i=1;i<40;i++) print "ok"; print "FAIL: expected 2" }' > "$TMP/long"
+eq "ignore diagnostics before the final 40 lines" "$(vo 1 "$TMP/long")" "failed|test_failure"
 _verdict_outcome "" >/dev/null && bad "no check ran, yet a verdict" || ok "no check, no verdict"
 
 # === loops: the row names the model that ran, not the one asked for ===
@@ -47,13 +49,110 @@ eq "loop escalate records its verdict" "$(rows)" "passed||cx|really-ran|code"
 # === finished jobs ===
 wipe; J=20261228-000001-aaaaaaaaaaaa; JD="$OSRC_JOBS/$J"; mkdir -p "$JD"
 _verdict_job "$J" 0 h1 "" 0; eq "no ending row yet: nothing guessed" "$(rows)$(ls "$JD")" ""
+echo '{"head_sha":"h1"}' > "$JD/worktree.json"
 record_outcome completed_unverified "" "" "$J" cx m1 code 123
 _verdict_job "$J" 1 h1 "$TMP/real" 1; _verdict_job "$J" 1 h1 "$TMP/real" 1
 eq "polling the same check twice writes one row" "$(rows)" "failed|test_failure|cx|m1|code"
 _verdict_job "$J" 0 h2 "" 0; eq "someone else's later commit is not this worker's pass" "$(rows | wc -l | tr -d ' ')" 1
 _verdict_job "$J" 0 h1 "" 0; eq "same commit, check now passes" "$(rows | tail -1)" "passed||cx|m1|code"
 J2=20261228-000002-aaaaaaaaaaaa; mkdir -p "$OSRC_JOBS/$J2"; record_outcome completed_unverified "" "" "$J2" cx m1 code 123
+echo '{"head_sha":"h1"}' > "$OSRC_JOBS/$J2/worktree.json"
 _verdict_job "$J2" 0 h1 "" 1; eq "a pass the gate refused is not a pass" "$(rows | wc -l | tr -d ' ')" 2
+
+J3=20261228-000003-aaaaaaaaaaaa; mkdir -p "$OSRC_JOBS/$J3"
+D3="$OSRC_JOBS/$J3"
+echo '{"head_sha":"h3"}' > "$D3/worktree.json"
+printf '{"run_id":"%s","verb":"edit","lane":"cc","model":"old","task_class":"fix","repo_key":"321"}\n' "$J3" > "$OSRC_LEDGER"
+_verdict_job "$J3" 1 h3 "$TMP/real" 1
+eq "ledger alone cannot grade a job" "$(cat "$D3/.verdict-pending" 2>/dev/null)" "failed h3 test_failure"
+record_outcome completed_unverified "" "" "$J3" cx actual fix 234
+_verdict_job "$J3" 0 unrelated "" 0
+eq "first check with known worker rejects unrelated head" "$(rows | wc -l | tr -d ' ')" 2
+_verdict_job "$J3" flush
+eq "pending failure uses ending row repo" "$(_verdict_rows "$J3" | jq -r 'select(.outcome=="failed")|.repo_key')" 234
+
+fixture_job() {
+  jid="job-$1"; dir="$OSRC_JOBS/$jid"; mkdir -p "$dir"
+}
+ending() { record_outcome completed_unverified "" "" "$jid" cx actual fix 234; }
+grades() { _verdict_rows "$jid" | jq -r 'select(.outcome!="completed_unverified")|.outcome'; }
+fixture_job outsider
+_verdict_job "$jid" 0 outsider "" 0
+echo '{"head_sha":"worker"}' > "$dir/worktree.json"
+ending; _verdict_job "$jid" flush
+eq "flush checks the receipt that arrived after the check" "$(grades)" ""
+_verdict_job "$jid" 1 worker "" 1
+eq "real check replaces unrelated pending head" "$(grades)" failed
+
+fixture_job newer
+_verdict_job "$jid" 0 worker "" 0
+echo '{"head_sha":"worker"}' > "$dir/worktree.json"
+echo 'worker harness' > "$dir/harness-commit"
+_verdict_job "$jid" 1 harness "" 1
+ending; _verdict_job "$jid" flush
+eq "new harness check replaces earlier pending pass" "$(grades)" failed
+
+fixture_job missing
+ending; _verdict_job "$jid" 0 worker "" 0
+eq "no credit without a receipt" "$(grades)" ""
+echo '{"head_sha":"worker"}' > "$dir/worktree.json"
+_verdict_job "$jid" flush
+eq "receipt permits a later flush" "$(grades)" passed
+
+fixture_job partial
+echo '{"head_sha":"worker"}' > "$dir/worktree.json"
+: > "$dir/verdict"; : > "$dir/.verdict-pending"
+ending; _verdict_job "$jid" 0 worker "" 0
+eq "empty markers do not wedge a recheck" "$(grades)" passed
+: > "$dir/verdict"
+_verdict_job "$jid" 0 worker "" 0
+eq "lost verdict marker cannot duplicate a committed result" "$(grades)" passed
+
+fixture_job rollover
+ending; echo '{"head_sha":"worker"}' > "$dir/worktree.json"
+(
+  current="$(_outcomes_current)"
+  _outcomes_current() {
+    if [ -f "$dir/next" ]; then echo "$OSRC_HOME/outcomes-209912.jsonl"
+    else touch "$dir/next"; echo "$current"; fi
+  }
+  _verdict_job "$jid" 0 worker "" 0
+  _verdict_job "$jid" 0 worker "" 0
+) 2>"$dir/errors"
+eq "month rollover writes once and stays quiet" "$(grades)$(cat "$dir/errors")" passed
+
+fixture_job legacy
+echo '{"head_sha":"worker"}' > "$dir/worktree.json"
+( _outcomes_current() { echo "$OSRC_HOME/outcomes.jsonl"; }; ending )
+LC_ALL=C _verdict_job "$jid" 0 worker "" 0
+LC_ALL=C _verdict_job "$jid" flush
+eq "legacy ending row gets one durable verdict" "$(grades) $(cat "$dir/verdict" 2>/dev/null)" "passed passed worker"
+
+for sig in INT TERM; do
+  fixture_job "signal-$sig"
+  echo 'passed worker' > "$dir/.verdict-pending"
+  (
+    # Interrupt the flush at its pending read while the driver stays alive.
+    read() {
+      if [ "$*" = "-r oc head reason" ]; then
+        python3 -I -c 'import os,signal,sys; os.kill(os.getppid(),getattr(signal,"SIG"+sys.argv[1]))' "$sig"
+      fi
+      builtin read "$@"
+    }
+    _verdict_job "$jid" flush
+  )
+  rc=$?
+  expected=130; [ "$sig" = INT ] || expected=143
+  if [ "$rc" = "$expected" ] && [ ! -d "$dir/.verdict.lock" ]; then ok "$sig releases verdict lock"
+  else bad "$sig cleanup (rc=$rc)"; fi
+done
+
+fixture_job incomplete
+echo '{"head_sha":"worker"}' > "$dir/worktree.json"
+record_outcome completed_unverified "" "" "$jid" cx actual "" 234
+_verdict_job "$jid" 1 worker "" 1
+eq "incomplete ending row cannot teach" "$(grades)" ""
+eq "missing check log cannot blame worker" "$(vo 1 "$TMP/no-log")" "blocked|missing_tool"
 
 # === the fold ===
 fold() { _history_fold code 123 "$OSRC_HOME"/outcomes-*.jsonl | sort; }

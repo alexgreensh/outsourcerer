@@ -38,12 +38,36 @@ _machine_doctor() {
 }
 
 cmd_machine() {
-  local action="${1:-}" name="${2:-}" target="${3:-}" dir="$OSRC_HOME/machines/hosts" f
+  local action="${1:-}" name="${2:-}" target="${3:-}" dir="$OSRC_HOME/machines/hosts"
+  local usage='machine add NAME [USER@]HOST | ls [--json] | rm NAME | doctor NAME | worker [--once] | jobs [--json] | withdraw ID'
+  case "$#:$action" in
+    1:-h|1:--help) echo "usage: outsourcerer $usage"; return ;;
+    2:add|2:rm|2:ls|2:jobs|2:doctor|2:worker|2:withdraw|2:rpc)
+      case "$name" in -h|--help) echo "usage: outsourcerer $usage"; return ;; esac ;;
+  esac
   umask 077
   case "$action" in
     rpc) _mhost_handle ;;
     worker) shift; _mhost_worker "$@" ;;
-    ls) for f in "$dir"/*; do [ -f "$f" ] || continue; printf '%s\t%s\n' "${f##*/}" "$(cat "$f")"; done; return 0 ;;
+    ls|jobs)
+      [ "$#" = 1 ] || { [ "$#" = 2 ] && [ "$name" = --json ]; } || die "usage: machine $action [--json]"
+      local f rows hint
+      if [ "$action" = ls ]; then
+        hint='No computers saved. Try outsourcerer machine add NAME HOST.'
+        set -- "$dir"/*
+      else
+        hint='No remote jobs. Try outsourcerer machine ls.'
+        set -- "$OSRC_HOME"/machines/jobs/*.json
+      fi
+      rows="$(for f in "$@"; do
+        [ -f "$f" ] || continue
+        if [ "$action" = ls ]; then
+          jq -cn --arg name "${f##*/}" --arg target "$(cat "$f")" '{name:$name,target:$target}'
+        else jq -c '{id,machine,state}' "$f"; fi || exit 1
+      done)" || return 1
+      [ -n "$rows" ] || echo "$hint" >&2
+      if [ "$name" = --json ]; then jq -s . <<<"$rows"
+      else jq -r 'if has("target") then [.name,.target] else [.id,.machine,.state] end | @tsv' <<<"$rows"; fi ;;
     add|rm|doctor)
       _machine_name "$name" || die "machine: use a short name starting with a lowercase letter or digit (auto is reserved)"
       case "$action" in
@@ -55,9 +79,8 @@ cmd_machine() {
         rm) [ "$#" = 2 ] && [ -f "$dir/$name" ] && rm "$dir/$name" || die "machine rm needs one registered name" ;;
         doctor) _machine_doctor "$name" ;;
       esac ;;
-    jobs) for f in "$OSRC_HOME"/machines/jobs/*.json; do [ -f "$f" ] || continue; jq -r '[.id,.machine,.state]|@tsv' "$f"; done; return 0 ;;
     withdraw) _machine_exists "$name" || die "machine withdraw needs a sent job id"; _machine_reclaim "$name" ;;
-    *) die "machine add NAME [USER@]HOST | ls | rm NAME | doctor NAME | worker [--once] | jobs | withdraw ID" ;;
+    *) die "$usage" ;;
   esac
 }
 

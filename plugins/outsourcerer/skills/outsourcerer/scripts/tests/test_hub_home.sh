@@ -255,7 +255,7 @@ sys.path.insert(0, sys.argv[1])
 def boom(*a): raise RuntimeError("getfqdn called")
 socket.getfqdn = boom
 import hub_server as h
-s = getattr(h, "HubHTTPServer", h.ThreadingHTTPServer)(("127.0.0.1", 0), h.BaseHTTPRequestHandler)
+s = h.HubHTTPServer(("127.0.0.1", 0), h.BaseHTTPRequestHandler)
 print("bound", s.server_name); s.server_close()' "$LIB" 2>&1 | tail -1)"
 [ "$fq" = "bound 127.0.0.1" ] && ok "hub server binds without a reverse-DNS lookup (getfqdn)" || bad "server bind calls getfqdn: $fq"
 

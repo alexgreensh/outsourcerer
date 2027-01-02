@@ -110,7 +110,7 @@ these suites on Linux, where the private process namespace supports the probe.
 The macOS profile retains `(allow sysctl-read)`. Narrowing it to named runtime keys
 made Perl's alarm launcher fail with `panic: sysconf: Operation not permitted`
 (exit 29), refusing every sealed run even after here-documents worked. A host check
-on Alex's Mac (Darwin 27) found that inspecting other same-user processes exposed
+on one Mac (Darwin 27) found that inspecting other same-user processes exposed
 argv only, without their environment. Command-line arguments may therefore be
 readable. This is a measured compatibility decision for that host, not a guarantee
 about process environment access on every macOS version.

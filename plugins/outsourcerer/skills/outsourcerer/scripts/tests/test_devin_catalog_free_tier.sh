@@ -147,7 +147,7 @@ _mc2="$(OSRC_HOME="$TMP" OSRC_CATALOG_TTL=999999 bash -c '
 eq "mixed-case/dot free variant resolves to exact id and classifies free" "$_mc2" "swe-2-1-high|free"
 
 # --- cross-family ranking: version digits are family-scoped, catalog order decides across ---------
-# --- families, and date-like digit runs are not versions (Instinct MED, verified) -----------------
+# --- families, and date-like digit runs are not versions -----------------
 TMP4="$(mktemp -d)"; mkdir -p "$TMP4/catalogs"
 cat > "$TMP4/catalogs/dv.raw.json" <<'JSON'
 {"families":[

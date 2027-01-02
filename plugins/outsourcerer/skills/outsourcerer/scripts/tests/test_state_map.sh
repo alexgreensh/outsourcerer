@@ -26,6 +26,8 @@ fresh; grep -v '_osrc_lane_review_pass' "$MAP" > "$TMP/map.md"
 breaks "a lost review retry is noticed" "remote_check: missing retry after a saved pass"
 fresh; grep -v 'recover_sync' "$MAP" > "$TMP/map.md"
 breaks "a missing checkout recovery is noticed" "landing: missing land_intent -> pending in recover_sync"
+fresh; grep -v '^| choice_reply |' "$MAP" > "$TMP/map.md"
+breaks "a stranded choice reply is noticed" "choice_reply: nothing says what happens when its session ends"
 refs="$S/../references"
 grep -qF 'tid<TAB>title<TAB>reason' "$refs/factory-tasks-cli.md" &&
   grep -qF 'fixed_input' "$refs/factory-flow-cli.md" &&

@@ -87,12 +87,15 @@ _factory_check_run() {
   return "$rc"
 }
 
+. "${_OSRC_FACTORY_DIR:-$(dirname "${BASH_SOURCE[0]}")}/lib/declared-files.sh"
+_LAND_DEFER_SCOPE=0
 _factory_gate_reset() {
-  _FG_BASE=""; _FG_HEAD=""; _FG_BRANCH=""; _FG_AHEAD=0; _FG_CHECK=""; _FG_CHECK_RC=""
+  _FG_SCOPE=null; _FG_SCOPE_NOTE=""; _FG_BLOCKED=false
+  _FG_CHANGED=0; _FG_BASE=""; _FG_HEAD=""; _FG_BRANCH=""; _FG_AHEAD=0; _FG_CHECK=""; _FG_CHECK_RC=""
   _FG_SIG=""; _FG_TAIL=""; _FG_SECRET="not_run"; _FG_REASON=""
 }
 
-# _factory_gate_ship <worktree> <base_sha> <job-id> <check> <outdir>
+# _factory_gate_ship <worktree> <base_sha> <job-id> <check> <outdir> [plan-dir task-id]
 # The ship rules of the done contract, in cheapest-first order. rc0 pass / rc1 fail; the reason is in
 # _FG_REASON (one plain line, says what to do next). Fills _FG_* for the evidence record.
 _factory_gate_ship() {
@@ -148,19 +151,25 @@ _factory_gate_ship() {
        return 1 ;;
   esac
   _FG_SECRET="clean"
+  if [ -n "${6:-}" ] && [ "$_LAND_DEFER_SCOPE" = 0 ]; then
+    _factory_declared_files "$wt" "$6" "$7" "${_LAND_SCOPE_TARGET:-}" || return 1
+  fi
   if [ -n "$check" ]; then
     mkdir -p "$outdir" 2>/dev/null
     _factory_check_run "$wt" "$check" "$outdir/check.out"; rc=$?
+  fi
+  if [ "$(git -C "$wt" rev-parse HEAD 2>/dev/null)" != "$_FG_HEAD" ] || ! _crew_worktree_clean "$wt"; then
+    _FG_REASON="the check changed HEAD or tracked files; checks must verify the committed tree without changing it"
+    _FG_CHANGED=1
+    return 1
+  fi
+  if [ -n "$check" ]; then
     case "$rc" in
       0) ;;
       124) _FG_REASON="the check timed out in the worktree: $check"; return 1 ;;
       125) _FG_REASON="the check could not be started in the worktree: $check"; return 1 ;;
       *)   _FG_REASON="the check failed in the worktree (exit $rc): $check"; return 1 ;;
     esac
-  fi
-  if [ "$(git -C "$wt" rev-parse HEAD 2>/dev/null)" != "$_FG_HEAD" ] || ! _crew_worktree_clean "$wt"; then
-    _FG_REASON="the check changed HEAD or tracked files; checks must verify the committed tree without changing it"
-    return 1
   fi
   local cmsg="no check set"; [ -n "$check" ] && cmsg="check passed"
   _FG_REASON="$_FG_AHEAD new commit(s) on $_FG_BRANCH, $cmsg, no secrets found"
@@ -169,13 +178,13 @@ _factory_gate_ship() {
 
 # _factory_evidence_json <task-or-job> <shape> <job> <verdict> <reason> -> evidence JSON from _FG_*.
 _factory_evidence_json() {
-  jq -cn --arg task "$1" --arg shape "$2" --arg job "$3" --arg verdict "$4" --arg reason "$5" \
+  jq -c --arg task "$1" --arg shape "$2" --arg job "$3" --arg verdict "$4" --arg reason "$5" \
     --arg base "${_FG_BASE:-}" --arg head "${_FG_HEAD:-}" --arg cmd "${_FG_CHECK:-}" \
     --arg rc "${_FG_CHECK_RC:-}" --arg sig "${_FG_SIG:-}" --arg tail "${_FG_TAIL:-}" \
     --arg sec "${_FG_SECRET:-not_run}" --arg ts "$(_fl_now)" \
     '{task:$task,shape:$shape,job:$job,base_sha:$base,head_sha:$head,
       check:{cmd:$cmd,rc:(if $rc=="" then null else ($rc|tonumber) end),signature:$sig,tail:$tail},
-      secret_scan:$sec,verdict:$verdict,reason:$reason,ts:$ts}'
+      secret_scan:$sec,verdict:$verdict,reason:$reason,ts:$ts,scope:.}' <<<"${_FG_SCOPE:-null}"
 }
 
 # _factory_done_eval <plan> <tid> <outdir> [check-override]
@@ -221,7 +230,7 @@ _factory_done_eval() {
       fi
     fi
   else
-    if _factory_gate_ship "$wt" "$base" "$job" "$check" "$outdir"; then _FDC_RC=0; fi
+    if _factory_gate_ship "$wt" "$base" "$job" "$check" "$outdir" "$pd" "$tid"; then _FDC_RC=0; fi
     _FDC_REASON="$_FG_REASON"
   fi
   return "$_FDC_RC"
@@ -239,17 +248,7 @@ _factory_done_record() {
   verdict="not_done"; [ "$_FDC_RC" = 0 ] && verdict="done"; ! type _verdict_gate >/dev/null 2>&1 || _verdict_gate "$_FDC_JOB" "$_FDC_RC"
   ej="$(_factory_evidence_json "$tid" "$_FDC_SHAPE" "$_FDC_JOB" "$verdict" "$_FDC_REASON")"
   if [ "$_FDC_SHAPE" = ship ] && declare -F osrc_proof_observe_ship >/dev/null; then osrc_proof_observe_ship "$plan/$tid"; fi
-  if ! _fl_write_json "$ev" "$ej"; then
-    echo "warning: could not write $ev" >&2
-    if [ "$_FDC_RC" = 0 ]; then _FDC_RC=1; _FDC_REASON="could not save the evidence to $ev; fix the folder's permissions, then check again"; fi
-    return 1
-  fi
-  if [ "$_FDC_SHAPE" = ship ] && [ -n "${_FG_HEAD:-}" ]; then
-    _task_update "$plan" "$tid" '.evidence=$e | .head_sha=$h' --arg e "$ev" --arg h "$_FG_HEAD" >/dev/null 2>&1 || true
-  else
-    _task_update "$plan" "$tid" '.evidence=$e' --arg e "$ev" >/dev/null 2>&1 || true
-  fi
-  return 0
+  _scope_save_evidence "$plan" "$tid" "$ev" "$ej"
 }
 
 # _factory_done_check <plan> <tid> [check-override]
@@ -264,7 +263,8 @@ _factory_done_check() {
   if ! _task_get "$plan" "$tid" >/dev/null 2>&1; then echo "$tid not done: there is no task $tid in plan $plan"; return 1; fi
   if [ $# -ge 3 ]; then _factory_done_eval "$plan" "$tid" "" "$3"; else _factory_done_eval "$plan" "$tid" ""; fi
   _factory_done_record "$plan" "$tid"
-  if [ "$_FDC_RC" = 0 ]; then echo "$tid done: $_FDC_REASON"; else echo "$tid not done: $_FDC_REASON"; fi
+  _scope_done_line "$tid"
+  if [ "$_FG_BLOCKED" = true ] && [ "${_FDC_SUMMARY_ONLY:-0}" = 1 ]; then return 78; fi
   return "$_FDC_RC"
 }
 
@@ -398,7 +398,7 @@ _land_checkout_of() { _merge_target "$1" "$2"; }
 _land_wake() {
   type _wake_append >/dev/null 2>&1 || return 0
   local eid; eid="land.$(printf '%s' "$1" | tr -c 'A-Za-z0-9._-' '_').$(date +%s)"
-  _wake_append "$(jq -cn --arg e "$eid" --arg s "$2" '{event_id:$e,kind:"land",state:"failed",task_summary:$s}')" >/dev/null 2>&1 || true
+  _wake_append "$(jq -cn --arg e "$eid" --arg s "$2" '{event_id:$e,kind:"land",state:"failed",task_summary:($s|gsub("[\u0000-\u001f\u007f-\u009f]"; " "))}')" >/dev/null 2>&1 || true
 }
 
 _land_cleanup() {
@@ -593,12 +593,13 @@ _land_run() {
   if [ "$nocheck" = 1 ]; then check=""; check_set=1; fi
 
   local mode plan="" tid="" jid="" tj="" wt="" branch="" base="" title="" repo="" evf="" ev_dir="" pd=""
-  local deliver=local _LAND_ATTEMPT="" intent="" retry_hint=""
+  local linked_job="" _LAND_SCOPE_TARGET="" deliver=local _LAND_ATTEMPT="" intent="" retry_hint=""
   case "$target" in
     t[0-9]*) mode=task ;;
     *) case "$target" in */*|*..*) die "land: '$target' is not a task or job id" ;; esac
        [ -d "$OSRC_JOBS/$target" ] || die "land: no task or job named '$target' (tasks look like t3; see: outsourcerer task ls --plan $(_osrc_q "${plan_arg:-<plan>}"))"
-       mode=job ;;
+       mode=job
+       if [ -e "$OSRC_JOBS/$target/task_ref" ]; then _land_job_task; fi ;;
   esac
 
   if [ "$mode" = task ]; then
@@ -607,6 +608,7 @@ _land_run() {
     [ -n "$plan" ] || die "land: no plan given and no current plan set (use --plan or: outsourcerer plan use <name>)"
     tid="$target"
     tj="$(_task_get "$plan" "$tid" 2>/dev/null)" || die "land: there is no task $tid in plan $plan (see: outsourcerer task ls --plan $(_osrc_q "$plan"))"
+    [ -z "$linked_job" ] || [ "$(_fl_jq -r .job <<<"$tj")" = "$linked_job" ] || die "land: stale job. Check $plan/$tid and land its current attempt"
     _LAND_ATTEMPT="$(printf '%s' "$tj" | _land_attempt)"
     deliver="$(_fl_jq -r '.deliver // "local"' <<<"$tj")"
     [ "$deliver" = pr ] && pr=1
@@ -634,6 +636,10 @@ _land_run() {
     [ -f "$wj" ] || die "land: job $jid did not run in its own worktree, so there is no branch to land (launch it with --worktree)"
     title="$(_fl_jq -r '.task_summary // .task // ""' "$OSRC_JOBS/$jid/meta.json" 2>/dev/null | head -1 | cut -c1-72)"
   fi
+  if [ -n "$jid" ] && ! _factory_job_ok "$jid"; then
+    die "land: not landing. $(_factory_job_wait_reason "$jid")"
+  fi
+  _choice_gate "$plan" "$tid" "$jid" || exit 1
   if [ -n "$jid" ] && [ -f "$OSRC_JOBS/$jid/worktree.json" ]; then
     [ -n "$wt" ] || wt="$(_fl_jq -r '.path // ""' "$OSRC_JOBS/$jid/worktree.json")"
     [ -n "$branch" ] || branch="$(_fl_jq -r '.branch // ""' "$OSRC_JOBS/$jid/worktree.json")"
@@ -716,13 +722,16 @@ _land_run() {
   # ---- 1. Done contract (outside the queue lock). Evaluated in THIS shell: the head it verified
   #         stays in a private variable, so a concurrent write to evidence.json can't swap what we
   #         merge, and later edits in the worker worktree can't sneak in. ----
-  local head reason
+  local head reason _LAND_DEFER_SCOPE=0
+  _LAND_SCOPE_TARGET="refs/heads/$into"
   if [ "$mode" = task ]; then
+    [ "$deliver" != branch ] || _LAND_DEFER_SCOPE=1
     if [ "$check_set" = 1 ]; then _factory_done_eval "$plan" "$tid" "$out_dir" "$check"
     else _factory_done_eval "$plan" "$tid" "$out_dir"; fi
+    if [ "$deliver" = branch ] && [ "$_FDC_RC" = 0 ]; then _land_branch_gate; fi
     [ "$dry" = 1 ] || _factory_done_record "$plan" "$tid"
-    [ "$_FDC_RC" = 0 ] || die "land: not landing $label. $tid not done: $_FDC_REASON"
-    reason="$tid done: $_FDC_REASON"
+    [ "$_FDC_RC" = 0 ] || _scope_land_failure "not landing $label. $tid not done: $_FDC_REASON"
+    reason="$tid done: ${_FG_SCOPE_NOTE:+$_FG_SCOPE_NOTE. }$_FDC_REASON"
   else
     mkdir -p "$ev_dir" 2>/dev/null
     _factory_gate_reset
@@ -737,7 +746,7 @@ _land_run() {
       reason="$jid done: $_FG_REASON"
     else
       [ "$dry" = 1 ] || ! type _verdict_gate >/dev/null 2>&1 || _verdict_gate "$jid" 1; [ "$dry" = 1 ] || _fl_write_json "$evf" "$(_factory_evidence_json "$jid" ship "$jid" not_done "$_FG_REASON")" || true
-      die "land: not landing $jid. $_FG_REASON"
+      _scope_land_failure "not landing $jid. $_FG_REASON"
     fi
     [ -n "$check" ] || echo "[land] note: --no-check given; neither the work nor the merged result is verified by a check." >&2
   fi
@@ -745,23 +754,21 @@ _land_run() {
   [ -n "$head" ] || die "land: the done check passed but recorded no head commit; run land again"
   git -C "$root" cat-file -e "$head^{commit}" 2>/dev/null \
     || die "land: the verified commit ${head:0:12} is not in $root; run land again"
-  echo "[land] $reason" >&2
+  printf '[land] %s' "$reason" | _scope_line >&2
 
-  if [ "$mode" = task ]; then
-    _land_assert_current "$plan" "$tid" "$force" "$head"
-    if [ "$deliver" = branch ]; then
-      [ "$(git -C "$root" rev-parse "refs/heads/$branch" 2>/dev/null)" = "$head" ] \
-        || die "land: branch $branch no longer points at the verified head; run $retry_hint again"
-      if [ "$dry" = 0 ]; then
-        _task_update "$plan" "$tid" \
-          "if $_LAND_OK_JQ and ([.attempt_token // \"\", .job // \"\", .worktree // \"\", .branch // \"\", .base_sha // \"\", .attempts // 0] == \$owner)
-           then .delivered=\"branch\" | .delivered_branch=\$b | .delivered_head=\$h | .state=\"done\" | del(.land_error, .land_error_at)
-           else error(\"task changed\") end" --argjson owner "$_LAND_ATTEMPT" --arg force "$force" --arg b "$branch" --arg h "$head" \
-          >/dev/null || die "land: task changed before recording branch delivery; run $retry_hint again"
-      fi
-      echo "verified branch $branch for $label at ${head:0:12}; delivery mode branch leaves $into untouched (dry-run=$dry)."
-      return 0
+  if [ "$mode" = task ] && [ "$deliver" = branch ]; then
+    [ "$(git -C "$root" rev-parse "refs/heads/$branch" 2>/dev/null)" = "$head" ] \
+      || die "land: branch $branch no longer points at the verified head; run $retry_hint again"
+    if [ "$dry" = 0 ]; then
+      _task_update "$plan" "$tid" \
+        "if $_LAND_OK_JQ and ([.attempt_token // \"\", .job // \"\", .worktree // \"\", .branch // \"\", .base_sha // \"\", .attempts // 0] == \$owner)
+         then .delivered=\"branch\" | .delivered_branch=\$b | .delivered_head=\$h | .state=\"done\" | del(.land_error, .land_error_at)
+         else error(\"task changed\") end" --argjson owner "$_LAND_ATTEMPT" --arg force "$force" --arg b "$branch" --arg h "$head" \
+        >/dev/null || die "land: task changed before recording branch delivery; run $retry_hint again"
     fi
+    _plan_unlock "$plan"; trap - EXIT
+    echo "verified branch $branch for $label at ${head:0:12}; delivery mode branch leaves $into untouched (dry-run=$dry)."
+    return 0
   fi
 
   # ---- 2. The merge queue (per-repo lock) ----
@@ -867,7 +874,8 @@ _land_run() {
     _land_record "$rec_evf" "$(_land_json setup_failed)"
     [ "$mode" = task ] && [ "$dry" = 0 ] && _land_error "$plan" "$tid" "setup failed (exit $src)"
     [ "$mode" = job ] && [ "$dry" = 0 ] && _land_wake "$label" "land $label: the setup command failed"
-    echo "[land] last lines of the setup:" >&2; printf '%s\n' "$stail" | tail -n 8 >&2
+    echo "[land] last lines of the setup:" >&2; printf '%s\n' "$stail" | tail -n 8 | _scope_text >&2
+    setup="$(printf '%s' "$setup" | _scope_line)"
     die "land: not landed. The --setup command failed (exit $src) in the scratch checkout of the merged result: $setup. Fix the command (it runs in a clean checkout with no untracked files), then land again. $into is untouched; output in $out_dir/land-setup.out."
   fi
   if [ "$cverdict" = fail ]; then
@@ -881,7 +889,8 @@ _land_run() {
     elif [ "$mode" = job ] && [ "$dry" = 0 ]; then
       _land_wake "$label" "land $label: $why on $into"
     fi
-    echo "[land] last lines of the check:" >&2; printf '%s\n' "${_FG_TAIL:-}" | tail -n 8 >&2
+    echo "[land] last lines of the check:" >&2; printf '%s\n' "${_FG_TAIL:-}" | tail -n 8 | _scope_text >&2
+    check="$(printf '%s' "$check" | _scope_line)"
     local sh_hint=" If it fails only because something is missing there (node_modules, .venv, build output), add --setup \"<install command>\"."
     [ -n "$setup" ] && sh_hint=""
     die "land: not landed. After merging into $into the check fails (exit $crc): $check. The check runs in a clean checkout of the merged result, with none of the untracked files from the worker's worktree.$sh_hint $into is untouched; details in $out_dir/land-check.out. Fix the check, then run ${retry_hint:-land again}."
@@ -890,22 +899,24 @@ _land_run() {
 
   # ---- 5a. Dry run: stop before anything moves ----
   if [ "$dry" = 1 ]; then
+    [ "$mode" = task ] && _land_scope_current
     _land_record "$rec_evf" "$(_land_json dry_run_ok)"
     echo "dry run: $label would land on $into as ${merged:0:12} (merge of ${head:0:12}); $cnote. Nothing was moved and the task was not changed (dry-run outputs: $out_dir)."
     return 0
   fi
 
   # ---- 5b. --pr: push the verified head to its branch and open a PR (explicit opt-in only) ----
+  _choice_gate "$plan" "$tid" "$jid" || exit 1
   if [ "$pr" = 1 ]; then
     have gh || die "land --pr needs the GitHub CLI (gh); install it, or land without --pr"
     [ -n "$branch" ] || die "land --pr: no branch name is on record to push"
     git -C "$root" remote get-url origin >/dev/null 2>&1 || die "land --pr: this repo has no 'origin' remote to push to"
-    [ "$mode" = task ] && _land_assert_current "$plan" "$tid" "$force" "$head"
+    [ "$mode" = task ] && _land_scope_current
     git -C "$root" push -q origin "$head:refs/heads/$branch" >/dev/null 2>&1 \
       || die "land --pr: could not push $branch to origin; check your access, then run land --pr again"
     local body url
     body="$(printf 'Landed by outsourcerer.\n\n- work: %s\n- head: %s\n- %s (merged against %s at %s)\n' "$label" "$head" "$cnote" "$into" "${before:0:12}")"
-    [ "$mode" = task ] && _land_assert_current "$plan" "$tid" "$force" "$head"
+    [ "$mode" = task ] && _land_scope_current
     url="$(cd "$root" && gh pr create --base "$into" --head "$branch" --title "$msg" --body "$body" 2>&1)" \
       || die "land --pr: gh could not open the pull request: $(printf '%s' "$url" | tail -1)"
     url="$(printf '%s\n' "$url" | grep -Eo 'https?://[^[:space:]]+' | tail -1)"
@@ -943,15 +954,20 @@ _land_run() {
     _fl_write_json "$evf" "$(_fl_jq --argjson receipt "$intent" '.land_intent=$receipt' "$evf")" \
       || die "land: could not persist landing receipt; $into is untouched"
   fi
-  [ "$mode" = task ] && _land_assert_current "$plan" "$tid" "$force" "$head"
   if [ -n "$co" ]; then
     _crew_worktree_clean "$co" || die "land: $into is checked out at $co with uncommitted changes; commit or stash them there, then run land again (nothing was changed)"
     [ "$(git -C "$co" rev-parse HEAD 2>/dev/null)" = "$before" ] || die "land: the checkout of $into at $co is not at the expected commit; nothing was changed, run land again"
     coll="$(_land_untracked_collisions "$co" "$before" "$merged")"
     [ -z "$coll" ] || die "land: not landing $label. The merged result adds files that already exist, untracked or git-ignored, in your checkout of $into at $co: $(printf '%s' "$coll" | tr '\n' ' ')- landing would overwrite them. Move or back them up, then run land again. Nothing was changed."
   fi
+  if [ "$mode" = task ]; then
+    _plan_lock "$plan" || die "land: plan busy. Retry after the current change finishes"
+    trap '_plan_unlock "$plan"; _land_cleanup' EXIT
+    _land_scope_current
+  fi
   _merge_target "$root" "$into" "$co" "$before" "$merged" "$nohooks" "$msg" \
     || die "land: could not fast-forward $into. Check its checkout and commit before retrying."
+  if [ "$mode" = task ]; then _plan_unlock "$plan"; trap '_land_cleanup' EXIT; fi
   [ "$(git -C "$root" rev-parse "refs/heads/$into")" = "$merged" ] || die "land: $into did not end up at the merged commit; check it by hand"
   _land_record "$evf" "$(_land_json landed)"
   if [ "$mode" = task ]; then

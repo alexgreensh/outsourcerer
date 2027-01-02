@@ -189,14 +189,14 @@ _osrc_rank_free_ids() {
     rest = base; vk = ""
     while (match(rest, /[0-9]+/)) {
       # Digit runs of 5+ digits are dates or build stamps (x-20250514-high), not versions:
-      # left in, their magnitude outranks every real version key (Instinct review, verified).
+      # left in, their magnitude outranks every real version key.
       if (RLENGTH < 5) vk = vk sprintf("%012d", substr(rest, RSTART, RLENGTH) + 0) "-"
       rest = substr(rest, RSTART + RLENGTH)
     }
     # Version recency is meaningful only WITHIN a family: comparing digit runs across
     # families ranked gpt-5 over claude-4 for no quality reason. The family key strips
     # digits and dashes; famidx is first-seen (catalog) order, so across families the
-    # catalog decides and only same-family rows compare version keys (Instinct MED).
+    # catalog decides and only same-family rows compare version keys.
     famkey = base; gsub(/[0-9]/, "", famkey); gsub(/-/, "", famkey)
     if (!(famkey in famseen)) famseen[famkey] = ++famn
     famidx = famseen[famkey]

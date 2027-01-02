@@ -33,8 +33,15 @@ outsourcerer lease claim|release|list  # file leases (see below)
 - **Text**: one line, control characters and ANSI residue stripped, capped at 4 KB bytes.
 - **Read cursor**: `$OSRC_HOME/msgs/<reader>.read` holds `<box> <last-read-id>` per drained box.
   `inbox` advances it; `inbox --peek` prints without advancing.
+- **Direct replies** require reading that lane's direct mail first. Exit **3** means
+  nothing was sent and the question stays open. Run `outsourcerer lane inbox`,
+  review the new messages and retry. There is no override. If two lanes send at
+  once, the first send wins and the other lane can read once and reply.
+  Other lanes' mail and broadcasts do not block. You can still send to `all` or
+  `orchestrator`. Older broadcasts lack the new `broadcast: true` marker, so
+  unread copies from before the upgrade count as direct mail until read.
 - **Orchestrator box**: `msgs/orchestrator.jsonl`. An orchestrator's `inbox` drains its own sid
-  mailbox plus `orchestrator`.
+  mailbox plus `orchestrator`. Direct replies check both boxes, each from its own read position.
 - **`all`**: writes to `orchestrator` plus every registered lane except the sender. It is the default: with
   one argument, `lane msg "<text>"` broadcasts. Post discoveries there; name one lane only for an interface
   handshake. In multi-agent swarm runs, private DMs kept discoveries out of the shared channel and did no better.

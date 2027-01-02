@@ -3,12 +3,12 @@
 Use `outsourcerer drive --list` in the repo to find a job. Run it with an installed Chromium-family browser, Python 3 and the product's normal prerequisites. Mission Control needs Bash, Git and jq.
 
 ```sh
-outsourcerer drive answer phone
+outsourcerer drive answer phone choices-phone
 outsourcerer drive --changed main --json
 outsourcerer drive --all
 ```
 
-The ten jobs cover the waiting count, saving an answer across reload, who is building a lane, its details, finished work, plan resets, shipping and restoring, a 360 × 780 viewport, keyboard help and first use. The data is fake. The page, server, mouse and keyboard are real.
+The pilot checks every entry in `.outsourcerer/product-map.json`. Jobs cover the waiting count, saving an answer across reload, phone choices, lane ownership and details, finished work, plan resets, shipping and restoring, a 360 × 780 viewport, keyboard help and first use. The data is fake. The page, server, mouse and keyboard are real.
 
 ## Read the result
 
@@ -31,6 +31,10 @@ When a proof already has a checkout and base, `proof run` selects jobs by change
 ## Write a map
 
 Commit [`.outsourcerer/product-map.json`](../../../../../.outsourcerer/product-map.json) on the base branch. Keep each entry about one user goal.
+
+The `choices` seed starts a separate worker process and queues three choices.
+`choices-phone` taps **Fine** on the irreversible one at 360 by 780, sends it
+and checks that the long name fits and the console stays clear.
 
 * `start` is a foreground command as an array of arguments. Drive replaces `{port}` with the allocated port and sets `PORT`. Bind to `127.0.0.1`. Start without opening a window. No step can launch a shell or evaluate code.
 * `root` is an optional prefix for the case-sensitive path patterns in `shared` and each entry's `paths`. Include the trailing slash. Patterns use Python fnmatch, so a star can match slashes.

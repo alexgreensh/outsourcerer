@@ -17,6 +17,7 @@ import threading
 import time
 from types import SimpleNamespace
 import unittest
+import urllib.request
 from unittest.mock import patch
 
 LIB = Path(__file__).resolve().parents[1] / "lib"
@@ -131,6 +132,29 @@ def peer(mode):
 
 
 class Drive(unittest.TestCase):
+    def test_phone_choices(self):
+        root = LIB.parents[5]
+        doc = json.loads((root / drive_map.MAP).read_text(encoding="utf-8"))
+        entry, = drive_map.select(doc, ["choices-phone"], None)
+        self.assertIn(["resize", 360, 780], entry["steps"])
+        with tempfile.TemporaryDirectory() as folder:
+            start = ["bash", str(LIB.parent / "outsourcerer.sh"), "hub", "serve", "--no-open", "--port", "{port}"]
+            with drive.server(Path(folder), start, entry["seed"], time.monotonic() + 60) as (_, url, key):
+                state = Path(folder) / "home/.outsourcerer"
+                pid = int((state / "jobs/job-alerts/pid").read_text(encoding="utf-8"))
+                self.assertNotEqual(pid, os.getpid())
+
+                def choices(body=None):
+                    request = urllib.request.Request(url + "/api/choices",
+                        None if body is None else json.dumps(body).encode(), {"X-Hub-Token": key})
+                    with urllib.request.urlopen(request, timeout=35) as response:
+                        return json.load(response)
+                view = choices()
+                self.assertEqual(view["blocking"][0]["undo"], "no")
+                self.assertTrue(any(len(r["choice"].split()[0]) > 80 for r in view["open"]))
+                self.assertTrue(choices(dict(seen=view["token"], answered=[view["blocking"][0]["id"]], flags=[]))["ok"])
+                self.assertEqual(choices()["reply"], "waiting")
+
     def test_mouse_keys_and_evidence(self):
         with peer("") as (calls, page):
             row = self.interact(page)
@@ -288,6 +312,16 @@ class Drive(unittest.TestCase):
 
 class Sensitivity(unittest.TestCase):
     """Run the affected assertion against one broken copy. An import error never counts."""
+
+    def test_pilot_counts_current_map(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import drive_pilot
+        root = drive_pilot.ROOT
+        entries = json.loads((root / ".outsourcerer/product-map.json").read_text(encoding="utf-8"))["entries"]
+        for rows, expected in ((entries, "no"), (entries[:-1], "unknown")):
+            result = json.dumps(dict(result="passed", entries=rows))
+            with patch.object(drive_pilot, "invoke", return_value=(0, result, 1)):
+                self.assertEqual(drive_pilot.drive(root, {}, root), (expected, 1))
 
     def test_break_each_check(self):
         cases = [

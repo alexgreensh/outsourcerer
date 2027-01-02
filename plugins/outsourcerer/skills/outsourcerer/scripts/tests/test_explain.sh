@@ -115,7 +115,7 @@ grep -qE '^reason:[[:space:]]+\(not recorded\)' <<<"$dout" && ok "j-done: reason
 # --- explain surfaces verb/model/provider (via _job_field) for a job with meta.json. ---
 pout="$(explain_out "j-perm")"
 grep -qE '^verb:[[:space:]]+edit' <<<"$pout"        && ok "j-perm: verb shown"        || bad "j-perm: verb not shown"
-grep -qE '^model:[[:space:]]+glm-5-2' <<<"$pout"    && ok "j-perm: model shown"       || bad "j-perm: model not shown"
+grep -qE '^model:[[:space:]]+requested glm-5-2' <<<"$pout"    && ok "j-perm: model shown"       || bad "j-perm: model not shown"
 grep -qE '^provider:[[:space:]]+devin' <<<"$pout"   && ok "j-perm: provider shown"    || bad "j-perm: provider not shown"
 
 # --- explain shows the last genuine marker + the _classify_job verdict. ---

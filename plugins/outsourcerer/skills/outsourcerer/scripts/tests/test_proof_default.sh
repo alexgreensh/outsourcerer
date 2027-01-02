@@ -9,9 +9,10 @@ export HOME="$T/home" OSRC_HOME="$T/state" OSRC_JOBS="$T/jobs" OSRC_PROOF_NO_SEN
 export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.invalid GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.invalid
 unset TMUX OSRC_LANE OSRC_PROOF_REQUIRE GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 R="$T/repo"; mkdir -p "$HOME" "$OSRC_JOBS/j" "$R/.outsourcerer/guards" "$OSRC_HOME/remote" || exit 1
-for file in jq-text land-guards proof proof-observe done remote; do . "$S/lib/$file.sh" || exit 1; done
+for file in jq-text perm land-guards proof proof-observe done remote; do . "$S/lib/$file.sh" || exit 1; done
 . "$S/factory-land.sh" || exit 1
 pass=0
+python3 -I "$S/tests/hygiene_cases.py" Proof || exit 1
 fail() { echo "FAIL: $*" >&2; exit 1; }
 ok() { pass=$((pass+1)); echo "PASS: $1"; }
 have() { command -v "$1" >/dev/null; }
@@ -48,12 +49,16 @@ _plan_dir() { echo "$T/plan"; }
 _task_get() { jq -cn --arg wt "$R" --arg base "$B" --arg c "$CHECK" --arg s "$SHAPE" \
   '{job:"j",worktree:$wt,base_sha:$base,shape:$s,check:$c}'; }
 _task_update() { return 0; }
+_plan_lock() { :; }; _plan_unlock() { :; }   # one process, so nothing else can hold the plan
 _crew_worktree_clean() { git -C "$1" diff --quiet HEAD; }
 _factory_scan_range() { return 1; }
 _crew_check() { echo "$SUMMARY" > "$3"; return "$EXIT_CODE"; }
 _check_signature() { cat; }
 echo done > "$OSRC_JOBS/j/status"
 CHECK="unit"; SHAPE=ship; SUMMARY="1 passed, 0 failed"; EXIT_CODE=0
+mkdir -p "$T/plan/tasks"; echo "{}" > "$T/plan/plan.json"; for tid in t1 t2 t3 t4 t5 scout timeout; do
+  _task_get | jq --arg id "$tid" '.id=$id' > "$T/plan/tasks/$tid.json"
+done
 _factory_done_check demo t1 || fail "incident blocked a passing ship"
 jq -e --arg h "$H" '.verdict=="done" and .head_sha==$h' "$T/plan/tasks/t1/evidence.json" >/dev/null || fail evidence
 expect '.mode=="observe" and .week_ends-.first_seen==604800 and .would_stop==1 and
@@ -93,6 +98,7 @@ git clone -q --local --bare "$R" "$OSRC_HOME/remote/cloud.git" || fail "bare fix
 _osrc_lane_cache() { echo "$OSRC_HOME/remote/cloud.git"; }
 _osrc_proof_remote_base() { echo "$B"; }
 _osrc_review_enqueue() { echo "$2" > "$T/queued"; }
+_osrc_review_settled() { return 1; }
 jq -n --arg h "$H" '{head:$h}' > "$OSRC_HOME/remote/cloud.json"   # a poll saves the head first
 _osrc_lane_check_and_enqueue cloud "$OSRC_HOME/remote/cloud.json" "$H" 1 || fail remote
 [ "$(cat "$T/queued")" = "$H" ] || fail "missing proof prevented queue"
@@ -138,7 +144,14 @@ while [ "$i" -lt 30 ]; do
   osrc_proof_observe ship demo/retire "$R" "$(git -C "$R" rev-parse HEAD)" "$B" 0
   if [ "$i" = 29 ]; then expect '.retired==[]' "29 distinct heads do not retire a rule"; fi
 done
+expect '.retired==[]' "30 heads on one day cannot retire a rule"
+python3 -I - "$OSRC_HOME/proof/observations.sqlite3" <<'PY' || fail "age proof history"
+import sqlite3, sys
+with sqlite3.connect(sys.argv[1]) as db:
+    assert db.execute("UPDATE hits SET evaluated_at=evaluated_at-30*86400").rowcount > 0
+PY
 expect '[.retired[].incident]==["never seen"]' "only a never-fired rule retires at 30 distinct heads"
+expect '.retired[0].reason | contains("30 days")' "retirement explains both limits"
 echo rare > "$R/rare"; commit_fixture rare
 _factory_done_check demo t5 >/dev/null || fail retired
 expect '.observations[-1] | .checks[2].status=="retired" and .verdict=="passed"' "retired check stays quiet"

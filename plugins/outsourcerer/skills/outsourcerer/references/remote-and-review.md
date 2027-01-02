@@ -145,11 +145,52 @@ review show|ack|requeue|drop|sendback <item> | rotate | events
 
 ## Repeated findings
 
-Two different reviewed heads in the same repository with the same open Must-fix or Nit list item
-draft a guard in **observe** mode. Failed factory reviews also count by task attempt. Replaying
+Each open Must-fix or Nit item from a changes verdict creates a guard in **observe**
+mode. Failed factory reviews use the reviewed commits, falling back to the task attempt. Replaying
 a verdict, checked items and Pre-existing notes do not count. A leading `path:line:` can change.
 
-Run `outsourcerer rules list` to see both examples and the literal checked on added lines.
+Run `outsourcerer rules list` to see the finding, source under OSRC_HOME, literal checked
+on added lines, scan count, hits and last hit in UTC. A match counts once per scan.
+After **30 scans and 30 days** from the first scan without a hit, an observing guard
+retires. Enforced guards only get a suggestion. Built-in guards are unaffected.
+Use `outsourcerer rules observe ID` to resume a retired guard with fresh counters.
+Another report of the finding also restarts observation with fresh counts.
+Changing the literal resets its counts. A match found during retirement keeps the guard active.
+
+Mistakes start **open**. From the project checkout, confirm a fix in a local terminal with
+`outsourcerer rules fix ID COMMIT guard` or `outsourcerer rules fix ID COMMIT tests/test_case.py`.
+Use a local commit hash (at least 7 characters) and either a live guard or a test path
+from the repository root. The commit must add or change that regular test file.
+For a merge, the comparison uses its first parent.
+A finding commit or its ancestor cannot serve as proof. The command does not run
+the test. Confirm that it catches this mistake. The rule keeps each commit, check, local
+account and UTC time. Marking it **fixed** leaves guard mode and counters alone.
+
+A new review finding marks a mistake **returned** only if the fix commit is an
+ancestor of the reviewed commit. Reviews use the exact local repository path,
+including a bare repository's `.git` suffix, or a recorded checkout whose origin
+matches the project. Open guards record HEAD without checking history.
+For fixed or returned mistakes, the matching line must still be there at HEAD and
+Git must name the commit that added it. That commit must be inside the checked range,
+come after the fix and not be a merge. The file must also hold more copies of the line
+than it did at the fix, so undoing an edit adds no return.
+Each scan remembers the commits it counted and adds one return per mistake.
+
+The scan allows five seconds in total. Retry with a narrower range if needed. For fixed and returned
+mistakes, `rules list` shows **cannot tell** when time runs out,
+the base is missing, Git fails or a hit lacks proof,
+including uncommitted edits, missing checkouts and squashes that omit the fix.
+The next plain `plan show` or
+`task show` in any linked checkout of this project mentions each
+returned mistake once. `rules list` keeps returned mistakes first by return count,
+then open, then fixed. If the guard just repeats a note, add a check in code.
+
+`outsourcerer rules list --risk-report` counts questions with risk words among saved
+task holds without a risk label, including answered holds. It checks the title,
+question, default and options. This snapshot can include
+ordinary coding questions. Words alone never require a person. An explicit risk
+or an interrupted risk setup requires a confirmed personal answer.
+
 The first backtick span supplies the literal, or the whole finding if there is no span. For
 example, a finding of “Avoid `traceDebug()` in this module” checks for `traceDebug()`.
 No review text runs as code or as a regular expression.
@@ -221,10 +262,10 @@ a matching change other than a deletion. `contains:` looks for literal text in a
 regular UTF-8 file at the head. The rule file and inspected files may each be up
 to 256 KiB. Rules never run shell commands. Malformed rules flag the observation.
 
-After **30 distinct hand-in commits** without a miss, the observer retires a rule
+After **30 distinct hand-in commits and 30 days** without a miss, the observer retires a rule
 locally and lists it in the report. Unmatched commits count. A rule that caught a miss
 stays active. A new commit changing the list starts a new count. Retirement leaves the
-base branch untouched.
+base branch untouched. For older history the 30 days start at migration.
 
 ## Explicit proof and READY (lib/proof.sh)
 

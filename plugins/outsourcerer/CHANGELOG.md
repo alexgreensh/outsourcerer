@@ -2,6 +2,50 @@
 
 All notable changes to the Outsourcerer plugin are documented here.
 
+## 0.26.0
+
+Model advice now learns from work that passed its checks, and the choices workers make on their own reach you as cards you can answer from a phone.
+
+**Choices since you last looked**
+
+- **Workers record the choices they make without asking.** Each one says what was picked, what was rejected, why, and whether it can be undone.
+- **Mission Control shows them as cards, eight at a time.** Tap **Fine** or **Change it**, then **Send one reply**. Cards you leave alone stay open.
+- **A choice that cannot be undone holds the work until a person answers.** So does one where nobody is sure. `--force` does not skip it.
+- **Questions from your sessions appear on the same page**, with the reason and the recommendation.
+
+**Advice from verified results**
+
+- **Task, loop and landing checks record passed or failed.** A timeout or a missing tool counts for nobody.
+- **`advise` moves only on verified results**, needs at least three in 90 days, and shows the counts and how far they moved the score.
+- **Named reverts can count against a model**, if you set `OSRC_LEARN_REVERTS=1`. `outsourcerer outcomes` reports kept and rewritten work, which is never scored.
+- **You can see which model ran.** When a CLI reports it, a mismatch is flagged. When it does not, you see the model that was requested, marked as requested. With nothing recorded, the label stays empty.
+
+**Mistakes that stay fixed**
+
+- **Each review finding becomes a check that starts by watching.** After 30 scans and 30 days without a hit it retires by itself.
+- **A mistake that returns after its fix reopens and goes to the top of the list**, with the commit that brought it back. If the history cannot show that, it says so.
+
+**Workers that stay out of each other's way**
+
+- **Landing compares the files a worker changed with the files it declared.** Extra files give a warning. They block when the task is strict or another unfinished task claims the same file.
+- **The next worker gets exact names** of the files, functions and commands that changed, read from the commit itself.
+- **A reply is refused when the other worker wrote again since you last read.** Read the new message and retry.
+
+**Also fixed**
+
+- **`supervise --stop` no longer races with a watcher that is starting**, and it says so when one is still running.
+- **Commands that printed nothing now explain themselves**, such as `machine ls` on an empty list and `fleet open --help`.
+- **Background checks report when they are late or failing.** Healthy ones stay quiet.
+- **A command whose output is captured returns without waiting for background work it started**, such as a model list refresh or your own check command.
+- **A Gemini run that fails partway is reported as failed**, even when its CLI exits normally.
+- **Personal approvals in tmux need someone attached to that session, and not from a job.** They are refused in `screen`, which cannot show who is attached. Use a plain terminal or tmux.
+
+**Known limits**
+
+- Read-only, text-only and remote workers cannot record choices yet.
+- Only Gemini runs and runs inside Claude Code (`claudex` included) report the model that ran. The others show what was requested.
+- One choices reply can wait at a time, across all projects.
+
 ## 0.25.0
 
 A worker that asked a question now hears when no answer is coming, and a Codex job or plan can stop at a token budget.
@@ -406,7 +450,7 @@ Thanks to @danikdanik for the reports and fixes this release builds on (#83, #84
 
 - **Every wake arrives once.** The watcher no longer repeats an event it already delivered, never drops one when a lock is busy, and an old done file can't make a working lane look finished.
 - **The Claude desktop app's stock base URL no longer reads as a proxy.** `ANTHROPIC_BASE_URL=https://api.anthropic.com`, which the desktop app sets in every session, used to mark a plan login as billed per use. The stock value now counts as first-party in the environment, and in `settings.json` when jq is installed. Any other host or path still counts as a redirect, and a `settings.json` that cannot be parsed is still checked line by line. Thanks @NehoraiHadad (#78).
-- **Windows `session send` stops pressing extra Enters.** Once the engine has visibly started or finished a turn after your text, the winpty broker no longer presses Enter again, so a send can't land twice. Text typed while a turn is still running keeps its retries until a new turn proves it went through. Thanks Alex G's Agent (#77).
+- **Windows `session send` stops pressing extra Enters.** Once the engine has visibly started or finished a turn after your text, the winpty broker no longer presses Enter again, so a send can't land twice. Text typed while a turn is still running keeps its retries until a new turn proves it went through. Thanks the maintainer G's Agent (#77).
 - **Steadier tests.** test_supervise runs in about a minute instead of ten, with every check kept. Local checks run on a near-midnight clock so date bugs show up before CI.
 
 ## 0.16.4

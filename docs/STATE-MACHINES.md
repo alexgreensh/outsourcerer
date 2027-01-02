@@ -29,6 +29,7 @@ back. Opening and open sessions are never aged out.
 | opening | Launch failed, timed out or cancelled | failed | `_main_abort` |
 | opening | Interrupted opening reconciled | failed | `_main_reconcile` |
 | open | Resume with matching pane, refuse unsafe stop, or tmux cannot be asked | open | `_main_sweep` |
+| open | Without tmux, reading sent history skips delivery checks. The next sweep with tmux resumes them. Failure, timeout or cancellation leaves saved history available for retry. | open | `_main_dispatch` |
 | open | Original pane disappeared | gone | `_main_reconcile` |
 | open | Program exited or person forced stop | stopped | `_main_stop` |
 | gone | Outside retained history | expired | `compact_sessions` |
@@ -372,6 +373,7 @@ One delegated run. State: `$OSRC_JOBS/<id>/status`. Words and readers: `lib/job_
 | launching | refused launch, or no process within the launch grace | failed | `_reconcile_status` |
 | launching | the parked checkout cannot be restored | failed | `_cap_restore_job` |
 | launching | `cancel` | canceled | `_osrc_job_mark_canceled` |
+| running | Each poll claims choices. Retry failures on the next poll and exit. After overflow, stop polling the inbox until repaired. Exit still checks it | running | `_supervise` |
 | running | quiet past the warning time | stalled? | `_supervise` |
 | running | an edit job reads for long without a write | exploring? | `_supervise` |
 | running | many actions, no file changed | no-progress-writes | `_supervise` |
@@ -434,6 +436,44 @@ An ended attempt keeps its own result even when a retry starts.
 | fixed | cash-cap resume copies the card and replays the saved prompt | fixed | `_difference_save_job` |
 | fixed | collect a completed answer | covered | `_fanout_collect` |
 | fixed | launch failure, timeout, cancellation or missing answer | uncovered | `_fanout_collect` |
+
+## Supervise stop
+
+One ticket records the outer waiter's start time when available across batches. Rename wins
+the request against retirement or a stray signal. The stopper counts only
+acknowledgments sent after the worker exits and coverage markers are gone.
+Stop skips new arrivals during the scan. For an older waiter without a ticket,
+arm supervise again for the same session to replace it.
+
+<!-- machine: supervise_stop; files: lib/supervise.sh lib/supervise_dedupe.sh; start: starting; final: stopped finished failed -->
+
+| From | Event | To | Code |
+|---|---|---|---|
+| starting | Setup fails or a signal arrives before arming | failed | `cmd_supervise` |
+| starting | Install handler, create fresh ticket, publish loop or worker marker | waiting | `cmd_supervise` |
+| waiting | Loop resumes after a batch, keep ticket | waiting | `cmd_supervise` |
+| waiting | Signal between loop check and fork, child checks inherited flag after installing its trap and exits before arming | failed | `_sv_main` |
+| waiting | Blank, malformed or unavailable UTC start time at arm or stop. Report the PID and leave the waiter running | waiting | `_sv_stop_waiters` |
+| waiting | Cancel wins rename | requested | `_sv_stop_waiters` |
+| requested | Concurrent or repeated stop sees the claimed ticket, reports the unconfirmed PID | requested | `_sv_stop_waiters` |
+| waiting | Rename fails while ticket remains, retry stop | waiting | `_sv_stop_waiters` |
+| waiting | Completion, supersession or timeout wins unlink | finished | `cmd_supervise` |
+| waiting | Worker failure or stray signal, re-arm with fresh ticket | failed | `cmd_supervise` |
+| requested | No acknowledgment after 100 polls of 0.1 seconds, report unconfirmed and leave request active | requested | `_sv_stop_waiters` |
+| requested | Worker interrupts refresh or sleep, or finishes delivery already underway. Parent reaps, ignores later signals and confirms stop | stopped | `cmd_supervise` |
+
+`supervise --stop` exits 1 while any waiter it found is still running, unconfirmed
+or too old to hold a ticket. Run it again until it exits 0.
+
+The [model](models/supervise_stop.tla) assumes filesystem operations succeed,
+fresh ticket names, eventual worker progress and no uncatchable death.
+After a crash the next waiter clears old files for its PID before publishing.
+Stop sweeps dead or mismatched tickets. A stray signal withdraws the ticket
+and prints one failure with re-arm instructions before waiting for cleanup.
+The [regression](../plugins/outsourcerer/skills/outsourcerer/scripts/tests/supervise_stop_race.sh)
+holds the old stopper after writing the request. The worker removes its armed
+file and exits. The parent resets TERM. Releasing the stopper then kills the
+parent with exit 143. The new stopper sends no signal.
 
 ## Finished results
 
@@ -764,6 +804,28 @@ A bounded delegate, check, retry cycle. State: `$OSRC_HOME/loops/<id>/state`; ev
 | pending | final rung stalls or runs out of retries | exhausted | `finish` |
 | pending | check passes | passed | `finish` |
 
+## Model evidence
+
+Job metadata keeps the dispatch target separate from the CLI observation.
+Reopening a completed job retains its saved evidence until another dispatch.
+
+<!-- machine: model_evidence; files: lib/model-proof.sh; start: unknown; final: match mismatch mixed -->
+
+| From | Event | To | Code |
+|---|---|---|---|
+| unknown | new dispatch or fallback clears prior evidence | unknown | `_swarm_record_route` |
+| unknown | agy reports output tokens and the requested ID or exact ID-effort pair, or Claude bills the requested model | match | `_model_proof` |
+| unknown | evidence identifies a different model | mismatch | `_model_proof` |
+| unknown | Claude bills multiple models, retain family only when all agree | mixed | `_cc_verify_model` |
+| unknown | unreadable usage key, warn and list readable IDs | unknown | `_cc_unknown_usage` |
+| unknown | missing evidence or old CLI | unknown | `_agy_attempt` |
+| unknown | stream error or timeout, fail even on CLI exit zero and clear catalog for retired IDs | unknown | `delegate_gmnative` |
+| unknown | cancellation removes diagnostics and proof | unknown | `_agy_delegate_abort` |
+| unknown | effort rejected before execution, retry once without effort | unknown | `delegate_gmnative` |
+| match | another attempt starts on resume | unknown | `_swarm_record_route` |
+| mismatch | another attempt starts on resume | unknown | `_swarm_record_route` |
+| mixed | another attempt starts on resume | unknown | `_swarm_record_route` |
+
 ## Verdict
 
 What a check says about the lane and model that did the work. Rows: `$OSRC_HOME/outcomes-YYYYMM.jsonl`,
@@ -775,13 +837,35 @@ last one per job in `$OSRC_JOBS/<id>/verdict`. `advise` reads the newest verdict
 |---|---|---|---|
 | none | the check passes | passed | `_verdict_job` |
 | none | the check fails | failed | `_verdict_job` |
-| none | timeout, missing tool, full disk or a killed check | blocked | `_verdict_outcome` |
+| none | timeout, killed check, missing tool, or tool or disk error in the last 40 lines | blocked | `_verdict_outcome` |
+| none | INT or TERM before append releases the lock for retry | none | `_verdict_job` |
+| none | resume after append finds the latest pass even if a legacy ending row reads last | passed | `_verdict_job` |
+| none | ending row or receipt missing, keep the latest checked head and result | none | `_verdict_job` |
+| none | cancel before checking, forced done, scout or checkless hand-in | none | `_verdict_gate` |
+| none | harness saves parent and commit in `harness-commit`, then checking stops before a verdict | none | `_osrc_harness_commit` |
+| none | resume with a pending pass and confirmed worker identity | passed | `_record_job_outcome` |
+| none | resume with a pending test failure | failed | `_record_job_outcome` |
+| none | job bills multiple models | none | `_verdict_job` |
+| none | loop bills multiple models | none | `_verdict_ran` |
 | failed | same head, now passes | passed | `_verdict_job` |
 | blocked | same head, now passes | passed | `_verdict_job` |
 | blocked | same head, now fails | failed | `_verdict_job` |
 | passed | same head, now fails | failed | `_verdict_job` |
+| none | cancelled or abandoned before a check | none | `_history_fold` |
+| failed | retry or resume without a new graded result, including a timeout | failed | `_history_fold` |
+| passed | retry or resume without a new graded result, including a timeout | passed | `_history_fold` |
 
+- A match keeps the route name for advice. Only a mismatch substitutes the observed ID. Rechecking the same head uses the saved evidence.
 - `blocked` never counts for or against a worker.
+- Only the job ending row supplies lane, model, task class and repo. Check the worker
+  receipt again on flush. Discard a pending result for an unrelated commit.
+- The job lock serializes finish and check. A retry with a new job ID gets its own verdict.
+- After interruption, retry or resume can grade the harness commit only when its saved parent
+  matches the worker receipt and its saved commit matches the checked head. Later commits get no credit.
+- On each advice request, count the latest graded result per run in the last 90 days.
+  Use model history at 3 results, otherwise lane history at 3, otherwise leave quality unchanged.
+  Quality stays with the scored lane. Availability counts provider errors in the last
+  24 hours on the recommended lane after cost routing.
 - No row at all for: a different head (later commits are not this worker's), a pass the gate refused, a dry
   run, or a run whose real lane and model are unknown.
 
@@ -891,21 +975,27 @@ claims without spending a try. The scheduler returns 3 once only the hold
 prevents launch. Record an unknown cost with `plan cost <plan> <job> <dollars>`
 or raise an exhausted cap with the same list. A measured price takes precedence.
 
-<!-- machine: task; files: factory-tasks.sh factory-flow.sh factory-land.sh lib/factory-parallel.sh lib/factory-dispatch.sh lib/task-retry.sh lib/review-revisions.sh lib/rules.sh lib/plan-records.sh lib/cap-resume.sh; start: todo; final: done -->
+<!-- machine: task; files: factory-tasks.sh lib/declared-files.sh lib/declared_files.py lib/factory-start.sh factory-flow.sh factory-land.sh lib/factory-parallel.sh lib/factory-dispatch.sh lib/task-retry.sh lib/review-revisions.sh lib/rules.sh lib/plan-records.sh lib/cap-resume.sh; start: todo; final: done -->
 
 | From | Event | To | Code |
 |---|---|---|---|
 | todo | claimed for launch | running | `_task_claim_locked` |
+| running | Brief reads dependency names by scope in batches. Unreadable commits leave a warning. Size cuts and the 15-second timeout include a Git command for the pinned change. Retry and resume rebuild the brief on launch. Cancellation still stops launch at the claim check. | running | `_task_brief` |
 | todo | still waiting after a resource refusal | todo | `_task_launch_due` |
 | todo | plan cash reserved, unknown or exhausted | todo | `_plan_can_claim` |
 | todo | Waiting for a finished job's receipt | todo | `_plan_can_claim` |
 | done | Refuse an added assignment | done | `_plan_assignments_ok` |
 | todo | a review input has no matching commit | held | `_review_hold_claim` |
 | todo | needs a person first, or `task hold` | held | `_task_claim_locked` |
+| todo | Plan start validates risk and default before creating the hold. A rerun keeps the original | held | `cmd_plan_start` |
 | todo | a question answered by its default | done | `_ff_dispatch` |
-| held | Deadline default unless explicitly marked person-only | todo | `_ff_apply_defaults` |
+| held | Deadline default on an ordinary hold with setup complete | todo | `_ff_apply_defaults` |
 | held | Terminal answer, registered orchestrator relaying a person, or agent on ordinary holds | todo | `_task_cli_release` |
-| held | Invalid relay, incomplete risk setup, or agent or deadline on explicit person-only hold | held | `_rules_transition` |
+| held | Managed worker or delegate claiming a personal terminal. Retry from a separate terminal | held | `_task_cli_release` |
+| held | Invalid relay, agent or deadline on a risky or unclassified hold | held | `_rules_transition` |
+| held | Refuse question, answer, risk or setup edits outside confirmed release. Hub replies are separate | held | `_rules_transition` |
+| held | Confirmed answer completes a protected task | done | `_task_cli_release` |
+| held | Cancel with unanswered risk intact | canceled | `_task_cli_cancel` |
 | todo | approved rule answers a new hold | todo | `_rules_transition` |
 | todo | undo receipt before dispatch | held | `_rules_undo` |
 | held | the answer is the result | done | `_task_cli_release` |
@@ -920,21 +1010,25 @@ or raise an exhausted cap with the same list. A measured price takes precedence.
 | running | fixed input too large, retry on an approved larger fallback within budget | todo | `_ff_fail_or_retry` |
 | running | fixed input too large, no eligible larger model or no tries left | failed | `_ff_fail_or_retry` |
 | running | failed with retries left, or its launcher died | todo | `_ff_fail_or_retry` |
+| verifying | Save the note with its evidence. Show it once in status and dependent briefs. Early failure replaces it, retry and forced completion clear it. Resume with a fresh check after cancellation or timeout | verifying | `_factory_done_record` |
 | verifying | the check passes | done | `_ff_verify` |
 | verifying | PASS or FAIL refers to missing or changed work | todo | `_review_current_locked` |
 | verifying | manual verdict refers to missing or changed work | todo | `_review_manual_current` |
 | done | a reviewed commit changed or was never recorded | todo | `_review_reconcile_locked` |
 | done | completed review still matches the saved build after branch and worktree cleanup | done | `_review_revisions` |
 | failed | force completion records the available build commit | done | `_review_force_done` |
-| verifying | the check fails with retries left | todo | `_ff_verify` |
-| verifying | the check fails, no retries left | failed | `_ff_fail_or_retry` |
+| verifying | Check against the recorded base ref. Only a scope refusal from the gate keeps all paths and owners in the result and retry brief. Clean control characters even on a refusal | todo | `_ff_verify` |
+| verifying | No retries left. Keep blocked paths and owners in the result, hold reason and wake. Status shows the full block once | failed | `_ff_fail_or_retry` |
+| done | Failed review sends the build back. Omit findings that fail the secret scan from rules and retry prompts. On resume, `_ff_pair_recover` compares the task after clearing stale notes from records without evidence. Preserve later edits | todo | `_ff_review_failed` |
 | verifying | the check needs a person | held | `_ff_hold` |
 | failed | `task retry` clears the failure class and optionally sets a model with `-m` | todo | `_task_cli_retry` |
 | failed | `task done` runs the check again | verifying | `_task_cli_done` |
 | running | `task cancel` (any state but done) | canceled | `_task_cli_cancel` |
 | canceled | `task retry` clears the failure class and optionally sets a model with `-m` | todo | `_task_cli_retry` |
-| canceled | retry with unanswered explicit risk | held | `_task_cli_retry` |
-| failed | retry with unanswered explicit risk | held | `_task_cli_retry` |
+| canceled | Retry with unanswered risk or interrupted setup intact | held | `_task_cli_retry` |
+| failed | Retry with unanswered risk or interrupted setup intact | held | `_task_cli_retry` |
+| canceled | Reject changes or dispatch while a protected question is pending | canceled | `_rules_transition` |
+| failed | Reject changes or dispatch while a protected question is pending | failed | `_rules_transition` |
 
 - A dead checker: `verifying` keeps its owner's pid and start time; `_ff_reconcile` takes it over once that
   process is gone or the claim is stale.
@@ -971,11 +1065,16 @@ with unmerged files records `conflict`. Other Git failures record `blocked` and
 keep the worker for inspection. Cleanup keeps a switched worker checkout and
 only removes a branch after confirming no checkout uses it.
 
-<!-- machine: landing; files: factory-land.sh lib/land-guards.sh lib/merge-gate.sh lib/git_target.py; start: pending; final: landed pr_opened branch; derived: pending -->
+<!-- machine: landing; files: factory-land.sh lib/declared-files.sh lib/declared_files.py lib/land-guards.sh lib/merge-gate.sh lib/git_target.py; start: pending; final: landed pr_opened branch; derived: pending -->
 
 | From | Event | To | Code |
 |---|---|---|---|
 | pending | Bad task, stale review, failed gate, lock timeout or concurrent change | pending | `_land_run` |
+| pending | Unreviewed or flagged irreversible or uncertain choice, or missing history. Review or restore and retry before recovery or publication | pending | `_choice_gate` |
+| pending | Job has not finished successfully. Wait or retry the job before final choice import | pending | `_factory_job_ok` |
+| pending | Resolve a linked job to its current task. Compare the head to the merge base with the target under the plan lock. Git warnings leave successful checks intact. Failed commands still block | pending | `_factory_declared_files` |
+| pending | Branch delivery checks choices again after verification. Hold the plan lock through the scope scan, attempt and branch checks and delivery record. A new conflict, cancellation or timeout requires a fresh attempt | pending | `_land_run` |
+| pending | Recheck after setup under the landing lock before publishing. Strict violations, unfinished owners, damaged records and 60s Git timeouts block. Retry or resume after cancellation with a fresh check against the current target | pending | `_factory_declared_files` |
 | pending | Cancel, or retry after crash and stale lock cleanup | pending | `_land_cleanup` |
 | pending | Checkout or common directory lookup fails | pending | `_land_run` |
 | pending | Scratch merge leaves unmerged files | conflict | `_land_merge_failure` |
@@ -1442,7 +1541,7 @@ Canceling the source job does not retract a queued event.
 | absent | Append event under queue lock | queued | `_wake_append` |
 | absent | Invalid id or lock timeout, retry | absent | `_wake_append` |
 | queued | Failed log, attached output failure or crash before acknowledgment | queued | `_wake_consume` |
-| queued | Delivery complete | acked | `_wake_ack` |
+| queued | Delivery complete. Preserve all blocked paths and owners through verification, automatic landing and land stage holds | acked | `_wake_ack` |
 | queued | Preserve pending entries, set damaged lines aside, abort when a log cannot be read | queued | `_wake_queue_compact` |
 | acked | Remove consumed rows, racing append waits | absent | `_wake_queue_compact` |
 | acked | Retire old acknowledgment before reusing id | absent | `_wake_rearm_id` |
@@ -1454,9 +1553,14 @@ Each reader has a cursor per mailbox. Appenders lock the box and drains lock the
 An absent or nonnumeric cursor starts at zero. Damaged message lines are skipped.
 
 Direct sends check the engine before taking either tracking lock. They lock
-reply tracking in byte order and check the session and engine identities again
-before using the result. Then they lock the destination mailbox.
-They never take a reader cursor. Failed delivery returns nonzero.
+reply tracking in byte order. Under both locks they check each inbox cursor
+for direct mail from the recipient. A send to the shared orchestrator box
+takes the sender's tracking lock before the mailbox lock so it cannot slip
+between an owner's check and reply.
+Broadcast copies carry `broadcast: true`. Unmarked older copies count as direct.
+They recheck session and engine identities and lock the destination mailbox
+before releasing either tracking lock. They never lock a reader cursor.
+Failed delivery returns nonzero.
 `msgs/<sender>.await/p-<recipient>.pending` records one outstanding question per pair.
 The inbox derives notices from current evidence. It acknowledges them after printing.
 An interrupted send between mailbox append and tracking can leave stale or missing
@@ -1476,6 +1580,8 @@ keeps the question open for another poll.
 |---|---|---|---|
 | absent | Append message | unread | `_ol_msg_write` |
 | absent | Failed append or lock timeout, retry | absent | `_ol_msg_write` |
+| unread | Peer mail in personal or shared inbox, exit 3 until read | unread | `_ol_check_unread_peer` |
+| awaiting | Peer tries to reply before reading, question stays open | awaiting | `_ol_check_unread_peer` |
 | unread | Peek, cancel wait, failed output or crash before marking, may repeat | unread | `_ol_inbox_drain` |
 | unread | Save high water mark after printing | read | `_ol_read_set` |
 | read | Resume with missing or damaged cursor | unread | `_ol_read_get` |
@@ -1704,7 +1810,7 @@ has its own switch.
 Every scan derives a verdict per manifest entry. Apply checks again at deletion time.
 Acknowledging the ASK set only affects the launch gate. No timeout or acknowledgment makes an item safe.
 
-<!-- machine: cleanup; files: lib/cleanup.sh; start: recorded; final: GONE; derived: recorded -->
+<!-- machine: cleanup; files: lib/cleanup.sh lib/cleanup_guard.py; start: recorded; final: GONE; derived: recorded -->
 
 | From | Event | To | Code |
 |---|---|---|---|
@@ -1714,6 +1820,7 @@ Acknowledging the ASK set only affects the launch gate. No timeout or acknowledg
 | ASK | Review and acknowledge, no deletion | ASK | `_osrc_cleanup_ack` |
 | ASK | Conditions change before retry | SAFE | `_osrc_cleanup_verdict` |
 | SAFE | Owner returns or item becomes busy | ASK | `_osrc_cleanup_apply` |
+| SAFE | Unimported choices stop removal. Retry after import succeeds | SAFE | `checked` |
 | SAFE | Cancel, failed removal or crash before removal, rescan | SAFE | `_osrc_cleanup_apply` |
 | SAFE | Fresh verdict allows removal | GONE | `_osrc_cleanup_apply` |
 | ASK | Resume after concurrent removal | GONE | `_osrc_cleanup_verdict` |
@@ -1793,11 +1900,14 @@ never spend proof rounds. A retry keeps the earlier evidence for the report.
 | pending | checks pass on the exact head | passed | `osrc_proof_observe` |
 | pending | missing evidence, failure, timeout or cancelled check | flagged | `osrc_proof_observe` |
 | pending | interrupted before recording, resume or retry | pending | `osrc_proof_observe` |
+| pending | No misses after 30 distinct hand-in heads and 30 days, skip that check until a base rule edit or an in-flight miss | pending | `osrc_proof_observe` |
+| pending | A miss found before retirement still counts when saved afterward | flagged | `osrc_proof_observe` |
 
 ## Settled answers and review guards
 
-Only an explicit `paid`, `money`, `irreversible`, `delete`, `access`, `publish` or `public` risk
-requires a person. Risk words and nonlocal delivery only exclude learning and matching.
+An explicit `paid`, `money`, `irreversible`, `delete`, `access`, `publish` or `public` risk
+requires a person. So does an interrupted plan with `pending_risk` still set.
+Risk words and nonlocal delivery only exclude learning and matching.
 For all personal rule changes, a registered orchestrator can relay the person's words.
 Refused relays leave the rule unchanged. A successful relay records the session and quote.
 
@@ -1806,10 +1916,11 @@ Refused relays leave the rule unchanged. A successful relay records the session 
 | From | Event | To | Function |
 |---|---|---|---|
 | learning | Two matching personal answers | draft | `_rules` |
-| learning | Two distinct reviews report the same finding | observe | `_rules` |
+| learning | First open review finding or failed factory review passes secret scan | observe | `_rules` |
+| learning | Secret or scan failure. Warn, omit the finding and retry with clean evidence | learning | `review` |
 | draft | Different personal answer, start over | learning | `_rules` |
 | draft | Person accepts in terminal or through registered orchestrator | active | `cmd_rules` |
-| draft | Invalid relay or canceled confirmation, retry with same ID | draft | `cmd_rules` |
+| draft | Invalid relay, managed terminal or canceled confirmation. Retry with the same ID outside jobs, delegates and lanes | draft | `cmd_rules` |
 | draft | Cancel by deleting | deleted | `cmd_rules` |
 | active | Matching safe hold, save receipt | active | `_rules` |
 | active | Different personal answer, start over | learning | `_rules` |
@@ -1819,12 +1930,71 @@ Refused relays leave the rule unchanged. A successful relay records the session 
 | active | Delete | deleted | `cmd_rules` |
 | observe | Person refines the literal | observe | `cmd_rules` |
 | observe | Person enables enforcement | enforce | `cmd_rules` |
+| observe | No hits after 30 scans and 30 days | retired | `_rules` |
+| observe | Counter write fails or times out, report matches in observe mode without counts. Retry interrupted or canceled scans next run | observe | `_rules` |
+| enforce | No hits, suggest retirement only. Retry interrupted scans on next run | enforce | `_rules` |
+| retired | Person resumes observation with fresh counters | observe | `cmd_rules` |
+| retired | Replay of any recorded verdict leaves counters and finding unchanged | retired | `_rules` |
+| retired | A finding from an unseen review head restores the check with fresh counters | observe | `_rules` |
+| retired | A scan already underway found a match, keep counts and record the hit | observe | `_rules` |
+| retired | Person confirms enforcement of the unchanged guard shown just before retirement | enforce | `cmd_rules` |
+| observe | Ignore scans from before a reset. Counter updates alone preserve pending edits | observe | `_rules` |
+| retired | Delete | deleted | `cmd_rules` |
 | enforce | Person pauses enforcement | observe | `cmd_rules` |
 | observe | Delete | deleted | `cmd_rules` |
 | enforce | Delete | deleted | `cmd_rules` |
 | deleted | Ignore matches for 30 days | deleted | `_rules` |
 | deleted | Resume learning on fresh evidence after 30 days | learning | `_rules` |
 | learning | Failure or lock timeout, retry on next answer or review | learning | `_rules` |
+
+## Mistakes on review guards
+
+Guard mode and mistake status are independent. Older guards start open. Deleting the
+guard removes its mistake and proof history with it.
+
+<!-- machine: mistakes; files: lib/rules.py; start: open; final:  -->
+
+| From | Event | To | Function |
+|---|---|---|---|
+| open | Person confirms a project commit other than a finding or its ancestor, with a live guard or a regular test added or changed there | fixed | `cmd_rules` |
+| open | Guard records HEAD without a history walk or uncertainty. If HEAD cannot be read, nothing is recorded. Missing proof, cancel, failure or timeout leaves the rule open. Retry with the same ID | open | `cmd_rules` |
+| fixed | A new review finding on a descendant of the fix, or an unseen non-merge descendant in the checked range that owns a matching line at HEAD, with more copies than at the fix. Keep proof, save qualifying commits and queue one notice | returned | `_rules` |
+| fixed | Ignore replays and the fix itself. List other unproven hits as cannot tell with the commit. Resume on the next review or scan after failure, timeout or cancel | fixed | `_rules` |
+| returned | Count each new review head once. Apply the same ownership, ancestry and copy checks as for fixed. Proof clears the doubt left by an earlier failed scan of the same HEAD. Count one return per scan. Merges and replays add nothing. Plan or task view in any linked checkout consumes the pending notice | returned | `_rules_view` |
+| returned | Invalid proof, cancel, failure or timeout. Show cannot tell if Git history is unavailable. Retry from last saved history | returned | `cmd_rules` |
+| returned | Person confirms new commit and check, clear notice and retain count | fixed | `cmd_rules` |
+
+Fixed and returned guards share five seconds per scan before the database write.
+A missing base, Git error or timeout leaves the result at **cannot tell** for the rules it
+affects. Retry on the next scan.
+
+## Worker choices
+
+Workers publish to their own choice-inbox. The trusted importer claims requests in
+choice-pending, rescans them and derives identity from the owning job. Job and task
+ID files detect lost database rows across retries. Landing checks before recovery
+and publication. Review tokens cover the open IDs through a fixed database row.
+
+<!-- machine: choices; files: lib/choices.py lib/choices.sh lib/choice_inbox.py lib/cleanup_guard.py; start: pending; final: reviewed resolved withdrawn; derived: pending queued -->
+
+| From | Event | To | Function |
+|---|---|---|---|
+| pending | Use the nearest active root, including an isolation receipt on resume. Shared folders require a unique ancestor. Publish by atomic rename | queued | `publish` |
+| pending | Ambiguous job, wrong owner or sandbox can write state. Correct the job or state location before retrying | pending | `cmd_choice` |
+| pending | Invalid input, secret, cancellation or timeout before publication. Retry from the job | pending | `cmd_choice` |
+| pending | Leave unfinished writes with live workers. After exit or crash, move unpublished files from inbox or pending to choice-incomplete with a warning. Retry on the next import if moving fails | pending | `claim` |
+| queued | Watchdog claims before parsing. Overflow stops repeated claims until repaired. Exit and landing still check | queued | `_choice_tick` |
+| queued | Secret after cleaning, linked database or linked witness. Keep pending, repair and retry | queued | `ingest` |
+| queued | Exit imports after the worktree receipt and last.txt. List, review and landing also import with trusted time | open | `ingest` |
+| queued | Cleanup, including Windows remove and gc, keeps jobs with unreadable, linked or nonempty choice queues or an overflow marker. A task retry must import earlier choices before landing | queued | `checked` |
+| queued | Failure, timeout or cancellation leaves pending work. Repair the named job and retry. Unknown project errors appear under every repo filter | queued | `collect` |
+| queued | Restore broken resume or owner links for the job being landed. Earlier attempts use surviving requests and task IDs even after cleanup | queued | `_choice_gate` |
+| open | Author queues withdrawal. Import verifies ownership and reversibility again. A prior review, flag or resolution wins and the request is discarded | withdrawn | `apply_withdrawal` |
+| open | Person reviews the view or selects one to eight distinct IDs from it. A stale view or invalid selection leaves all choices open for retry | reviewed | `change` |
+| open | Person flags shown ID | flagged | `change` |
+| open | Managed terminal, cancel, stale snapshot, failure or timeout. Resume from a personal terminal with a fresh list | open | `change` |
+| flagged | Person resolves | resolved | `change` |
+| flagged | Cancel, failure or timeout. Retry resolution | flagged | `change` |
 
 ## Personal decision history
 
@@ -1836,7 +2006,7 @@ Each answer has its own ID in the rules database. Looking it up never releases a
 |---|---|---|---|
 | pending | Person answers a safe question | current | `record_decision` |
 | pending | Risk, uncertainty or one-time approval | not_reusable | `record_decision` |
-| pending | Cancel, invalid relay or secret | pending | `cmd_rules` |
+| pending | Cancel, managed terminal, invalid relay or secret | pending | `cmd_rules` |
 | pending | Failure or lock timeout, roll back and continue task | unavailable | `_rules` |
 | unavailable | Retry on next command, resume from committed history | pending | `_rules` |
 | current | Cancel forgetting or roll back a failed change | current | `cmd_rules` |
@@ -2013,6 +2183,49 @@ Status is derived from installation, process ownership and the last successful t
 | running | Uninstall cancels the tick | uninstalled | `_ws_uninstall` |
 | uninstalled | Explicit reinstall | stale | `_ws_install` |
 
+## Mission Control choice review
+
+Only the choice command changes stored choices. Delivery adds an owner to a waiting reply.
+On a load failure or lost connection, check choices before retrying. A damaged reply
+can be set aside under a unique name before starting again.
+
+| From | Event | To | Function |
+|---|---|---|---|
+| Closed | Open or resume, fetch the current list | Loading | `load` |
+| Loading | Failure or timeout, offer retry | Closed or retry | `load` |
+| Loading | Restore notes only for still open IDs unless cleared in this tab for this reply | Reading | `render` |
+| Reading | Close or cancel before sending | Closed | `render` |
+| Reading | Show up to eight, irreversible first, then questions, then other choices. Clamp to the last page if questions close | Reading | `render` |
+| Reading | Tap Fine or Change it on one card. Tap again to clear. Untouched choices stay open | Reading | `tap` |
+| Reading | Import failures block landing for the named job. Show notices without buttons and reject their IDs. Repair and reload | Reading | `render` |
+| Reading | Send one question through its existing session answer route. Reload on success, check Home on failure or timeout before retry | Reading | `question` |
+| Reading | Send one to eight explicit IDs from this page and flags only for those IDs. Missing selection or duplicate ID refused | Sending or Reading | `_review` |
+| Sending | Invalid note, correct and retry | Reading | `_review` |
+| Sending | Stale tab, refusal, lost connection or timeout, reload before retry | Check choices | `load` |
+| Sending | Close after send, request continues | Closed | `choices` |
+
+<!-- machine: choice_reply; files: lib/hub_choices.py lib/hub_cards.py lib/hub_answers.py; start: absent; final: recorded; derived: absent -->
+
+| From | Event | To | Function |
+|---|---|---|---|
+| absent | Invalid flags or stale view, refresh and retry | absent | `choices` |
+| absent | Save the answer under lock | waiting | `write_answer` |
+| waiting | First registered waiter receives it, resume with hub answers in that session | waiting | `deliver_choices` |
+| waiting | Reply lock fails after a question answer was printed and stamped. Wake that session and retry choice delivery on the next wait | waiting | `deliver` |
+| waiting | Restart, identical retry or conflicting tab, keep the original | waiting | `choices` |
+| waiting | Saved file is damaged. Every session gets one warning. Only the session that can relay it stays waiting, the page can set it aside | waiting | `deliver` |
+| waiting | Wrong owner, failure or timeout. Resume in the owner session. Skip delivered replies on idle polls and report damage | waiting | `relay_choices` |
+| waiting | Retry fails after a delayed commit. Verify all receipts under the commit lock before reporting success | recorded | `relay_choices` |
+| waiting | Cancel wins the commit lock before review. A late child after the 45 second timeout must reject a cancelled or replaced ID | cancelled | `choices` |
+| waiting | Review wins the lock, checks the waiting ID and contents inside its transaction and commits. Cancel sees the receipts and fails | recorded | `_reconcile` |
+| waiting | Owner confirms. CLI checks up to eight tapped IDs in the original view in the same home. Untapped choices stay open | recorded | `relay_choices` |
+| waiting | Review command refuses the reply | refused | `relay_choices` |
+| waiting | After interruption every receipt matches | recorded | `_reconcile` |
+| waiting | Choices changed without matching receipts | refused | `_reconcile` |
+| cancelled | Edit restored notes and send again | waiting | `choices` |
+| refused | Refresh and resend for still open choices | waiting | `choices` |
+| recorded | Send a new reply for later arrivals | waiting | `choices` |
+
 ## Hub question and answer
 
 Each revision has its own life. Only a successful print by the owner's waiter counts as delivery.
@@ -2026,9 +2239,11 @@ Each revision has its own life. Only a successful print by the owner's waiter co
 | asked | Owner cancels, late reply refused | withdrawn | `answer_state` |
 | asked | Question changes, show current text on stale reply | superseded | `answer_state` |
 | answered | Same words retried, or new words replace and preserve the old | answered | `save_answer` |
-| answered | Owner gone, waiter canceled, timeout, print failure or crash before wake, retry on resume | answered | `deliver` |
+| answered | Owner gone, waiter canceled, timeout or crash before stamping, retry on resume | answered | `deliver` |
 | answered | Saved file is damaged: skipped with a warning, the watch goes on | answered | `items` |
-| answered | Owner's waiter prints the answer | delivered | `deliver` |
+| answered | File cannot be replaced, leave unprinted for the next wait. Print, stamp or process fails after that, print again on the next wait | answered | `emit` |
+| answered | Owner's waiter prints then stamps the answer | delivered | `deliver` |
+| delivered | A later answer or saved choice delivery fails. Wake the waiter anyway | delivered | `deliver` |
 | answered | Question changes before delivery | superseded | `answer_state` |
 | answered | Owner closes before delivery | handled | `answer_state` |
 | delivered | Retry is harmless, different answer refused | delivered | `save_answer` |
@@ -2036,7 +2251,7 @@ Each revision has its own life. Only a successful print by the owner's waiter co
 | delivered | Question changes | superseded | `answer_state` |
 
 A program that is not a session, such as a chat assistant, can relay answers only through an open
-door: `hub/doors/NAME` exists. A person in a terminal opens it (`_osrc_door`) and anyone at the
+door: `hub/doors/NAME` exists. A person outside managed jobs, lanes and delegates opens it (`_osrc_door`) and anyone at the
 shell can close it. A missing, closed or linked door, a worker, a job or CI is refused and the question stays asked.
 
 ## Team leads
@@ -2050,6 +2265,8 @@ Closing admission comes before stopping workers.
 |---|---|---|---|
 | active | Broker starts after queueing, set deadline from seconds left | active | `serve` |
 | active | Worker starts or finishes, retry within budget | active | `reserve` |
+| active | Worker asks, clear any previous lead read when replacing the question | active | `message` |
+| active | Refuse unseen question, lead reads team inbox and retries under team lock | active | `message` |
 | active | Lead asks for input, parks, fails or disappears, freeze seconds left | parked | `close_team` |
 | active | Lead finishes or is canceled | closed | `close_team` |
 | active | Deadline passes or lead times out | expired | `close_team` |
@@ -2200,6 +2417,7 @@ behind it ends or never comes back. The checker requires a row for each.
 
 | Machine | What takes it away | Code |
 |---|---|---|
+| choice_reply | Waits for the receiving session. If it ends, cancel on the page and resend for another registered waiter | `choices` |
 | project_report | The card is closed, then listed as ended, then leaves the page | `life` |
 | card | The question is marked ended and stops counting | `question_left` |
 | hub_audience | Unfinished rows of an ended session are parked; loose runs leave after a day | `parked` |
@@ -2249,14 +2467,14 @@ The checker accepts these lines only with a reason. A passing mention of a filen
 
 | From | Event | To | Code |
 |---|---|---|---|
-| starting | Local server and browser respond | ready | `run` |
+| starting | Start a separate worker for seeded jobs. Local server and browser respond | ready | `run` |
 | ready | Begin selected jobs | driving | `run` |
 | driving | Every check and screenshot completed | passed | `run` |
 | driving | Interaction failed or expected page never appeared, even if time then ran out | failed | `run` |
 | starting | Missing browser, unsafe map, startup crash, timeout or cancel | could_not_check | `run` |
 | ready | Cancel or lost connection | could_not_check | `run` |
 | driving | Browser or server crash, hung transport, overloaded computer, deadline or cancel, with no failure seen | could_not_check | `run` |
-| passed | Close browser and server, keep evidence | stopped | `run` |
+| passed | Close browser, server and seeded worker, keep evidence | stopped | `run` |
 | failed | Same cleanup after a product failure | stopped | `run` |
 | could_not_check | Stop owned processes even after partial startup | stopped | `run` |
 | stopped | Retry or resume by running selected ids again with fresh state | starting | `run` |
@@ -2304,3 +2522,60 @@ The checker accepts these lines only with a reason. A passing mention of a filen
 | On Windows nothing can leave a loop step's group, so a shared helper started inside one would stop with it | Mission Control, the plan driver, the disk pass and the watcher do not start inside a step there; the next command outside the loop starts them | accepted limit |
 | A background job started by a loop attempt shares its group | it stops with the attempt, by design; workers cannot start jobs, and a lead's workers run in the broker's own group | accepted limit |
 | Someone deletes the job record on the other computer | stays `unknown`, nothing there deletes it by itself; `cancel` closes it but cannot prove nothing still runs | accepted limit |
+
+## Background checks
+
+Use the last run to distinguish an empty pass from a stopped check. Existing files still
+control scheduling and delivery.
+
+| Starter | Default cadence while active | Evidence before run tracking |
+|---|---|---|
+| Session or job starts the beacon | 300 s | heartbeat.log, render and wake cursors, leader ownership |
+| Beacon housekeeping | each beacon | registry reap and compaction, wake compaction, log rotation, fleet queue and stranded obligation changes |
+| Beacon survival check | each beacon with a queue | survival.sqlite outcomes |
+| Beacon cleanup | hourly detached scan | .tick, cleanup state and alert hash |
+| Installed watcher or watcher run | 30 s, 300 s timeout | alive, run.lock/ok, service.log, owner delivery cursors |
+| Beacon and watcher observation | each pass | lane events, plan auto.json, owner state |
+| Plan keeper | 60 s per driven plan | keeper.lock, auto.pass, auto.log and auto.json |
+| Supervise waiter | poll 10 s, refresh 600 s, timeout 120 s | events, tick.time, hub export and optional phone sync |
+| Beacon, keeper and refresh | sweep opportunity and interrupted loop recovery | sweep-last.json cursor and reports, delegate files |
+| Disk monitor during fleet demand | up to 30 s | monitor log, demand and pressure state |
+| Hub command and stop hook | event driven | seen session .beat and remembered targets, no scheduled deadline |
+| Job watchdog | 10 s while the delegate lives | job status, progress, cap decisions and exit reason |
+| Mission Control server | refresh 30 s, plan limits 15 s | serve.json, export.json, cached rows and export errors |
+
+The watcher pass includes main prompts, lane observations, automatic limit resumes and owner
+delivery. Observation includes plan recovery, remote events and notification retries.
+The supervise refresh includes card freshness and phone sync (5 minute gate, daily setup reminder).
+These steps share their caller's schedule. Interactive waits and stop hooks have no independent
+deadline. The hub skips exports after 300 idle seconds and while resting between slow exports.
+
+<!-- machine: background; files: lib/quiet_jobs.py; start: started; final: finished -->
+
+| From | Event | To | Function |
+|---|---|---|---|
+| started | Heartbeat checks delegates once and reports failure alongside other checks. Failure, timeout, skip with reason, findings or empty pass | finished | `record` |
+| started | Kill or cancel leaves finish empty. Retry replaces the token and fences late results | started | `record` |
+| finished | Next pass or resume increments the count up to 999999. Hub refresh and limits keep a failure visible through retries and skips until success or server replacement | started | `record` |
+
+Heartbeat reports delegate recovery, survival, fleet queue, obligations, housekeeping
+and observation failures together. Detached cleanup, watcher, disk, plan keepers,
+hub refresh (including startup) and hub limits each report separately. Busy exports
+and fleet locks wait for another pass. Plan exits 2, 3, 4 and 124 complete a pass.
+Waiters, watchdogs and opportunistic sweeps retain their own evidence above.
+
+Brief and the projects API show up to five problems. A run is overdue after one
+interval plus its time limit since the last finish, owner start or boot, whichever
+is latest. Starting a retry preserves the deadline. The awake clock excludes sleep.
+Heartbeat allows one cadence for work. Plans use the verification stale limit.
+Disk allows two open-file probes per manifest row plus one spare row for growth.
+Detached cleanup also allows one beacon cadence for its hourly gate.
+Every detached block closes the saved copies of its caller's output first, so a
+caller inside `$(...)` never waits for it (`tests/detached_output.py` checks this).
+
+Disabled, stopped and unknown owners are silent. A reboot invalidates the previous
+owner's results. Unknown boot is silent. Mission Control holds an exclusive lock on
+serve.json while serving. Startup retries a busy lock 20 times at 10 ms intervals,
+then closes the file and continues without monitoring if still blocked.
+Clean exit, Ctrl-C, SIGTERM and crashes release the lock.
+A crash indistinguishable from a deliberate stop may go unreported.

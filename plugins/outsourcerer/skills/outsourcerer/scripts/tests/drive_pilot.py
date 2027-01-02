@@ -50,9 +50,10 @@ def drive(repo, env, out):
         result = json.loads(text)
         if code == 1 and result["result"] == "failed":
             return "yes", elapsed
-        if code == 0 and result["result"] == "passed" and len(result["entries"]) == 10:
+        product = json.loads((repo / ".outsourcerer/product-map.json").read_text(encoding="utf-8"))
+        if code == 0 and result["result"] == "passed" and len(result["entries"]) == len(product["entries"]):
             return "no", elapsed
-    except (ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError):
         pass
     return "unknown", elapsed
 

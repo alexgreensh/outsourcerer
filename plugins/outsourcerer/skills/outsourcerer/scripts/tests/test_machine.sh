@@ -230,6 +230,12 @@ cd "$HOME"
 req="$(cat)"
 op="$(jq -r .op <<<"$req")"
 echo "$op" >> "$FIXTURE/requests"
+# A signed-in worker renews this every 3 s. The fixture only ticks when told,
+# so on a busy computer its 45 s sign-in ran out before the offer arrived.
+ready="$OSRC_HOME/machine-host/worker.json"
+if [ -f "$ready" ]; then
+  jq -c '.time=now' "$ready" > "$ready.tick" && mv "$ready.tick" "$ready"
+fi
 if [ "$op" = bundle ] && mkdir "$FIXTURE/first-transfer" 2>/dev/null; then
   bash "$ENGINE" machine rpc <<<"$req"
   exit 255

@@ -77,12 +77,16 @@ workers() {
   worker 5 'done?' 'c d.txt; echo mine > draft.private'
   worker 6 done    'git checkout -q --detach; c detached.txt'
   worker 7 blocked 'c asked.txt'
+  worker 8 done 'c withheld.txt'
+  mkdir -p "$OSRC_JOBS/w8/choice-inbox"
+  echo '{' > "$OSRC_JOBS/w8/choice-inbox/bad"
 }
 SC
 run_crew 'echo x > check-report.xml; [ ! -f bad.txt ]'
 t "finished workers are promoted (done and done?)" eval 'on_main a.txt && on_main b.txt && on_main d.txt'
 t "a failed worker's partial commit is not promoted" not on_main half.txt
 t "a blocked worker's commit is not promoted" not on_main asked.txt
+t "choice refusal preserves the worker and excludes its code" eval '! on_main withheld.txt && branch 8 && test -f "$(wt 8)/withheld.txt"'
 t "a worker that breaks the check is not promoted" not on_main bad.txt
 t "a file the check wrote is not committed" not on_main check-report.xml
 t "accepted worker: its uncommitted new file survives" content "$(wt 1)/notes.txt" keep

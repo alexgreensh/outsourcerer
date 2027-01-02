@@ -96,9 +96,38 @@ _ol_recover_inbox() (
   exit 0
 )
 
+# A shared message has no single recipient. Serialize it with direct replies
+# from any owner through the worker's tracking lock, without creating intents.
+_ol_shared_write() {
+  local lock="$OSRC_HOME/msgs/$2.tracking" rc=0
+  _mkdir_private "$OSRC_HOME/msgs" || return 1
+  _state_lock_acquire "$lock" || return 1
+  ( _ol_msg_write "$@" ) || rc=$?
+  _state_lock_release "$lock"
+  return "$rc"
+}
+
+# Both tracking locks exclude a reverse send until our append. The cursor
+# moves by atomic rename. Taking its lock here would invert the drain order.
+_ol_check_unread_peer() {
+  local box file last unread count=0
+  for box in $(_osrc_lane_boxes "$1" "$_OL_SELF_KIND"); do
+    file="$(_osrc_msgs_box "$box")"
+    [ -f "$file" ] || continue
+    last="$(_ol_read_get "$1" "$box")"; case "$last" in ''|*[!0-9]*) last=0 ;; esac
+    unread="$(jq -Rrn --argjson last "$last" --arg peer "$2" \
+      'reduce ('"$_OL_UNREAD_MAIL"' | select(.from==$peer and .broadcast!=true)) as $msg (0; .+1)' "$file")" || return 1
+    count=$((count + unread))
+  done
+  [ "$count" != 0 ] || return 0
+  printf 'lane msg: %s unread from %s. Run outsourcerer lane inbox before replying.\n' "$count" "$2" >&2
+  return 3
+}
+
 _ol_direct_locked() {
   local to="$1" from="$2" dir="$OSRC_HOME/msgs" seq state sender peer id
   local session_rows="" session_loaded="" session_stamp=""
+  _ol_check_unread_peer "$from" "$to" || return $?
   for id in "$from" "$to"; do
     [ -d "$OSRC_JOBS/$id" ] || [ -f "$OSRC_HOME/remote/$id.json" ] || _ol_session_snapshot
   done

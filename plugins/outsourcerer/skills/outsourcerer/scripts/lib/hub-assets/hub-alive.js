@@ -33,7 +33,7 @@
         if (!r.ok) { S.err = 'Mission Control answered HTTP ' + r.status; paint(); return r; }
         S.dead = false; S.err = ''; S.lastGood = now(); paint();
         const path = (() => { try { return new URL(typeof input === 'string' ? input : input.url, location.href).pathname; } catch (e) { return ''; } })();
-        if (path === '/api/projects') r.clone().json().then((j) => { if (j && Array.isArray(j.projects)) { S.projects = j.projects; S.exportedAt = (j.generated_at || 0) * 1000; S.exportErr = j.export_error ? String(j.export_error) : ''; S.errSince = (j.export_error_since || 0) * 1000; S.warming = j.warming === true; paint(); } }).catch(() => {});
+        if (path === '/api/projects') r.clone().json().then((j) => { if (j && Array.isArray(j.projects)) { S.warning = j.background_warning || ''; S.projects = j.projects; S.exportedAt = (j.generated_at || 0) * 1000; S.exportErr = j.export_error ? String(j.export_error) : ''; S.errSince = (j.export_error_since || 0) * 1000; S.warming = j.warming === true; paint(); } }).catch(() => {});
         return r;
       }, (e) => {
         done();
@@ -101,6 +101,7 @@
     else if (S.lastGood) { text = 'Live · updated ' + ago(t - S.lastGood) + ' ago' + (S.exportedAt && t - S.exportedAt > 300000 ? ' · project data from ' + ago(t - S.exportedAt) + ' ago' : ''); }
     else if (!S.seq && Date.now() - T0 > 3000) { text = 'Not live: this tab has no key. Run "outsourcerer mc" to open the current Mission Control'; cls = 'al-warn'; }
     else text = 'Connecting to Mission Control…';
+    if (S.warning) { text += ' · ' + S.warning; cls = 'al-warn'; }
     bar.className = cls;
     line.textContent = ''; const dot = document.createElement('span'); dot.className = 'al-dot'; const tx = document.createElement('span'); tx.className = 'al-text'; tx.textContent = text;
     line.append(dot, tx);

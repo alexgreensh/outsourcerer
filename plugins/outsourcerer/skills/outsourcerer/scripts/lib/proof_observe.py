@@ -12,6 +12,7 @@ from pathlib import Path
 
 DAY = 86400
 RETIRE_AFTER = 30
+RETIRE_AGE = 30 * DAY
 RULE_FILE = ".outsourcerer/guards/.proof-checks.json"
 SHA = re.compile(r"(?:[a-f0-9]{40}|[a-f0-9]{64})")
 HANDINS = ("ship", "ready", "contract", "handin")
@@ -41,8 +42,15 @@ def history(home):
           UNIQUE(stage,subject,job,head,base,result,reasons));
         CREATE INDEX IF NOT EXISTS by_time ON observations(ts);
         CREATE TABLE IF NOT EXISTS hits(
-          rule TEXT, head TEXT, fired INTEGER, PRIMARY KEY(rule,head));
+          rule TEXT, head TEXT, fired INTEGER, evaluated_at INTEGER, PRIMARY KEY(rule,head));
     """)
+    # Older heads have no reliable age. Start their clock at migration.
+    if not any(row[1] == "evaluated_at" for row in db.execute("PRAGMA table_info(hits)")):
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            if not any(row[1] == "evaluated_at" for row in db.execute("PRAGMA table_info(hits)")):
+                db.execute("ALTER TABLE hits ADD COLUMN evaluated_at INTEGER")
+                db.execute("UPDATE hits SET evaluated_at=?", (int(time.time()),))
     return db
 
 
@@ -86,9 +94,18 @@ def rules_at(directory, base):
     return rules
 
 
+def retired_rules(db, key=None):
+    query = "SELECT rule FROM hits"
+    args = []
+    if key is not None:
+        query += " WHERE rule=?"
+        args.append(key)
+    query += " GROUP BY rule HAVING count(*)>=? AND sum(fired)=0 AND min(evaluated_at)<=?"
+    return db.execute(query, (*args, RETIRE_AFTER, int(time.time()) - RETIRE_AGE))
+
+
 def retired(db, key):
-    count, hits = db.execute("SELECT count(*),sum(fired) FROM hits WHERE rule=?", (key,)).fetchone()
-    return count >= RETIRE_AFTER and not hits
+    return retired_rules(db, key).fetchone() is not None
 
 
 def evaluate(db, directory, base, head):
@@ -149,13 +166,14 @@ def record(db, stage, subject, directory, head, base, result, job=""):
         problems.append(REASONS.get(result, "check exit " + result))
     checks = []
     for key, rule, triggered, fired in outcomes:
-        if retired(db, key):
+        if not fired and retired(db, key):
             status = "retired"
         else:
             status = "miss" if fired else "pass" if triggered else "unmatched"
             if stage in HANDINS:
-                db.execute("INSERT INTO hits VALUES(?,?,?) ON CONFLICT(rule,head) DO NOTHING",
-                           (key, head, int(fired)))
+                db.execute("""INSERT INTO hits VALUES(?,?,?,?) ON CONFLICT(rule,head)
+                              DO UPDATE SET fired=1 WHERE excluded.fired=1 AND hits.fired=0""",
+                           (key, head, int(fired), int(time.time())))
             if fired:
                 problems.append("incident " + rule["incident"] + " requires " + rule["check"])
         checks.append(dict(rule, status=status))
@@ -202,8 +220,8 @@ def report(db, days, as_json):
     real = sum(row["review"] == "real" for row in flags)
     reviewed = real + false
     rate = round(100 * false / reviewed, 1) if reviewed else None
-    retired = [json.loads(key)[1] for key, in db.execute(
-        "SELECT rule FROM hits GROUP BY rule HAVING count(*)>=? AND sum(fired)=0", (RETIRE_AFTER,))]
+    retired = [dict(json.loads(key)[1], reason="30 distinct heads and 30 days without a miss")
+               for key, in retired_rules(db)]
     summary = dict(mode="observe", days=days, first_seen=start, week_ends=start + 7 * DAY if start else None,
                    handins=len(handins), would_stop=len(flags), false_alarms=false, real=real,
                    unreviewed=len(flags) - reviewed, false_alarm_percent=rate, retired=retired)
@@ -218,7 +236,7 @@ def report(db, days, as_json):
         reason = json.dumps(", ".join(row["reasons"]), ensure_ascii=True)
         print(f"#{row['id']} {row['stage']} {label} {row['head'][:12] or '?'} {row['review']} {reason}")
     for rule in retired:
-        print(f"Retired after {RETIRE_AFTER} heads without a miss: " + json.dumps(rule["incident"]))
+        print("Retired after " + rule["reason"] + ": " + json.dumps(rule["incident"]))
 
 
 def main():

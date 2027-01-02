@@ -455,8 +455,16 @@ _team_validate edit "Use CSV" && echo "$OSRC_CASHCAP_RESUME_FROM $OSRC_CASHCAP_C
             with self.assertRaises(ValueError):
                 team.message(self.jd, record, "reply", "scan", "self")
         with patch.object(team, "caller", return_value="lead"):
+            with self.assertRaisesRegex(ValueError, "team inbox"):
+                team.message(self.jd, record, "reply", "scan", "unseen")
+            team.message(self.jd, record, "inbox")
             team.message(self.jd, record, "reply", "scan", "small")
         self.assertEqual(record["workers"]["scan"]["answer"], "small")
+        team.message(self.jd, record, "ask", "Which fixture?", who="scan")
+        team.message(self.jd, record, "inbox", who="scan")
+        with self.assertRaisesRegex(ValueError, "team inbox"):
+            team.message(self.jd, record, "reply", "scan", "small", who="lead")
+        self.assertNotIn("answer", record["workers"]["scan"])
         for role, kind, risk in (("lead", "work", "--ask"), ("scan", "money", "paid"),
                                  ("scan", "delete", "irreversible"), ("scan", "access", "irreversible"),
                                  ("scan", "publish", "publish")):

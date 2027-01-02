@@ -164,9 +164,17 @@ def browser(folder, stop):
 @contextlib.contextmanager
 def server(folder, start, kind, stop):
     env = environment(folder)
+    worker = (process([sys.executable, "-I", "-c", "import time; time.sleep(180)"], env)
+              if kind in ("mission-control", "choices") else contextlib.nullcontext())
+    with worker as job, seeded_server(env, start, kind, stop, job) as running:
+        yield running
+
+
+@contextlib.contextmanager
+def seeded_server(env, start, kind, stop, job):
     state = Path(env["OSRC_HOME"])
     key = secrets.token_hex(16) if kind != "empty" else ""
-    seed(state, kind, key)
+    seed(state, kind, key, job.pid if job else None)
     with socket.socket() as sock:
         sock.bind((HOST, 0))
         port = sock.getsockname()[1]

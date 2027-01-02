@@ -88,7 +88,7 @@ mkdir -p "$OSRC_HOME/hub/projects"; printf '{"pct":0}\n' > "$OSRC_HOME/hub/proje
 # #5 live lanes carry what they are doing and since when; #2 a real 0 survives, no pct stays absent.
 out="$(bash "$ROOT/outsourcerer.sh" hub export 2>/dev/null)"
 lv() { printf '%s' "$out" | jq -r --arg n "osrc-test-MC2-$1" '.projects[] | select(.id == "live-sess") | .lanes[] | select(.id == $n) | "\(.state) \(.startedAt) \(.activeAt) \(.model)"'; }
-[ "$(lv work)" = "working $((now - 7200)) $((now - 600)) claude-opus-5-5" ] || fail "working lane: $(lv work)"
+[ "$(lv work)" = "working $((now - 7200)) $((now - 600)) requested claude-opus-5-5" ] || fail "working lane: $(lv work)"
 [ "$(lv perm | cut -d' ' -f1)" = approval ] || fail "approval lane: $(lv perm)"
 [ "$(lv idle | cut -d' ' -f1)" = idle ] || fail "idle lane: $(lv idle)"
 printf '%s' "$out" | jq -e '.projects[] | select(.id == "live-sess") | .pct == 0' >/dev/null || fail 'real 0% lost'

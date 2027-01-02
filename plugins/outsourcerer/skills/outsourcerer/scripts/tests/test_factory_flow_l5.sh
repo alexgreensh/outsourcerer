@@ -48,7 +48,7 @@ echo "VERDICT: FAIL - still broken" > "$TMP/lasttxt-t5"
 out="$( cmd_plan_run cap --interval 1 2>&1 )"; rc=$?
 esc="$OSRC_HOME/plans/cap/escalations/t5-r4.json"
 [ "$rc" = 3 ] && [ "$(cat "$TMP/count-cap-t5")" = 3 ] && [ "$(st cap t5)" = held ] && jq -e '.round == 4 and .approved == false' "$esc" >/dev/null \
-  && _task_get cap t5 | jq -e '(.hold.reason | test("review cap is 3")) and (.hold.reason | test("approved") | not)' >/dev/null \
+  && _task_get cap t5 | jq -e '(.hold.reason | test("review cap is 3") and test("Read the review: /")) and (.hold.reason | test("approved") | not)' >/dev/null \
   && ok "L5-3: round four is held after three reviews; the record is pending and nothing asks to edit it" || bad "L5-3: rc=$rc reviews=$(cat "$TMP/count-cap-t5") $(_task_get cap t5 | jq -c '{state,review_rounds,hold}') $out"
 # The captain's release is the approval: it runs round four and stamps the record (review P2 1).
 rm -f "$TMP/lasttxt-t5"; setlt cap t5 "VERDICT: PASS" 4

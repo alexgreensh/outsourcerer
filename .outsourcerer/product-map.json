@@ -67,6 +67,15 @@
       "paths": ["hub-assets/hub-queue.js","hub-report.sh"]
     },
     {
+      "id": "choices-phone",
+      "what": "Review and send one choice on a phone",
+      "where": "Mission Control home",
+      "seed": "choices",
+      "steps": [["open","/"],["resize",360,780],["click","Choices since you last looked"],["wait for text","Archive old receipts"],["click","Fine"],["click","Send one reply"],["wait for text","Sent. Waiting to be recorded."]],
+      "proof": [["expect text","DeliveryAlerts"],["expect nothing overflows sideways"],["expect no console error"]],
+      "paths": ["hub-assets/hub-choices.*","hub_choices.py","hub_answers.py","hub_cards.py","choices.py","choice_inbox.py","drive_map.py"]
+    },
+    {
       "id": "phone",
       "what": "Read and reach the answer on a phone",
       "where": "Mission Control home",

@@ -95,7 +95,7 @@ _osrc_hub_lane_job() { # <id> -> lane json or nothing
   st="$(_osrc_hub_job_state "$id")"
   meta="$jd/meta.json"
   IFS=$'\x1f' read -r prov model lane verb wt br task <<EOF
-$(jq -r '[(.provider // ""), (.actual_model // .model // ""), (.lane // .provider // ""), (.verb // ""), (.worktree // ""), (.branch // ""), ((.task // .brief_title // "") | tostring | .[:320])] | map(tostring | gsub("[\n\r\u001f]"; " ")) | join("\u001f")' "$meta" 2>/dev/null)
+$(jq -r "$_OSRC_MODEL_LABEL_JQ"'[(.provider // ""), card_model, (.lane // .provider // ""), (.verb // ""), (.worktree // ""), (.branch // ""), ((.task // .brief_title // "") | tostring | .[:320])] | map(tostring | gsub("[\n\r\u001f]"; " ")) | join("\u001f")' "$meta" 2>/dev/null)
 EOF
   _OSRC_LL=""; type _osrc_hub_lane_label >/dev/null 2>&1 && _osrc_hub_lane_label "$lane"
   task_ref=""; [ ! -f "$jd/task_ref" ] || IFS= read -r task_ref < "$jd/task_ref"
@@ -134,7 +134,7 @@ _osrc_hub_lane_session() { # <id> -> lane json or nothing (tmux/autodetach targe
   ds=""; ds="$(_osrc_hub_done_state "$id")"; [ "$ds" = "done" ] && st="done"
   _osrc_hub_ad_failed "$id" && st=failed; _osrc_hub_paused "$id" "$st" && st=paused   # lib/hub-lanemeta.sh
   case "$st" in gone) return 1 ;; esac
-  model="$(type _session_registry_last_event >/dev/null 2>&1 && _session_registry_last_event "$id" 2>/dev/null | jq -r '"\(.provider // "")\u001f\(.resolved_model // .model // "")"' 2>/dev/null)"
+  model="$(type _session_registry_last_event >/dev/null 2>&1 && _session_registry_last_event "$id" 2>/dev/null | jq -r "$_OSRC_MODEL_LABEL_JQ"'"\(.provider // "")\u001f\(card_model)"' 2>/dev/null)"
   _OSRC_LL=""; [ -z "${model%%$'\037'*}" ] || ! type _osrc_hub_lane_label >/dev/null 2>&1 || _osrc_hub_lane_label "${model%%$'\037'*}"; model="${model#*$'\037'}"
   local note=""
   if [ -s "$OSRC_HOME/autodetach/$id.rc" ]; then note="auto-detached run finished (rc $(cat "$OSRC_HOME/autodetach/$id.rc" 2>/dev/null | tr -dc '0-9'))"
@@ -167,8 +167,8 @@ _osrc_hub_lane_remote() { # <id> -> lane json or nothing
   case "$st" in gone) return 1 ;; esac
   # One jq for the five fields (was five). \037 separates; tabs/newlines become spaces as the note does.
   local url veh model perr
-  IFS=$'\037' read -r branch head msg repo url veh model perr < <(jq -r 'def c: (if type == "string" then . else tojson end) | sub("\n+$"; "") | gsub("[\t\n\u001f]"; " ");
-    [(.branch // "" | c), (.head // "" | c), (.head_msg // "" | c), (.repo // "" | c), (.url // "" | c), (.vehicle // "" | c), (.actual_model // .resolved_model // .model // "" | c),
+  IFS=$'\037' read -r branch head msg repo url veh model perr < <(jq -r "$_OSRC_MODEL_LABEL_JQ"'def c: (if type == "string" then . else tojson end) | sub("\n+$"; "") | gsub("[\t\n\u001f]"; " ");
+    [(.branch // "" | c), (.head // "" | c), (.head_msg // "" | c), (.repo // "" | c), (.url // "" | c), (.vehicle // "" | c), card_model,
      (if (.err_count // 0) > 0 then "\(.err_kind // "net"): \(.err_msg // "")" else "" end | c)] | join("\u001f")' "$f" 2>/dev/null)
   _OSRC_LL=""; type _osrc_hub_lane_label >/dev/null 2>&1 && _osrc_hub_lane_label remote "$veh"
   head7="${head:0:7}"; msg="$(_osrc_hub_note "$msg")"
@@ -846,7 +846,7 @@ _osrc_hub_export_run() {
   local also='[]'; [ -n "$proj" ] || ! type _osrc_hub_also >/dev/null 2>&1 || also="$(_osrc_hub_also)"   # other sessions
   jq -e 'arrays' >/dev/null 2>&1 <<<"$also" || also='[]'
   if [ -z "$proj" ] && type _t3_external >/dev/null 2>&1 && have t3; then
-    also="$(printf '%s\n' "$also" "$(_t3_external)" | jq -cs '.[0] + (.[1] | map({key:.session_id,name:.task_summary,model:.observed_model,state,harness,read_only}))')"
+    also="$(printf '%s\n' "$also" "$(_t3_external)" | jq -cs "$_OSRC_MODEL_LABEL_JQ"'.[0] + (.[1] | map({key:.session_id,name:.task_summary,model:card_model,state,harness,read_only}))')"
   fi
   type _osrc_hub_prof >/dev/null 2>&1 && _osrc_hub_prof "also.done"
   local disk; disk="$(_osrc_inventory status 2>/dev/null)" || disk="Disk status unavailable"
@@ -989,5 +989,6 @@ type _osrc_atomic_mkdir >/dev/null 2>&1 || . "$(dirname "${BASH_SOURCE[0]}")/ato
 type _osrc_hub_truth >/dev/null 2>&1 || { _osrc_hub_d="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; [ -r "$_osrc_hub_d/hub-truth.sh" ] && . "$_osrc_hub_d/hub-truth.sh"; unset _osrc_hub_d; }
 type _osrc_hub_lane_for >/dev/null 2>&1 || { _osrc_hub_d="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; [ -r "$_osrc_hub_d/hub-lanename.sh" ] && . "$_osrc_hub_d/hub-lanename.sh"; unset _osrc_hub_d; }
 type _osrc_hub_stub_project >/dev/null 2>&1 || { _osrc_hub_d="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; [ -r "$_osrc_hub_d/hub-safe.sh" ] && . "$_osrc_hub_d/hub-safe.sh"; unset _osrc_hub_d; }
+[ -n "${_OSRC_MODEL_LABEL_JQ:-}" ] || . "$(dirname "${BASH_SOURCE[0]}")/model-proof.sh"
 type _osrc_job_ended >/dev/null 2>&1 || . "$(dirname "${BASH_SOURCE[0]}")/job_state.sh"
 type _osrc_hub_job_state >/dev/null 2>&1 || { _osrc_hub_d="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; [ -r "$_osrc_hub_d/hub-lanemeta.sh" ] && . "$_osrc_hub_d/hub-lanemeta.sh"; unset _osrc_hub_d; }

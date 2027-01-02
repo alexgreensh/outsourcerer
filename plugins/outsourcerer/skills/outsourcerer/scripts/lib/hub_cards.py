@@ -439,9 +439,21 @@ class Cards:
                 continue
         return out
 
-    def write_answer(self, body, id_pattern, save, relay=None):
+    def write_answer(self, body, id_pattern, save, relay=None, *, choice_ids=None):
         if not isinstance(body, dict):
             return None, "body must be a JSON object"
+        # Only the locked choices endpoint supplies the verified snapshot. A regular
+        # question's one-line cleanup and 4,000 character cap would change these flags.
+        if choice_ids is not None:
+            notes = {flag["id"]: flag["words"] for flag in body["flags"]}
+            if not choice_ids or not choice_ids.issuperset(notes):
+                return None, "Check the choices you flagged."
+            said = "\n".join(notes.values()) or "Send one reply"
+            scan_words(said)
+            rec = dict(id=uuid.uuid4().hex, seen=body["seen"], ids=sorted(choice_ids),
+                       notes=notes, said=said, at=stamp(time.time()), relayed_by="page", state="waiting")
+            save("answers", "choices.json", rec)
+            return rec, None
         aid = body.get("id")
         if not isinstance(aid, str) or not id_pattern.fullmatch(aid):
             return None, "bad answer id"

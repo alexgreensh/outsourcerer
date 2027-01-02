@@ -373,6 +373,10 @@ case "$mode" in
     sleep 30
     exit 0
     ;;
+  stuck)
+    printf 'OSRC::PROGRESS started\n'
+    sleep 40
+    ;;
   trustprompt)
     printf 'Trust this folder? (/tmp/example)\n'
     sleep 30
@@ -445,6 +449,16 @@ if [ "$rc" -eq 125 ] && [ "$st" = "wedged" ] && grep -q '^no-init:' <<<"$rsn"; t
   ok "watchdog still catches a truly dead headless agy job (${elapsed}s)"
 else
   bad "watchdog missed truly dead agy (rc=$rc elapsed=$elapsed status=$st reason=$rsn)"
+fi
+
+# Once initialized, the watchdog's own poll must never count as filesystem progress.
+_make_gm_job gm-stuck "$TMP/wt-stuck"
+( OSRC_HOME="$TMP"; OSRC_CPU_LIVENESS=0 OSRC_FS_PROGRESS=1 _supervise "$TMP/jobs/gm-stuck" 1 4 20 -- "$TMP/bin/fake-agy-watch" stuck ) >/dev/null 2>&1
+rc=$?
+if [ "$rc" = 125 ] && grep -qx stall-kill "$TMP/jobs/gm-stuck/reason" && [ ! -e "$TMP/jobs/gm-stuck/quiet.json" ]; then
+  ok "silent initialized Gemini job reaches the stall kill"
+else
+  bad "Gemini stall kill missed (rc=$rc reason=$(cat "$TMP/jobs/gm-stuck/reason"))"
 fi
 
 # 3e. Trust prompt fallback detector aborts fast instead of hanging

@@ -3,6 +3,8 @@
 # Sourced by outsourcerer.sh (lib loader); defines functions only. All callers guard with `type`
 # so sourcing hub.sh or hub-perf.sh alone keeps working in unit tests.
 
+[ -n "${_OSRC_MODEL_LABEL_JQ:-}" ] || . "$(dirname "${BASH_SOURCE[0]}")/model-proof.sh"
+
 # _osrc_hub_fast_memo_init <memo-dir>: pre-compute export-wide indexes once instead of per-project.
 _osrc_hub_fast_memo_init() {
   local d="$1" rv_dir="$OSRC_HOME/review/items"
@@ -184,13 +186,13 @@ _osrc_hub_history_cands_fast() {
   local reg='[]' jobs='[]' rsrc="${OSRC_SESSION_REGISTRY:-}"
   [ -n "${_OSRC_HUB_MEMO:-}" ] && [ -f "$_OSRC_HUB_MEMO/registry" ] && rsrc="$_OSRC_HUB_MEMO/registry"
   if [ -n "$rsrc" ] && [ -f "$rsrc" ]; then
-    reg="$(jq -sc '
+    reg="$(jq -sc "$_OSRC_MODEL_LABEL_JQ"'
       map(select(type == "object" and (.session_id | type) == "string")) | group_by(.session_id) | map(. as $ev | {
         id: $ev[0].session_id, src: "registry",
         start: ([$ev[] | select(.event == "start") | .ts | sub("\\.[0-9]+"; "") | fromdateiso8601? // empty] | min),
         end: (if ($ev | last | .event) == "end" then ($ev | last | .ts | sub("\\.[0-9]+"; "") | fromdateiso8601? // null) else null end),
         receipt: (if ($ev | last | .event) == "end" then ($ev | last | .receipt // "") else "" end),
-        model: ([$ev[] | .resolved_model // .model // empty] | last // ""),
+        model: ($ev | events_model),
         cwd: ([$ev[] | .cwd // empty] | last // "")})' "$rsrc" 2>/dev/null)" || reg='[]'
   fi
   jq -e 'arrays' >/dev/null 2>&1 <<<"$reg" || reg='[]'
@@ -213,13 +215,13 @@ _osrc_hub_history_cands_fast() {
       | ([.[] | select(contains("\t") | not) | capture("^(?<t>[0-9]+) (?<id>[^/]+)/exit$")? | {key: .id, value: .t}] | from_entries) as $end
       | map(select(contains("\t")) | split("\t") | {key: .[0], value: {st: (.[1] // ""), end: ($end[.[0]] // "")}}) | from_entries' 2>/dev/null)" || st_map='{}'
     # One unreadable record stops jq for every file after it, so then each file is read alone.
-    raw="$(jq -c '{id, started, model, worktree, cwd}' "${mfiles[@]}" 2>/dev/null)" \
-      || raw="$(for jd in "${mfiles[@]}"; do jq -c 'objects | {id, started, model, worktree, cwd}' "$jd" 2>/dev/null; done)"
-    jobs="$(printf '%s\n' "$st_map" "$raw" | jq -sc '.[0] as $sm | [.[1:][] | select(type=="object") | (.id // "") as $id | ($sm[$id] // {}) as $s | {
+    raw="$(jq -c '{id, started, model, requested_model, resolved_model, actual_model, observed_model, worktree, cwd}' "${mfiles[@]}" 2>/dev/null)" \
+      || raw="$(for jd in "${mfiles[@]}"; do jq -c 'objects | {id, started, model, requested_model, resolved_model, actual_model, observed_model, worktree, cwd}' "$jd" 2>/dev/null; done)"
+    jobs="$(printf '%s\n' "$st_map" "$raw" | jq -sc "$_OSRC_MODEL_LABEL_JQ"'.[0] as $sm | [.[1:][] | select(type=="object") | (.id // "") as $id | ($sm[$id] // {}) as $s | {
       id: $id, src: "job",
       start: ((.started // "0") | tostring | if test("^[0-9]+$") then tonumber else 0 end),
       end: (($s.end // "") | if test("^[0-9]+$") then tonumber else null end),
-      status: ($s.st // ""), model: (.model // ""), cwd: (.worktree // .cwd // "")}]' 2>/dev/null)" || jobs='[]'
+      status: ($s.st // ""), model: card_model, cwd: (.worktree // .cwd // "")}]' 2>/dev/null)" || jobs='[]'
   fi
   jq -e 'arrays' >/dev/null 2>&1 <<<"$jobs" || jobs='[]'
   local tsv

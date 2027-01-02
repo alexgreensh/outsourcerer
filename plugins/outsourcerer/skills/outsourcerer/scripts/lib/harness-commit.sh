@@ -48,6 +48,13 @@ _osrc_harness_commit() (
   cp "$GIT_INDEX_FILE" "$lock" || return 1
   git -C "$wt" -c commit.gpgsign=false -c user.name="${OSRC_COMMIT_NAME:-outsourcerer}" -c user.email="${OSRC_COMMIT_EMAIL:-outsourcerer@localhost}" \
     commit -qm "lane $job: work left uncommitted by its sandbox" || return 1
+  # Capture the edge while the checkout index is still locked. A resumed attempt
+  # owns this commit even when the checkout belongs to an earlier job.
+  local jd="$OSRC_JOBS/$2" receipt
+  if receipt="$(mktemp "$jd/.harness-commit.XXXXXXXX")"; then
+    git -C "$wt" log -1 --format='%P %H' HEAD > "$receipt" &&
+      mv "$receipt" "$jd/harness-commit" || rm -f "$receipt"
+  fi
   mv "$lock" "$dir/index" || return 1
   trap 'rm -rf "$scratch"' EXIT
 )

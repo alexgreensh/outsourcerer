@@ -87,7 +87,7 @@ def external(jobs):
             "running": "working", "completed": "done", "waiting": "blocked"
         }.get(status, "failed" if status in FAILED else status or "unknown")
         yield dict(schema_version="1", session_id="t3:" + tid, owner="external", harness="t3",
-                   lane=None, requested_model=None, observed_model=model(row), effort=None,
+                   lane=None, requested_model=model(row), observed_model="unknown", effort=None,
                    endpoint=None, harness_pid=None, pid_start=None, started_at=None, state=state,
                    state_evidence="T3 Code (read-only)", composer_state="unknown", claim=None,
                    task_summary="T3 (read-only) " + clean(row.get("title"), 96),

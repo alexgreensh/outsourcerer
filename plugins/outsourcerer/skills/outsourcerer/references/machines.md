@@ -4,6 +4,9 @@ Start the worker in Terminal on the other Mac, then send it a committed checkout
 
 ## On the other Mac
 
+`machine ls --json` returns names and targets. `machine jobs --json` returns IDs, machines and states.
+An empty list writes a hint to stderr and leaves stdout empty, or prints `[]` with `--json`.
+
 Use the same Outsourcerer version, installed at `~/.outsourcerer/bin/outsourcerer.sh`, with Git, jq and Python 3. Sign in to the provider and Git host there. The worker must be able to clone the origin without a prompt. For cloud providers, review and grant cloud consent there first. The sender cannot authorize spending or sign in for the worker.
 
 Run `outsourcerer machine worker` from the logged-in desktop and leave it running. It checks every 3 seconds. Ctrl-C stops taking new jobs. A desktop scheduler can instead run `outsourcerer machine worker --once` regularly. An SSH session cannot start the worker. Only enable Remote Login for accounts you trust to run jobs and read results.

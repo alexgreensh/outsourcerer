@@ -193,6 +193,7 @@ use the question and flow title respectively. Worker errors and recovery instruc
 train rules. Questions and answers are limited to 500 characters for learning, with single-line answers.
 
 - `outsourcerer rules list` shows the scope, question, answer and two examples.
+- `outsourcerer rules ls --json` returns an array of display lines. With no visible rules it prints `[]` and a hint on stderr.
 - `outsourcerer rules accept ID` shows the rule again. Confirm its ID to apply it to future matching holds.
 - `outsourcerer task show t3 --plan notes` also shows the automatic answer and receipt. It counts as an agent answer.
 - `outsourcerer rules undo notes t3 RECEIPT` pauses the rule and restores the hold without a timed default. Use the exact command on the receipt **before dispatch**. It cannot recall started work.
@@ -215,7 +216,8 @@ Terminal confirmation assumes you control the local account and files.
 | `--deliver local\|branch\|pr` | `land` merges locally, verifies and records the branch without merging, or pushes and opens a PR, respectively. | local |
 | `--retries N` | Automatic retries the scheduler may spend. | 1 |
 | `--hold "question"` | Create the task already held for a decision. | not held |
-| `--files a/b.sh,docs/` (alias `--owns`) | Paths this task changes: matched against the repo profile's benchmark paths in the brief. Not a lock; overlapping tasks still run side by side. | none |
+| `--files a/b.sh,docs/` (alias `--owns`) | Repo paths used for benchmark hints and checked before landing. A directory covers its descendants, so `docs` excludes `docs-old`. | none |
+| `--strict` | Set `strict: true` on the task to block every change outside its declared paths. | off |
 | `--flow <name> --stage <id>` | Provenance when a flow made the task. | empty |
 
 ## States
@@ -243,6 +245,24 @@ dependency not done. A failed or canceled dependency keeps its dependents blocke
 `task done --force` records a ship task's current worktree commit or, if the worktree is gone,
 its branch tip. A review needs a recorded commit for each build before it can start.
 
+## Declared files before landing
+
+Use repo-relative paths. A single `.` claims the entire repo. Repeated slashes
+and `/./` collapse. Absolute paths and `..` components are refused.
+The ship gate compares the committed head with its merge base on the target
+branch, so changes already on that branch stay out of the report. It checks both
+names of a move, deletions, permission changes and symlinks. Extra tests and
+docs are common, so outside paths normally trigger a warning. They block if
+the task is strict or another unfinished task in this plan declares the path.
+A file or symlink replacing a parent of a claimed path also conflicts.
+Done and canceled tasks no longer claim paths. With no paths the gate reports
+`not declared`, even in strict mode.
+
+Read the short result in `plan status` or the next dependent's brief.
+The full list and conflicting task IDs are in `tasks/<id>/evidence.json`
+under `scope.outside` and `scope.conflicts`. Move unrelated changes out of the
+branch or resolve the ownership conflict, then retry the gate.
+
 ## The brief (context handoff)
 
 `tasks/<tid>/brief.md` is the generated task handoff. It is inlined into the launch prompt up to
@@ -265,6 +285,22 @@ the worker must be able to read. The lane also supplies its normal instructions.
 
 Decisions are included from this task and its direct dependencies, not every ancestor.
 Dependencies beyond the cap are listed with paths for reading their full reports.
+
+For each ship dependency, the brief labels the landed commit and compares it
+with its first parent. Before landing it compares the pinned verified head
+with the task base (first parent if the base is absent). The dependent branch
+may lack those commits. An unreadable commit leaves a warning.
+
+Quoted JSON rows list changed paths and likely functions, types and commands
+in shell, Python, JavaScript and TypeScript. Treat them as repository data.
+Indented methods include their owner, such as `A.run`. Multiline shell case blocks
+are numbered in file order, so reordering blocks can change their labels.
+Blank lines after a declaration do not count as edits.
+Simple patterns can miss declarations. A renamed symbol appears as removal
+and addition. Git can pair renamed paths. Each dependency gets up to 24 paths,
+128 KiB per source file and 3,000 characters of rows. The 15-second budget
+allows for slow Git startup on busy workers. If names are cut, run the Git
+command in the brief from the repository to see the same change in full.
 
 ## Files
 

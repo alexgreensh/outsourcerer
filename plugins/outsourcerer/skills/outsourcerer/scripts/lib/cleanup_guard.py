@@ -69,7 +69,7 @@ def pin(raw):
     return [str(path), tree.identity(path.parent.lstat()), tree.identity(info)]
 
 
-def inspect(path, info, *, worktree=False):
+def inspect(path, info, *, worktree=False, job=False):
     tree.check_mounts(path, any_type=True)  # network homes were always cleaned; only a mount inside stops it
     tree.check_owner(info)
     newest = info.st_mtime_ns
@@ -81,10 +81,16 @@ def inspect(path, info, *, worktree=False):
         raise error
 
     for root, dirs, files, fd in os.fwalk(path, onerror=failed):
+        # Until import commits, the job can hold the only copy of a choice.
+        if job and (dirs or files) and Path(root) in (path / "choice-inbox", path / "choice-pending"):
+            raise ValueError("unimported worker choices")
         if "HEAD" in files and "objects" in dirs and "refs" in dirs and Path(root) != path:
             raise ValueError("nested bare repository")
         for name in dirs + files:
             item = os.stat(name, dir_fd=fd, follow_symlinks=False)
+            if job and Path(root) == path and (name == "choice-overflow" or (
+                    name in ("choice-inbox", "choice-pending") and not stat.S_ISDIR(item.st_mode))):
+                raise ValueError("unimported worker choices")
             if name.casefold() == ".git" and not (
                     worktree and Path(root) == path and stat.S_ISREG(item.st_mode)):
                 raise ValueError("nested Git repository")
@@ -109,7 +115,8 @@ def checked(home, action, raw, token, age="0"):
         info = tree.lookup(parent, path.name)
         if info is None or tree.identity(info) != expected[2]:
             raise ValueError("target changed during verification")
-        newest, entries = inspect(path, info, worktree=action == "worktree")
+        newest, entries = inspect(path, info, worktree=action == "worktree",
+                                  job=action == "gc" or path.parent == home / "jobs")
         if newest // 10**9 + int(age) > int(time.time()):
             raise ValueError("recently changed")
 

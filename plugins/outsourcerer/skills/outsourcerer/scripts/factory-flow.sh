@@ -52,7 +52,6 @@ _FF_RC_BUSY=4
 # ---------------------------------------------------------------- small helpers
 
 _ff_need_jq() { have jq || die "the factory needs jq; install it (brew install jq, or apt install jq) and try again"; }
-# Native Windows jq emits CRLF; preserve its exit status while normalizing output.
 _ff_jq() { _osrc_jq_text "$@"; }   # lib/jq-text.sh
 _ff_owner_dead() {
   local cur rc=0
@@ -93,9 +92,7 @@ _ff_wake() {
   local plan="$1" tid="$2" kind="$3" summary="$4" id
   declare -F _wake_append >/dev/null 2>&1 || return 0
   id="factory.$(printf '%s' "$plan" | tr -c 'A-Za-z0-9._-' '_').$(printf '%s' "$tid" | tr -c 'A-Za-z0-9._-' '_').$kind.$(date +%s).$$"
-  _wake_append "$(_ff_jq -cn --arg event_id "$id" --arg kind "factory-$kind" --arg plan "$plan" --arg task "$tid" \
-      --arg s "$summary" '{event_id:$event_id,kind:$kind,state:"blocked",plan:$plan,task:$task,task_summary:$s}')" \
-    >/dev/null 2>&1 || true
+  _scope_wake "$id" "factory-$kind" "$plan" "$tid" "$summary" ""
 }
 
 _ff_event() { declare -F _task_event >/dev/null 2>&1 && _task_event "$@" >/dev/null 2>&1; return 0; }
@@ -263,7 +260,7 @@ _ff_pair_recover() {
     all(.[]; (.before.id == .after.id) and (.after.id | test("^t[1-9][0-9]*$")))' >/dev/null || return 1
   for id in $(printf '%s' "$data" | _ff_jq -r '.[].after.id'); do
     old="$(printf '%s' "$data" | _ff_jq -c --arg id "$id" '.[] | select(.after.id == $id) | .before')"
-    new="$(printf '%s' "$data" | _ff_jq -c --arg id "$id" '.[] | select(.after.id == $id) | .after')"
+    new="$(printf '%s' "$data" | _ff_jq -c --arg id "$id" '.[] | select(.after.id == $id) | .after' | _scope_task_json)" || return 1
     cur="$(_task_get "$plan" "$id")" || return 1
     if [ "$cur" = "$old" ]; then
       _factory_write_json "$pd/tasks/$id.json" "$new" || return 1
@@ -355,7 +352,9 @@ _ff_fail_or_retry() {
   t="$(_task_get "$plan" "$tid")" || return 1
   n="$(_ff_num "$(_ff_attempts "$t")" 0)"
   retries="$(_ff_num "$(printf '%s' "$t" | _ff_jq -r '.retries // 0')" 0)"
-  cls="$(_ff_fail_class "$reason")"; _att_task_record "$plan" "$tid" "$reason"   # archive it for "Tried already"
+  reason="$(printf '%s' "$reason" | _scope_line)"
+  if [ "${_scope_block:-false}" = true ]; then cls=work; else cls="$(_ff_fail_class "$reason")"; fi
+  _att_task_record "$plan" "$tid" "$reason"
   prev="$(printf '%s' "$t" | _ff_jq -r '.last_fail_class // ""')"
   cur="$(printf '%s' "$t" | _ff_jq -r '.model // ""')"
   if [ "$cls" = fixed_input ] && [ "$n" -le "$retries" ]; then
@@ -417,7 +416,7 @@ _ff_class_words() {
 
 _ff_hold() {   # <plan> <tid> <reason> [guard-jq]   (the task store sends the wake)
   local plan="$1" tid="$2" reason="$3" guard="${4:-true}"
-  FACTORY_EVENT_NOTE="$reason" _task_update "$plan" "$tid" \
+  reason="$(printf '%s' "$reason" | _scope_line)"; FACTORY_EVENT_NOTE="$reason" _task_update "$plan" "$tid" \
     "if ($guard) | not then error(\"moved\") else . end
      | (.state == \"todo\" and (.hold_after_deps or .gate)) as \$question | .state = \"held\" | .hold_after_deps = false | del(.verifying_at, .verifying_pid, .verifying_start, .verifying_token)
      | .hold = ((.hold // {}) + {generated:true, learn:\$question, reason: \$r, answer: \"\", until: \"\", until_epoch: 0, default: \"\", defaulted: false})" \
@@ -436,10 +435,10 @@ _ff_is_land_target() {   # <tasks-json> <tid> -> 0 when some flow land stage own
 # line, and only the exact form `VERDICT: PASS` or `VERDICT: FAIL - <reason>`. Markup, quotes, a
 # template echo ("VERDICT: PASS or VERDICT: FAIL"), or an earlier verdict that says the opposite
 # all fail closed (held for the captain), so a worker cannot talk a reviewer into a PASS.
-_FF_VERDICT=""; _FF_VERDICT_LINE=""
+_FF_VERDICT=""; _FF_VERDICT_LINE=""; _FF_VERDICT_SECRET=0
 _ff_verdict() {
   local job="$1" f line re='^VERDICT: (PASS|FAIL)( - .*)?$' word rest
-  _FF_VERDICT=none; _FF_VERDICT_LINE=""
+  _FF_VERDICT=none; _FF_VERDICT_LINE=""; _FF_VERDICT_SECRET=0
   f="$OSRC_JOBS/$job/last.txt"
   [ -n "$job" ] && [ -s "$f" ] || return 0
   # Strip only trailing protocol metadata. Track Markdown fences before selecting a verdict.
@@ -461,7 +460,10 @@ _ff_verdict() {
       }
       if (fence == "") print lines[n]
     }')"
-  _FF_VERDICT_LINE="$(printf '%s' "$line" | cut -c1-200)"
+  _FF_VERDICT_LINE="$(printf '%s' "$line" | _scope_line | cut -c1-200)"
+  # The task, its hold and its events all quote this line. Check it whole: a clipped secret looks harmless.
+  [ -z "$line" ] || _rules_scan "$line"$'\n'"$(printf '%s' "$line" | _scope_line)" 2>/dev/null ||
+    { _FF_VERDICT_LINE="Secret check failed. The line was left out."; _FF_VERDICT_SECRET=1; }
   [[ "$line" =~ $re ]] || return 0
   word="${BASH_REMATCH[1]}"; rest="${BASH_REMATCH[2]}"
   # Any earlier verdict-looking line that says the other word contradicts the final one. Captured, then
@@ -490,17 +492,14 @@ _factory_review_verdict() {
 }
 
 
-# ---------------------------------------------------------------- scheduler: verify + land
-
 # _ff_verify <plan> <tid> <tasks-json>: the caller holds the verifying claim; the done contract decides.
 _ff_verify() {
-  local plan="$1" tid="$2" tasks="$3" out rc t shape ev pd job guard
+  local plan="$1" tid="$2" tasks="$3" out rc t shape ev pd job guard expected _scope_block=false
   t="$(_task_get "$plan" "$tid")" || return 1
-  guard="$(_ff_guard "$t")"
-  local expected="$t"
+  expected="$t"; guard="$(_ff_guard "$t")"
   [ "$(printf '%s' "$t" | _ff_jq -r .state)" = verifying ] || return 1
-  out="$( _factory_done_check "$plan" "$tid" 2>&1 )"; rc=$?
-  out="$(printf '%s' "$out" | tr '\n' ' ' | sed 's/  */ /g; s/ $//' | cut -c1-200)"
+  out="$( _FDC_SUMMARY_ONLY=1 _factory_done_check "$plan" "$tid" 2>&1 )"; rc=$?
+  _scope_flow_summary check
   if [ "$rc" -ne 0 ]; then
     _ff_fail_or_retry "$plan" "$tid" "the done check said no: ${out:-no reason given}" "$guard"
     return 0
@@ -576,10 +575,10 @@ _ff_run_land() {
 # _ff_auto_land <plan> <tid>: land a done build. A failed land never undoes the build: the task stays
 # done, the failure is recorded in .land_error, and the captain gets a wake with the exact command.
 _ff_auto_land() {
-  local plan="$1" tid="$2" out rc st
+  local plan="$1" tid="$2" out rc st _scope_flow=1 _scope_block=false
   declare -F cmd_land >/dev/null 2>&1 || { printf '  %s: landing is not available in this build; update, then: %s\n' "$tid" "$(_ff_cmd "$plan" land "$tid")"; return 1; }
   out="$( _ff_run_land "$plan" "$tid" "$(_ff_land_setup "$plan" "$tid" "$tid")" 2>&1 )"; rc=$?
-  out="$(printf '%s' "$out" | tail -3 | tr '\n' ' ' | sed 's/^ERROR: //' | cut -c1-600)"
+  _scope_flow_summary land
   if [ "$rc" -eq 0 ]; then
     _task_update "$plan" "$tid" 'del(.land_error, .land_error_at, .auto_land_pending) | .auto_land_complete = true' >/dev/null 2>&1
     printf '  %s: landed\n' "$tid"; return 0
@@ -593,7 +592,7 @@ _ff_auto_land() {
 # _ff_land_stage <plan> <stage-tid> <target-tid>: a flow land stage. Claimed todo->running with an
 # attempt count; success -> done; failure -> held with the exact commands (never an endless relaunch).
 _ff_land_stage() {
-  local plan="$1" lt="$2" target="$3" out rc tst
+  local plan="$1" lt="$2" target="$3" out rc tst _scope_flow=1 _scope_block=false
   FACTORY_EVENT_NOTE="landing $target" _task_update "$plan" "$lt" \
     'if .state != "todo" then error("moved") else . end
      | .state = "running" | .land_attempts = ((.land_attempts // 0) + 1) | .land_started_at = $now' \
@@ -603,7 +602,7 @@ _ff_land_stage() {
     return 0
   fi
   out="$( _ff_run_land "$plan" "$target" "$(_ff_land_setup "$plan" "$lt" "$target")" 2>&1 )"; rc=$?
-  out="$(printf '%s' "$out" | tail -3 | tr '\n' ' ' | sed 's/^ERROR: //' | cut -c1-600)"
+  _scope_flow_summary land
   # A land step is done only when its target really merged, or when the target asked for branch/pr delivery.
   if [ "$rc" -eq 0 ] && ! _task_get "$plan" "$target" | _ff_jq -e '(.landed // false) or ((.deliver // "local") != "local")' >/dev/null 2>&1; then
     rc=1; out="land finished but $target is not recorded as landed: $out"

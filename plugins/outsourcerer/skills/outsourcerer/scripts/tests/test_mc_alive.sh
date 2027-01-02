@@ -36,8 +36,8 @@ echo "=== a desktop is the console user, not launchctl's manager name ==="
 mkdir -p "$TMP/fake-mac"
 printf '#!/bin/sh\necho Darwin\n' > "$TMP/fake-mac/uname"
 printf '#!/bin/sh\necho Background\n' > "$TMP/fake-mac/launchctl"
-printf '#!/bin/sh\necho alex\n' > "$TMP/fake-mac/id"
-printf '#!/bin/sh\necho "${CONSOLE_USER:-alex}"\n' > "$TMP/fake-mac/stat"
+printf '#!/bin/sh\necho owner\n' > "$TMP/fake-mac/id"
+printf '#!/bin/sh\necho "${CONSOLE_USER:-owner}"\n' > "$TMP/fake-mac/stat"
 chmod +x "$TMP/fake-mac"/*
 hl() { ( PATH="$TMP/fake-mac:$PATH"; unset SSH_CONNECTION SSH_TTY CI; "$@"; lib _osrc_mc_headless ); }
 hl true; [ "$?" = 1 ] && ok "inside tmux on a desktop (launchctl: Background, console user = this user): a desktop" || no "tmux desktop read as headless"

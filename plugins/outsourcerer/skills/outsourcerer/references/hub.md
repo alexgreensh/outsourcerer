@@ -1,9 +1,71 @@
 # Mission Control (`hub`)
 
 One page that shows every project an orchestrator session is running: lanes, progress,
-and the decisions waiting on Alex. Two ways to look at it.
+and the decisions waiting on you. Two ways to look at it.
+
+## Choices since you last looked
+
+Open **Choices since you last looked** under Home in local Mission Control.
+You see up to eight cards. Choices you cannot undo come first, then open questions,
+then other choices. The drawing lists what each card touches by project. Squares block
+landing, including choices where nobody knows whether they can be undone.
+Use **Next cards** or **Previous cards** to look through the queue.
+
+An import notice blocks landing for the named job. You can still answer other cards.
+Check `choice-pending` and `choice-inbox` under `~/.outsourcerer/jobs/<id>/`,
+repair the request and reload.
+
+Tap **Fine** on each choice you accept, or **Change it** and write up to 500
+characters. Tap the same button again to clear your pick. **Send one reply**
+saves only the choices you tapped on this page. Untouched cards and later
+arrivals stay open. The next cards appear while the reply waits. You can send
+another choice reply once the orchestrator records this one. Flagged choices
+still need a person to resolve them. Expand **already flagged** to read them.
+
+Questions show the reason and recommendation when supplied. Pick an option or **Write an answer**,
+then use **Send answer** on that card.
+
+If the connection drops or another tab replied, use **Check choices** before sending again.
+The tab keeps notes for choices still open until you reload the browser.
+Removing a restored flag keeps it off across reloads in the same tab when session storage is available.
+If **hub/answers/choices.json** is unreadable, choose **Set damaged reply aside**.
+The original stays beside it as `choices.json.damaged-<id>`. Check the list before replying again.
+The background server shows **Sent. Waiting to be recorded.**
+Use **Check choices** for the result. If the session is gone, use **Cancel pending reply**
+and send again. A refusal or cancellation restores notes for choices still open.
+
+One reply can wait at a time across projects. Before sending, refresh if the
+server restarted or more than 128 distinct snapshots have been opened.
+Saved replies survive restarts.
+
+### For the orchestrator recording a reply
+
+The first registered orchestrator running its own `supervise` receives the saved
+reply. Resume with `outsourcerer hub answers --json` in that session. Verify the
+person's intent independently. Anyone running as the same user can read the page key.
+Only then run `outsourcerer hub answers --relay-choices REPLY_ID`. This passes the
+saved token to `choice review --flags-stdin` with one `--answered ID` per tap.
+The CLI checks one to eight distinct IDs against the original view after importing
+withdrawals. If the view is stale, refresh and choose again. Standard input carries the full JSON
+map of choice IDs to notes. The final `--said` argument carries up to 501 characters
+of the newline-joined notes to detect truncation, or “Send one reply” without flags.
+The CLI receipt keeps the first 500 characters. Each flag retains its full text.
+After a 45 second timeout, check the page before retrying the same ID.
+If cancellation succeeds, a delayed review cannot record that reply. If review
+committed first, cancellation fails. Refresh to see the result.
+If an earlier attempt committed, a retry checks its receipts before reporting refusal.
+An answer already delivered still wakes the session if another file is busy.
+The next wait retries only undelivered answers.
+
+Open a door only in a personal terminal outside managed jobs, lanes and delegates.
+The check guards against mistakes. An unsandboxed worker has your user rights.
 
 ## Main sessions
+
+Use `outsourcerer fleet show --help` or `-h` for usage without contacting a session.
+Use `fleet sent [NAME] --json` for a history array. An empty history prints a hint on stderr.
+Without tmux, `fleet sent` shows saved history and leaves delivery states unchanged.
+An empty `fleet ls` suggests how to open a session on stderr. The JSON view keeps its empty `items` array.
 
 Use `fleet open` to start a named Claude session with your configured tools, normal
 permission prompts and the same plan, cap and spend checks as `session start`.
@@ -228,7 +290,7 @@ A half-typed answer survives every poll and re-render: the page keeps a per-deci
 ## Reporting and who shows up (MC3)
 
 - **Who is on the page.** A Claude session becomes an orchestrator the first time it uses Outsourcerer (starts a lane, runs `supervise`, `session`, `bg`, `lane`, `review`, `wait`...; or `hub report`). Those commands and the per-turn stop-guard hook touch `$OSRC_HOME/hub/seen/<sid>/.beat`; the project stays listed while a beat, a report or its transcript is newer than `OSRC_HUB_ACTIVE_MIN` (30) minutes, between lanes included. Lanes that left the registry stay listed as finished for `OSRC_HUB_ENDED_HOURS` (12). A session that never touched Outsourcerer never appears; `tap`, `brief`, `limits` and `hub export` never register anyone, and nor do delegates (`OUTSOURCERER_DEPTH` > 0).
-- **`hub report`** (run from the orchestrator's own session; keyed by `CLAUDE_CODE_SESSION_ID`): `--status building|review|waiting|shipped`, `--pct 0-100`, `--eta "<text>"`, `--next "<one line>"`, `--name "<what a person calls it>"` (never a path, URL or id), `--ask "<question>" --why "<background>" --rec "<pick and why>" [--option "<choice>"]... [--when "<needed by>"] [--weight Critical|High|Medium|Low]` (adds open decision D<n>; refused without `--why`, and without `--rec` or two `--option`, because a bare one-liner is unreadable from outside the session), `--done-ask D<n>` as soon as it is answered anywhere (a project board, chat), or Mission Control keeps showing a ghost. Fields merge into `hub/projects/<sid>.json` / `hub/decisions/<sid>.json` with an atomic rename; text is cleaned to one line. Call it at milestones: start, each lane landed, review, waiting on Alex, shipped. `--board <file>` publishes the project board: `tasks[]` each with a human `short`, `status`, `pct`, `theme`, and who did it: `model` and `lane` (required; a track missing either keeps the card nagged and prints a warning), plus `issues`/`prs` (`"#80 #82"`, linked through the board's `repo`), `reviewer`, `branch`, `worktree`, `note`. Supervise's 10-min tick runs the stop guard's card check and logs `EVENT card` (target `card`, owner-scoped, once per `OSRC_CARD_STALE_MIN` window) so an orchestrator that rarely ends a turn still refreshes it.
+- **`hub report`** (run from the orchestrator's own session; keyed by `CLAUDE_CODE_SESSION_ID`): `--status building|review|waiting|shipped`, `--pct 0-100`, `--eta "<text>"`, `--next "<one line>"`, `--name "<what a person calls it>"` (never a path, URL or id), `--ask "<question>" --why "<background>" --rec "<pick and why>" [--option "<choice>"]... [--when "<needed by>"] [--weight Critical|High|Medium|Low]` (adds open decision D<n>; refused without `--why`, and without `--rec` or two `--option`, because a bare one-liner is unreadable from outside the session), `--done-ask D<n>` as soon as it is answered anywhere (a project board, chat), or Mission Control keeps showing a ghost. Fields merge into `hub/projects/<sid>.json` / `hub/decisions/<sid>.json` with an atomic rename; text is cleaned to one line. Call it at milestones: start, each lane landed, review, waiting on you, shipped. `--board <file>` publishes the project board: `tasks[]` each with a human `short`, `status`, `pct`, `theme`, and who did it: `model` and `lane` (required; a track missing either keeps the card nagged and prints a warning), plus `issues`/`prs` (`"#80 #82"`, linked through the board's `repo`), `reviewer`, `branch`, `worktree`, `note`. Supervise's 10-min tick runs the stop guard's card check and logs `EVENT card` (target `card`, owner-scoped, once per `OSRC_CARD_STALE_MIN` window) so an orchestrator that rarely ends a turn still refreshes it.
 - **Names.** A card's `--name` wins. Otherwise "<Project> · <title>": the project is the humanized repo or folder; the title is the transcript's last `custom-title` (/rename), else last `ai-title`, else last `agent-name` cleaned of `[cloud]`, `owner/` and id tokens, else the first prompt cut to ~6 words. Only the transcript tail is read.
 - **Other sessions** (in the export only, the page does not list them). Other Claude Code sessions (not orchestrators, not lanes) that are working, waiting on you, or wrote their transcript within `OSRC_HUB_ACTIVE_MIN`, from the fleet's peer observation (`_fleet_cc_peer_observations`). Read-only: nothing attaches to or sends to them. Export field `also`; cached `OSRC_HUB_ALSO_TTL` (30) s under `hub serve`.
 - **Renewals** read "in 4 days · Thu 19 Nov", "today · 18:40", "tomorrow · 09:10" (local time, 24h clock) in the page, the export and `lane summary`.
@@ -668,3 +730,18 @@ an older session finds the server through its token and never stops it.
 
 **Runs nobody owns** share one card: all that run or, however old, wait on a person, plus the newest `OSRC_HUB_UNOWNED_ENDED`
 (20) that ended in the last day. The rest are a number in its tagline.
+
+## Background checks
+
+The live strip and `outsourcerer brief` show up to five failed or overdue checks.
+A healthy, disabled or stopped check adds no text. A missing owner or unknown boot
+also stays quiet. Mission Control releases its lock on exit, including Ctrl-C and
+SIGTERM. A crash can look like a clean exit and go unreported.
+
+Read `$OSRC_HOME/heartbeat/check-<name>.json` or a plan's `quiet.json` for the
+last start, finish, result, interval, time limit, boot and count. A missing finish
+means the run has yet to report completion. Starting another pass does not extend
+the deadline. Allow the interval plus the time limit after the last completion,
+owner restart or boot, whichever came last. Sleep does not count against a run.
+The heartbeat names failed steps together. Busy exports and fleet locks can wait
+until the next pass. Reading a receipt never triggers a retry.

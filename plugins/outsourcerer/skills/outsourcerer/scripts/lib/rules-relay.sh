@@ -7,6 +7,8 @@ _RULES_SHOW='def show_relay:
   else empty end;'
 
 # Check the whole reply before the relay clips it. Never honor a cloud override here.
+# _rules_scan <text> -> 0 when it holds no secret and names none. A value beside a name cannot be told
+# from ordinary words, so the name alone is enough to refuse. Callers point to the full review instead.
 _rules_scan() {
   (
     local OSRC_SECRET_ALLOW_VALUE=0 OSRC_SECRET_HIT_COUNT=0
@@ -52,7 +54,8 @@ _rules_relay() {
 
 _rules_help() {
   cat <<'EOF'
-outsourcerer rules list
+outsourcerer rules list [--risk-report]
+outsourcerer rules fix ID COMMIT guard|TEST_PATH
 outsourcerer rules decide "QUESTION" --said "exact words"
 outsourcerer rules find "QUESTION" [--json]
 outsourcerer rules forget ID [--said "exact words"]

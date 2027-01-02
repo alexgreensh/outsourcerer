@@ -56,6 +56,7 @@ _record_job_outcome() {
   st="$(_reconcile_status "$id" 2>/dev/null || cat "$jd/status" 2>/dev/null || echo '?')"
   m="$(_status_to_outcome "$st" "$sc")"; m="$(_outcome_refine_job "$jd" "$st" "$sc" "${m%%$'\t'*}" "${m#*$'\t'}")"
   record_outcome "${m%%$'\t'*}" "${m#*$'\t'}" "" "$id" "$4" "$5" "${OSRC_TASK_CLASS:-}" "$(_repo_key)"
+  if [ -d "$jd" ] && declare -F _verdict_job >/dev/null; then _verdict_job "$id" flush; fi
 }
 
 # _session_outcome_map <why> <done-state> -> "outcome<TAB>reason". A stop with no done contract is

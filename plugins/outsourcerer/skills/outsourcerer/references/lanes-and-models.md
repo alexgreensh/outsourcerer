@@ -260,6 +260,26 @@ bot's computer is Linux and usually has no tmux, so slow runs fall back to the h
 Two cautions: a computer reset wipes installed CLIs (keep keys as Grok Bot secrets, never in shell
 profiles), and idle computers can pause, so prefer short jobs or a routine that checks back.
 
+## Reading model evidence
+
+`fleet ls --json` separates the request from `observed_model`. A job's
+`actual_model` records the dispatch route. `model_target` is the ID compared
+with the CLI observation. A mismatch triggers a warning in the receipt and fleet.
+Plain `status` and Mission Control show the observed model when available.
+Otherwise, job, session and remote cards, finished work and `explain` label the
+request or route as `requested`, as the heartbeat and fleet do. A card with no
+recorded model shows none. Cards and plain
+`status` shorten labels over 48 characters. JSON status keeps the full fields.
+Gemini accepts the exact ID or that ID joined with the effort sent on this attempt.
+A stream error fails the attempt even if the CLI exits zero.
+
+| Lane | What the job can show |
+|---|---|
+| Gemini via agy | The CLI's `init.model` when the same stream reports output tokens. The final result and usage have no model field. This cannot detect a silent backend switch. Older text clients show `unknown`. |
+| Claude native and Claudex | Claude's billed `modelUsage` IDs. A proxy can hide upstream routing. Multiple IDs mark the run mixed and prevent single-model credit. |
+| Codex, Devin, Droid, Cursor, Hermes, Warp, Cline, Pi, OpenCode, Grok, OpenRouter, TokenRouter, local and image lanes | The route or configured default. Job collection has no independent execution evidence for these, so the observation stays `unknown`. |
+| T3, hosted jobs and interactive sessions | Thread settings and launch arguments show selection only. A managed session can report a separate live observer reading. |
+
 ## Gemini / Antigravity lane, text delegation + visual review + image gen
 
 `gemini-pro` / `gemini-flash` / `gemini-flash-lite` are model-alias-selected exactly like

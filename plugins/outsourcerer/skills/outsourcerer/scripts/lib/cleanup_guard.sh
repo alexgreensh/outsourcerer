@@ -41,7 +41,17 @@ _osrc_cleanup_guard_windows() { # <action> <path> [...]
   esac
   case "$1" in
     pin) [ -e "$2" ] && printf 'windows\n' ;;
-    remove|gc) case "${2%/}" in "$OSRC_HOME"/?*) rm -rf "${2%/}" 2>/dev/null; [ ! -e "${2%/}" ] ;; *) return 1 ;; esac ;;
+    remove|gc)
+      if [ -e "$2/choice-overflow" ] || [ -L "$2/choice-overflow" ]; then
+        echo "unimported worker choices" >&2; return 1
+      fi
+      for d in "$2/choice-inbox" "$2/choice-pending"; do
+        [ -e "$d" ] || [ -L "$d" ] || continue
+        [ ! -L "$d" ] && [ -d "$d" ] &&
+          held="$(find "$d" -mindepth 1 -print -quit 2>/dev/null)" && [ -z "$held" ] ||
+          { echo "unimported worker choices" >&2; return 1; }
+      done
+      case "${2%/}" in "$OSRC_HOME"/?*) rm -rf "${2%/}" 2>/dev/null; [ ! -e "${2%/}" ] ;; *) return 1 ;; esac ;;
     holds|worktree) return 0 ;;
     *) return 1 ;;
   esac

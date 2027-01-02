@@ -299,6 +299,7 @@ a.pill svg { width: 13px; height: 13px; }
 @media (prefers-reduced-motion: no-preference) { .bar > span { transition: width .6s ease; } .star, .board-link { transition: transform .15s, box-shadow .15s; } }
 </style>
 <link rel="stylesheet" href="assets/hub-mc3.css"><link rel="stylesheet" href="assets/hub-mc4.css">
+<link rel="stylesheet" href="assets/hub-choices.css">
 
 <div class="app">
   <aside class="rail" aria-label="Projects">
@@ -326,6 +327,7 @@ a.pill svg { width: 13px; height: 13px; }
     </div>
     <div class="rail-mid">
     <button type="button" class="home-btn" id="homebtn"><i data-lucide="layout-grid"></i><span>Home</span><span class="hn" id="hcount"></span></button>
+    <button type="button" class="home-btn" hidden id="choicesbtn" aria-haspopup="dialog">Choices since you last looked</button>
     <h2><span>Projects</span><span class="mono" id="pcount"></span></h2>
     <div class="plist" id="plist"><p id="plist-empty">Loading your projects…</p></div>
     <div id="shipwrap" hidden><h2><button type="button" class="lfold" id="sfold" aria-expanded="false" aria-controls="slist"><i data-lucide="chevron-right" class="chev"></i><span id="sname">Shipped</span></button><span class="mono" id="scount"></span></h2>
@@ -359,6 +361,11 @@ a.pill svg { width: 13px; height: 13px; }
   </main>
 </div>
 <div class="hc" id="hc" role="tooltip" hidden></div>
+<dialog id="choices" aria-labelledby="choices-title">
+  <header><h2 id="choices-title">Choices since you last looked</h2><form method="dialog"><button>Close</button></form></header>
+  <div id="choices-body"></div>
+</dialog>
+<script src="assets/hub-choices.js"></script>
 
 <script src="assets/hub-alive.js"></script><script src="assets/hub-queue.js"></script><script src="assets/hub-work.js"></script><script src="assets/hub-away.js"></script><script src="assets/hub-home.js"></script><script src="assets/hub-history.js"></script><script src="assets/hub-plans.js"></script>
 <script src="assets/hub-decide.js"></script><script src="assets/hub-proof.js"></script><script src="assets/hub-attn.js"></script>
@@ -454,6 +461,7 @@ a.pill svg { width: 13px; height: 13px; }
     }
     function pullAll() { pull('projects').catch(() => {}); pull('limits').catch(() => {}); pull('answers').catch(() => {}); }
     return {
+      refreshAnswers: () => pull('answers'),
       async card(obj) {
         await api('/api/cards', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(obj) });
         await pull('projects');
@@ -927,7 +935,7 @@ a.pill svg { width: 13px; height: 13px; }
   }) : null;
   const D = typeof window.OSRC_HUB_DECIDE === 'function' ? window.OSRC_HUB_DECIDE({ el, ic, tags, flush: (f) => flush(f), get db() { return db; } }) : null; A = typeof window.OSRC_HUB_ATTN === 'function' ? window.OSRC_HUB_ATTN({ el, openDecs }) : null;
 
-  if (['FOLD', 'CLEAN', 'HOME', 'PLANS', 'WORK', 'ATTN', 'DECIDE', 'PROOF', 'AWAY'].some((k) => !window['OSRC_HUB_' + k]))
+  if (['FOLD', 'CLEAN', 'HOME', 'PLANS', 'WORK', 'ATTN', 'DECIDE', 'PROOF', 'AWAY', 'CHOICES'].some((k) => !window['OSRC_HUB_' + k]))
     $('plist').before(el('p', 'pt-stale', 'Part of this page did not load, so some of it is missing. Reload it; if this stays, reinstall Outsourcerer.'));
 
   (async () => {
@@ -942,6 +950,20 @@ a.pill svg { width: 13px; height: 13px; }
       return;
     }
     mode = 'local';
+    if (TOKEN && window.OSRC_HUB_CHOICES) {
+      const page = $('choices'), trigger = $('choicesbtn');
+      const load = window.OSRC_HUB_CHOICES($('choices-body'), el, api, () =>
+        projects.flatMap(p => openNow(p).map(d => {
+          const project = d.owner || p.id;
+          return {project:p.name || project, question:d, key:JSON.stringify([project,d.id,d.revision,d.q]), send:(choice, note) =>
+            db.doc('answers/' + project + '--' + d.id).set({
+              project, decision:d.id, question:d.q, revision:d.revision || null, choice, note
+            }).then(() => db.refreshAnswers())};
+        })));
+      trigger.hidden = false;
+      page.addEventListener('keydown', e => e.stopPropagation());
+      trigger.onclick = () => { page.showModal(); load(); };
+    }
     if (!TOKEN) {
       clearTimeout(timer);
       const w = $('welcome'), pe = $('plist-empty');

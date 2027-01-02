@@ -488,7 +488,7 @@ _osrc_lane_check_start() { # <id> <json> <head> <now> <command>
   run="$reg-$run"; log="$dir/$run.check.log"; rcfile="$dir/$run.rc"
   _osrc_jq_set "$f" --arg h "$head" --argjson now "$now" --arg log "$log" --arg run "$run" \
     '.check={head:$h,state:"running",rc:null,ts:$now,log:$log,pid:0,why:"",run:$run}' || return 1
-  ( trap '' HUP; _osrc_lane_check_run "$id" "$cache" "$head" "$check" "$log" "$rcfile" "$run" "$reg" ) </dev/null >/dev/null 2>&1 &
+  ( ! type _osrc_disk_close_fds >/dev/null 2>&1 || _osrc_disk_close_fds; trap '' HUP; _osrc_lane_check_run "$id" "$cache" "$head" "$check" "$log" "$rcfile" "$run" "$reg" ) </dev/null >/dev/null 2>&1 &
   pid=$!
   local start
   start="$(TZ=UTC0 _pid_start_identity "$pid" 2>/dev/null)" || start=""

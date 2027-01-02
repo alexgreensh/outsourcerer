@@ -581,15 +581,15 @@ _osrc_cleanup_ack() {
 
 # Detached so lsof and du never stall the heartbeat.
 _osrc_cleanup_tick_run() {
-  have jq 2>/dev/null || return 0
+  have jq 2>/dev/null || { _quiet_result="skipped: no jq"; return 0; }
   local free_kb items n_ask n_safe ah last_alerted alert_dir
-  free_kb="$(_osrc_free_kb)"; case "$free_kb" in ''|*[!0-9]*) return 0 ;; esac
-  items="$(_osrc_cleanup_items --no-size)"
-  _osrc_cleanup_state_write "$items" || true
+  free_kb="$(_osrc_free_kb)"; case "$free_kb" in ''|*[!0-9]*) _quiet_result=failed; return 0 ;; esac
+  items="$(_osrc_cleanup_items --no-size)" || _quiet_result=failed
+  _osrc_cleanup_state_write "$items" || _quiet_result=failed
   n_ask="$(printf '%s' "$items" | jq -s '[.[]|select(.verdict=="ASK")]|length' 2>/dev/null)"; n_ask="${n_ask:-0}"
   n_safe="$(printf '%s' "$items" | jq -s '[.[]|select(.verdict=="SAFE")]|length' 2>/dev/null)"; n_safe="${n_safe:-0}"
-  # Review finding 6: until the SAFE-verdict findings are proven the heartbeat
-  # SCANS and WAKES only — it never applies. Apply stays a typed `cleanup --apply`.
+  [ "${_quiet_result:-}" = failed ] || [ "$((n_ask+n_safe))" = 0 ] || _quiet_result="found $((n_ask+n_safe))"
+  # The heartbeat only scans and wakes. Applying cleanup requires an explicit command.
   if [ "$n_ask" -gt 0 ] && type _wake_append >/dev/null 2>&1; then
     ah="$(_osrc_cleanup_ask_hash "$items")"
     alert_dir="$(_osrc_cl_root)"; mkdir -p "$alert_dir" 2>/dev/null || return 0
@@ -636,7 +636,7 @@ _osrc_cleanup_tick() {
   fi
   date +%s > "$stamp" 2>/dev/null || true
   _osrc_guarded_mutex_release "$lock" || return 0
-  ( _osrc_cleanup_tick_run
+  ( ! type _osrc_disk_close_fds >/dev/null 2>&1 || _osrc_disk_close_fds; _quiet_timeout="$(( ${cadence:-300} + $(_quiet_scan_limit) ))" _quiet_run cleanup "${OSRC_CLEANUP_TICK_SECS:-3600}" _osrc_cleanup_tick_run
     if _osrc_guarded_mutex_acquire "$lock"; then
       current="$(cat "$lock/owner" 2>/dev/null)"
       if [ "$current" = "$token" ]; then rm -f "$lock/owner"; rmdir "$lock" 2>/dev/null || true; fi

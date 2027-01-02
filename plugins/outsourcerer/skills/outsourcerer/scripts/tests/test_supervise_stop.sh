@@ -48,6 +48,14 @@ kill -0 $$ 2>/dev/null && ok "caller survived" || bad "caller died"
 out="$(bash "$SRC" supervise --stop --session "$SID" 2>&1)"; rc=$?
 [ "$rc" = 0 ] && grep -q 'stopped 0 waiter' <<<"$out" && ok "no-op when nothing runs" || bad "no-op case: rc=$rc $out"
 
+# A live waiter that never confirms is not stopped, and a script must be able to tell.
+sleep 60 & W=$!
+LC_ALL=C TZ=UTC ps -o lstart= -p "$W" > "$OSRC_HOME/supervise/$SID/stop.ready.$W.fixture"
+out="$(bash "$SRC" supervise --stop --session "$SID" 2>&1)"; rc=$?
+[ "$rc" = 1 ] && grep -q "waiter $W has not confirmed stop" <<<"$out" && ok "unconfirmed stop exits 1" || bad "unconfirmed stop: rc=$rc $out"
+kill "$W" 2>/dev/null; wait "$W" 2>/dev/null; W=""
+bash "$SRC" supervise --stop --session "$SID" >/dev/null 2>&1 && ok "retry succeeds once it is gone" || bad "retry after exit failed"
+
 out="$(CLAUDE_CODE_SESSION_ID= bash "$SRC" supervise --stop 2>&1)"; rc=$?
 [ "$rc" = 2 ] && ok "--stop without a session refuses" || bad "no-session case: rc=$rc $out"
 
@@ -80,5 +88,28 @@ out="$(CLAUDE_CODE_SESSION_ID="$OTHER" bash "$SRC" supervise --stop --session "$
 grep -q "stopped 1 waiter(s) for $SID@from-$OTHER" <<<"$out" && ok "side waiter's own session stops it" || bad "side --stop: $out"
 reap "side --stop"
 
+if bash "$SCRIPT_DIR/supervise_stop_race.sh" "$(dirname "$SRC")/lib" "$TMP/race"; then
+  ok "stop accepted during side waiter retirement"
+else
+  bad "side waiter lost a stop during retirement"
+fi
+
+# A delayed old stopper writes after this PID has been re-armed. Its marker
+# must not turn an unrelated TERM into a clean stop.
+export OSRC_HOME="$TMP/osrc-reuse"; mkdir -p "$OSRC_HOME"
+arm "$SID"
+if [ -f "$OSRC_HOME/supervise/$SID/armed.$W" ] && : > "$OSRC_HOME/supervise/$SID/stop.$W" && kill -TERM "$W"; then
+  for _ in $(seq 1 150); do kill -0 "$W" 2>/dev/null || break; sleep 0.2; done
+  if kill -0 "$W" 2>/dev/null; then bad "stray TERM left waiter running"
+  else
+    wait "$W"; wrc=$?; W=""
+    [ "$wrc" = 2 ] && grep -q 'killed by a signal' "$TMP/w.out" && grep -q '^NEXT .* supervise' "$TMP/w.out" &&
+      ! grep -q 'stopped by supervise --stop' "$TMP/w.out" && ok "stale stop cannot mask stray TERM" ||
+      bad "stray TERM exited $wrc: $(cat "$TMP/w.out")"
+  fi
+else bad "could not signal re-armed waiter"; fi
+
+bash "$SCRIPT_DIR/supervise_stop_cases.sh" "$(dirname "$SRC")/lib" "$TMP/cases" && ok "stop handshake" || bad "stop handshake"
+python3 -I "$SCRIPT_DIR/supervise_stop_model.py" && ok "stop model" || bad "stop model"
 echo "passed=$pass failed=$fail"
 [ "$fail" = 0 ]

@@ -80,7 +80,49 @@ _osrc_help_message() {
   echo 'Nothing was sent.'
 }
 
+# Only a lone flag after a known path is help. Other words belong to the parser.
+_osrc_command_help() {
+  case "$#" in 2|3) ;; *) return 1 ;; esac
+  case "${!#}" in -h|--help) ;; *) return 1 ;; esac
+  local sub=""
+  if [ "$#" = 3 ]; then [ -n "$2" ] || return 1; sub="$2"; fi
+  case "$1" in
+    choice)
+      case "$sub" in add|review|resolve) cmd_choice "$sub" "$3" ;; *) return 1 ;; esac ;;
+    fleet)
+      case "$sub" in ''|open|tell|sent|stop|adopt|ls|name|show|status|supervise) ;; *) return 1 ;; esac
+      echo 'usage: outsourcerer fleet open NAME --dir DIR "brief" | tell NAME "message" | sent [NAME] [--json] | stop NAME [--force] | adopt NAME | ls [--json] | show SELECTOR [--json] | name | status | supervise' ;;
+    rules)
+      case "$sub" in list|ls|decide|find|forget|literal|accept|delete|enforce|observe|pause|undo|'') ;; *) return 1 ;; esac
+      _rules_help ;;
+    guards)
+      case "$sub" in ''|list|ls|run) ;; *) return 1 ;; esac
+      _osrc_guards_usage 2>&1 ;;
+    loop)
+      case "$sub" in ''|verify|escalate|resume) ;; *) return 1 ;; esac
+      echo 'usage: outsourcerer loop verify|escalate --check CMD "task" | resume LOOP_ID' ;;
+    lane)
+      case "$sub" in ''|ls|list|inbox|events|show|add|rm|remove|poll|cap|token-cap|cash-cap|billing|summary|limits) ;; *) return 1 ;; esac
+      echo 'usage: outsourcerer lane add ID --branch B | ls | show ID | poll [ID] | rm ID | events | msg TO TEXT | inbox | cap | token-cap | cash-cap | billing | summary | limits' ;;
+    proof)
+      case "$sub" in
+        report|mark) python3 -I "$_OSRC_OBSERVER" "$OSRC_HOME" "$sub" --help; return ;;
+        ''|run|show|stamp|check|sendback|reset|base|require) ;;
+        *) return 1 ;;
+      esac
+      echo 'usage: outsourcerer proof report | mark ID VERDICT | run [--lane ID] | show LANE | stamp LANE | check LANE | sendback LANE | reset LANE | base LANE | require [on|off]' ;;
+    review)
+      case "$sub" in ''|queue|reviewer|next|show|ack|requeue|drop|sendback|rotate|events) ;; *) return 1 ;; esac
+      echo 'usage: outsourcerer review queue add LANE | queue ls | reviewer | next | show|ack|requeue|drop|sendback ITEM | rotate | events' ;;
+    hub)
+      case "$sub" in ''|export|serve|limits|waiting|answers|door|link) ;; *) return 1 ;; esac
+      echo 'usage: outsourcerer hub export | serve | limits | report | waiting | answer | answers | door open|close|ls | cards | link' ;;
+    *) return 1 ;;
+  esac
+}
+
 _osrc_help_only() {
+  _osrc_command_help "$@" && return 0
   local verb="$1" a; shift
   case "$verb" in
     run|explore|research|edit|yolo|bg|fanout|crew|continue|cont|image|second-opinion) ;;

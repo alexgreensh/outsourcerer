@@ -1,0 +1,6 @@
+{
+  "token":"snapshot-a", "generated_at":100, "last_review_at":null,
+  "blocking":[{"id":"b","scope":"Garden","state":"open","created":99,"choice":"Keep the old path","rejected":["<script>","Move it"],"why":"Links still use it","undo":"unsure","touches":["Help"],"decided_by":{"kind":"agent","id":"Ada","model":"local"},"plan":"garden","task":"t1","job":"j1","commit":"1234567890abcdef1234567890abcdef12345678","flag":null,"reviewed_at":null}],
+  "open":[{"id":"a","scope":"House","state":"open","created":98,"choice":"שלום","rejected":[],"why":"","undo":"yes","touches":[],"decided_by":{"kind":"default","id":"","model":""},"plan":"home","task":"t2","job":"j2","commit":null,"flag":null,"reviewed_at":null}],
+  "flagged":[]
+}

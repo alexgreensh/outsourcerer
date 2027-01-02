@@ -138,6 +138,7 @@ jq -e '.note | test("Claude and GPT Models: 0% left")' >/dev/null <<<"$R" && ok 
 fi
 grep -q '@' <<<"$R" && bad "agy: an account email leaked into the feed" || ok "agy: no account email in the feed"
 if [ -n "$(ls "$TX"/*/ 2>/dev/null | grep -v '^osrc-test-PL' || true)" ]; then bad "agy: probe used a tmux socket not named osrc-test-PL*"; else ok "agy: probe tmux server is private and test-named"; fi
+if ls "$TX"/*/osrc-test-PL*-agy-* >/dev/null 2>&1; then bad "agy: the probe left its tmux socket behind"; else ok "agy: the probe removes its tmux socket"; fi
 
 R="$(row devin)"
 jq -e '.state == "ok" and .left == "Pro subscription" and (.note | test("Pro subscription \\(paid monthly, not free\\): 2 models come with no per-use charge")) and (.note | test("cloud quota"))' >/dev/null <<<"$R" && ok "devin: Free · no limit + cloud quota note, Pro plan, only true Free rows counted" || bad "devin: $R"

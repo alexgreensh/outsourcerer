@@ -179,6 +179,7 @@ _agy_cleanup_job_staged_home() {
 _agy_delegate_abort() {
   local rc="${1:-143}"
   [ -n "${_AGY_ACTIVE_ERR:-}" ] && rm -f "$_AGY_ACTIVE_ERR" 2>/dev/null || true
+  [ -z "${_AGY_ACTIVE_PROOF:-}" ] || rm -f "$_AGY_ACTIVE_PROOF" 2>/dev/null || true
   _AGY_ACTIVE_ERR=""
   if [ -n "${AGY_STAGED_HOME:-}" ]; then
     _agy_lean_home_cleanup "$AGY_STAGED_HOME" || true

@@ -28,6 +28,18 @@ VERDICT: PASS' 'VERDICT: FAIL - PASS is also possible'; do
   _ff_verdict verdict-regression
   [ "$_FF_VERDICT" != pass ] && [ "$_FF_VERDICT" != fail ] && ok 'S22/C1: fenced or contradictory verdict is ambiguous' || bad 'S22/C1: unsafe verdict accepted'
 done
+# An unclear last line is quoted in the task and its hold, so a secret in it must not be.
+mkplan unclear 't1||scout|0'
+secret="sk-$(printf '%020d' 0)"
+# The last secret crosses the 200 character limit, where a clipped copy no longer looks like one.
+pad="$(printf '%0170d' 0 | tr 0 x)"
+for text in "**VERDICT: FAIL - remove $secret**" "VERDICT: FAIL - PASS is possible with $secret" "VERDICT: FAIL - PASS $pad $secret"; do
+  printf '%s\n' "$text" > "$OSRC_JOBS/verdict-regression/last.txt"
+  _task_update unclear t1 '.state="verifying" | .require_verdict=true | .job="verdict-regression"' >/dev/null
+  ( _factory_done_check() { echo checked; }; _ff_verify unclear t1 "$(_task_list unclear)" ) >/dev/null 2>&1
+  if [ "$(st unclear t1)" = held ] && grep -rq 'The line was left out' "$OSRC_HOME/plans/unclear" && ! grep -rqF "${secret%000000000000000}" "$OSRC_HOME/plans/unclear"; then
+    ok 'an unclear verdict never stores a secret'; else bad 'an unclear verdict stored a secret'; fi
+done
 mkplan sharedverdict 't1||scout|0'
 _task_update sharedverdict t1 '.job = "verdict-regression"' >/dev/null
 for verdict in PASS FAIL; do

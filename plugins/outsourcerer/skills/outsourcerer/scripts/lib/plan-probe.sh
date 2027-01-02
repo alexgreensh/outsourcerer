@@ -133,7 +133,7 @@ _osrc_probe_refresh_bg() {
   lk="$(_osrc_probe_dir)/$id.lock"
   [ -d "$lk" ] && [ $(( $(date +%s) - $(_osrc_probe_mt "$lk") )) -gt 120 ] && rmdir "$lk" 2>/dev/null
   _osrc_atomic_mkdir "$lk" || return 0
-  ( _osrc_probe_store "$id"; rmdir "$lk" 2>/dev/null ) </dev/null >/dev/null 2>&1 &
+  ( ! type _osrc_disk_close_fds >/dev/null 2>&1 || _osrc_disk_close_fds; _osrc_probe_store "$id"; rmdir "$lk" 2>/dev/null ) </dev/null >/dev/null 2>&1 &
   return 0
 }
 
@@ -179,6 +179,12 @@ _osrc_probe_codex_line() {
     | "\(.windows.codex5h.used // "")|\(.windows.codexwk.used // "")|\(.windows.codex5h.renews_at // "")|\(.windows.codexwk.renews_at // "")|\([($now - (.checked // $now)), 0] | max)"' <<<"$c" 2>/dev/null | grep '|'
 }
 
+# _osrc_probe_close <socket-name> -> stop a probe's tmux server and remove its socket, which tmux leaves behind.
+_osrc_probe_close() {
+  TMUX='' tmux -L "$1" kill-server 2>/dev/null
+  rm -f "${TMUX_TMPDIR:-/tmp}/tmux-$(id -u)/$1"
+}
+
 # _osrc_probe_agy_screen -> the text of Antigravity's `/usage` screen, read in a private tmux server.
 # Read-only: it opens agy in a scratch folder under $OSRC_HOME, types `/usage`, captures, closes.
 _osrc_probe_agy_screen() {
@@ -188,7 +194,8 @@ _osrc_probe_agy_screen() {
   secs="${OSRC_PROBE_AGY_SECS:-25}"; case "$secs" in ''|*[!0-9]*) secs=25 ;; esac
   # -u: draw UTF-8 even under a C locale (CI, launchd), or the composer's rule reads as "____".
   local KEYCARD_CMD=() _KEYCARD=""; _keycard_vector agy || return 1
-  TMUX='' tmux -u -L "$sock" -f /dev/null new-session -d -s plans -x 120 -y 90 -c "$cwd" "${KEYCARD_CMD[@]}" agy 2>/dev/null || return 1
+  TMUX='' tmux -u -L "$sock" -f /dev/null new-session -d -s plans -x 120 -y 90 -c "$cwd" "${KEYCARD_CMD[@]}" agy 2>/dev/null ||
+    { _osrc_probe_close "$sock"; return 1; }
   end=$(( $(date +%s) + secs ))
   while [ "$(date +%s)" -lt "$end" ]; do
     sleep 1
@@ -196,7 +203,7 @@ _osrc_probe_agy_screen() {
     if grep -q 'Models & Quota' <<<"$scr" && grep -Eq '[0-9]%|Refreshes in|Disabled' <<<"$scr"; then
       sleep 1; scr="$(TMUX='' tmux -L "$sock" capture-pane -p -t plans 2>/dev/null)"
       TMUX='' tmux -L "$sock" send-keys -t plans Escape 2>/dev/null
-      TMUX='' tmux -L "$sock" kill-server 2>/dev/null
+      _osrc_probe_close "$sock"
       printf '%s\n' "$scr"; return 0
     fi
     if [ "$trusted" = 0 ] && grep -q 'Do you trust the contents' <<<"$scr"; then
@@ -209,7 +216,7 @@ _osrc_probe_agy_screen() {
       TMUX='' tmux -L "$sock" send-keys -t plans Enter 2>/dev/null; typed=1
     fi
   done
-  TMUX='' tmux -L "$sock" kill-server 2>/dev/null
+  _osrc_probe_close "$sock"
   return 1
 }
 

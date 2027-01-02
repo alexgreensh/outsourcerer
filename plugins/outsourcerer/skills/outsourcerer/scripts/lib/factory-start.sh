@@ -32,14 +32,14 @@ EOF
 
 _osrc_fs_usage() {
   echo 'usage: plan start <plan> <tasks-file|-> [--goal "..."] [--max-parallel N] [--run] [--share-findings|--no-share-findings] [--differ[=KIND]] [--dry-run]'
-  echo '  each line: <key> | <what to do> [| after=k1,k2] [| files=a,b] [| shape=ship|scout] [| judge=true] [| share=on|off] [| hold=question] ...'
+  echo '  each line: <key> | <what to do> [| after=k1,k2] [| files=a,b] [| strict=true] [| shape=ship|scout] [| judge=true] [| share=on|off] [| hold=question] ...'
 }
 
 # _osrc_fs_conflict <list-a> <list-b> (one path per line) -> "a -> b" for the first pair that is equal
 # or nested (one a folder of the other), nothing when disjoint.
 _osrc_fs_conflict() {
   awk 'NR == FNR { if ($0 != "") a[++n] = $0; next } $0 != "" { for (i = 1; i <= n; i++)
-    if (a[i] == $0 || index(a[i], $0 "/") == 1 || index($0, a[i] "/") == 1) { print a[i] " -> " $0; exit } }' \
+    if (a[i] == "." || $0 == "." || a[i] == $0 || index(a[i], $0 "/") == 1 || index($0, a[i] "/") == 1) { print a[i] " -> " $0; exit } }' \
     <(printf '%s\n' "$1") <(printf '%s\n' "$2")
 }
 
@@ -101,13 +101,14 @@ _osrc_fs_parse() {
             case "$seen" in *" $a "*) ;; *) die "plan start: line $n ($key): after=$a names no earlier line (list a task before the tasks that wait for it)" ;; esac
           done ;;
         files) files="$v" ;;
+        strict) case "$v" in true) extra="$extra--strict$us" ;; false) ;; *) die "plan start: line $n ($key): strict needs true or false" ;; esac ;;
         share) case "$v" in on|off) extra="$extra--share$us$v$us" ;; *) die "plan start: line $n ($key): share needs on or off" ;; esac ;;
         independent) case "$v" in true|false) extra="$extra--independent$us$v$us" ;; *) die "plan start: line $n ($key): independent needs true or false" ;; esac ;;
         judge) case "$v" in true|false) extra="$extra--judge$us$v$us" ;; *) die "plan start: line $n ($key): judge needs true or false" ;; esac ;;
         shape|verb|model|provider|check|retries) extra="$extra--$k$us$v$us" ;;
         hold) hq="$v"; extra="$extra--hold$us$v$us" ;;
         default|until|risk) hold="$hold--$k$us$v$us" ;;
-        *) die "plan start: line $n ($key): unknown field '$k' (after, files, shape, verb, model, provider, judge, independent, share, check, retries, hold, default, until, risk)" ;;
+        *) die "plan start: line $n ($key): unknown field '$k' (after, files, strict, shape, verb, model, provider, judge, independent, share, check, retries, hold, default, until, risk)" ;;
       esac
     done
     [ -z "$hold" ] || [ -n "$hq" ] || die "plan start: line $n ($key): default=, until= and risk= belong to a hold=question"
@@ -119,13 +120,11 @@ _osrc_fs_parse() {
   [ "$seen" != " " ] || die "plan start: $file lists no tasks"
 }
 
-# _osrc_fs_files <comma-list> -> one normalized path per line.
-_osrc_fs_files() { printf '%s' "$1" | tr ',' '\n' | sed 's#^ *##; s# *$##; s#^\./##; s#/*$##'; }
-
 # _osrc_fs_order <rows> -> one line per task: "starts now" or its declared `after`, then a note for
 # every pair of tasks whose files overlap (they still run side by side; nothing orders by files).
 _osrc_fs_order() {
-  local rows="$1" key prompt after files extra hold k2 p2 a2 f2 e2 h2 cp
+  local rows="$1" key prompt after files extra hold cp n=0 i
+  local -a keys paths
   while IFS="$(printf '\036')" read -r key prompt after files extra hold; do
     if [ -n "$after" ]; then printf '  %-16s after %s (declared)\n' "$key" "$(printf '%s' "$after" | sed 's/,/, /g')"
     else printf '  %-16s starts now\n' "$key"; fi
@@ -134,14 +133,15 @@ $rows
 EOF
   while IFS="$(printf '\036')" read -r key prompt after files extra hold; do
     [ -n "$files" ] || continue
-    while IFS="$(printf '\036')" read -r k2 p2 a2 f2 e2 h2; do
-      [ "$k2" != "$key" ] || break
-      cp="$(_osrc_fs_conflict "$(_osrc_fs_files "$files")" "$(_osrc_fs_files "$f2")")"
+    # Keep raw rows for resume hashes, but compare the same paths that task add saves.
+    keys[n]="$key"
+    paths[n]="$(_declared_paths "$files")" || return 1
+    for ((i=0; i<n; i++)); do
+      cp="$(_osrc_fs_conflict "${paths[n]}" "${paths[i]}")"
       [ -n "$cp" ] || continue
-      printf '  note: %s and %s both touch %s\n' "$key" "$k2" "$cp"
-    done <<EOF
-$rows
-EOF
+      printf '  note: %s and %s both touch %s\n' "$key" "${keys[i]}" "$cp"
+    done
+    n=$((n + 1))
   done <<EOF
 $rows
 EOF
@@ -182,7 +182,7 @@ cmd_plan_start() {
   _plan_price_notice "$plan" "$rows"
   _osrc_fo_report "$rows" "$max"
   echo "Order (up to $max at once; ready tasks start together):"
-  _osrc_fs_order "$rows"
+  _osrc_fs_order "$rows" || return 1
   [ "$dry" = 0 ] || { echo "(dry run: nothing was created)"; return 0; }
   # An existing plan is reused when it holds some of these tasks, or none at all (a first `task add`
   # that failed right after the plan was created: the message says to rerun the same list).
@@ -219,24 +219,25 @@ EOF
     while [ -n "$extra" ]; do args+=("${extra%%"$us"*}"); extra="${extra#*"$us"}"; done
     case " ${args[*]+${args[*]}} " in *" --check "*) ;; *)
       [ -z "$(_osrc_fp_check)" ] || args+=(--check "$(_osrc_fp_check)") ;; esac
-    local _rules_add_now=true
+    local -a add_command hold_args
+    add_command=(_task_cli_add)
     if [ -n "$batch" ]; then
       _dc_plan_card="$(printf '%s' "$batch" | _osrc_fp_jq -ce --arg k "$key" '.cards[] | select(.label==$k)')" || return 1
     fi
-    [ -z "$hold" ] || _rules_add_now=false
-    out="$(_task_cli_add "$key" --prompt "$prompt" --plan "$plan" ${deps:+--deps "${deps#,}"} ${files:+--files "$files"} \
+    # Classify before the first write so a rerun cannot inherit a half-built hold.
+    if [ -n "$hold" ]; then
+      hold_args=()
+      while [ -n "$hold" ]; do hold_args+=("${hold%%"$us"*}"); hold="${hold#*"$us"}"; done
+      local initial
+      initial="$(_rules_hold initial --plan "$plan" "${hold_args[@]}")" || return 1
+      add_command=(_task_add_configured "$initial")
+    fi
+    out="$("${add_command[@]}" "$key" --prompt "$prompt" --plan "$plan" ${deps:+--deps "${deps#,}"} ${files:+--files "$files"} \
       ${args[@]+"${args[@]}"} 2>&1)" || die "plan start: could not add '$key': $(printf '%s' "$out" | tail -1). Rerun the same list to finish the plan."
     tid="$(printf '%s\n' "$out" | grep -E '^t[0-9]+$' | head -1)"
     [ -n "$tid" ] || die "plan start: '$key' was added but no task id came back: $out"
     _task_update "$plan" "$tid" '.start_line = $h' --arg h "$lh" >/dev/null 2>&1
     map="$map$key=$tid "
-    # The task is already held (--hold); this adds its default, deadline and risk. On failure it stays
-    # held for the captain, which is the safe side.
-    printf '%s\n' "$out" | sed -n '/^Rule /p'
-    [ -n "$hold" ] || continue
-    args=(); while [ -n "$hold" ]; do args+=("${hold%%"$us"*}"); hold="${hold#*"$us"}"; done
-    out="$(_task_cli_hold "$tid" --plan "$plan" "${args[@]}" 2>&1)" \
-      || die "plan start: '$key' is held, but its default could not be set: $(printf '%s' "$out" | tail -1)"
     printf '%s\n' "$out" | sed -n '/^Rule /p'
   done <<EOF
 $rows

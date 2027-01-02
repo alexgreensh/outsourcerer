@@ -91,7 +91,7 @@ done
 grep -q -- '--effort "\$aeff"' "$SRC" \
   && ok "the agy invocation passes --effort (it refuses to run without one)" \
   || bad "agy is still invoked without --effort"
-grep -qF -- '--model "$atok"' <<<"$(awk '/vehicle" = "agy"/,/record_ledger antigravity-agy/' "$SRC")" \
+grep -qF -- '--model "$atok"' "${SRC%/*}/lib/model-proof.sh" \
   && ok "the agy invocation passes an explicit --model" || bad "agy invoked without --model"
 
 # --- installed is not ready ---
@@ -160,7 +160,7 @@ done
 
 # Assert the call site actually honours the empty return. The function can be right while the
 # dispatch still interpolates --effort unconditionally, which is exactly how this shipped.
-if grep -q -- '--model "$atok" ${aeffflag\[@\]+"${aeffflag\[@\]}"}' "$SRC"; then
+if grep -qF -- '--model "$atok" ${aeffflag[@]+"${aeffflag[@]}"}' "${SRC%/*}/lib/model-proof.sh"; then
   ok "the agy dispatch builds --effort conditionally instead of always interpolating it"
 else
   bad "the agy dispatch still passes --effort unconditionally"

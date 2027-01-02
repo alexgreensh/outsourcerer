@@ -112,10 +112,10 @@ def process_table():
     return parents, starts
 
 
-def ancestors(parents=None):
+def ancestors(parents=None, pid=None):
     if parents is None:
         parents, _ = process_table()
-    pid = os.getpid()
+    pid = pid or os.getpid()
     chain = []
     while pid > 1 and pid not in chain:
         chain.append(pid)
@@ -443,17 +443,22 @@ def message(jd, team, op, *args, who=None):
     if op == "inbox":
         for name, w in workers.items():
             if who in ("lead", name) and "question" in w:
-                print(json.dumps([name, w["question"], w.get("answer")], ensure_ascii=False))
+                print(json.dumps([name, w["question"], w.get("answer")], ensure_ascii=False), flush=True)
+                if who == "lead" and "answer" not in w:
+                    w["lead_read"] = True
     elif op == "ask":
         require(who != "lead" and len(args) == 1 and args[0].strip(), "use hub report --ask")
         w = workers[who]
         require("question" not in w or "answer" in w, "a question is already pending")
         w["question"] = args[0]
+        # Each ask starts a new question, even when the text is identical.
+        w.pop("lead_read", None)
         w.pop("answer", None)
     elif op == "reply":
         require(who == "lead" and len(args) == 2 and args[1].strip(), "only the lead can reply")
         w = workers[args[0]]
         require("question" in w and "answer" not in w, "no pending question")
+        require(w.get("lead_read") is True, "run outsourcerer team inbox before replying")
         w["answer"] = args[1]
     elif op == "result":
         require(who == "lead" and len(args) == 1 and args[0] in workers)

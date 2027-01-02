@@ -13,16 +13,18 @@ _loop_recover() {
 }
 
 _loop_tick() {
-  local file d
+  local file d failed=0
   for file in "$OSRC_HOME"/loops/*/delegate.json "$OSRC_HOME"/loops/*/delegate.active; do
     [ -f "$file" ] || continue
     d="${file%/*}"
     if [ "$file" = "$d/delegate.active" ] && [ -f "$d/delegate.json" ]; then continue; fi
     _osrc_lock "$d/.claim" || continue
-    if [ "$(_loop_state "$d")" = interrupted ]; then _loop_reap "$d" || :; fi
+    if [ "$(_loop_state "$d")" = interrupted ]; then
+      _loop_reap "$d" || failed=1
+    fi
     _osrc_unlock "$d/.claim"
   done
-  return 0
+  return "$failed"
 }
 
 _loop_signal() {

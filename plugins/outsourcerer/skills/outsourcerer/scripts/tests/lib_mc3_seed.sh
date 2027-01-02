@@ -56,9 +56,9 @@ _mc3_job() { # <id> <status> <repo> <task>
 mc3_seed() {
   mkdir -p "$OSRC_HOME/jobs" "$HOME/.claude" "$MC3_T/bin"
   local tr out
-  tr="$(_mc3_repo total-recall)"; out="$(_mc3_repo outsourcerer)"
+  tr="$(_mc3_repo garden-notes)"; out="$(_mc3_repo outsourcerer)"
   # A: one running lane, one finished lane.
-  _mc3_transcript "$MC3_SID_A" ai "TR v1.8.6 build"
+  _mc3_transcript "$MC3_SID_A" ai "GN v1.8.6 build"
   _mc3_job job-a1 running "$tr" "Sync engine retries for the cloud backup path"
   sleep 600 & MC3_SLEEP_PID=$!
   printf '%s\n' "$MC3_SLEEP_PID" > "$OSRC_HOME/jobs/job-a1/pid"

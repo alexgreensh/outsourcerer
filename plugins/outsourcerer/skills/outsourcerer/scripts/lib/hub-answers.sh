@@ -50,7 +50,12 @@ _osrc_door() {
   local f name="${2:-}"
   case "${1:-}" in
     ls) [ "$#" = 1 ] || die "usage: hub door ls"
-        for f in "$OSRC_HOME"/hub/doors/*; do [ ! -f "$f" ] || printf '%s opened %s\n' "${f##*/}" "$(cat "$f")"; done ;;
+        local found=0
+        for f in "$OSRC_HOME"/hub/doors/*; do
+          [ -f "$f" ] || continue
+          found=1; printf '%s opened %s\n' "${f##*/}" "$(cat "$f")"
+        done
+        [ "$found" = 1 ] || echo 'No open doors. Try outsourcerer hub door open NAME.' >&2 ;;
     open)
       f="$(_osrc_door_file "$name")" && [ "$#" = 2 ] || die "usage: hub door open NAME (letters, digits, - and _)"
       echo "'$name' will be able to answer any session's question with the words you send it, money and publishing included." >&2
@@ -95,6 +100,12 @@ cmd_hub_answers() {
       [ "$#" = 0 ] || { [ "$#" = 1 ] && [ "$1" = --json ]; } || die "usage: hub waiting [--json]"
       _osrc_waiting "$@" ;;
     answers)
+      if [ "${1:-}" = --relay-choices ]; then
+        [ "$#" = 2 ] || die "Use hub answers --relay-choices REPLY_ID"
+        sid="$(_rules_relay_session)" || return 1
+        _osrc_answer_data relay-choices "$sid" "$SCRIPT_PATH" "$2"
+        return
+      fi
       sid="$(_osrc_hub_sid)"
       [ -n "$sid" ] || die "hub answers needs the asking session."
       _osrc_answer_data answers "$sid" "$@" ;;
@@ -108,9 +119,32 @@ cmd_hub_answers() {
   esac
 }
 
+_osrc_choices_pending() {
+  local file="$OSRC_HOME/hub/answers/choices.json"
+  [ -f "$file" ] || [ -L "$file" ] || return 1
+  [ ! -L "$file" ] && [ ! -L "${file%/*}" ] || return 0
+  # Skip only complete idle replies. Parse errors go to the normal damage check.
+  ! jq -se '
+    def field: type=="string" and length<=500 and test("\\S") and index("\u0000")==null;
+    def slug: type=="string" and test("^[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}\\z");
+    length==1 and (.[0] |
+      (.id|slug) and (.seen|field) and (.ids|type=="array" and length>=1 and length<=8
+        and all(.[]; field) and length==(unique|length)) and
+      (.notes|type=="object" and all(.[]; field)) and ((.notes|keys)-.ids==[]) and
+      .said==(if .notes=={} then "Send one reply" else (.notes|map(.)|join("\n")) end) and
+      (if has("owner") or has("deliveredAt") then (.owner|slug) and (.deliveredAt|field)
+       else .state!="waiting" end) and
+      (.state=="waiting" or .state=="recorded" or .state=="cancelled" or .state=="refused"))
+  ' "$file" >/dev/null 2>&1
+}
+
 _osrc_answer_deliver() {
-  local rc=0
-  _osrc_answer_data deliver "$1" "$SCRIPT_PATH" 2>/dev/null || rc=$?
+  local rc=0 relay=no
+  if _osrc_choices_pending; then
+    relay=check
+    if [ "$(_rules_relay_session 2>/dev/null)" = "$1" ]; then relay=yes; fi
+  fi
+  _osrc_answer_data deliver "$1" "$SCRIPT_PATH" "$relay" 2>/dev/null || rc=$?
   if [ "$rc" = 0 ]; then
     (umask 077; _sv_append answer card "Answer delivered to the owner's waiter" "$SCRIPT_PATH hub answers" hub-delivered "$1") ||
       printf '%s\n' "Answer delivered, but could not log the receipt." >&2

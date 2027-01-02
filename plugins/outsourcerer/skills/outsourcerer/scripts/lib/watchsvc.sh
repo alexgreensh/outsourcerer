@@ -188,7 +188,7 @@ _ws_start() { # <sid> <dir> <rows>
     return 0
   fi
   rm -f "$s/rc"
-  ( _ws_send "$ch" "$sid" "$s" "$w"; printf '%s\n' "$?" > "$s/rc" ) </dev/null >/dev/null 2>&1 &
+  ( ! type _osrc_disk_close_fds >/dev/null 2>&1 || _osrc_disk_close_fds; _ws_send "$ch" "$sid" "$s" "$w"; printf '%s\n' "$?" > "$s/rc" ) </dev/null >/dev/null 2>&1 &
   printf '%s %s %s %s\n' "$!" "$(_sv_now)" "$ch" "$$" > "$s/inflight"
 }
 

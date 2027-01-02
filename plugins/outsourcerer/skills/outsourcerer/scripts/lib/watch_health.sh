@@ -17,7 +17,7 @@ _ws_main() {
 _ws_cycle() {
   local r rc=0; r="$(_ws_root)"
   _sv_now > "$r/alive" || return 1
-  _sv_bounded "$1" _ws_tick || rc=$?
+  _quiet_timeout="$1" _quiet_run watcher "${iv:-30}" _sv_bounded "$1" _ws_tick || rc=$?
   _ws_mine "$r/run.lock" && [ ! -e "$r/stopping" ] || return 1
   if [ "$rc" = 0 ]; then
     _sv_now > "$r/run.lock/ok.tmp" && mv -f "$r/run.lock/ok.tmp" "$r/run.lock/ok" || return 1

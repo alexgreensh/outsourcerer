@@ -45,6 +45,19 @@ _swarm_family() {
 # An unrecognized alias is no evidence that two engines are independent.
 _swarm_known_family() {
   local family
+  if [[ "${1:-}" = mixed:* ]]; then
+    local ids=() id common=""
+    read -r -a ids <<<"${1#mixed:}"
+    [ "${#ids[@]}" -ge 2 ] || return 1
+    for id in "${ids[@]}"; do
+      [[ "$id" != mixed:* ]] || return 1
+      family="$(_swarm_known_family "$id")" || return 1
+      [ -z "$common" ] || [ "$common" = "$family" ] || return 1
+      common="$family"
+    done
+    printf '%s' "$common"
+    return
+  fi
   case "${1:-}" in ''|*' default'|*-default|*[[:space:]]*) return 1 ;; esac
   family="$(_swarm_family "${1:-}")" || return 1
   case "$family" in ''|other:*) return 1 ;; esac

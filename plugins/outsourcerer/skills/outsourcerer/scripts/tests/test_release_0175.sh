@@ -507,7 +507,7 @@ t30h="$(iso_ago $((30 * 3600)))"
 
 # (a) Stale card (10 h old) + 13 h old unconfirmed decision + fresh 10 min decision (confirmedAt overrides old askedAt)
 cat > "$N3T/osrc/hub/projects/s-stale.json" <<EOF
-{"name":"Total Recall 1.9.86","status":"building","pct":73,"eta":"Fri noon","next":"Neon quota died 01:00, merge 09:00","reportedAt":"$t10h","summary":"90 lanes: 1 building, 89 done","summaryAt":"$t10m"}
+{"name":"Garden Notes 1.9.86","status":"building","pct":73,"eta":"Fri noon","next":"Neon quota died 01:00, merge 09:00","reportedAt":"$t10h","summary":"90 lanes: 1 building, 89 done","summaryAt":"$t10m"}
 EOF
 cat > "$N3T/osrc/hub/decisions/s-stale.json" <<EOF
 [

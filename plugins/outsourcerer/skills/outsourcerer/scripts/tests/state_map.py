@@ -11,6 +11,13 @@ WORD = r"([a-z][a-z_-]*\??)"
 JSON_STATE = r'(?<!check)\.state *= *\\?"' + WORD + r'\\?"'
 # How each machine writes its state in the code.
 WRITES = {
+    "background": r'result="(started)"|(?P<finished>row.update\(finished=)',
+    "supervise_stop": (r'(?P<starting>born="\$\(_sv_birth "\$\$")'
+                       r'|(?P<waiting>mktemp "\$wdir/ready\.)'
+                       r'|(?P<requested>mv "\$ticket" "\$dir/stop\.)'
+                       r'|(?P<stopped>mv "\$stopmark" "\$wdir/done\.)'
+                       r'|(?P<finished>rm -f "\$w" "\$wdir/armed\.\$\$" "\$ticket")'
+                       r'|(?P<failed>signalled=1)'),
     "result": (r'state="(pending)"|\["state"\] = "(read)"|(?P<handled>del records\[key\])'),
     "task_clock": r'(?P<waiting>"ready_since": min\()|(?P<inactive>if reason == "ready" else None)',
     "survival": r'\["state"\] = "' + WORD + '"',
@@ -73,6 +80,7 @@ WRITES = {
     "acp_session": r'\bsession\.state = "' + WORD + r'"',
     "t3": r'phase\(job, info, "' + WORD + r'"|state, note = "' + WORD + r'"',
     "discovery": r'\bresult\["state"\] = "' + WORD + r'"',
+    "choice_reply": r'(?:rec\["state"\] = |relayed_by="page", state=)"' + WORD + r'"(?: if .* else "' + WORD + r'")?',
     "hub_answer": r'\breturn "' + WORD + r'"',
     "difference": r'coverage\["assignment"\] = "' + WORD + r'"',
     "sharing": r'\b(?:decision|share)=' + WORD,
@@ -102,10 +110,13 @@ WRITES = {
     "job": r'echo "?' + WORD + r'"? > "\$(?:jd|1)/status"',
     "loop_ladder": r'data\["phase"\] = "' + WORD + r'"',
     "loop": r"(?:\bstate=\"" + WORD + r"\"|printf '" + WORD + r"\\n' > \"\$(?:d|ldir)/state\")",
+    "model_evidence": r'\bstate=' + WORD,
     "verdict": r"printf '?(passed|failed|blocked)\b",
     "task": JSON_STATE,
     "rules": r'\["state"\] = "' + WORD + r'"',
+    "mistakes": r'(?:\["status"\] = "|setdefault\("status", "|update\(status=")' + WORD + r'"',
     "decision_memory": r'\bstate = "' + WORD + r'"',
+    "choices": r'\bstate = "' + WORD + r'"',
     "review": JSON_STATE + r'|\bstate:"(queued)"',
     "sent": JSON_STATE + r'|(?P<local>_bg_on="")',
     "hosted": JSON_STATE + r'|_mhost_end "\$id" ' + WORD,
@@ -118,7 +129,7 @@ INSIDE = {"card_life": {"life", "settle"}, "question_life": {"question_left"},
           "hub_answer": {"answer_state"}, "project_report": {"cmd_hub_report"}}
 # What a person sees as waiting or working. Each needs an answer to "and when its session ends?".
 SHOWN = {"result", "project_report", "card", "hub_audience", "card_life", "question_life", "orch_view", "main_wait",
-         "fleet_main", "registry", "job", "task", "review", "lane", "hub_answer",
+         "fleet_main", "registry", "job", "task", "review", "lane", "hub_answer", "choice_reply",
          "remote_check", "t3", "connection"}
 # Lines that write some machine's state; a file with one must be on the map.
 ANY_WRITE = re.compile(

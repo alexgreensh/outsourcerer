@@ -31,6 +31,7 @@ bad() { echo "FAIL: $1"; fail=$((fail+1)); }
 # recording whether --effort was present, rejects the --effort pairing once, accepts the retry.
 cat > "$TMP/bin/agy" <<'STUB'
 #!/usr/bin/env bash
+[ "${1:-}" != --help ] || exit 0
 if [ "${1:-}" = "models" ]; then
   printf 'gemini-3.8-flash\tGemini 3.8 Flash\n'
   exit 0
@@ -88,6 +89,7 @@ grep -qi 'refused model' "$TMP/err.txt" && bad "treated the effort error as an i
 #    mutating task that already ran would be re-executed, doubling its file edits.
 cat > "$TMP/bin/agy" <<'STUB2'
 #!/usr/bin/env bash
+[ "${1:-}" != --help ] || exit 0
 if [ "${1:-}" = "models" ]; then printf 'gemini-3.8-flash\tGemini 3.8 Flash\n'; exit 0; fi
 case " $* " in *" --effort "*) echo "call effort=yes" >> "$AGY_CALLS" ;; *) echo "call effort=no" >> "$AGY_CALLS" ;; esac
 # A mid-run diagnostic mentioning a model capability, with NO --effort token, then an unrelated failure.
@@ -108,6 +110,7 @@ calls2="$(wc -l < "$AGY_CALLS" | tr -d ' ')"
 #    the catalog-clear branch is gated on a nonzero exit.
 cat > "$TMP/bin/agy" <<'STUB3'
 #!/usr/bin/env bash
+[ "${1:-}" != --help ] || exit 0
 if [ "${1:-}" = "models" ]; then printf 'gemini-3.8-flash\tGemini 3.8 Flash\n'; exit 0; fi
 echo 'note: streaming is not supported for model gemini-3.5-flash in headless mode' >&2
 echo 'REVIEW_OK'   # real deliverable on stdout

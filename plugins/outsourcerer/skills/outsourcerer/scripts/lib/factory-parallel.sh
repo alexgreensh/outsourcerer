@@ -456,7 +456,11 @@ _ff_review_failed() (
   # This pass's verdict line; the reason stored at the last hold only when the captain asks for a redo.
   if [ "$who" = captain ]; then r="$(printf '%s' "$v" | _ff_jq -r '.verdict_failed.reason // ""')"
   else r="${_FF_VERDICT_LINE#VERDICT: FAIL}"; r="${r# - }"; fi
-  if [ "$who" != captain ] && [ -n "$r" ]; then
+  # The same reason also appears in holds, events and retry prompts.
+  if { [ "$who" != captain ] && [ "${_FF_VERDICT_SECRET:-0}" = 1 ]; } || { [ -n "$r" ] && ! _rules_scan "$r" 2>/dev/null; }; then
+    r="Secret check failed. A finding was left out."
+    printf '%s\n' "$r" >&2
+  elif [ "$who" != captain ] && [ -n "$r" ]; then
     printf -- '- %s\n' "$r" | _rules finding "$(_task_file "$plan" "$vt")" || echo "Review rule learning failed." >&2
   fi
   [ -n "$r" ] || r="no reason given"
@@ -493,7 +497,7 @@ _ff_review_failed() (
     ep="$(_osrc_fp_escalation_write "$plan" "$vt" "$(( rounds + 1 ))" "review round $(( rounds + 1 )) of $target after FAIL: $r" 2>/dev/null)"
     _task_update "$plan" "$vt" '.verdict_failed = {target: $t, reason: $r} | .result = ("review round cap (" + $cap + ") reached; the captain decides: " + $r)' \
       --arg t "$target" --arg r "$r" --arg cap "$cap" >/dev/null 2>&1
-    _ff_hold "$plan" "$vt" "the review cap is $cap round(s) and round $(( rounds + 1 )) of $target would be next (the reviewer said FAIL: $r).${ep:+ The ask is recorded at $ep.} $cmds" || return 1
+    _ff_hold "$plan" "$vt" "the review cap is $cap round(s) and round $(( rounds + 1 )) of $target would be next (the reviewer said FAIL: $r). Read the review: $out.${ep:+ The ask is recorded at $ep.} $cmds" || return 1
     return 0
   fi
   br="$(printf '%s' "$t" | _ff_jq -r '.branch // ""')"; head="$(printf '%s' "$t" | _ff_jq -r '.head_sha // ""')"

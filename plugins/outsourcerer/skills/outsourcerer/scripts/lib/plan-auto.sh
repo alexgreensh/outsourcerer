@@ -277,12 +277,23 @@ cmd_plan_keep() { # <plan>: internal, the detached driver
   while own="$(cat "$pd/keeper.lock/owner" 2>/dev/null)" && [ "$own" = "$_FF_LOCK_OWNER" ]; do
     mode="$(_pa_get "$plan" mode)"; [ "$(_pa_get "$plan" finished)" != true ] || break
     case "$mode" in on|check|capped) ;; *) break ;; esac
-    _osrc_sweep_tick >/dev/null 2>&1 || true
+    local receipt result="nothing found"
+    receipt="$(_quiet_job start "plan/$plan" "$iv" "${OSRC_FACTORY_VERIFY_STALE_SECS:-900}")"
+    _osrc_sweep_tick >/dev/null 2>&1 || :
     _pa_eval "$plan"
     if [ "$PA_MOVE" = 1 ]; then
       [ "$(_ff_num "$(wc -c 2>/dev/null < "$pd/auto.log" | tr -d ' ')" 0)" -le 262144 ] || { tail -c 65536 "$pd/auto.log" > "$pd/auto.log.1" && mv -f "$pd/auto.log.1" "$pd/auto.log"; }
-      : > "$pd/auto.pass"; _pa_pass "$plan" "$mode" >> "$pd/auto.log" 2>&1; rm -f "$pd/auto.pass"
-    elif ! _pa_fresh "$pd"; then break; fi
+      result="found 1"
+      : > "$pd/auto.pass"
+      _pa_pass "$plan" "$mode" >> "$pd/auto.log" 2>&1 || case $? in
+        2|3|4|124) : ;;  # settled with issues, captain needed, another driver, still running
+        *) result=failed ;;
+      esac
+      rm -f "$pd/auto.pass"
+    elif ! _pa_fresh "$pd"; then
+      _quiet_job finish "plan/$plan" "$receipt" "skipped: inactive plan"; break
+    fi
+    _quiet_job finish "plan/$plan" "$receipt" "$result"
     _sv_observe_emit "$id" "$(_sv_now)" keeper "$(_pa_owner "$plan")"
     if [ "$SV_K" = done ]; then _pa_set "$plan" '.finished = true'; break; fi
     sleep "$iv" & wait "$!" 2>/dev/null

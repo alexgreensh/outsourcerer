@@ -24,6 +24,10 @@ def sandboxed(team):
 
 def check_home(home):
     require(os.name != "nt", "Codex team folders need Unix file controls, use Claude edit")
+    check_writable_roots(home)
+
+
+def check_writable_roots(home):
     cwd = Path.cwd()
     checkout = next((p for p in (cwd, *cwd.parents) if (p / ".git").exists()), cwd)
     roots = [checkout, Path("/tmp")]
@@ -35,7 +39,7 @@ def check_home(home):
             base = root.resolve()
             require(not any(p == base or (p.exists() and base.exists() and p.samefile(base))
                             for p in (real, *real.parents)),
-                    "use an OSRC_HOME outside the checkout, /tmp and $TMPDIR for Codex teams")
+                    "use an OSRC_HOME outside the checkout, /tmp and $TMPDIR for Codex")
 
 
 def folder(jd, team, who):

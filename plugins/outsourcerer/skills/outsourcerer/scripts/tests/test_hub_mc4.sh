@@ -3,7 +3,7 @@
 # test_hub_mc4.sh -- Mission Control on REAL-shaped data. Seeds the shapes a live 0.16.2 install had:
 # a limits cache written by 0.16.0 ("renews":"in 92h 32m"), Outsourcerer tmux
 # lane names (outsourcerer-<folder>--<hash>-<sid8>), a job lane with no task, and a /rename slug title
-# ("total-recall-85"). Asserts the export renders renew dates and human names, then a GUARD scans every
+# ("garden-notes-85"). Asserts the export renders renew dates and human names, then a GUARD scans every
 # display field of the export for id-like tokens. No real tmux: a PATH shim answers has-session for the
 # seeded lanes only. Sandboxed HOME + OSRC_HOME.
 set -uo pipefail
@@ -39,7 +39,7 @@ export PATH="$T/bin:/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin"
 
 now="$(date +%s)"
 SA=4fd3a85f-461d-4d07-8e2b-7e95f530648d     # "Prompts" orchestrator (devin video lane)
-SC=c41817f1-768f-4c93-8877-7072ff06624e     # Total Recall orchestrator (/rename slug title)
+SC=c41817f1-768f-4c93-8877-7072ff06624e     # Garden Notes orchestrator (/rename slug title)
 CC=98916108-59ef-4cf2-a6fb-ae14834c941b     # the Claude lane's own session
 LA=outsourcerer-video--1285105523-4fd3a85f
 LC=outsourcerer-v185-redo--2690552210-c41817f1
@@ -68,11 +68,11 @@ tr_dir() { local d="$OSRC_CLAUDE_PROJECTS_DIR/$(printf '%s' "$1" | tr -c 'A-Za-z
 { printf '{"type":"user","message":{"role":"user","content":"Run the attention essay lanes"}}\n'
   printf '{"type":"ai-title","aiTitle":"Attention essay with Tom'"'"'s comments","sessionId":"%s"}\n' "$SA"; } > "$(tr_dir "$T/work/Prompts")/$SA.jsonl"
 { printf '{"type":"user","message":{"role":"user","content":"continue the TR release"}}\n'
-  printf '{"type":"ai-title","aiTitle":"Total Recall 1.9.85 release handover","sessionId":"%s"}\n' "$SC"
-  printf '{"type":"agent-name","agentName":"total-recall-85","sessionId":"%s"}\n' "$SC"
-  printf '{"type":"custom-title","customTitle":"total-recall-85","sessionId":"%s"}\n' "$SC"; } > "$(tr_dir "$W")/$SC.jsonl"
+  printf '{"type":"ai-title","aiTitle":"Garden Notes 1.9.85 release handover","sessionId":"%s"}\n' "$SC"
+  printf '{"type":"agent-name","agentName":"garden-notes-85","sessionId":"%s"}\n' "$SC"
+  printf '{"type":"custom-title","customTitle":"garden-notes-85","sessionId":"%s"}\n' "$SC"; } > "$(tr_dir "$W")/$SC.jsonl"
 { printf '{"type":"user","message":{"role":"user","content":"Read the brief"}}\n'
-  printf '{"type":"ai-title","aiTitle":"F-TEST brief in total-recall","sessionId":"%s"}\n' "$CC"; } > "$(tr_dir "$W")/$CC.jsonl"
+  printf '{"type":"ai-title","aiTitle":"F-TEST brief in garden-notes","sessionId":"%s"}\n' "$CC"; } > "$(tr_dir "$W")/$CC.jsonl"
 
 # A limits cache in the exact 0.16.0 shape (lib/limits.sh _osrc_summary_json at v0.16.0: renews = "in " +
 # _human_eta), plus a 0.16.0 local-builder row (renews only, no renews_at).
@@ -90,7 +90,7 @@ cat > "$T/bin/gh" <<EOF
 echo "\$*" >> "$T/gh.log"
 [ -f "$T/gh-offline" ] && exit 1
 case "\$1 \$2" in
-  "release list") printf '[{"tagName":"v1.9.85","name":"Total Recall 1.9.85","publishedAt":"$GHN","isDraft":false}]' ;;
+  "release list") printf '[{"tagName":"v1.9.85","name":"Garden Notes 1.9.85","publishedAt":"$GHN","isDraft":false}]' ;;
   "pr list") printf '[{"number":71,"title":"Fix hub names","closedAt":"$GHN","mergedAt":"$GHN","url":"https://github.com/acme/widget-core/pull/71"},{"number":70,"title":"Drop idea","closedAt":"$GHN","mergedAt":null,"url":"https://github.com/acme/widget-core/pull/70"}]' ;;
   "issue list") printf '[{"number":62,"title":"Stale guidance","closedAt":"$GHN","url":"https://github.com/acme/widget-core/issues/62","stateReason":"COMPLETED"}]' ;;
   *) echo "gh shim: refused \$*" >&2; exit 9 ;;
@@ -124,11 +124,11 @@ grep -q 'renews_at:(\$rat|tonumber)' "$S/lib/hub.sh" && ok "local builder rows c
 echo "=== 2. names: never a session id, hash, sid or slug ==="
 lanes="$(jq -r '.projects[].lanes[]?.short' <<<"$X")"
 grep -qx 'Video' <<<"$lanes" && ok "devin tmux lane reads 'Video' (folder), not $LA" || bad "video lane name: $lanes"
-grep -qx 'F-TEST brief in total-recall' <<<"$lanes" && ok "Claude lane reads its own transcript title" || bad "claude lane name: $lanes"
+grep -qx 'F-TEST brief in garden-notes' <<<"$lanes" && ok "Claude lane reads its own transcript title" || bad "claude lane name: $lanes"
 grep -qx 'V185 F4a' <<<"$lanes" && ok "job lane with no task reads its folder 'V185 F4a', not 'or yolo <hex>'" || bad "job lane name: $lanes"
 names="$(jq -r '.projects[].name' <<<"$X")"
-grep -q 'Total Recall 1.9.85 release handover' <<<"$names" && ok "slug /rename title skipped for the ai-title" || bad "project names: $names"
-grep -q 'total-recall-85' <<<"$names" && bad "slug title still on a card" || ok "no 'total-recall-85' on a card"
+grep -q 'Garden Notes 1.9.85 release handover' <<<"$names" && ok "slug /rename title skipped for the ai-title" || bad "project names: $names"
+grep -q 'garden-notes-85' <<<"$names" && bad "slug title still on a card" || ok "no 'garden-notes-85' on a card"
 D="$(OSRC_SOURCED=1 bash -c '. "$1"; _osrc_hub_folder_label "$2"; _osrc_hub_folder_label "$3"; printf "[%s]" "$(_osrc_hub_folder_label "$4")"' _ "$ENG" "/x/v185-redo" "$LA" "/x/9f8e7d6c5b4a")"
 [ "$D" = "$(printf 'V185 redo\nVideo\n[]')" ] && ok "folder labels: 'V185 redo', 'Video', hex folder -> empty" || bad "folder labels: $(printf '%s' "$D" | tr '\n' '|')"
 
@@ -143,20 +143,20 @@ leaks="$(jq -r '
   | .[] | strings | select(idlike)' <<<"$X")"
 [ -z "$leaks" ] && ok "guard: no hex runs, --digits, osrc-/outsourcerer- prefixes or numbered slugs in names" || bad "guard found id-like display text: $(printf '%s' "$leaks" | tr '\n' '|')"
 # the guard's own predicate must bite on every 0.16.2 leak
-for s in "$LA" "outsourcerer-v185-redo--269…" "total-recall-85" "osrc-orch2" "or yolo 79b27c9782a0"; do
+for s in "$LA" "outsourcerer-v185-redo--269…" "garden-notes-85" "osrc-orch2" "or yolo 79b27c9782a0"; do
   jq -en --arg s "$s" "$(sed -n '/^_OSRC_HUB_IDLIKE_JQ=/,/;.$/p' "$S/lib/hub-lanename.sh" | sed "1s/^_OSRC_HUB_IDLIKE_JQ='//; \$s/'\$//")"' $s | idlike' >/dev/null 2>&1 && ok "idlike catches '$s'" || bad "idlike missed '$s'"
 done
-for s in "Video" "V185 redo" "Widget Core" "F-TEST brief in total-recall" "10x-animation" "FABLE-BRIEF-2026-11-15 video proposal" "Outsourcerer 0.16.2"; do
+for s in "Video" "V185 redo" "Widget Core" "F-TEST brief in garden-notes" "20x-animation" "FABLE-BRIEF-2026-11-15 video proposal" "Outsourcerer 0.16.2"; do
   jq -en --arg s "$s" "$(sed -n '/^_OSRC_HUB_IDLIKE_JQ=/,/;.$/p' "$S/lib/hub-lanename.sh" | sed "1s/^_OSRC_HUB_IDLIKE_JQ='//; \$s/'\$//")"' $s | idlike' >/dev/null 2>&1 && bad "idlike flags a real name '$s'" || ok "idlike leaves '$s' alone"
 done
 
 echo "=== 7. History: lanes + releases + PRs + issues, cached, read-only ==="
 H="$(jq -c --arg s "$SC" '.projects[] | select(.id == $s) | .history' <<<"$X")"
 jq -e '.repo == "acme/widget-core" and .github == "ok"' >/dev/null <<<"$H" && ok "history repo from the lanes' git remote, GitHub reachable" || bad "history head: $(jq -c '{repo,github}' <<<"$H")"
-jq -e '[.items[] | select(.kind == "release" and .title == "Total Recall 1.9.85" and (.url | startswith("https://github.com/acme/widget-core/releases/tag/")))] | length == 1' >/dev/null <<<"$H" && ok "release listed with its link" || bad "release: $(jq -c '[.items[]|select(.kind=="release")]' <<<"$H")"
+jq -e '[.items[] | select(.kind == "release" and .title == "Garden Notes 1.9.85" and (.url | startswith("https://github.com/acme/widget-core/releases/tag/")))] | length == 1' >/dev/null <<<"$H" && ok "release listed with its link" || bad "release: $(jq -c '[.items[]|select(.kind=="release")]' <<<"$H")"
 jq -e '[.items[] | select(.kind == "pr")] | map("\(.number):\(.outcome)") | sort == ["70:closed","71:merged"]' >/dev/null <<<"$H" && ok "PR #71 merged, PR #70 closed unmerged" || bad "prs: $(jq -c '[.items[]|select(.kind=="pr")]' <<<"$H")"
 jq -e '[.items[] | select(.kind == "issue" and .number == 62)] | length == 1' >/dev/null <<<"$H" && ok "closed issue #62 listed" || bad "issues: $(jq -c '[.items[]|select(.kind=="issue")]' <<<"$H")"
-jq -e '[.items[] | select(.kind == "lane")] | map("\(.title)=\(.outcome)") | sort == ["F-TEST brief in total-recall=running","V185 F4a=finished"]' >/dev/null <<<"$H" && ok "every lane with outcome: live Claude lane running, finished job green" || bad "lanes: $(jq -c '[.items[]|select(.kind=="lane")|{title,outcome}]' <<<"$H")"
+jq -e '[.items[] | select(.kind == "lane")] | map("\(.title)=\(.outcome)") | sort == ["F-TEST brief in garden-notes=running","V185 F4a=finished"]' >/dev/null <<<"$H" && ok "every lane with outcome: live Claude lane running, finished job green" || bad "lanes: $(jq -c '[.items[]|select(.kind=="lane")|{title,outcome}]' <<<"$H")"
 jq -e '.summary.prsMerged == 1 and .week.releases == 1 and .week.issuesClosed == 1' >/dev/null <<<"$H" && ok "summary + this-week counts" || bad "summary: $(jq -c '{summary,week}' <<<"$H")"
 [ -n "$(grep -vE '^(release|pr|issue) list ' "$T/gh.log")" ] && bad "gh called with a non-list command: $(cat "$T/gh.log")" || ok "gh used read-only (list calls only)"
 c1="$(wc -l < "$T/gh.log")"; OSRC_HUB_FAST=1 bash "$ENG" hub export >/dev/null 2>&1; c2="$(wc -l < "$T/gh.log")"
@@ -182,7 +182,7 @@ if [ -n "$NODE" ]; then
   NJ="$("$NODE" -e '
     global.window = {}; require(process.argv[1]); const C = window.OSRC_HUB_CLEAN, now = Date.UTC(2026, 10, 16, 10, 0) ;
     const a = C.limit({ renews: "in 92h 32m" }, now), b = C.limit({ renews: "x", renews_at: now / 1000 + 4 * 86400 }, now);
-    const p = C.project({ name: "Widget Core · total-recall-85", lanes: [{ short: "outsourcerer-video--1285105…", model: "glm-5.2" }, { short: "Video" }] });
+    const p = C.project({ name: "Widget Core · garden-notes-85", lanes: [{ short: "outsourcerer-video--1285105…", model: "glm-5.2" }, { short: "Video" }] });
     console.log(JSON.stringify({ a: a.renews === undefined, b: /^in 4 days · [A-Z][a-z]{2} \d{1,2} [A-Z][a-z]{2}$/.test(b.renews), n: p.name, l0: p.lanes[0].short, l1: p.lanes[1].short }));' "$HJ" 2>&1)"
   [ "$NJ" = '{"a":true,"b":true,"n":"Widget Core","l0":"Unnamed task","l1":"Video"}' ] && ok "page cleaners: drop 'Nh Nm', rebuild from renews_at, strip slug/id names" || bad "page cleaners: $NJ"
 else echo "SKIP: node not installed (page cleaner unit)"; fi

@@ -179,7 +179,7 @@ set -uo pipefail
 export PATH="$HOME/.local/bin:$PATH"
 # Version identifier. Single source of truth; bump the rightmost
 # number for patch releases. `doctor` and `--version` both read this.
-OSRC_VERSION="0.25.0"
+OSRC_VERSION="0.26.0"
 # Script-level fallback only: lanes with a descriptor default_model use theirs, and dv
 # picks its implicit model at RUN TIME from the live catalog's Free set (_devin_default_
 # free_model in lib/spend.sh) — this constant never reaches a dv dispatch.
@@ -3705,11 +3705,7 @@ _session_launch_cx() {
   [ "$MODEL_EXPLICIT" = "1" ] && _session_assert_model_pinnable codex codex --help
   local _ccmh=(); _ccmh=("-c" "features.code_mode_host=$(_codex_code_mode_host_flag)")
   SESSION_LAUNCH=("codex")
-  # --perm safe: -s is dropped here because --approve-for-me (appended by the shared perm
-  # pass in _session_launch_adapter) already implies the workspace-write sandbox plus
-  # on-request approvals routed through automatic review — and it CONFLICTS with an
-  # explicit -s (verified: `codex --help`; learn.chatgpt.com cli reference). default
-  # keeps `-s workspace-write` byte-identical.
+  # --approve-for-me implies workspace-write and conflicts with explicit -s.
   [ "${PERM_PROFILE:-default}" = "safe" ] || SESSION_LAUNCH+=("-s" "workspace-write")
   [ "$MODEL_EXPLICIT" = "1" ] && SESSION_LAUNCH+=("-m" "$cid")
   [ -n "$EFFORT" ] && SESSION_LAUNCH+=("-c" "model_reasoning_effort=$EFFORT")
@@ -5012,7 +5008,9 @@ record_ledger() {
   local _line; _line="$(jq -cn --arg ts "$ts" --argjson ep "$epoch" --arg p "$prov" --arg m "$model" --arg t "$tier" --arg v "$verb" \
      --arg c "$cost" --argjson it "$intok" --arg h "$hash" --arg lane "$lane" --arg bill "$billing" \
      --arg rid "$run_id" --arg tc "$task_class" --arg rk "$repo_key" --arg cc "$(! declare -F _osrc_cashcap_ledger_json >/dev/null || _osrc_cashcap_ledger_json)" \
+     --arg seen "${_proof_seen:-}" --arg check "${_proof_state:-}" \
      --arg usage "${_job_usage:-}" '{ts:$ts,epoch:$ep,provider:$p,model:$m,tier:$t,verb:$v,in_tokens:$it,cost_usd:$c,task_hash:$h,run_id:$rid,task_class:$tc,repo_key:$rk}
+      + (if $seen=="" then {} else {observed_model:$seen,model_check:$check} end)
       + (($usage | fromjson?) // {} | {weekly_pct,started_epoch,wall_seconds} | with_entries(select(.value|type=="number")))
       + (if $lane=="" then {} else {lane:$lane} end) + (if $bill=="" then {} else {billing:$bill} end) + (($cc | fromjson?) // {})')" || return 0
   [ -n "$_line" ] || return 0
@@ -6160,7 +6158,7 @@ _state_lock_acquire() {
   if command -v flock >/dev/null 2>&1; then
     [ ! -L "$lock" ] || return 1
     { exec 9>>"$lock"; } 2>/dev/null || return 1
-    flock -w "${_OSRC_LOCK_WAIT:-5}" 9 2>/dev/null || { exec 9>&-; return 1; }   # _OSRC_LOCK_WAIT: caller's bound, s
+    flock -w "${_OSRC_LOCK_WAIT:-5}" 9 2>/dev/null || { [ "$?" != 1 ] || _STATE_LOCK_KIND=busy; exec 9>&-; return 1; }
     _STATE_LOCK_KIND="flock"
     return 0
   fi
@@ -6237,7 +6235,7 @@ _state_lock_acquire() {
     sleep 0.1
     tries=$((tries + 1))
   done
-  return 1
+  [ ! -d "$lock" ] || _STATE_LOCK_KIND=busy; return 1
 }
 
 _state_lock_release() {
@@ -6623,12 +6621,6 @@ _claimed_endpoint_live() { # <pane> <claimed-pid> <claimed-start>
   [ "$(_pid_start_identity "$live" 2>/dev/null)" = "$start" ]
 }
 
-_obligation_recover_stranded() {
-  local oid sid
-  while IFS=$'\t' read -r oid sid; do
-    [ -n "$oid" ] && [ -n "$sid" ] && _obligation_delivery_unknown "$oid" "$sid"
-  done < <(_state_jsonl_read "$OSRC_OBLIGATIONS" 2>/dev/null | jq -r -s 'sort_by(.ts) | group_by(.obligation_id)[] | last | select(.state=="typing_started") | [.obligation_id,.session_id] | @tsv')
-}
 _obligation_guard_begin() { # <id> <session-id>
   _OBLIGATION_GUARD_EXIT="$(trap -p EXIT)"; _OBLIGATION_GUARD_INT="$(trap -p INT)"; _OBLIGATION_GUARD_TERM="$(trap -p TERM)"
   trap '_obligation_delivery_unknown "'$1'" "'$2'"; exit 1' EXIT INT TERM
@@ -7241,7 +7233,7 @@ _fleet_snapshot_collect() {
       fi
       item="$(printf '%s' "$job" | jq --arg fleet_state "$state" '
         {schema_version:"1",session_id:null,owner:"managed",harness:"job",lane:.provider,
-         requested_model:.model,observed_model:.model,effort:.effort,endpoint:null,
+         requested_model:.model,observed_model:(.observed_model // "unknown"),model_check:(.model_check // "unknown"),model_target:.model_target,model_source:.model_source,effort:.effort,endpoint:null,
          harness_pid:null,pid_start:null,started_at:.started,state:$fleet_state,
          state_evidence:(.status // "unknown"),composer_state:"unknown",claim:null,
          task_summary:(.label // .verb),last_receipt:null,source_generation:(.job_id // null),
@@ -7369,7 +7361,7 @@ _heartbeat_line() {
   [ -n "$snapshot" ] || snapshot="$(_fleet_snapshot_read)" || return 1
   # A human-readable pulse: what is running, for how long, and whether anything needs the user.
   # Read-only external observations are summarized as a count; the rundown details them on demand.
-  printf '%s' "$snapshot" | jq -r '
+  printf '%s' "$snapshot" | jq -r "$_OSRC_MODEL_LABEL_JQ"'
     # started_at reaches the pulse as epoch seconds from the job lifecycle, but registry-sourced
     # items may carry an ISO8601 string. Accept both; anything unparseable yields no elapsed rather
     # than a bogus duration.
@@ -7398,14 +7390,14 @@ _heartbeat_line() {
     | ([ "♥ " + $lead ]
        + (if ($work|length) > 0 then
             [" · " + ([$work[0:4][]
-              | "\(clean(.observed_model // .lane; "job"; 24)) on '"'"'\(clean(.task_summary; "work"; 60))'"'"'"
+              | "\(clean(model_label; "job"; 48)) on '"'"'\(clean(.task_summary; "work"; 60))'"'"'"
               + (human_elapsed(.started_at) as $e | if $e == "" then "" else " (" + $e + ")" end)]
               | join(", "))
              + (if ($work|length) > 4 then " +\(($work|length) - 4) more" else "" end)]
           else [] end)
        + (if ($attn|length) > 0 then
             [" · ⚠ needs you: " + ([$attn[0:4][]
-              | "\(clean(.observed_model // .lane; "job"; 24)) '"'"'\(clean(.task_summary; "work"; 60))'"'"' \(.state)"] | join(", "))
+              | "\(clean(model_label; "job"; 48)) '"'"'\(clean(.task_summary; "work"; 60))'"'"' \(.state)"] | join(", "))
              + (if ($attn|length) > 4 then " +\(($attn|length) - 4) more" else "" end)]
           elif ($work|length) > 0 then [" · nothing needs you"]
           else [] end)
@@ -7417,13 +7409,12 @@ _heartbeat_line() {
 }
 
 _wake_consume() {
-  # The durable log is the authority sink.  Attached output is best-effort but
-  # unacknowledged on failure, so its next heartbeat retries the same wake.
+  # Keep the wake pending until both durable and attached output succeed.
   local event id line
   while IFS= read -r event; do
     [ -n "$event" ] || continue
     id="$(printf '%s' "$event" | jq -r '.event_id // empty')"; [ -n "$id" ] || continue
-    line="wake[$id] $(printf '%s' "$event" | jq -r '(if .kind=="send-queue" then 4096 else 80 end) as $limit | (.task_summary // .kind // "unknown") | tostring | gsub("[[:cntrl:]]"; " ") | .[0:$limit]')"
+    line="wake[$id] $(printf '%s' "$event" | jq -r '(if .scope_blocked == true then null elif .kind=="send-queue" then 4096 else 80 end) as $limit | (.task_summary // .kind // "unknown") | tostring | gsub("[\u0000-\u001f\u007f-\u009f]"; " ") | .[0:$limit]')"
     _heartbeat_log_append "$line" || return 1
     _wake_notify_external "$event" || true   # ACTIVE push for async orchestrators; best-effort, non-gating
     _heartbeat_emit_attached "$line" || continue
@@ -7759,7 +7750,7 @@ _wake_notify_external() {
   local event="${1:-}" cmd="${OSRC_HEARTBEAT_WAKE:-}" summary np kp
   [ -n "$cmd" ] || return 0
   [ -n "$event" ] || return 0
-  summary="$(printf '%s' "$event" | jq -r '(.task_summary // .kind // "update") | tostring | gsub("[[:cntrl:]]"; " ") | .[0:160]' 2>/dev/null)" || summary="update"
+  summary="$(printf '%s' "$event" | jq -r '(if .scope_blocked == true then null else 160 end) as $limit | (.task_summary // .kind // "update") | tostring | gsub("[\u0000-\u001f\u007f-\u009f]"; " ") | .[0:$limit]' 2>/dev/null)" || summary="update"
   # Emit-guard: this summary is exactly the text that re-invokes a Claude orchestrator on its next turn,
   # so scrub fallback-trigger vocabulary at the source (references/vocabulary-hygiene.md). Opt out with
   # OSRC_VOCAB_GUARD=0. The event JSON on stdin is left verbatim for machines; only the human line is calmed.
@@ -7831,17 +7822,14 @@ _model_pin_enforce_item() { # <fleet-item> <snapshot-generation>
 }
 
 _heartbeat_housekeeping_failure() { # <operation> <path>
-  local operation="$1" path="$2"
+  local operation="$1" path="$2"; _quiet_failed="${_quiet_failed:-} $1"
   printf 'outsourcerer: heartbeat housekeeping failed, operation=%s path=%s state=unknown\n' "$operation" "$path" >&2
   _heartbeat_log_append "heartbeat housekeeping failed operation=$operation path=$path state=unknown" >/dev/null 2>&1 || true
 }
 
 _heartbeat_tick() {
-  local snapshot generation wake_cursor render_cursor item event_id line state wake_ok=1 maintenance_ok=1 pinned_items='[]' pinned
-  _loop_tick || true
-  _survival_tick >/dev/null 2>&1 || true
-  [ ! -d "$OSRC_HOME/sendq/.fleet" ] || _main_locked tick >/dev/null 2>&1 || true
-  _obligation_recover_stranded >/dev/null 2>&1 || true
+  local snapshot generation wake_cursor render_cursor item event_id line state wake_ok=1 maintenance_ok=1 pinned_items='[]' pinned findings=0
+  _quiet_beacon_checks
   # Session lifecycle housekeeping (P0): reap dead harnesses (writes the `end` event every
   # uninstrumented teardown leaves behind), then compact the registry + wake queues and rotate
   # the heartbeat log so none of them append forever. All are crash-safe and no-op below their
@@ -7858,8 +7846,7 @@ _heartbeat_tick() {
   if ! _heartbeat_log_rotate >/dev/null 2>&1; then
     maintenance_ok=0; _heartbeat_housekeeping_failure heartbeat-log-rotate "$OSRC_HEARTBEAT/heartbeat.log"
   fi
-  # Manifest cleanup: hourly dry scan in a detached child (never stalls the beacon).
-  # It never deletes — typed `cleanup --apply` is the only path; ASK/low-space wakes.
+  # Only an explicit cleanup --apply deletes items. The hourly dry scan runs detached.
   _osrc_cleanup_tick >/dev/null 2>&1 || true
   [ "$maintenance_ok" -eq 1 ] || wake_ok=0
   snapshot="$(_fleet_snapshot_collect 2>/dev/null)" || snapshot="$(_heartbeat_unknown_snapshot)" || return 1
@@ -7888,6 +7875,7 @@ _heartbeat_tick() {
   while IFS= read -r item; do
     [ -n "$item" ] || continue
     state="$(printf '%s' "$item" | jq -r '.state')"
+    findings=$((findings+1)); _quiet_result="found $findings"
     case "$state" in
       unresponsive\?|blocked\?)
         # Stale-signature states (SPEC heartbeat-liveness C): the session is parked past the
@@ -7913,7 +7901,7 @@ _heartbeat_tick() {
         ;;
     esac
   done < <(printf '%s' "$snapshot" | jq -c '.items[] | select(((.owner != "external") and (.state == "blocked" or .state == "unknown" or .state == "dead" or .state == "unresponsive?" or .state == "blocked?")) or (.owner == "managed" and (.state == "idle" or .state == "completed" or .state == "done")))')
-  _sv_observe_all beacon >/dev/null 2>&1 || true   # supervise replay log
+  _sv_observe_all beacon >/dev/null 2>&1 || _quiet_failed="${_quiet_failed:-} observation"
   if [ "$wake_cursor" != "$generation" ]; then
     [ "$wake_ok" -eq 0 ] || _heartbeat_cursor_write wakes "$generation" || wake_ok=0
   fi
@@ -8219,7 +8207,7 @@ _heartbeat_beacon() {
   trap 'exit 0' INT TERM
   while :; do
     _heartbeat_is_owner "$token" "$$" "$pid_start" || return 0
-    _heartbeat_tick || true
+    _quiet_run heartbeat "$cadence" _heartbeat_tick || :
     [ "${OSRC_HEARTBEAT_ONCE:-0}" = "1" ] && break
     # A beacon exists only to watch supervised work. Wait out the cadence in slices and stop waiting
     # once no work is left: the next pass ticks once more (reporting the finish) and then ends.
@@ -8485,6 +8473,7 @@ cmd_fleet_ls() {
   fi
   snapshot="$(osrc_attn_fleet "$snapshot")"   # one attention state per item (lib/attention.sh)
   if [ "$json" = 1 ]; then printf '%s\n' "$snapshot"; return 0; fi
+  jq -e '.items == []' >/dev/null <<<"$snapshot" && { echo 'No sessions found. Try outsourcerer fleet open --help.' >&2; return 0; }
   _fleet_ls_group "$snapshot" cc-peer "Claude Code peers"
   _fleet_ls_group "$snapshot" managed "Managed"
   _fleet_ls_group "$snapshot" external "Observed external"
@@ -10587,7 +10576,7 @@ run_job() {
   local sc=$?
   _job_usage="$(_survival_usage "$lane" "$_weekly_start" "$_started")" || _job_usage=""
   # Adopt the child's auto-isolation receipt for the same cleanup as --worktree.
-  if [ "$lane" = t3 ] && _t3_pending "$jd"; then return 2; fi
+  if [ "$lane" = t3 ] && _t3_pending "$jd"; then _choice_finish "$jd"; return 2; fi
   if [ -z "$wt" ] && [ -f "$jd/worktree.json" ] && have jq; then
     wt="$(jq -r '.path // ""' "$jd/worktree.json" 2>/dev/null)"
     wbr="$(jq -r '.branch // ""' "$jd/worktree.json" 2>/dev/null)"
@@ -10602,7 +10591,8 @@ run_job() {
     have jq && jq -cn --arg p "$wt" --arg b "$wbr" --arg bs "$wbase" --arg hs "$hsha" \
        --argjson d "$dirty" --argjson a "$ahead" \
        '{path:$p,branch:$b,base_sha:$bs,head_sha:$hs,dirty:$d,ahead:$a}' > "$jd/worktree.json" 2>/dev/null || true
-    _osrc_claim_job_output "$id" "$wt" || true
+  fi
+  if [ -n "$wt" ]; then _osrc_claim_job_output "$id" "$wt" || true
     printf '[worktree] job %s: branch %s at %s (ahead %s, dirty %s) — inspect/merge, then: outsourcerer cleanup %s\n' \
       "$id" "$wbr" "$wt" "$ahead" "$dirty" "$id" >&2
   fi
@@ -10612,8 +10602,8 @@ run_job() {
     jq -r 'select(.type=="result")|.result' "$jd/out.log" 2>/dev/null > "$jd/last.txt"
   fi
   [ -s "$jd/last.txt" ] || cp "$jd/out.log" "$jd/last.txt" 2>/dev/null || true
-  # last.txt is the result payload; keep it private.
   [ -f "$jd/last.txt" ] && chmod 600 "$jd/last.txt" 2>/dev/null || true
+  _choice_finish "$jd"
   # Unmeasured runs still get one ledger entry. Never infer T3 billing from reply text.
   if [ "$lane" = t3 ]; then _t3_receipt "$jd"; else
     _job_billing="$(_osrc_job_billing "$jd" "$lane" "$id2")"
@@ -10781,9 +10771,8 @@ _status_line() {
       printf 'stillborn: the launcher detached but the worker never started (no process or output within %ss). The environment likely reaped the background process — e.g. a sandbox that reaps detached jobs. Re-run in the foreground (--wait) or a shell that allows background processes.\n' "${OSRC_LAUNCH_GRACE:-45}" > "$jd/error" 2>/dev/null || true
     fi
   fi
-  model="$(_job_field "$id" '.model')"
-  # Start time: meta.started -> the started_at sentinel -> unknown. NEVER default to 0: an epoch-1970
-  # fallback would render a meaningless multi-decade "age". Show `?` when genuinely unknown.
+  model="$(_job_field "$id" "$_OSRC_MODEL_LABEL_JQ"'(card_model | select(. != ""))')"
+  # Missing start times stay unknown, never epoch zero.
   started="$(_job_field "$id" '.started')"; case "$started" in ''|'?'|*[!0-9]*) started="$(cat "$jd/started_at" 2>/dev/null)" ;; esac
   local agetxt agenum=0
   case "$started" in ''|*[!0-9]*) agetxt="?" ;; *) agenum=$(( now - started )); agetxt="${agenum}s" ;; esac
@@ -10850,6 +10839,7 @@ _job_json() {
        label:(if $lbl=="" then ($me.label // null) else $lbl end),
        env_grant:($me.env_grant // null), provider:($me.provider // null), verb:($me.verb // null), shape:($me.shape // null),
        model:($me.model // null), tier:($me.tier // null), effort:($me.effort // null),
+       observed_model:($me.observed_model // "unknown"), model_check:($me.model_check // "unknown"), model_target:$me.model_target, model_source:$me.model_source,
        status:$status, exit:$exit, started:($me.started // null), cwd:($me.cwd // null),
        progress:{last_marker:(if $last=="" then null else $last end), reads:$reads, writes:$writes, bash:$bash},
        result_path:(if $result_path=="" then null else $result_path end), log_path:$log_path
@@ -11148,7 +11138,7 @@ cmd_explain() {
   local verb model provider
   if have jq && [ -f "$jd/meta.json" ]; then
     verb="$(_job_field "$id" '.verb')"
-    model="$(_job_field "$id" '.model')"
+    model="$(_job_field "$id" "$_OSRC_MODEL_LABEL_JQ"'(card_model | select(. != ""))')"
     provider="$(_job_field "$id" '.provider')"
   else
     verb="?"; model="?"; provider="?"
@@ -12167,7 +12157,7 @@ delegate_cxnative() {
   _with_preamble_render "bundle"   # in-process: an unhonorable --with grant dies HERE, not in a capture subshell
   local ttier wrapped; ttier="$(resolve_tier "$id" "${TTIER:-}")"; wrapped="$(_build_prompt "$id" "$task" "${TTIER:-}" "bundle")"
   _tier_banner "codex-native" "$id" "$ttier" "$posture | $(_lane_cost_disclosure cx)"
-  _team_codex_dir || return 1; _finding_codex_dir
+  _team_codex_dir || return 1; _finding_codex_dir; _choice_codex_dir || return 1
   # Override stale code_mode_host settings in both directions.
   local _cmh_flag; _cmh_flag="$(_codex_code_mode_host_flag)"
   local cmh=(-c "features.code_mode_host=$_cmh_flag")
@@ -12193,10 +12183,6 @@ delegate_cxnative() {
   return "$rc"
 }
 
-# _cc_verify_model <requested-alias> <modelUsage-json-or-log> -> prints a verified/WARNING receipt to
-# stderr from the REAL model in the run's `modelUsage`. This is the anti-lying guarantee: a native
-# subagent's model can silently fall back to your default (Opus) with NO signal, but the claude CLI
-# reports the model it actually used, so we can prove it and refuse to mislabel.
 # _rule_files_note -> name the always-on rule files an agent CLI will inject beyond the working dir.
 # Observed: the devin CLI marks ~/.claude/CLAUDE.md (and a Windsurf global_rules.md) as `always_on`
 # and prepends them to every session. Two consequences, and the second is the one people miss:
@@ -12219,34 +12205,21 @@ _rule_files_note() {
 }
 
 _cc_verify_model() {
-  local want="$1" src="$2" all actual foreign
-  # Read EVERY model the run billed, not just the first. A run can START on the requested model and
-  # SWITCH mid-flight (a fallback to the account default), which is invisible if you only look at the
-  # opening entry: the receipt says "verified" while later turns executed on something else entirely.
-  # modelUsage is keyed by model id, so a second key is a second model.
-  # modelUsage is an object keyed by model id, and each value is itself an object. Matching `[^}]*`
-  # stops at the FIRST inner closing brace, so only the opening model is ever seen — which is exactly
-  # how a mid-run switch stayed invisible. Take the whole segment from modelUsage onward and pull every
-  # key that opens an object; a model id always carries a version digit, which separates it from
-  # sibling keys like "cache_creation" or "usage".
-  local _seg
-  _seg="$(grep -aoE '"modelUsage"[[:space:]]*:[[:space:]]*\{.*' "$src" 2>/dev/null | head -1)"
-  [ -n "$_seg" ] || _seg="$(printf '%s' "$src" | grep -aoE '"modelUsage"[[:space:]]*:[[:space:]]*\{.*' | head -1)"
-  all="$(printf '%s' "$_seg" \
-        | grep -oE '"[^"]+"[[:space:]]*:[[:space:]]*\{' \
-        | sed -E 's/^"([^"]*)".*/\1/' \
-        | grep -E '[0-9]' | sort -u | tr '\n' ' ')"
-  [ -n "$all" ] || return 0
-  actual="${all% }"
+  local want="$1" src="$2" actual foreign
+  have jq || { printf '>>> [WARNING] observed model unknown: jq is missing.\n' >&2; return 0; }
+  actual="$(_cc_usage_models "$src")" || return 0
+  [ -n "$actual" ] || return 0
+  case "$actual" in *"?"*) _cc_unknown_usage "$want" "$actual"; return 0 ;; esac
   # Anything present that is NOT the requested model is drift, even if the requested one is there too.
   foreign=""
-  local m
-  for m in $all; do printf '%s' "$m" | grep -qiF "$want" || foreign="$foreign $m"; done
+  local m models=(); read -r -a models <<<"$actual"
+  for m in "${models[@]}"; do printf '%s' "$m" | grep -qiF "$want" || foreign="$foreign $m"; done
+  _model_proof "$want" "$actual" modelUsage "$foreign"
   if [ -z "$foreign" ]; then
     printf '>>> [verified] this run actually executed on %s (requested %s).\n' "$actual" "$want" >&2
     return 0
   fi
-  if printf '%s' "$all" | grep -qiF "$want"; then
+  if printf '%s' "$actual" | grep -qiF "$want"; then
     # The dangerous case: it ran as asked, then drifted. A single-model check calls this "verified".
     printf '>>> [MODEL DRIFT] you requested %s and the run STARTED there but ALSO executed on:%s\n' "$want" "$foreign" >&2
     printf '>>>   A mid-run fallback is silent and billed to whatever it fell back to. Do NOT label this output as pure %s.\n' "$want" >&2
@@ -12261,6 +12234,8 @@ _cc_verify_model() {
 }
 
 delegate_ccnative() {
+  local _proof_seen="" _proof_state="" _proof_offset=0
+  if [ "${_job_child:-0}" = 1 ] && [ -s "${OSRC_JOB_DIR:-}/out.log" ]; then _proof_offset="$(wc -c < "$OSRC_JOB_DIR/out.log")"; fi
   local tier="$1"
   [ "${#REST[@]}" -gt 0 ] || die "no task prompt given"
   local task="${REST[*]}" id="$RESOLVED_ID"
@@ -12314,15 +12289,16 @@ delegate_ccnative() {
   if [ "${OSRC_STREAM:-0}" = "1" ]; then
     # bg/stream path: stream-json carries modelUsage (verify from the captured out.log downstream).
     _osrc_envrun "${clean[@]}" _keycard_exec claude claude -p ${bare[@]+"${bare[@]}"} --verbose --output-format stream-json ${CC_MCP_FLAGS[@]+"${CC_MCP_FLAGS[@]}"} --model "$id" ${tools[@]+"${tools[@]}"} --permission-mode "$emode" "$wrapped" || rc=$?
+    _cc_stream_proof "$id"
     record_ledger claude-native "$id" "$ttier" "$tier" "$task" "" cc
   else
     # foreground: capture JSON, print the result text, then VERIFY the real model from modelUsage.
     mkdir -p "$OSRC_HOME"; local tmpj="$OSRC_HOME/.ccnative.$$.json"
     local old_umask; old_umask="$(umask)"; umask 077
     _osrc_envrun "${clean[@]}" _keycard_exec claude claude -p ${bare[@]+"${bare[@]}"} --output-format json ${CC_MCP_FLAGS[@]+"${CC_MCP_FLAGS[@]}"} --model "$id" ${tools[@]+"${tools[@]}"} --permission-mode "$emode" "$wrapped" > "$tmpj" || rc=$?
-    record_ledger claude-native "$id" "$ttier" "$tier" "$task" "" cc
     if [ "$rc" -eq 0 ] && have jq && [ -s "$tmpj" ]; then jq -r '.result // empty' "$tmpj" 2>/dev/null; else cat "$tmpj" 2>/dev/null; fi
     _cc_verify_model "$id" "$tmpj"
+    record_ledger claude-native "$id" "$ttier" "$tier" "$task" "" cc
     # Plan-limit detection on the JSON result: headless claude -p reports a usage-limit refusal with
     # exit 0 + is_error:true, the refusal text only in .result — the hook checks both shapes.
     _lane_plan_limit_after_run cc "$tmpj" "$id" "$rc"
@@ -12373,8 +12349,7 @@ delegate_gmnative() {
       *) die "bad tier: $tier" ;;
     esac
     _tier_banner "antigravity-agy (keyless)" "$atok" "$ttier" "$posture | $(_lane_cost_disclosure gm)"
-    # agy has no --output-format json; the supervisor watches plain-stdout byte growth and the bg
-    # path derives last.txt from out.log, so no stream flags are needed. --print-timeout caps waits.
+    local _proof_seen="" _proof_state=""
     local _await aeff aeffflag=(); _await="$(_agy_print_wait)"; aeff="$(_agy_effort "$atok" "${EFFORT:-medium}")"
     if [ -n "$aeff" ]; then
       aeffflag=(--effort "$aeff")
@@ -12393,9 +12368,7 @@ delegate_gmnative() {
     _agy_launch_prepare headless
     local _aerr _tmp_base="${TMPDIR:-/tmp}" _prev_int _prev_term; _aerr="$(mktemp "${_tmp_base%/}/osrc-agy.XXXXXX")"; _AGY_ACTIVE_ERR="$_aerr"
     _prev_int="$(trap -p INT)"; _prev_term="$(trap -p TERM)"; trap '_agy_delegate_abort 130' INT; trap '_agy_delegate_abort 143' TERM
-    _keycard_exec agy env "${AGY_ENV_ARGS[@]}" agy -p "$wrapped" ${AGY_TRUST_FLAGS[@]+"${AGY_TRUST_FLAGS[@]}"} ${aflag[@]+"${aflag[@]}"} --model "$atok" ${aeffflag[@]+"${aeffflag[@]}"} \
-        --print-timeout "$_await" 2> "$_aerr" || rc=$?
-    [ -s "$_aerr" ] && cat "$_aerr" >&2
+    _agy_attempt || rc=$?
     # Self-heal the effort/model mismatch: some agy builds treat a concrete id (e.g. `gemini-3.5-flash`)
     # as effort-less and hard-reject the --effort pair ("--effort is not supported for model ..."). The
     # model itself is valid; only the flag is wrong, so clearing the catalog (below) would be wrong and
@@ -12409,11 +12382,9 @@ delegate_gmnative() {
        && grep -qiE -- '--effort.*not supported for model|not supported for model.*--effort' "$_aerr" 2>/dev/null; then
       printf '>>> [gemini] agy rejected --effort for "%s"; retrying once without it (the model runs at its own default).\n' "$atok" >&2
       aeffflag=(); rc=0; : > "$_aerr"
-      _keycard_exec agy env "${AGY_ENV_ARGS[@]}" agy -p "$wrapped" ${AGY_TRUST_FLAGS[@]+"${AGY_TRUST_FLAGS[@]}"} ${aflag[@]+"${aflag[@]}"} --model "$atok" \
-          --print-timeout "$_await" 2> "$_aerr" || rc=$?
-      [ -s "$_aerr" ] && cat "$_aerr" >&2
+      _agy_attempt || rc=$?
     fi
-    if grep -qi 'timeout waiting for response' "$_aerr" 2>/dev/null; then
+    if grep -qiE 'timeout waiting for response|print timeout after' "$_aerr" 2>/dev/null; then
       printf '>>> [gemini] the keyless Antigravity lane accepted the request and never answered (model and login both resolved, so this is the Antigravity backend, not your prompt).\n' >&2
       printf '>>>   check      : %s doctor  — it probes this lane for real rather than assuming the installed CLI works.\n' "$0" >&2
       printf '>>>   fall back  : use a different lane entirely (-m glm spends Devin plan limits; gemini-cli itself is retired — agy is the only Gemini vehicle).\n' >&2
@@ -12472,6 +12443,8 @@ _claudex_up() {   # is a CLIProxyAPI answering with our token? (authenticated /v
 }
 
 delegate_claudex() {
+  local _proof_seen="" _proof_state="" _proof_offset=0
+  if [ "${_job_child:-0}" = 1 ] && [ -s "${OSRC_JOB_DIR:-}/out.log" ]; then _proof_offset="$(wc -c < "$OSRC_JOB_DIR/out.log")"; fi
   local tier="$1"
   [ "${#REST[@]}" -gt 0 ] || die "no task prompt given"
   local task="${REST[*]}" id="$RESOLVED_ID"
@@ -12511,14 +12484,15 @@ delegate_claudex() {
   local rc=0
   if [ "${OSRC_STREAM:-0}" = "1" ]; then
     _osrc_envrun "${clean[@]}" _keycard_exec bridge claude -p --verbose --output-format stream-json ${CC_MCP_FLAGS[@]+"${CC_MCP_FLAGS[@]}"} --model "$id" ${tools[@]+"${tools[@]}"} --permission-mode "$emode" "$wrapped" || rc=$?
+    _cc_stream_proof "$id"
     record_ledger claudex "$id" "$ttier" "$tier" "$task" "" claudex
   else
     mkdir -p "$OSRC_HOME"; local tmpj="$OSRC_HOME/.claudex.$$.json"
     local old_umask; old_umask="$(umask)"; umask 077
     _osrc_envrun "${clean[@]}" _keycard_exec bridge claude -p --output-format json ${CC_MCP_FLAGS[@]+"${CC_MCP_FLAGS[@]}"} --model "$id" ${tools[@]+"${tools[@]}"} --permission-mode "$emode" "$wrapped" > "$tmpj" || rc=$?
-    record_ledger claudex "$id" "$ttier" "$tier" "$task" "" claudex
     if [ "$rc" -eq 0 ] && have jq && [ -s "$tmpj" ]; then jq -r '.result // empty' "$tmpj" 2>/dev/null; else cat "$tmpj" 2>/dev/null; fi
     _cc_verify_model "$id" "$tmpj"
+    record_ledger claudex "$id" "$ttier" "$tier" "$task" "" claudex
     rm -f "$tmpj"; umask "$old_umask"
   fi
   [ "$rc" -ne 0 ] && printf '>>> [hint] claudex exited %s. Check the proxy is up (curl %s/v1/models with your api-key) and that cli-proxy-api --codex-login succeeded.\n' "$rc" "$(_claudex_url)" >&2
@@ -12933,7 +12907,8 @@ cmd_image_codex() {
   # (auth survives --ignore-user-config; escape hatch OSRC_CODEX_USER_CONFIG=1).
   local _iso=(); [ "${OSRC_CODEX_USER_CONFIG:-0}" = "1" ] || _iso=(--ignore-user-config)
   _codex_win_sandbox_args; [ "${#_iso[@]}" -eq 0 ] || _iso+=(${_CODEX_WIN_ARGS[@]+"${_CODEX_WIN_ARGS[@]}"})
-  local codex_cmd=(_keycard_exec codex codex exec --cd "$rundir" --sandbox workspace-write --skip-git-repo-check ${_iso[@]+"${_iso[@]}"} ${_cmh[@]+"${_cmh[@]}"} --enable artifact -)
+  local sflag=(--sandbox workspace-write); _choice_codex_dir || return 1
+  local codex_cmd=(_keycard_exec codex codex exec --cd "$rundir" "${sflag[@]}" --skip-git-repo-check ${_iso[@]+"${_iso[@]}"} ${_cmh[@]+"${_cmh[@]}"} --enable artifact -)
   local out_log rc=0
   out_log="$(printf '%s' "$stdin_prompt" | _timeout 600 "${codex_cmd[@]}" 2>&1)" || rc=$?
   if [ "$rc" -ne 0 ]; then
@@ -13501,7 +13476,7 @@ _local_agentic_codex() {
   local _iso=(); [ "${OSRC_CODEX_USER_CONFIG:-0}" = "1" ] || _iso=(--ignore-user-config)
   _codex_win_sandbox_args; [ "${#_iso[@]}" -eq 0 ] || _iso+=(${_CODEX_WIN_ARGS[@]+"${_CODEX_WIN_ARGS[@]}"})
   _tier_banner "local-agentic/codex ($base)" "$model" "$ttier" "$posture | AGENTIC tool use | PRIVATE: on YOUR hardware, $(_lane_cost_disclosure local), nothing leaves your machine"
-  local rc=0; _finding_codex_dir
+  local rc=0; _finding_codex_dir; _choice_codex_dir || return 1
   OSRC_LOCAL_KEY="${OSRC_LOCAL_KEY:-local}" \
   _keycard_exec local codex exec --skip-git-repo-check ${_iso[@]+"${_iso[@]}"} ${cmh[@]+"${cmh[@]}"} ${eff[@]+"${eff[@]}"} "${sflag[@]}" ${sfx[@]+"${sfx[@]}"} \
     -c model_provider=oslocal -c 'model_providers.oslocal.name="Local"' \
@@ -13805,7 +13780,7 @@ delegate_codex() {
     *) die "bad tier: $tier" ;;
   esac
   local sfx=(); [ "${OSRC_STREAM:-0}" = "1" ] && sfx=(--json --output-last-message "${OSRC_JOB_DIR:-$OSRC_HOME}/last.txt")
-  _team_codex_dir || return 1; _finding_codex_dir
+  _team_codex_dir || return 1; _finding_codex_dir; _choice_codex_dir || return 1
   # Override stale code_mode_host settings in both directions.
   local cmh=(); cmh=(-c "features.code_mode_host=$(_codex_code_mode_host_flag)")
   local eff=(); if [ -n "$EFFORT" ]; then eff=(-c "model_reasoning_effort=$EFFORT"); printf '>>> [effort] reasoning=%s (native: -c model_reasoning_effort)\n' "$EFFORT" >&2; fi
@@ -17597,9 +17572,7 @@ main() {
   if [ "${1:-}" = room ]; then _team_boundary "$@"; shift; cmd_room "$@"; return; fi
   # Only a private argv sentinel exempts a supervised child from the blind-turn guard.
   local _job_child=0
-  # Consume leading internal sentinels in ANY order. Each emitter adds exactly one today, but a
-  # caller composing both (or adding a third later) must not strand the second sentinel at $1,
-  # where it falls through to "looks like a flag, not a subcommand".
+  # Consume leading internal sentinels in any order.
   while :; do
     case "${1:-}" in
       --osrc-preflight-internal)   OSRC_PREFLIGHT=1; shift ;;
@@ -17614,12 +17587,7 @@ main() {
   # local: callees (cmd_bg, run_job, the spend gate) see it by dynamic scope; each process
   # (preflight child, detached job child) snapshots its own argv.
   local -a _OSRC_USER_ARGV=("$@"); ! declare -F _osrc_cashcap_argv >/dev/null || ! _osrc_cashcap_argv "$@" || set -- ${_OSRC_CC_ARGV[@]+"${_OSRC_CC_ARGV[@]}"}
-  # Surface neglected jobs on EVERY invocation (forgetting to watch is the observed failure), except
-  # inside a detached job (it IS the work) and in commands whose whole purpose is already to look.
-  case "${1:-}" in
-    __runjob|__heartbeat-beacon|disk|watch|watcher|waitfor|status|result|logs|cancel|gc|rundown|bearings|fleet|stop-guard|supervise|lane|review|team|lease|"") ;;
-    *) [ "${OSRC_STREAM:-0}" = "1" ] || _warn_unwatched || true ;;
-  esac
+  local warn_verb="${1:-}"
   # GLOBAL flags are accepted in ANY order before the subcommand (and --provider/--cloud-ack are
   # ALSO accepted after it, via _consume_flags/parse_model). Audits showed a misplaced --cloud-ack
   # being read as an "unknown subcommand" and costing whole retry round-trips -- never again.
@@ -17637,6 +17605,11 @@ main() {
   done
   ! declare -F _osrc_name_resolve >/dev/null || { _osrc_name_resolve "$@"; set -- ${_OSRC_NAMED[@]+"${_OSRC_NAMED[@]}"}; }; local cmd="${1:-}"; shift || true   # aliases -> canonical verb first (lib/naming.sh)
   ! declare -F _osrc_help_only >/dev/null || ! _osrc_help_only "$cmd" "$@" || exit 0   # asking for help never launches
+  # Help must not refresh the watcher or report unrelated jobs.
+  case "$warn_verb" in
+    __runjob|__heartbeat-beacon|disk|watch|watcher|waitfor|status|result|logs|cancel|gc|rundown|bearings|fleet|stop-guard|supervise|lane|review|team|lease|"") ;;
+    *) [ "${OSRC_STREAM:-0}" = "1" ] || _warn_unwatched || true ;;
+  esac
   _team_boundary "$cmd" "$@"; _finding_boundary "$cmd" "$@"
   _keycard_endpoints "$cmd" || die "keycard: cannot validate endpoints"
   # Build spend NEXT from the original argv only when unset. The preflight and
@@ -17650,10 +17623,7 @@ main() {
       session) [ "${1:-}" = "start" ] && _osrc_spend_next_build start ;;
     esac
   fi
-  # Skip the writable-home check for help/version/doctor so they can diagnose the problem.
-  # tap is exempt too: `tap run` fires on EVERY statusline render and MUST reach its guaranteed
-  # passthrough even when OSRC_HOME is unwritable (a preflight die would silently kill the user's
-  # real statusline). Its write paths self-guard. brief/mode are read-only/self-guarding likewise.
+  case "$cmd:${1:-}" in choice:add|choice:withdraw) cmd_choice "$@"; return ;; esac
   case "$cmd" in ""|-h|--help|help|--version|-V|doctor|brief|mode|tap|exclude|parity|parity-*) ;; watcher) [ "${1:-status}" = status ] || _state_home_preflight "$cmd" "${1:-}" ;; *) _state_home_preflight "$cmd" "${1:-}" ;; esac
   type osrc_hub_beat_cmd >/dev/null 2>&1 && osrc_hub_beat_cmd "$cmd" "$@"   # Mission Control heartbeat + watcher/auto-open hook (lib/hub-report.sh)
   case "$cmd" in
@@ -17680,6 +17650,7 @@ main() {
     exclude)  cmd_exclude "$@" ;;                           # never-use model list: add|rm|ls|clear|check (issue #45)
     models)   if [ "$PROVIDER" = t3 ]; then _t3_models; else models "$@"; fi ;;
     rules)    cmd_rules "$@" ;;
+    choice)   cmd_choice "$@" ;;
     run|explore) route_delegate "auto" "$cmd" "$@" ;;
     research)    route_delegate "autonomous" "$cmd" "$@" ;;      # exec tools inside a sandbox (devin/codex), see header
     edit)        route_delegate "accept-edits" "$cmd" "$@" ;;

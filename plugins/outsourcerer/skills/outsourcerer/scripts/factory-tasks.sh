@@ -32,7 +32,7 @@ if ! declare -F _finding_plan_status >/dev/null 2>&1; then
   . "$_ft_lib/findings.sh"; . "$_ft_lib/finding-policy.sh"; . "$_ft_lib/finding-plan.sh"; unset _ft_lib
 fi
 _ft_jq() { _osrc_jq_text "$@"; }   # lib/jq-text.sh
-
+_ft_handoff="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/handoff_names.py"
 _factory_now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 
 _factory_need_jq() {
@@ -45,7 +45,6 @@ _factory_need_jq() {
 _factory_optval() {
   [ "${2:-0}" -ge 2 ] 2>/dev/null || die "$1 needs a value after it (for example: $1 \"...\")."
 }
-
 _plans_root() { printf '%s/plans' "$OSRC_HOME"; }
 
 _plan_name_ok() {
@@ -63,7 +62,7 @@ _task_id_ok() {
 
 _plan_dir() { printf '%s/%s' "$(_plans_root)" "$1"; }
 
-for _ft_l in plan-records plan-current provider-alias attempts rules factory-dispatch task-retry review-revisions; do [ ! -r "$(dirname "${BASH_SOURCE[0]}")/lib/$_ft_l.sh" ] || . "$(dirname "${BASH_SOURCE[0]}")/lib/$_ft_l.sh"; done; unset _ft_l
+for _ft_l in declared-files plan-records plan-current provider-alias attempts rules choices factory-dispatch task-retry review-revisions; do [ ! -r "$(dirname "${BASH_SOURCE[0]}")/lib/$_ft_l.sh" ] || . "$(dirname "${BASH_SOURCE[0]}")/lib/$_ft_l.sh"; done; unset _ft_l
 
 # _plan_resolve [plan] -> the plan name to use: the argument, else the current plan. Dies with a
 # next step when neither names an existing plan.
@@ -80,7 +79,10 @@ _plan_resolve() {
 # _factory_write_json <path> <json> -> validate, then write via tmp + mv (atomic on one filesystem).
 _factory_write_json() {
   local path="$1" json="$2" tmp
-  printf '%s' "$json" | _ft_jq -e . >/dev/null 2>&1 || { echo "outsourcerer: refusing to write broken JSON to $path" >&2; return 1; }
+  case "$path" in
+    */tasks/t[0-9]*.json) json="$(_scope_task_json <<<"$json")" || return 1 ;;
+    *) _ft_jq -e . <<<"$json" >/dev/null 2>&1 || { echo "outsourcerer: refusing to write broken JSON to $path" >&2; return 1; } ;;
+  esac
   tmp="$path.tmp.$$.${RANDOM:-0}"
   ( umask 077; printf '%s\n' "$json" > "$tmp" ) 2>/dev/null || { rm -f "$tmp" 2>/dev/null; return 1; }
   mv -f "$tmp" "$path" 2>/dev/null || { rm -f "$tmp" 2>/dev/null; return 1; }
@@ -245,19 +247,13 @@ _task_event_full() {
 # _task_event <plan> <tid> <event> [note]
 _task_event() { _task_event_full "$1" "$2" "$3" "" "" "${4:-}"; }
 
-# _factory_wake <plan> <tid> <state> <summary> -> push a held/failed task to the heartbeat wake
-# queue so a headless orchestrator hears about it. Best-effort: never fails the caller.
+# Best-effort wake for a held or failed task.
 _factory_wake() {
   type _wake_append >/dev/null 2>&1 || return 0
   local plan="$1" tid="$2" st="$3" summary="$4" eid
   eid="factory.$plan.$tid.$st.$(date +%s).${RANDOM:-0}"
-  _wake_append "$(_ft_jq -cn --arg event_id "$eid" --arg plan "$plan" --arg task "$tid" --arg st "$st" --arg s "$summary" \
-    '{event_id:$event_id,kind:"factory-task",plan:$plan,task:$task,state:"blocked",task_state:$st,task_summary:($s|.[0:200])}')" \
-    >/dev/null 2>&1 || true
-  return 0
+  _scope_wake "$eid" factory-task "$plan" "$tid" "$summary" "$st"
 }
-
-# ---------------------------------------------------------------- task store
 
 _task_file() { printf '%s/tasks/%s.json' "$(_plan_dir "$1")" "$2"; }
 _task_dir()  { printf '%s/tasks/%s' "$(_plan_dir "$1")" "$2"; }
@@ -306,7 +302,6 @@ def view:
              derived: (if $t.state == "todo" then (if ($bl | length) == 0 then "ready" else "blocked" end)
                        else $t.state end)});
 '
-
 _task_view() { _task_list "$1" | _ft_jq -c "$_FACTORY_JQ_VIEW view"; }
 
 # Default library order is dependency depth. Workers and the CLI share slot priority.
@@ -318,16 +313,18 @@ _task_ready() {
 # Caller holds the plan lock. Capture the transition for the wake after unlock.
 _FACTORY_LAST_FROM=""; _FACTORY_LAST_TO=""
 _task_update_locked() {
-  local plan="$1" tid="$2" filter="$3" cur new from to now f
+  local plan="$1" tid="$2" filter="$3" cur new from to now f intent=""
   shift 3
+  case "$filter" in @release-person|@release-agent) intent="$filter"; filter="$1"; shift ;; esac
   _FACTORY_LAST_FROM=""; _FACTORY_LAST_TO=""
   cur="$(_task_get "$plan" "$tid")" || return 1
   now="$(_factory_now)"
-  new="$(printf '%s' "$cur" | _ft_jq -ce --arg __now "$now" "$@" "($filter) | if .state != \"verifying\" then del(.verifying_pid, .verifying_start, .verifying_at) else . end | .updated = \$__now" 2>/dev/null)" || {
+  new="$(printf '%s' "$cur" | _ft_jq -ce --arg __now "$now" --argjson __blocked "${_scope_block:-false}" "$@" \
+    ".result as \$old | ($filter) | $_scope_result_filter | if .state != \"verifying\" then del(.verifying_pid, .verifying_start, .verifying_at) else . end | .updated = \$__now" 2>/dev/null)" || {
     echo "outsourcerer: could not update $plan/$tid (the change did not apply to this task as it stands)." >&2; return 1; }
   { IFS= read -r from; IFS= read -r to; } <<<"$(printf '%s\n%s\n' "$cur" "$new" | _ft_jq -r '.state // ""')"
   local receipt="" FACTORY_EVENT_NOTE="${FACTORY_EVENT_NOTE:-}"
-  _rules_prepare || return 1
+  _rules_prepare "$intent" || return 1
   f="$(_task_file "$plan" "$tid")"
   _factory_write_json "$f" "$new" || { echo "outsourcerer: could not save $f" >&2; return 1; }
   if [ -n "$receipt" ]; then
@@ -348,14 +345,13 @@ _task_wake_if_needed() {
   local plan="$1" tid="$2" t title why
   case "$_FACTORY_LAST_TO" in held|failed) ;; *) return 0 ;; esac
   t="$(_task_get "$plan" "$tid" 2>/dev/null)" || return 0
-  title="$(printf '%s' "$t" | _ft_jq -r '.title // ""')"
+  title="$(printf '%s' "$t" | _ft_jq -r '(.title // "")[:200]')"
   if [ "$_FACTORY_LAST_TO" = held ]; then why="$(printf '%s' "$t" | _ft_jq -r '.hold.reason // ""')"
   else why="$(printf '%s' "$t" | _ft_jq -r '.result // ""')"; fi
   _factory_wake "$plan" "$tid" "$_FACTORY_LAST_TO" "plan $plan task $tid $_FACTORY_LAST_TO: $title${why:+ ($why)}"
 }
 
-# _task_update <plan> <tid> <jq-filter> [--arg k v | --argjson k v ...]
-# Guarded transitions under the lock. Wake and observe the captured attempt after release.
+# _task_update <plan> <tid> [@intent] <jq-filter> [jq args...]
 _task_update() {
   local plan="$1" tid="$2" rc=0 _FACTORY_LAST_PRIOR=""
   _plan_lock "$plan" || return 1
@@ -461,7 +457,7 @@ _task_brief() {
   spec="$(printf '%s' "$t" | _ft_jq -r '.spec // ""')"
   check="$(printf '%s' "$t" | _ft_jq -r '.check // ""')"
   attempts="$(printf '%s' "$t" | _ft_jq -r '.attempts // 0')"
-  prev="$(printf '%s' "$t" | _ft_jq -r '.result // ""' | _factory_trim 2000 "in $(_task_file "$plan" "$tid") (field result)")"
+  prev="$(printf '%s' "$t" | _scope_retry_result "$(_task_file "$plan" "$tid")")"
   ans="$(printf '%s' "$t" | _ft_jq -r '.hold.answer // ""' | _factory_trim 4000 "in $(_task_file "$plan" "$tid") (field hold.answer)")"
   reason="$(printf '%s' "$t" | _ft_jq -r '.hold.reason // ""' | _factory_trim 2000 "in $(_task_file "$plan" "$tid") (field hold.reason)")"
   maxdeps="${OSRC_BRIEF_MAX_DEPS:-$_FACTORY_BRIEF_MAX_DEPS_DEFAULT}"; case "$maxdeps" in ''|*[!0-9]*) maxdeps=$_FACTORY_BRIEF_MAX_DEPS_DEFAULT ;; esac
@@ -475,8 +471,7 @@ _task_brief() {
       printf 'Repository: %s%s\n' "$repo" "${base:+ (base branch: $base)}"
       if declare -F _osrc_drive_hint >/dev/null; then _osrc_drive_hint "$repo" "$base"; fi
     fi
-    printf 'Task type: %s\n\n' "$( [ "$shape" = ship ] && echo 'ship (you change code and commit it)' || echo 'scout (you investigate and write up; you change nothing)')"
-    printf '## Your task\n\n%s\n\n' "$prompt"
+    _choice_brief "$shape" "$prompt"
     _plan_brief_items
     if [ -n "$spec" ]; then
       printf '## Spec\n\n'
@@ -527,10 +522,11 @@ _task_brief() {
         djob="$(printf '%s' "$dt" | _ft_jq -r '.job // ""')"
         printf '### %s: %s (%s, %s)\n\n' "$d" "$dtitle" "$dshape" "$(printf '%s' "$dt" | _ft_jq -r .state)"
         [ -n "$dres" ] && printf 'Summary: %s\n\n' "$dres"
+        _ft_jq -r 'select((.scope_note // "") != "" and .evidence != "") | .scope_note + "\n"' <<<"$dt"
         if [ "$dshape" = ship ] && [ -n "$dbr" ]; then
-          printf 'Code: branch `%s`%s. Its commits are not in your branch unless the plan merged them; read them with git if you need the exact change.\n\n' \
-            "$dbr" "${dhead:+ at commit $dhead}"
+          printf 'Code: branch `%s`%s. Its commits are not in your branch unless the plan merged them; read them with git if you need the exact change.\n\n' "$dbr" "${dhead:+ at commit $dhead}"
         fi
+        if [ "$dshape" = ship ]; then python3 -I "$_ft_handoff" "$repo" "$dhead" <<<"$dt" || printf 'Dependency names unavailable.\n\n'; fi
         if out_path="$(_task_output_path "$plan" "$dt")"; then
           out_txt="$(_factory_trim 4000 < "$out_path")"
           if [ -n "$out_txt" ] && [ "$out_txt" != "$dres" ]; then
@@ -963,10 +959,10 @@ _plan_cli_show() {
   _plan_status_records || return 1
   [ "$json" != 1 ] || return 0
   _rules_view "$view" "$plan" | _ft_jq -rs --argjson p "$pj" '
-    def line(s): "  - \(.id) [\(s)] \(.title)";
+    def line(s): "  - \(.id) [\(s)] \(.title)" + (if (.scope_note // "") != "" and .evidence != "" then " - " + .scope_note else "" end);
     def first(s): (s // "" | tostring | split("\n")[0] | if length > 100 then .[0:100] + "..." else . end);
     def bucket(name; rows): [name] + (if (rows | length) == 0 then ["  (nothing)"] else rows end);
-    .[1] as $past | .[0] as $all
+    .[1] as $past | (.[0] | walk(if type=="string" then gsub("[\u0000-\u001f\u007f-\u009f]"; " ") else . end)) as $all
     | (reduce $all[] as $t ({}; .[$t.id] = $t)) as $by
     | ["Plan \($p.name // "?"): \($p.goal // "")"]
       + (if ($p.repo // "") != "" then ["Repo: \($p.repo)\(if ($p.base_branch // "") != "" then " (base \($p.base_branch))" else "" end)"] else [] end)
@@ -977,7 +973,7 @@ _plan_cli_show() {
               + (($past[.id] // $past.unavailable // []) | map("\n      " + .) | join(""))
               + "\n      answer with: outsourcerer task release \(.id) --plan \($p.name) --answer \"...\"" ]
           + [ $all[] | select(.state == "failed")
-            | line("failed") + (if (.result // "") != "" then " - \(first(.result))" else "" end)
+            | if .scope_result == true then (del(.scope_note) | line("failed")) + " - " + .result else line("failed") + (if (.result // "") != "" then " - \(first(.result))" else "" end) end
               + "\n      retry with: outsourcerer task retry \(.id) --plan \($p.name)   or drop it: outsourcerer task cancel \(.id) --plan \($p.name)" ])
       + [""]
       + bucket("Done";
@@ -1032,7 +1028,7 @@ _task_cli_help() {
 outsourcerer task search "words" [--all] [--json]
 outsourcerer task add "<title>" [--prompt "..." | --prompt-file f] [--shape ship|scout] [--deps t1,t2]
         [--spec file] [--check "cmd"] [--verb run|research|edit|yolo] [-m model] [--provider p]
-        [--deliver local|branch|pr] [--retries N] [--hold "question"] [--files a/b.c,c/d/]
+        [--deliver local|branch|pr] [--retries N] [--hold "question"] [--files a/b.c,c/d/] [--strict]
         [--plan p] [--judge true|false]
 outsourcerer task ls [--state s] [--plan p]          outsourcerer task show <tid> [--json] [--plan p]
 outsourcerer task ready [--plan p]                   outsourcerer task start <tid> [--plan p]
@@ -1058,10 +1054,12 @@ _task_cli_args() {
   _TASK_PLAN="$(_plan_resolve "$_TASK_PLAN")" || exit 1
 }
 
-_task_cli_add() {
+_task_cli_add() { _task_add_configured null "$@"; }
+_task_add_configured() {
+  local initial="$1"; shift
   _task_cli_args "$@"; set -- ${_TASK_ARGV[@]+"${_TASK_ARGV[@]}"}
   local _KEYCARD="" plan="$_TASK_PLAN" title="" prompt="" shape="" deps="" spec="" check="" verb="" model="" provider=""
-  local deliver="local" retries=1 hold="" flow="" stage="" files="" fields tid sok="${OSRC_SPEND_OK:-0}" judge=null share="" independent=false
+  local deliver="local" retries=1 hold="" flow="" stage="" files="" fields tid sok="${OSRC_SPEND_OK:-0}" judge=null share="" independent=false strict=false
   while [ $# -gt 0 ]; do
     case "$1" in
       --spend-ok) sok=1; shift ;;   # per-task consent: covers exactly this task's -m (lib/spend-paths.sh)
@@ -1085,6 +1083,7 @@ _task_cli_add() {
       --retries) _factory_optval "$1" $#; retries="$2"; shift 2 ;;
       --hold) _factory_optval "$1" $#; hold="$2"; shift 2 ;;
       --files|--owns) _factory_optval "$1" $#; files="$2"; shift 2 ;;
+      --strict) strict=true; shift ;;
       --flow) _factory_optval "$1" $#; flow="$2"; shift 2 ;;
       --stage) _factory_optval "$1" $#; stage="$2"; shift 2 ;;
       -*) die "task add: unknown option '$1'" ;;
@@ -1104,12 +1103,12 @@ _task_cli_add() {
     spec="$(cd "$(dirname "$spec")" && pwd -P)/$(basename "$spec")"
   fi
   local d; deps="$(printf '%s' "$deps" | tr ', ' '\n\n' | sed '/^$/d')"
-  files="$(printf '%s' "$files" | tr ',' '\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | sed '/^$/d')"
+  [ -z "$files" ] || files="$(_declared_paths "$files")" || exit 1
   for d in $deps; do _task_id_ok "$d" || die "task add: '$d' is not a task id (they look like t1, t2)."; done
-  fields="$(printf '%s' "$prompt" | _ft_jq -Rsc --arg title "$title" --arg shape "$shape" --arg deps "$deps" --arg spec "$spec" \
+  fields="$(printf '%s' "$prompt" | _ft_jq -Rsc --argjson strict "$strict" --arg title "$title" --arg shape "$shape" --arg deps "$deps" --arg spec "$spec" \
     --arg share "$share" --argjson independent "$independent" --argjson judge "$judge" --arg grant "$_KEYCARD" --arg check "$check" --arg verb "$verb" --arg model "$model" --arg provider "$provider" --arg deliver "$deliver" \
-    --argjson retries "$retries" --arg hold "$hold" --argjson learn "${_rules_add_now:-true}" --arg flow "$flow" --arg stage "$stage" --arg files "$files" --argjson card "${_dc_plan_card:-null}" '
-    . as $prompt | {title:$title,prompt:$prompt,shape:$shape,
+    --argjson retries "$retries" --arg hold "$hold" --argjson initial "$initial" --arg flow "$flow" --arg stage "$stage" --arg files "$files" --argjson card "${_dc_plan_card:-null}" '
+    . as $prompt | {title:$title,prompt:$prompt,shape:$shape,strict:$strict,
      deps:($deps | split("\n") | map(select(. != "")) | reduce .[] as $d ([]; if any(.[]; . == $d) then . else . + [$d] end)),
      spec:$spec,check:$check,verb:$verb,model:$model,provider:$provider,deliver:$deliver,retries:$retries,
      flow:{name:$flow,stage:$stage}} + (if $judge==null then {} else {judge:$judge} end)
@@ -1117,8 +1116,8 @@ _task_cli_add() {
     + (if $grant == "" then {} else {env_grant:$grant} end)
     + (if $share!="" then {share:$share} else {} end)
     + (if $card then {independent:true,difference_card:$card} elif $independent then {independent:true} else {} end)
-    + (if $hold != "" then {state:"held",hold:{reason:$hold,until:"",answer:"",learn:$learn,pending_risk:($learn|not)}} else {} end)
-    + (if $files != "" then {files:($files | split("\n") | map(gsub("^\\s+|\\s+$";"") | sub("^\\./+";"") | sub("/+$";"") | select(. != "")) | unique)} else {} end)')"
+    + (if $hold != "" then {state:"held",hold:($initial // {reason:$hold,until:"",answer:"",learn:true})} else {} end)
+    + (if $files != "" then {files:($files | split("\n"))} else {} end)')"
   tid="$(_task_new "$plan" "$fields")" || exit 1
   [ "$sok" = 1 ] && { _osrc_task_spend_record "$plan" "$tid" "$model" || exit 1; }
   printf '%s\n' "$tid"
@@ -1227,48 +1226,7 @@ _task_deadline() {
   printf '%s %s\n' "$e" "$(_ft_jq -nr --argjson e "$e" '$e | todate')"
 }
 
-_task_cli_hold() {
-  _task_cli_args "$@"; set -- ${_TASK_ARGV[@]+"${_TASK_ARGV[@]}"}
-  local tid="" reason="" until="" def="" risk="" dl="" ue=0
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      --reason) _factory_optval "$1" $#; reason="$2"; shift 2 ;;
-      --until) _factory_optval "$1" $#; until="$2"; shift 2 ;;
-      --default) _factory_optval "$1" $#; def="$2"; shift 2 ;;
-      --risk) _factory_optval "$1" $#; risk="$2"; shift 2 ;;
-      -*) die "task hold: unknown option '$1'" ;;
-      *) tid="$1"; shift ;;
-    esac
-  done
-  _task_id_ok "$tid" || die "task hold needs a task id, e.g. outsourcerer task hold t3 --plan $_TASK_PLAN --reason \"pick A or B\""
-  [ -n "$reason" ] || die "task hold needs --reason \"<the question for the captain>\"."
-  case "$risk" in ''|reversible|safe|irreversible|paid|publish|money|delete|access|public) ;;
-    *) die "task hold: --risk must be reversible, irreversible, paid, money, delete, access, publish or public." ;; esac
-  if [ -n "$until" ]; then
-    if dl="$(_task_deadline "$until")"; then ue="${dl%% *}"; until="${dl#* }"
-    elif [ -n "$def" ]; then die "task hold: --until '$until' is not a time. Use +30m, +2h, +1d, or an ISO time like 2026-10-24T09:00Z."
-    fi
-  fi
-  if [ -n "$def" ] && [ "$ue" -eq 0 ]; then
-    die "task hold: --default needs --until, so the captain knows when the default kicks in (e.g. --until +2h)."
-  fi
-  FACTORY_EVENT_NOTE="$reason" _task_update "$_TASK_PLAN" "$tid" \
-    'if (.state == "todo" or .state == "failed" or .state == "verifying" or .state == "held") | not
-       then error("bad state") else .state = "held" | .hold = {reason:$r, until:$u, until_epoch:$ue, default:$d, answer:"", risk:$k, learn:true} end' \
-    --arg r "$reason" --arg u "$until" --argjson ue "$ue" --arg d "$def" --arg k "$risk" \
-    || die "$tid can be held only while it waits, is being checked, or has failed. If it is running, cancel it first."
-  local saved; saved="$(_task_get "$_TASK_PLAN" "$tid")" || return 1
-  [ "$(printf '%s' "$saved" | _ft_jq -r .state)" = held ] || return 0
-  if printf '%s' "$saved" | _ft_jq -e '.hold.person_only' >/dev/null; then risk="person only"; fi
-  printf '%s\n' "$tid is held for a decision ($reason).$(_rules_hints "$saved" "$_TASK_PLAN" | _ft_jq -r '.[][] | " " + .') Answer with: outsourcerer task release $tid --plan $_TASK_PLAN --answer \"...\""
-  if [ -n "$def" ]; then
-    case "$risk" in
-      ''|reversible|safe) echo "With no answer by $until, plan run goes ahead with the default: $def" ;;
-      *) echo "NOTE: risk=$risk — plan run NEVER applies the default by itself; only your answer releases it." ;;
-    esac
-  fi
-  return 0
-}
+_task_cli_hold() { _rules_hold @hold "$@"; }
 
 # After a passed check, save a scout's report and fill an empty result.
 _task_finish_from_output() {
@@ -1286,9 +1244,7 @@ _task_finish_from_output() {
     [ -n "$sum" ] && _task_update "$plan" "$tid" '.result = $s' --arg s "$sum" || true
   fi
 }
-
-# Interrupt handling for `task done`: the check can run for minutes. Ctrl-C (or a kill) during it must
-# not leave the task stuck in verifying, where start says "underway" and retry refuses.
+# Restore the previous state if interrupted during verification.
 _TASK_DONE_PLAN=""; _TASK_DONE_TID=""; _TASK_DONE_PREV=""
 _TASK_DONE_TOKEN=""; _TASK_DONE_PID=""; _TASK_DONE_START=""; _TASK_DONE_AT=0
 _task_done_update() {

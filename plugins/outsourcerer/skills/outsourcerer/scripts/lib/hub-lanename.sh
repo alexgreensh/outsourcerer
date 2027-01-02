@@ -3,7 +3,7 @@
 # stored display string for a time that moves (renews). Sourced by outsourcerer.sh (lib loader).
 #
 # Real-machine evidence (0.16.2): lane rows read "outsourcerer-video--1285105…"
-# (the tmux session name), a project card read "Widget Core · total-recall-85" (a /rename slug), and
+# (the tmux session name), a project card read "Widget Core · garden-notes-85" (a /rename slug), and
 # the plans rail read "Renews in 92h 32m" from a limits cache an older build wrote.
 
 # idlike: true for text that reads like an identifier rather than a name. Shared by the lane namer, the
@@ -11,7 +11,7 @@
 #   * an Outsourcerer session/test prefix: "outsourcerer-…", "osrc-…"
 #   * a "--<digits>" hash join (outsourcerer-<folder>--<hash>-<sid8>)
 #   * a hex run of 6+ that holds a digit (sid8, uuid parts, job ids, git shas)
-#   * a whole value that is a lowercase slug ending in a number ("total-recall-85", "orch-2")
+#   * a whole value that is a lowercase slug ending in a number ("garden-notes-85", "orch-2")
 _OSRC_HUB_IDLIKE_JQ='def idlike: (type == "string") and (
     test("(^|[^A-Za-z0-9])(osrc|outsourcerer)-"; "i")
     or test("--[0-9]")

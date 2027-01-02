@@ -36,5 +36,14 @@ elif [ -n "$sv" ]; then
   bad "version drift: OSRC_VERSION literal is $sv but plugin.json is $pv — bump the literal in outsourcerer.sh"
 fi
 
+# The Cursor manifest and the newest release notes are hand-written copies too.
+root="${MF%/.claude-plugin/plugin.json}"
+cv="$(grep -m1 '"version"' "$root/.cursor-plugin/plugin.json" | cut -d'"' -f4)"
+nv="$(sed -n 's/^## \([0-9][0-9.]*\).*/\1/p' "$root/CHANGELOG.md" | head -1)"
+for pair in "Cursor plugin.json:$cv" "newest release notes:$nv"; do
+  if [ -n "$pv" ] && [ "${pair##*:}" = "$pv" ]; then ok "${pair%:*} ($pv) match plugin.json"
+  else bad "version drift: ${pair%:*} say '${pair##*:}' but plugin.json is '$pv'"; fi
+done
+
 echo "== $pass passed, $fail failed =="
 [ "$fail" -eq 0 ]

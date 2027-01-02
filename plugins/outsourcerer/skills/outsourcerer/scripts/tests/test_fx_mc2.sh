@@ -52,7 +52,7 @@ fresh 2; J=20261126-010101-abcd
 mkdir -p "$OSRC_HOME/jobs/$J"; echo done > "$OSRC_HOME/jobs/$J/status"; echo 0 > "$OSRC_HOME/jobs/$J/exit"
 jq -cn '{provider:"devin", lane:"dv", model:"swe-test-1", verb:"run", branch:"osrc/feature-x"}' > "$OSRC_HOME/jobs/$J/meta.json"
 l="$(OSRC_JOBS="$OSRC_HOME/jobs" lib _osrc_hub_lane_job "$J")"
-jq -e '.lane == "Devin" and .model == "swe-test-1"' <<<"$l" >/dev/null && ok "a derived job track carries its lane and model" || no "job lane: $l"
+jq -e '.lane == "Devin" and .model == "requested swe-test-1"' <<<"$l" >/dev/null && ok "a derived job track carries its lane and model" || no "job lane: $l"
 mkdir -p "$OSRC_HOME/remote"; jq -cn '{id:"r1", branch:"cloud/r1", head:"abc", vehicle:"claude", created_ts:1}' > "$OSRC_HOME/remote/r1.json"
 l="$(lib _osrc_hub_lane_remote r1)"
 jq -e '.lane == "Claude cloud" and .branch == "cloud/r1"' <<<"$l" >/dev/null && ok "a derived cloud lane carries its lane" || no "remote lane: $l"

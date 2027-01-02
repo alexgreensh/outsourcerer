@@ -7,6 +7,7 @@
 
 # _osrc_hub_model_label <model-id> -> "Opus 5.5" for claude-opus-5-5, the id otherwise, "" when empty.
 _osrc_hub_model_label() {
+  case "${1:-}" in "requested "*) printf 'requested '; set -- "${1#requested }" ;; esac
   printf '%s' "${1:-}" | sed -E 's/^claude-//; s/-[0-9]{8}$//; s/\[.*\]$//' | awk -F- '
     NF >= 2 && $1 ~ /^(opus|sonnet|haiku|fable)$/ {
       n = toupper(substr($1, 1, 1)) substr($1, 2); v = $2; for (i = 3; i <= NF; i++) v = v "." $i; print n " " v; next }

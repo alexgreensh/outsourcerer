@@ -16,14 +16,15 @@ _osrc_probe_tui_screen() {
   cwd="$(_osrc_probe_dir)/$id-cwd"; mkdir -p "$cwd" 2>/dev/null || return 1
   secs="${OSRC_PROBE_TUI_SECS:-25}"; case "$secs" in ''|*[!0-9]*) secs=25 ;; esac
   local KEYCARD_CMD=() _KEYCARD=""; _keycard_vector "$id" || return 1
-  TMUX='' tmux -u -L "$sock" -f /dev/null new-session -d -s plans -x 160 -y 60 -c "$cwd" "${KEYCARD_CMD[@]}" "$@" 2>/dev/null || return 1
+  TMUX='' tmux -u -L "$sock" -f /dev/null new-session -d -s plans -x 160 -y 60 -c "$cwd" "${KEYCARD_CMD[@]}" "$@" 2>/dev/null ||
+    { _osrc_probe_close "$sock"; return 1; }
   end=$(( $(date +%s) + secs ))
   while [ "$(date +%s)" -lt "$end" ]; do
     sleep 1
     scr="$(TMUX='' tmux -L "$sock" capture-pane -p -t plans 2>/dev/null)" || break
     if grep -Eq "$done_re" <<<"$scr"; then
       sleep "${_OSRC_PROBE_SETTLE:-1}"; scr="$(TMUX='' tmux -L "$sock" capture-pane -p -t plans 2>/dev/null)"
-      TMUX='' tmux -L "$sock" kill-server 2>/dev/null
+      _osrc_probe_close "$sock"
       printf '%s\n' "$scr"; return 0
     fi
     if [ "$trusted" = 0 ] && grep -Eq 'Do you trust|Trust this folder' <<<"$scr"; then
@@ -34,7 +35,7 @@ _osrc_probe_tui_screen() {
       TMUX='' tmux -L "$sock" send-keys -t plans Enter 2>/dev/null; typed=1
     fi
   done
-  TMUX='' tmux -L "$sock" kill-server 2>/dev/null
+  _osrc_probe_close "$sock"
   return 1
 }
 

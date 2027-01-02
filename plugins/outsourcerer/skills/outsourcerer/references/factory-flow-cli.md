@@ -7,7 +7,7 @@ Source: `scripts/factory-flow.sh`. Tests: `scripts/tests/test_factory_flow.sh` a
 The one entry from a list of tasks to a running plan. One task per line; blank lines and `#` lines are skipped:
 
 ```
-<key> | <what to do> [| after=k1,k2] [| files=a/b.sh,docs/] [| shape=ship|scout] [| verb=...] [| model=...]
+<key> | <what to do> [| after=k1,k2] [| files=a/b.sh,docs/] [| strict=true] [| shape=ship|scout] [| verb=...] [| model=...]
       [| provider=...] [| judge=true|false] [| independent=true|false] [| share=on|off] [| check="cmd"] [| retries=N] [| hold=question [| default=answer | until=+2h] [| risk=paid]]
 ```
 

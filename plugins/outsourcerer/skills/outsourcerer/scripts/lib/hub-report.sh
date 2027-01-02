@@ -246,7 +246,7 @@ cmd_hub_report() {
     # A URL, a path, owner/repo (one token with a slash) or a long hex id is not a name.
     if case "$name" in *://*|/*|~*|*.git|*/*/*) true ;; *' '*) false ;; */*) true ;; *) false ;; esac \
        || printf '%s' "$name" | grep -Eq '[0-9a-fA-F]{12,}'; then
-      die "hub report: --name is what a person calls the project (\"Total Recall 1.9\"), not a path, URL or id"
+      die "hub report: --name is what a person calls the project (\"Billing 2.1\"), not a path, URL or id"
     fi
   fi
   case "$pkey" in '') ;; *[!A-Za-z0-9._-]*|.*) die "hub report: --project takes a short key like my-app (letters, digits, . _ -)" ;; esac

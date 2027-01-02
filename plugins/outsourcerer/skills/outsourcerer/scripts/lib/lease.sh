@@ -216,8 +216,9 @@ osrc_lease() { # claim|release|list ...
   case "$sub" in
     list|ls)
       leases="$(_osrc_lease_live "$(date +%s)")" || return 1
-      printf '%s' "$leases" | jq -r --arg r "$repo" --argjson all "$all" \
-        '.[] | select($all==1 or .repo==$r) | [.holder, .path, (.until|tostring), .repo] | @tsv' \
+      leases="$(jq -c --arg r "$repo" --argjson all "$all" 'map(select($all==1 or .repo==$r))' <<<"$leases")" || return 1
+      [ "$leases" != '[]' ] || echo 'No active leases. Try outsourcerer lease claim PATH.' >&2
+      jq -r '.[] | [.holder, .path, (.until|tostring), .repo] | @tsv' <<<"$leases" \
         | while IFS="$(printf '\t')" read -r h p u r; do
             printf '%-24s %-40s until %s%s\n' "$h" "$p" "$(_osrc_lease_when "$u")" "$([ "$all" = 1 ] && printf '  (%s)' "$r")"
           done

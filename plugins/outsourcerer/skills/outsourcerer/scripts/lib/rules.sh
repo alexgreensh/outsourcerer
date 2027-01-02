@@ -8,8 +8,20 @@ _RULES_READ='def explicit_risk:
   if .hold.person_only and ((.hold.risk // "") as $r | $r=="" or $r=="safe" or $r=="reversible")
   then .hold.person_only = false else . end;'
 
+_rules_unmanaged() (
+  local _OL_SELF="" _OL_SELF_KIND="" OSRC_JOBS="$OSRC_HOME/jobs"
+  # Reuse the checked process tree for both tmux panes and job PIDs.
+  local chain="$1"
+  [ -n "$chain" ] || return 1
+  _osrc_lane_ancestors() { printf '%s\n' "$chain"; }
+  [ -z "${OSRC_JOB_DIR:-}${OSRC_JOB_TOKEN:-}${OSRC_LANE:-}${CLAUDECODE:-}${CODEX_THREAD_ID:-}${CI:-}${CLAUDE_CODE_SESSION_ID:-}" ] &&
+    declare -F _osrc_proof_in_lane >/dev/null && ! _osrc_proof_in_lane &&
+    declare -F _osrc_lane_self >/dev/null && ! _osrc_lane_self && [ -z "$_OL_SELF_KIND" ]
+)
+
 _rules_terminal() {
-  [ -t 0 ] && [ -t 2 ] && [ -z "${OSRC_JOB_DIR:-}${OSRC_JOB_TOKEN:-}${OSRC_LANE:-}${CLAUDECODE:-}${CODEX_THREAD_ID:-}${CI:-}" ]
+  local chain
+  [ -t 0 ] && [ -t 2 ] && chain="$(_rules terminal-ancestors)" && _rules_unmanaged "$chain"
 }
 
 _rules_confirm() {
@@ -59,7 +71,18 @@ cmd_rules() {
   case "$action" in
     -h|--help|help) _rules_help; return 0 ;;
     decide|find|forget) _rules_history "$action" "$@"; return ;;
-    list|ls) [ "$#" = 0 ] || { _rules_help >&2; return 2; }; _rules list; return ;;
+    fix)
+      [ "$#" = 3 ] || { echo "Use rules fix ID COMMIT CHECK (guard or test file)." >&2; return 2; }
+      _rules fix "$@"; return ;;
+    list|ls)
+      if [ "$#" = 1 ] && [ "$1" = --risk-report ]; then _rules risk-report; return; fi
+      [ "$#" = 0 ] || { [ "$#" = 1 ] && [ "$1" = --json ]; } || { _rules_help >&2; return 2; }
+      local rows
+      rows="$(_rules list)" || return $?
+      [ -n "$rows" ] || echo 'No rules to review. Try outsourcerer rules decide --help.' >&2
+      if [ "$#" = 1 ]; then printf '%s' "$rows" | jq -Rs 'split("\n")'
+      elif [ -n "$rows" ]; then printf '%s\n' "$rows"; fi
+      return ;;
     literal) literal="${2:-}"; shift 2 || { _rules_help >&2; return 2; } ;;
     accept|delete|enforce|observe|pause) shift || { _rules_help >&2; return 2; } ;;
     undo) tid="${2:-}"; receipt="${3:-}"; shift 3 || { _rules_help >&2; return 2; } ;;
@@ -88,13 +111,13 @@ _rules_learn() {
 
 _rules_hints() {
   if [ ! -e "$OSRC_HOME/rules.sqlite" ]; then printf '{}'
-  else printf '%s' "$1" | _rules hints view "$2" || printf '{"unavailable":["Decisions are unavailable."]}'; fi
+  else printf '%s' "$1" | _rules hints "${3:-hold}" "$2" || printf '{"unavailable":["Decisions are unavailable."]}'; fi
 }
 
 # Send the view and its private display lines through stdin, even for a large plan.
 _rules_view() {
   printf '%s\n' "$1"
-  _rules_hints "$1" "$2"
+  _rules_hints "$1" "$2" view
 }
 
 # Resolve the lead held task at delivery, keeping private history out of replay logs.
@@ -111,8 +134,8 @@ _rules_event() {
 # Uses the old/new task and state locals of _task_update_locked.
 _rules_prepare() {
   case "$from:$to" in
-    held:*|*:held|failed:todo|canceled:todo|failed:done|failed:verifying)
-      new="$(_rules_transition "$cur" "$new")" || return 1
+    held:*|*:held|failed:*|canceled:*)
+      new="$(_rules_transition "$cur" "$new" "$1")" || return 1
       if [ "$to" = held ]; then
         receipt="$(_rules_receipt "$new")"
         if [ -n "$receipt" ]; then to=todo; FACTORY_EVENT_NOTE="$receipt"; fi
@@ -122,7 +145,55 @@ _rules_prepare() {
 }
 
 _rules_transition() {
-  printf '%s\n%s\n' "$1" "$2" | _ft_jq -cs '.' | _rules transition
+  # Keep the terminal available for the independent person check under the lock.
+  _rules transition "${3:-}" 3<<<"[$1,$2]"
+}
+
+_rules_hold() {
+  local intent="$1"; shift
+  _task_cli_args "$@"; set -- ${_TASK_ARGV[@]+"${_TASK_ARGV[@]}"}
+  local tid="" reason="" until="" def="" risk="" dl="" ue=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --reason) _factory_optval "$1" $#; reason="$2"; shift 2 ;;
+      --until) _factory_optval "$1" $#; until="$2"; shift 2 ;;
+      --default) _factory_optval "$1" $#; def="$2"; shift 2 ;;
+      --risk) _factory_optval "$1" $#; risk="$2"; shift 2 ;;
+      -*) die "task hold: unknown option '$1'" ;;
+      *) tid="$1"; shift ;;
+    esac
+  done
+  [ "$intent" = initial ] || _task_id_ok "$tid" || die "task hold needs a task id."
+  [ -n "$reason" ] || die "task hold needs --reason \"<the question for the captain>\"."
+  case "$risk" in ''|reversible|safe|irreversible|paid|publish|money|delete|access|public) ;;
+    *) die "task hold: --risk must be reversible, irreversible, paid, money, delete, access, publish or public." ;; esac
+  if [ -n "$until" ]; then
+    if dl="$(_task_deadline "$until")"; then ue="${dl%% *}"; until="${dl#* }"
+    elif [ -n "$def" ]; then die "task hold: --until '$until' is not a time. Use +30m, +2h, +1d, or an ISO time like 2026-10-24T09:00Z."
+    fi
+  fi
+  if [ -n "$def" ] && [ "$ue" -eq 0 ]; then
+    die "task hold: --default needs --until, so the captain knows when the default kicks in (e.g. --until +2h)."
+  fi
+  local fields
+  fields="$(_ft_jq -cn --arg r "$reason" --arg u "$until" --argjson ue "$ue" --arg d "$def" --arg k "$risk" \
+    '{reason:$r, until:$u, until_epoch:$ue, default:$d, answer:"", risk:$k, learn:true}')" || return 1
+  if [ "$intent" = initial ]; then printf '%s\n' "$fields"; return 0; fi
+  FACTORY_EVENT_NOTE="$reason" _task_update "$_TASK_PLAN" "$tid" \
+    'if (.state == "todo" or .state == "failed" or .state == "verifying" or .state == "held") | not
+       then error("bad state") else .state = "held" | .hold = $fields end' --argjson fields "$fields" \
+    || die "$tid can be held only while it waits, is being checked, or has failed. If it is running, cancel it first."
+  local saved; saved="$(_task_get "$_TASK_PLAN" "$tid")" || return 1
+  [ "$(printf '%s' "$saved" | _ft_jq -r .state)" = held ] || return 0
+  if printf '%s' "$saved" | _ft_jq -e '.hold.person_only' >/dev/null; then risk="person only"; fi
+  printf '%s\n' "$tid is held for a decision ($reason).$(_rules_hints "$saved" "$_TASK_PLAN" | _ft_jq -r '.[][] | " " + .') Answer with: outsourcerer task release $tid --plan $_TASK_PLAN --answer \"...\""
+  if [ -n "$def" ]; then
+    case "$risk" in
+      ''|reversible|safe) echo "With no answer by $until, plan run goes ahead with the default: $def" ;;
+      *) echo "NOTE: risk=$risk. The plan run NEVER applies the default by itself; only your answer releases it." ;;
+    esac
+  fi
+  return 0
 }
 
 _rules_record_receipt() {
@@ -179,7 +250,7 @@ _task_cli_release() {
     agent) ;;
     *) die "task release: --by must be person or agent. Only the scheduler can use a default." ;;
   esac
-  FACTORY_EVENT_NOTE="$who answered: $answer" _task_update "$plan" "$tid" '
+  FACTORY_EVENT_NOTE="$who answered: $answer" _task_update "$plan" "$tid" "@release-$by" '
     if .state!="held" or .hold!=$h then error("hold changed")
     else .hold += $relay | .hold.answer=$a | .hold.answered_by=$by | .hold.defaulted=false | .hold.until_epoch=0
       | if $done then .state = "done" | .result=$a else .state = "todo" end end' \

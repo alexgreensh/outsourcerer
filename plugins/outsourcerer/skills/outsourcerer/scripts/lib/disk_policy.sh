@@ -696,6 +696,7 @@ _osrc_disk_monitor_tick() {
   local d free_kb launch pause crit resume counts n u items k _OSRC_DISK_HONOR_HOLD=0
   d="$(_osrc_disk_dir)"; _mkdir_private "$d" >/dev/null 2>&1
   if ! k="$(_osrc_disk_readings)"; then
+    _quiet_result=failed
     _osrc_disk_any_paused || return 0
     k="$(_osrc_disk_resume_all)"; _osrc_disk_episode new >/dev/null
     _osrc_disk_wake unreadable "disk policy cannot read free space for $OSRC_HOME (df -kP failed or printed no number); $k paused lane(s) resumed so nothing stays frozen, and launches are refused until it reads. Check: df -kP $OSRC_HOME"
@@ -713,6 +714,7 @@ _osrc_disk_monitor_tick() {
     _osrc_disk_episode_end; return 0
   fi
   [ "$free_kb" -ge "$pause" ] && return 0      # between pause and resume: hold, add nothing
+  _quiet_result="found 1"
   _osrc_disk_episode new >/dev/null
   [ "$free_kb" -ge "$crit" ] && _OSRC_DISK_HONOR_HOLD=1   # owner ran `disk resume`: hold above critical
   if _osrc_disk_held; then counts="0 0"; else counts="$(_osrc_disk_pause_sweep)"; fi
@@ -834,7 +836,7 @@ _osrc_disk_monitor_loop() {
     fi
     dem="$(cat "$d/demand" 2>/dev/null)"; [ "$dem" = "$last" ] || { idle=0; last="$dem"; }
     if _osrc_disk_fleet_live; then idle=0; else idle=$((idle+1)); fi
-    _osrc_disk_monitor_tick
+    _quiet_timeout="$(_quiet_scan_limit)" _quiet_run disk "$poll" _osrc_disk_monitor_tick
     if [ "$idle" -ge "$maxidle" ]; then
       _osrc_disk_lock_release
       dem="$(cat "$d/demand" 2>/dev/null)"

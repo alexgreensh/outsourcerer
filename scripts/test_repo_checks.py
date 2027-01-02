@@ -75,6 +75,13 @@ class PublicTree(unittest.TestCase):
         ]
         self.assertEqual(check_public_tree.findings(paths), [])
 
+    def test_author_names_and_home_paths(self):
+        home = "/Users/" + "alex"
+        for line in ("Ask Al" + "ex first", home + "/Library", home + "greenshpun/x", "/home/" + "alex/x"):
+            self.assertTrue(check_public_tree.AUTHOR.search(line), line)
+        for line in ("Alex Greenshpun", "/Users/sam/Library", "https://alexgreenshpun.com"):
+            self.assertFalse(check_public_tree.AUTHOR.search(line), line)
+
 
 if __name__ == "__main__":
     unittest.main()

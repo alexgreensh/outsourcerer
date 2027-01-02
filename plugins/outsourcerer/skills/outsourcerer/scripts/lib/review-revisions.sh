@@ -118,6 +118,7 @@ _review_force_done() (
   fi
   _OSRC_FORCED_DONE=1 FACTORY_EVENT_NOTE="marked done by hand${result:+: $result}" _task_update "$plan" "$tid" \
     'if .state == "canceled" then error("canceled") else .state = "done"
+     | if .shape == "ship" then .evidence="" else . end
      | if $head != "" then .head_sha=$head else . end
      | if $r != "" then .result=$r else . end end' --arg r "$result" --arg head "$head" \
     || die "$tid could not be marked done (it was canceled meanwhile?). See: outsourcerer task show $tid --plan $plan"

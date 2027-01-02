@@ -172,7 +172,7 @@ w() { local _w; _w="$( cd "$WORK" && osrc_where "$1" )"; printf '%s\n' "${_w%%$'
 [ "$(w 'continue my work on the current branch')" = "cloud" ] \
   && ok "where: current-branch w/o unpushed -> cloud" || bad "where: current-branch misrouted"
 [ "$(w '')" = "local" ] && ok "where: empty brief -> local" || bad "where: empty brief not local"
-for brief in "Write release notes. The previous build crashed on my Mac." "Write release notes. The build failed twice, on my Mac." "Prepare Total Recall release notes. The old build failed on the user's Mac under /Users/alex/Library." \
+for brief in "Write release notes. The previous build crashed on my Mac." "Write release notes. The build failed twice, on my Mac." "Prepare Billing release notes. The old build failed on the user's Mac under /Users/sam/Library." \
              "Add a regression test for the error message mentioning localhost and SQLite."; do
   [ "$(w "$brief")" = cloud ] && ok "cloud: $brief" || bad "misrouted: $brief"
 done
@@ -615,8 +615,8 @@ grep -q 't-claude.READY' <<<"$sec" && ok "launch: pack carries READY contract" |
 [ "$(jq -r '.model // empty' "$OSRC_HOME/remote/t-claude.json" 2>/dev/null)" = sonnet-test ] \
   && ok "lane: model recorded at registration" || bad "lane: model not recorded"
 type _osrc_hub_lane_remote >/dev/null 2>&1 || . "$SCRIPT_DIR/../lib/hub.sh" >/dev/null 2>&1
-[ "$(_osrc_hub_lane_remote t-claude 2>/dev/null | jq -r '.model // empty')" = sonnet-test ] \
-  && ok "hover: cloud track names its model" || bad "hover: cloud track model missing: $(_osrc_hub_lane_remote t-claude 2>&1 | head -3)"
+[ "$(_osrc_hub_lane_remote t-claude 2>/dev/null | jq -r '.model // empty')" = 'requested sonnet-test' ] \
+  && ok "hover: cloud track names the model that was requested" || bad "hover: cloud track model missing: $(_osrc_hub_lane_remote t-claude 2>&1 | head -3)"
 { _t3b_pipe="$(jq -r '.session_ref // empty' "$OSRC_HOME/remote/t-claude.json" 2>/dev/null)" && grep -q 'claude.ai' <<<"$_t3b_pipe"; } \
   && ok "lane: session_ref captured from launch log" || bad "lane: session_ref missing"
 { _t3b_pipe="$(jq -r '.branch // empty' "$OSRC_HOME/remote/t-claude.json" 2>/dev/null)" && grep -qx 'cloud/t-claude' <<<"$_t3b_pipe"; } \

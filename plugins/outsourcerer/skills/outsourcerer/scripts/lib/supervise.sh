@@ -504,12 +504,11 @@ _sv_emit() { # <id> <now> <src> [owner]
   SVS_LK="${SV_HA:-$key}"; SVS_LT="$now"; _sv_state_write "$id"   # SV_HA: the event a not-landed stands for
 }
 
-# Observe every owned target of every orchestrator and log events. The heartbeat beacon calls this
-# each tick, so the log fills even while no supervise is running.
+# The heartbeat observes owned targets even without a running supervise.
 _sv_observe_all() { # [src]
-  local now d id o; now="$(_sv_now)"
+  local now d id o failed=0; now="$(_sv_now)"
   _osrc_limit_sweep
-  if [ "${1:-}" = beacon ]; then _osrc_sweep_tick >/dev/null 2>&1 || true; fi
+  if [ "${1:-}" = beacon ]; then _osrc_sweep_tick --no-loop >/dev/null 2>&1 || true; fi
   _pa_sweep "${1:-beacon}"   # started plans: restart a dead driver, report the ones no session owns
   [ -d "$OSRC_HOME/owners" ] || return 0
   for d in "$OSRC_HOME"/owners/*/; do
@@ -517,11 +516,12 @@ _sv_observe_all() { # [src]
     o="$(basename "$d")"
     [ "${1:-}" != watcher ] || ! _ws_foreign "$o" || continue   # lanes on a tmux server the watcher cannot see
     for id in $(ls -1 "$d" 2>/dev/null); do
-      _sv_observe_emit "$id" "$now" "${1:-beacon}" "$o"
+      _sv_observe_emit "$id" "$now" "${1:-beacon}" "$o" || failed=1
     done
   done
-  _sv_remote_poll "${1:-beacon}"
-  ! type _osrc_notify_drain >/dev/null 2>&1 || _osrc_notify_drain tick >/dev/null 2>&1   # what was held or failed to send
+  _sv_remote_poll "${1:-beacon}" || failed=1
+  ! type _osrc_notify_drain >/dev/null 2>&1 || _osrc_notify_drain tick >/dev/null 2>&1 || failed=1
+  return "$failed"
 }
 
 # Remote lanes print EVENT/NEXT pairs; distinguish done events for new branch heads.
@@ -679,6 +679,7 @@ _sv_bounded() { # <secs> <cmd...>
   local n p i=0; n=$(( $(_sv_num "$1" 60) * 10 )); shift
   "$@" & p=$!; _SV_BOUNDED="$p"
   while kill -0 "$p" 2>/dev/null; do
+    _sv_check_stop
     if [ "$i" -ge "$n" ]; then
       _sv_bounded_kill; wait "$p" 2>/dev/null; return 124   # the probe sits below a $(...): kill the whole tree
     fi
@@ -697,25 +698,6 @@ _sv_bounded_kill() {
 _sv_fail() { # <reason> <rearm>
   printf 'EVENT failed supervise %s %s\n' "$(_sv_now)" "$(printf '%s' "$1" | tr '\n' ' ' | cut -c1-200)"
   printf 'NEXT %s\n' "$2"
-}
-
-# supervise --stop: end the waiters recorded in <dir>. armed.<pid> and loop.<pid> name the outer
-# supervise process. Matching command-line text is never used: from inside an agent's shell it also
-# matches that shell and its parents. Each pid must still be an outsourcerer supervise process and
-# must not be this process or one of its parents. A stop.<pid> marker tells the waiter the signal
-# was a requested stop, so it exits cleanly instead of asking to be re-armed.
-_sv_stop_waiters() { # <dir>
-  local dir="$1" f pid n=0 anc=" " p="$$" seen=" "
-  while [ -n "$p" ] && [ "$p" -gt 1 ] 2>/dev/null; do anc="$anc$p "; p="$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ')"; done
-  for f in "$dir"/armed.* "$dir"/loop.*; do
-    [ -e "$f" ] || continue
-    pid="${f##*.}"; case "$pid" in ''|*[!0-9]*) continue ;; esac
-    case "$seen$anc" in *" $pid "*) continue ;; esac; seen="$seen$pid "
-    ps -o command= -p "$pid" 2>/dev/null | grep -q 'outsourcerer.* supervise' || continue
-    : > "$dir/stop.$pid"
-    if kill -TERM "$pid" 2>/dev/null; then n=$((n + 1)); else rm -f "$dir/stop.$pid"; fi
-  done
-  printf '[outsourcerer] supervise: stopped %s waiter(s) for %s\n' "$n" "${dir##*/}" >&2
 }
 
 cmd_supervise() {
@@ -763,9 +745,9 @@ $w" ;;
     return $?
   fi
   if [ "$_sv_stop" = 1 ]; then
-    if [ "$_sv_all" = 1 ]; then _sv_stop_waiters "$OSRC_HOME/supervise/@all"; return 0; fi
+    if [ "$_sv_all" = 1 ]; then _sv_stop_waiters "$OSRC_HOME/supervise/@all"; return $?; fi
     [ -n "$sid" ] || { _sv_fail "--stop needs a session (CLAUDE_CODE_SESSION_ID unset)" "$SCRIPT_PATH supervise --stop --session <your-session-id>"; return 2; }
-    _sv_stop_waiters "$OSRC_HOME/supervise/${_SV_SIDE_KEY:-$sid}"; return 0
+    _sv_stop_waiters "$OSRC_HOME/supervise/${_SV_SIDE_KEY:-$sid}"; return $?
   fi
   if [ -n "$unwatch" ]; then
     wid="$(_sv_watch_rm "$unwatch" "$sid")"; printf '[outsourcerer] supervise: stopped watching %s (%s)\n' "$unwatch" "$wid" >&2; return 0
@@ -795,25 +777,39 @@ $w" ;;
   # its output cannot disappear into that refresh's temporary file.
   local child="" signalled=0
   export OSRC_SUPERVISE_AUTO="$auto" OSRC_SUPERVISE_LOOP="$loop"
-  # Markers live under the waiter's own key: a side waiter (<sid>@from-<caller>) is found, and told
-  # its stop was requested, in that dir, where _sv_main arms and _sv_stop_waiters looks.
-  local wdir="$OSRC_HOME/supervise/${_SV_SIDE_KEY:-${sid:-@all}}"
-  w="$wdir/loop.$$"; [ "$loop" = 0 ] || { mkdir -p "${w%/*}" && printf '%s\n' ${ids:-'*'} > "$w" && touch -t 200001010000 "$w"; } || { _sv_fail "cannot write the loop marker" "$rearm"; return 2; }
-  local stopmark="$wdir/stop.$$"; rm -f "$stopmark"   # a reused pid never inherits an old stop
-  trap 'if [ "$signalled" = 0 ]; then if [ -e "$stopmark" ]; then signalled=3; rm -f "$stopmark"; printf "[outsourcerer] supervise: stopped by supervise --stop\\n" >&2; else signalled=1; _sv_fail "killed by a signal" "$rearm"; fi; fi; kill -TERM "$child" 2>/dev/null' TERM INT HUP
-  while [ "$signalled" = 0 ]; do
+  local wdir="$OSRC_HOME/supervise/$(_sv_waiter_key "$sid" "${ids# }")" ticket="" stopmark="" born
+  mkdir -p "$wdir" || { _sv_fail "cannot create waiter directory" "$rearm"; return 2; }
+  # Clear debris from an uncatchable death before publishing this incarnation.
+  rm -f "$wdir/armed.$$" "$wdir/loop.$$" "$wdir/stop.$$" "$wdir/ready.$$".* "$wdir/stop.ready.$$".*
+  born="$(_sv_birth "$$")" || born=""   # Git Bash ps may lack -o
+  ticket="$(mktemp "$wdir/ready.$$.XXXXXXXX")" || { _sv_fail "cannot arm stop" "$rearm"; return 2; }
+  stopmark="$wdir/stop.${ticket##*/}"
+  printf '%s\n' "$born" > "$ticket" || { rm -f "$ticket"; _sv_fail "cannot arm stop" "$rearm"; return 2; }
+  trap '_sv_signal' TERM INT HUP
+  w="$wdir/loop.$$"
+  if [ "$loop" != 0 ] && ! { printf '%s\n' ${ids:-'*'} > "$wdir/.loop.$$" && touch -t 200001010000 "$wdir/.loop.$$" && mv "$wdir/.loop.$$" "$w"; }; then
+    rm -f "$ticket" "$wdir/.loop.$$"
+    _sv_fail "cannot write the loop marker" "$rearm"; return 2
+  fi
+  while [ "$signalled" = 0 ] && [ ! -f "$stopmark" ]; do
     ( _sv_main "$sid" "$once" $ids ) & child=$!
     [ "$signalled" = 0 ] || kill -TERM "$child" 2>/dev/null   # a signal that landed just before the fork
     while :; do
       wait "$child"; rc=$?
       kill -0 "$child" 2>/dev/null || break
     done
-    [ "$rc" = 20 ] || break; rc=0   # --loop: only after a delivered batch, never on done all, superseded (ping-pong) or error
+    child=""
+    [ "$rc" = 20 ] || break; rc=0   # --loop: re-arm only after a delivered batch
   done
-  trap - TERM INT HUP
-  [ "$loop" = 0 ] || rm -f "$wdir/loop.$$"
-  [ "$signalled" != 1 ] || return 2
-  [ "$signalled" != 3 ] || return 0
+  rm -f "$w" "$wdir/armed.$$" "$ticket"
+  if [ -f "$stopmark" ]; then
+    trap '' TERM INT HUP
+    printf '[outsourcerer] supervise: stopped by supervise --stop\n' >&2
+    touch "$stopmark" && mv "$stopmark" "$wdir/done.${ticket##*/}"
+    return 0
+  fi
+  [ "$signalled" != 0 ] || trap 'trap "" TERM INT HUP; _sv_fail "killed by a signal" "$SCRIPT_PATH supervise"; exit 2' TERM INT HUP
+  [ "$signalled" = 0 ] || return 2
   case "$rc" in
     0) return 0 ;;
     1) [ "$once" = 1 ] && return 1; _sv_fail "internal error (rc 1)" "$rearm"; return 2 ;;
@@ -829,10 +825,11 @@ _sv_main() { # <sid> <once> [ids...]
   local scope="${scope:-${sid:+ --session $sid}}" fowner gen cgen starts older="" real f armed ledger drc newer head rc
   key="$(_sv_waiter_key "$sid" "$explicit")"
   dir="$OSRC_HOME/supervise/$key"; mkdir -p "$dir" "$(_sv_lanes)" || exit 1
-  ledger="$dir/delivered"   # per orchestrator key: sid-less explicit-id runs get their own
-  armed="$dir/armed.$$"; _SV_HELD=""; _SV_MAIN_DIR="$dir"
+  ledger="$dir/delivered"; armed="$dir/armed.$$"; _SV_HELD=""; _SV_MAIN_DIR="$dir"
   trap '_sv_bounded_kill; _sv_main_exit' EXIT   # removes the armed/arm-seq files and releases every lock this run holds
   trap 'exit 10' TERM INT HUP
+  [ "${signalled:-0}" = 0 ] || exit 10   # inherited ignored TERM just before fork
+  _sv_check_stop
   printf '%s\n' "${explicit:-*}" | tr ' ' '\n' | grep . > "$armed"
   [ "$key" = "${_SV_SIDE_KEY:-}" ] && [ ! -f "$dir/cursor" ] && cp "$OSRC_HOME/supervise/$sid/cursor" "$dir/cursor" 2>/dev/null
   [ "$once" = 1 ] || _sv_arm_seq "$dir" || exit 1   # a one-shot look never outranks the standing waiter
@@ -851,6 +848,7 @@ _sv_main() { # <sid> <once> [ids...]
   fi
   while :; do
     now="$(_sv_now)"
+    _sv_check_stop
     if newer="$(_sv_superseded "$dir")"; then _sv_superseded_exit "$newer"; fi
     # The parent (cmd_supervise, pid $$) died without forwarding a signal (SIGKILL, an uncaught
     # SIGALRM): an orphan worker would poll on as a ghost waiter, covering the stop guard and holding
@@ -860,7 +858,7 @@ _sv_main() { # <sid> <once> [ids...]
     # Check every poll, before slow refreshes. Side watchers and --all never consume a person's answer.
     asking=0
     if [ -n "$sid" ] && [ "$key" = "$sid" ] && declare -F _osrc_answer_deliver >/dev/null &&
-        { [ -f "$OSRC_HOME/hub/decisions/$sid.json" ] || [ -f "$OSRC_HOME/hub/projects/$sid.json" ]; }; then
+        { [ -f "$OSRC_HOME/hub/decisions/$sid.json" ] || [ -f "$OSRC_HOME/hub/projects/$sid.json" ] || _osrc_choices_pending; }; then
       _SV_DIR="$dir" _sv_deliver "$ledger" "$sid" answers; drc=$?
       case "$drc" in
         0) [ "${OSRC_SUPERVISE_LOOP:-0}" = 0 ] || { touch "$dir/loop.$$"; exit 20; }
@@ -869,13 +867,14 @@ _sv_main() { # <sid> <once> [ids...]
         1) ;;
         2|4) asking=1 ;;  # Busy ledger or unanswered question. Stay armed even with no lanes.
         3) _sv_superseded_exit "$(_sv_superseded "$dir")" ;;
-        *) asking=1   # A damaged answer or a missing python3 must never end the watch on the lanes.
+        *) [ "$drc" = 6 ] || asking=1   # A damaged answer or a missing python3 must never end the watch on the lanes.
            [ -n "$ansbad" ] || printf '[outsourcerer] supervise: some saved answers cannot be read; still watching. See: %s hub waiting\n' "$SCRIPT_PATH" >&2
            ansbad=1 ;;
       esac
     fi
     # The refresh probes agent CLIs; bounded so a hung probe cannot starve the observe loop below.
     _sv_bounded "$(_sv_num "${OSRC_SUPERVISE_TICK_TIMEOUT:-}" 120)" _sv_tick "$dir" "$now"; rc=$?
+    _sv_check_stop
     if [ "$rc" = 124 ]; then
       printf '%s\n' "$now" > "$dir/tick.time"   # retry after the normal interval, not every poll
       printf '[outsourcerer] supervise: project and limits refresh timed out; watching on\n' >&2
@@ -889,7 +888,8 @@ _sv_main() { # <sid> <once> [ids...]
     else targets="$(ls -1 "$OSRC_HOME/owners/$sid" 2>/dev/null | tr '\n' ' ')"; fi
     out="$asking"; pend=0; drops=""; idle_list=""; stopped_list=""
     for id in $targets; do
-      _sv_observe_emit "$id" "$now" supervise "$sid" || { SV_DROP=0; SV_OUT=1; SV_PEND=1; }
+      _sv_check_stop
+      _sv_observe_emit "$id" "$now" supervise "$sid" || { printf '[outsourcerer] supervise: observation failed for %s\n' "$id" >&2; SV_DROP=0; SV_OUT=1; SV_PEND=1; }
       [ "$SV_K" != done ] || [ "${_sv_all:-0}" = 1 ] || _sv_owed_add "$id" "$now"   # owed by the job's own state, whoever logged it and when
       [ "$SV_OUT" = 1 ] && out=1
       [ "$SV_PEND" = 1 ] && pend=1
@@ -901,6 +901,7 @@ _sv_main() { # <sid> <once> [ids...]
         drops="$drops $id"
       fi
     done
+    _sv_check_stop
     _sv_remote_poll supervise
     ! type _osrc_notify_drain >/dev/null 2>&1 || _osrc_notify_drain tick >/dev/null 2>&1   # what was held or failed to send
     [ -z "$sid" ] || [ "${_sv_all:-0}" = 1 ] || _sv_underused "$sid" "$now"   # EVENT underused (lib/underused.sh)
@@ -914,12 +915,14 @@ $(_sv_read_range "$f.1" "$cursor" - "$tj" "$sid" "$starts")"
     fi
     size="$(wc -c 2>/dev/null < "$f" | tr -d ' ')"; size="$(_sv_num "$size" 0)"
     [ "$cursor" -le "$size" ] || cursor=0
+    _sv_check_stop
     if [ -e "$dir/replay" ]; then cursor=0; printf '0 %s\n' "$gen" > "$dir/cursor" && rm -f "$dir/replay"; fi   # adopted lanes: their events may predate the cursor
     new="$(printf '%s\n%s' "$older" "$(_sv_read_range "$f" "$cursor" "$size" "$tj" "$sid" "$starts")" | grep .)"
     new="$(_sv_ledger_filter "$ledger" "$(_sv_latest_done "$new")")"   # rows another supervise for this orchestrator already printed
     ! type _sv_rows_live >/dev/null 2>&1 || new="$(_sv_rows_live "$new")"   # stopped sessions, answered menus
     case ",${OSRC_SUPERVISE_AUTO:-}," in *,done,*) new="$(_sv_auto_filter "$new" "$dir")" ;; esac
     real="$(printf '%s\n' "$new" | awk -F '\t' '$3 != "approved" && $3 != "nudged"' | grep .)"
+    _sv_check_stop
     [ -n "$real" ] || { first=""; _sv_drop_owned "$sid" $drops; }   # another waiter may have delivered the batch
     if [ -n "$real" ]; then
       [ -n "$first" ] || first="$now"
@@ -943,6 +946,7 @@ $(_sv_read_range "$f.1" "$cursor" - "$tj" "$sid" "$starts")"
       nl="$(printf '%s' "$targets" | wc -w | tr -d ' ')"
       head="$(printf 'EVENT done all %s no owned live work (%s target(s) settled%s%s)\nNEXT %s fleet ls' "$now" "$nl" "${idle_list:+; idle:$idle_list}" "${stopped_list:+; stopped:$stopped_list}" "$SCRIPT_PATH")"
       drc=1; [ -z "$new" ] || { _SV_DIR="$dir" _SV_HEAD="$head" _sv_deliver "$ledger" "$new" all; drc=$?; }
+      _sv_check_stop
       case "$drc" in
         0|1) [ "$drc" = 0 ] || printf '%s\n' "$head" || exit 4
              _sv_approval_summary "$new"; printf '%s %s\n' "$size" "$gen" > "$dir/cursor"; exit 0 ;;
@@ -958,12 +962,11 @@ $(_sv_read_range "$f.1" "$cursor" - "$tj" "$sid" "$starts")"
       exit 0
     fi
     if [ -n "$first" ]; then
-      nl=$(( settle - (now - first) )); [ "$nl" -lt 1 ] && nl=1; [ "$nl" -gt "$poll" ] && nl="$poll"; sleep "$nl"
-    else sleep "$poll"; fi
+      nl=$(( settle - (now - first) )); [ "$nl" -lt 1 ] && nl=1; [ "$nl" -gt "$poll" ] && nl="$poll"; _sv_wait_poll "$nl"
+    else _sv_wait_poll "$poll"; fi
   done
 }
 
-# ---- small session fixes -----------------------------------------------------------------------
 # `claude-sonnet-5-5` and the alias `sonnet` are the same model; string equality called it drift.
 _osrc_model_canon() { # <model> -> lowercase id; a Claude family alias maps to its family
   local m; m="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | sed -E 's/\[1m\]$//')"

@@ -57,6 +57,10 @@ case "$out" in *"abort instead of drifting"*) bad "promises an abort it cannot d
 case "$out" in *"restored"*) bad "post-hoc verifier claims a live restore" ;;
   *) ok "post-hoc verifier remains advisory" ;; esac
 
+out="$(_cc_verify_model opus '{"modelUsage":{"claude-opus-4-8[1m]":{},"claude-haiku-4-5":{}}}' 2>&1)"
+case "$out" in *"MODEL DRIFT"*"haiku"*) ok "bracket suffix preserves other billed models" ;;
+  *) bad "bracketed model hid drift: $out" ;; esac
+
 # --- wrong model entirely -------------------------------------------------------------------------
 printf '{"modelUsage":{"claude-opus-4-8":{"outputTokens":900}}}\n' > "$TMP/wrong.json"
 out="$(_cc_verify_model fable "$TMP/wrong.json" 2>&1)"

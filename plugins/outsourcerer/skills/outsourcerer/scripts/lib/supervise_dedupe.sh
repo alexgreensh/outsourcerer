@@ -243,12 +243,14 @@ _sv_ledger_add() { # <ledger> <rows>: record row ids, prune entries older than 2
 #   rc 0 printed | 1 nothing left to print (delivered elsewhere) | 2 ledger lock busy: printed
 #   nothing, the caller must keep its cursor | 3 superseded | 4 delivery failed, keep cursor
 _sv_deliver() { # <ledger> <rows> <batch|all>
+  _sv_check_stop
   local l="$1.lock" rows i=0 rc=0
   mkdir -p "${1%/*}" 2>/dev/null
   until _sv_lock_try "$l" "$(_sv_num "${OSRC_SUPERVISE_LEDGER_STALE:-}" 30)"; do i=$((i + 1)); [ "$i" -lt 50 ] || return 2; sleep 0.1; done
   if [ -n "${_SV_DIR:-}" ] && _sv_superseded "$_SV_DIR" >/dev/null; then _sv_lock_rel "$l"; return 3; fi
   # The answer file is its own permanent receipt. Don't replay private words through the shared log.
   if [ "$3" = answers ]; then
+    _sv_check_stop
     _osrc_answer_deliver "$2" || rc=$?
     _sv_lock_rel "$l"
     return "$rc"
@@ -258,6 +260,7 @@ _sv_deliver() { # <ledger> <rows> <batch|all>
   if [ -z "$rows" ] || { [ "$3" = batch ] && [ -z "$(printf '%s\n' "$rows" | awk -F '\t' 'NF && $3 != "approved"')" ]; }; then
     _sv_lock_rel "$l"; return 1
   fi
+  _sv_check_stop
   _sv_print_rows "$rows" "$3" && _sv_ledger_add "$1" "$rows" || rc=4
   _sv_lock_rel "$l"
   return "$rc"
@@ -279,4 +282,118 @@ _sv_print_rows() {
     fi
     printf 'EVENT %s %s %s %s\nNEXT %s\n' "$kind" "$tgt" "$ts" "$detail" "$next" || return 1
   done <<< "$rows"
+}
+
+_sv_check_stop() { [ ! -f "${stopmark:-}" ] || exit 0; }
+
+_sv_birth() { TZ=UTC _pid_start_identity "$1"; }
+
+# Older tickets contain the space-padded day printed by ps.
+_sv_ticket_birth() {
+  local value
+  IFS= read -r value < "$1" || return 1
+  printf '%s\n' "$value" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//;s/[[:space:]][[:space:]]*/ /g'
+}
+
+# Withdraw before reporting a stray signal. If rename won, let the worker
+# finish cleanup without interrupting a delivery already in progress.
+_sv_signal() {
+  trap '' TERM INT HUP
+  rm -f "$ticket"
+  [ ! -f "$stopmark" ] || return 0
+  signalled=1
+  _sv_fail "killed by a signal" "$rearm"
+  [ -z "$child" ] || kill -TERM "$child" 2>/dev/null
+}
+
+# Stop competes with retirement for the same directory entry. On one filesystem
+# rename and unlink cannot both win. A delayed stopper never signals a PID or
+# writes to a later waiter's ticket, even across --loop batches.
+_sv_stop_waiters() {
+  local dir="$1" ticket pid n=0 anc=" " p="$$" birth actual i marker known=" " pending=0 rc=0
+  # A timed-out or interrupted stopper may never collect its acknowledgment.
+  if [ -d "$dir" ]; then
+    find "$dir" -maxdepth 1 -name 'done.ready.*.*' -type f -mmin +1 -exec rm -f {} + 2>/dev/null
+  fi
+  while [ -n "$p" ] && [ "$p" -gt 1 ] 2>/dev/null; do anc="$anc$p "; p="$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ')"; done
+  # Scan claimed tickets separately after ready ones. A concurrent rename
+  # can win even between our read and mv, or during glob expansion.
+  for ticket in "$dir"/ready.*.*; do
+    [ -f "$ticket" ] || continue
+    pid="${ticket##*/ready.}"; pid="${pid%%.*}"
+    case "$pid" in ''|*[!0-9]*) continue ;; esac
+    case "$anc" in *" $pid "*) continue ;; esac
+    actual="$(_sv_birth "$pid")" || actual=""
+    birth="$(_sv_ticket_birth "$ticket" 2>/dev/null)" || continue
+    if [ -z "$actual" ] || [ -z "$birth" ]; then
+      if kill -0 "$pid" 2>/dev/null; then
+        printf '[outsourcerer] supervise: waiter %s still running, cannot verify identity\n' "$pid" >&2
+        known="$known$pid "; pending=1
+      else rm -f "$ticket"; fi
+      continue
+    fi
+    if [ "$actual" != "$birth" ]; then rm -f "$ticket"; continue; fi
+    [ -f "$dir/armed.$pid" ] || [ -f "$dir/loop.$pid" ] || continue
+    if ! ps -o command= -p "$pid" 2>/dev/null | grep -q 'outsourcerer.* supervise'; then
+      printf '[outsourcerer] supervise: waiter %s cannot verify identity\n' "$pid" >&2
+      pending=1; continue
+    fi
+    mv "$ticket" "$dir/stop.${ticket##*/}" 2>/dev/null || continue
+    known="$known$pid "
+    i=0
+    while [ ! -f "$dir/done.${ticket##*/}" ] && [ "$i" -lt 100 ]; do
+      sleep .1; i=$((i + 1))
+    done
+    if [ -f "$dir/done.${ticket##*/}" ]; then
+      rm -f "$dir/done.${ticket##*/}"; n=$((n + 1))
+    else
+      printf '[outsourcerer] supervise: waiter %s has not confirmed stop\n' "$pid" >&2
+      pending=1
+    fi
+  done
+  for ticket in "$dir"/stop.ready.*.*; do
+    [ -f "$ticket" ] || continue
+    pid="${ticket##*/stop.ready.}"; pid="${pid%%.*}"
+    case "$pid" in ''|*[!0-9]*) continue ;; esac
+    case "$anc$known" in *" $pid "*) continue ;; esac
+    kill -0 "$pid" 2>/dev/null || { rm -f "$ticket"; continue; }
+    actual="$(_sv_birth "$pid")" || actual=""
+    birth="$(_sv_ticket_birth "$ticket" 2>/dev/null)" || continue
+    if [ -z "$actual" ] || [ -z "$birth" ]; then
+      printf '[outsourcerer] supervise: waiter %s has not confirmed stop, cannot verify identity\n' "$pid" >&2
+    elif [ "$actual" != "$birth" ]; then
+      rm -f "$ticket"; continue
+    else
+      printf '[outsourcerer] supervise: waiter %s has not confirmed stop\n' "$pid" >&2
+    fi
+    known="$known$pid "; pending=1
+  done
+  for marker in "$dir"/armed.* "$dir"/loop.*; do
+    [ -f "$marker" ] || continue
+    pid="${marker##*.}"
+    case "$pid" in ''|*[!0-9]*) continue ;; esac
+    case "$anc$known" in *" $pid "*) continue ;; esac
+    ps -o command= -p "$pid" 2>/dev/null | grep -q 'outsourcerer.* supervise' || continue
+    for ticket in "$dir/ready.$pid".* "$dir/stop.ready.$pid".*; do
+      [ ! -f "$ticket" ] || continue 2
+    done
+    [ -f "$marker" ] || continue
+    known="$known$pid "; rc=1
+    printf '[outsourcerer] supervise: waiter %s still running without a stop ticket (older version). Arm supervise again for this session to replace it.\n' "$pid" >&2
+  done
+  # A waiter still running is not a stop. Callers must see that in the exit code.
+  [ "$pending" = 0 ] || rc=1
+  [ "$pending" = 0 ] || [ "$n" -gt 0 ] || return "$rc"
+  printf '[outsourcerer] supervise: stopped %s waiter(s) for %s\n' "$n" "${dir##*/}" >&2
+  return "$rc"
+}
+
+# Keep the configured poll interval but notice a stop during long sleeps.
+_sv_wait_poll() {
+  local left=$1
+  while [ "$left" -gt 0 ]; do
+    _sv_check_stop
+    sleep 1
+    left=$((left - 1))
+  done
 }

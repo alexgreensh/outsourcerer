@@ -125,7 +125,22 @@ if have jq; then
   sids="$(cat "$OSRC_HOME"/outcomes-*.jsonl | jq -r 'select(.task_class=="session") | .run_id')"
   [ -n "$sids" ] && grep -qv '^sess-[0-9]*$' <<<"$sids" \
     && bad "session run_id carries text beyond a cksum" || ok "session run_id is a cksum (no name text)"
+
 else echo "SKIP: session rows (jq absent)"; fi
+
+early=20261228-000004-aaaaaaaaaaaa
+mkdir -p "$OSRC_JOBS/$early"
+echo "done" > "$OSRC_JOBS/$early/status"
+printf '{"id":"%s","lane":"cc","actual_model":"actual"}\n' "$early" > "$OSRC_JOBS/$early/meta.json"
+echo '{"head_sha":"h4"}' > "$OSRC_JOBS/$early/worktree.json"
+_verdict_job "$early" 1 h4 "" 1
+expect "route metadata alone leaves the check pending" "$(cat "$OSRC_JOBS/$early/.verdict-pending" 2>/dev/null)" "failed h4 test_failure"
+OSRC_TASK_CLASS=fix _record_job_outcome "$early" "$OSRC_JOBS/$early" 0 cx actual
+expect "finish flushes verdict without another check" "$(cat "$OSRC_JOBS/$early/verdict" 2>/dev/null)" "failed h4"
+_verdict_job "$early" 1 h4 "" 1
+expect "early failure survives job finish and polling" "$(cat "$OSRC_HOME"/outcomes-*.jsonl | jq -r --arg id "$early" 'select(.run_id==$id)|.outcome' | paste -sd , -)" "completed_unverified,failed"
+
+expect "finish credits the final lane, class and repo" "$(_verdict_rows "$early" | jq -r 'select(.outcome=="failed") | [.lane,.task_class,.repo_key] | join("|")')" "cx|fix|$(_repo_key)"
 
 echo "== $pass passed, $fail failed =="
 [ "$fail" -eq 0 ]

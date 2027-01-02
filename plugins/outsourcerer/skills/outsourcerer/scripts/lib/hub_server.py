@@ -4,7 +4,7 @@
 Loopback only (127.0.0.1), Python 3 standard library only. GET / and
 /assets/* are public static content (no data); every API route takes the
 X-Hub-Token header.
-Endpoints: GET / , GET /api/projects, GET /api/answers, POST /api/answers, POST /api/cards,
+Endpoints: GET / , GET /api/projects, GET and POST /api/answers and /api/choices, POST /api/cards,
 POST /api/refresh, POST /api/projects/<id>/status (Mark done / Move back). Re-exports every REFRESH_SECS seconds in a background
 thread, but only while a page has polled within IDLE_SECS and only when
 state under OSRC_HOME actually changed (idle dashboards cost no CPU).
@@ -25,24 +25,15 @@ import threading
 import time
 import urllib.parse
 import webbrowser
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-import socketserver
+from http.server import BaseHTTPRequestHandler
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # -I omits the script directory
 from hub_cards import ANSWER_ID as ID_RE, Cards
 from hub_facts import facts, refusal
+from hub_choices import choices
+from hub_http import HubHTTPServer
+from quiet_jobs import Check, warning, hold_server
 sys.path.pop(0)
-
-
-class HubHTTPServer(ThreadingHTTPServer):
-    """ThreadingHTTPServer without the reverse-DNS lookup in server_bind. The stock bind calls
-    socket.getfqdn(host), which can hang for many seconds on a macOS CI runner before the URL is
-    printed (CI run 5: no URL after 24 s). The name is only used for logging; the bind address is it."""
-    def server_bind(self):
-        socketserver.TCPServer.server_bind(self)
-        host, port = self.server_address[:2]
-        self.server_name = host
-        self.server_port = port
 
 REFRESH_SECS = int(os.environ.get("OSRC_HUB_REFRESH_SECS") or 30)
 SNAP_EXPORT_SECS = int(os.environ.get("OSRC_HUB_SNAP_SECS") or 12)   # inside a poll, which the page drops after 15 s
@@ -55,6 +46,7 @@ _max = os.environ.get("OSRC_HUB_EXPORT_MAX") or ""   # the export's own hard lim
 EXPORT_SECS = (int(_max) if _max.isdigit() and int(_max) > 0 else 600) + 30
 LIMITS_SECS = max(5, int(os.environ.get("OSRC_HUB_LIMITS_SECS") or 15))
 ANSWER_MAX = 16384
+CHOICES_MAX = 256 * 1024  # One snapshot can carry many flags.
 # Directories whose mtimes count as "state changed" for the refresh loop.
 # Every tree the export reads must be here or a change under it never wakes
 # a re-export (autodetach and review are included).
@@ -88,6 +80,7 @@ class Hub:
     def __init__(self, osrc_home, engine, page_path, token):
         self.osrc_home = osrc_home
         self.cards = Cards(osrc_home)
+        self.choice_views = {}
         self.engine = engine
         self.page_path = page_path
         # Vendored assets (fonts, licences) live next to the page and are the
@@ -114,16 +107,10 @@ class Hub:
         self.last_state_mtime = -1.0
         self._scan = {}            # path -> mtime from the latest state_mtime walk
         self._prev_scan = {}       # the scan absorbed by the last export
-        # Set once the first export has finished (ok or not). main() prints the URL before that
-        # export runs (a slow export kept the URL back past the CI wait); data requests wait here.
         self.first_export = threading.Event()
         self.warming = False       # serving the last saved export while the startup export runs
         self.fresh_export = threading.Event()   # the startup export itself finished (warm start or not)
-        # CSP hashes for the page's inline <script> blocks, computed lazily so
-        # script-src can drop 'unsafe-inline'. The page file can be
-        # replaced under a running server (an upgrade), so the hash is never
-        # frozen at startup: GET / hashes the exact bytes it serves, other routes
-        # use a cache keyed by the page's (mtime, size).
+        # Cache CSP hashes by page identity so an upgrade invalidates them.
         self._hash_key = None
         self._hashes = []
         self.tab_seen = 0.0
@@ -415,30 +402,42 @@ class Hub:
         self._prev_scan = self._scan
         return data
 
+    def checked_export(self, check):
+        try:
+            self.run_export()
+            check.result = "found 1"
+        except ExportBusy as exc:
+            check.result = "skipped: export busy"
+            self.note_error(exc)
+
     def refresh_loop(self):
         while True:
-            self.record()   # a second hub that stopped may have taken this one's serve.json with it
-            try:
+            self.record()
+            with Check(self.osrc_home, "hub-refresh", REFRESH_SECS, EXPORT_SECS, self.note_error) as check:
                 # A slow export (a large fleet, a loaded machine) rests twice as long as it ran, 10 min at most.
                 rested = time.monotonic() - self.export_end >= min(600, 2 * self.export_took)
                 if time.time() - self.last_poll > IDLE_SECS:
+                    check.result = "skipped: idle"
                     self.busy_since = 0   # nobody watches: the next crowded spell is counted from its own start
                 elif rested and (self.state_mtime() != self.last_state_mtime or time.time() - self.cache_ts > REFRESH_SECS + 10):
-                    self.run_export()
-            except Exception as e:  # keep serving last good cache; surface the error
-                self.note_error(e)
+                    self.checked_export(check)
+                elif not rested:
+                    check.result = "skipped: resting"
+                else:
+                    check.result = "skipped: unchanged"
             time.sleep(REFRESH_SECS)
 
     def limits_loop(self):
-        # Plans move on their own clocks; a full export is too slow to carry them. While a tab is
-        # watching, re-read only the plans card and splice it into the served document.
         while True:
             time.sleep(LIMITS_SECS)
-            try:
+            # The next full export also carries plan limits.
+            with Check(self.osrc_home, "hub-limits", LIMITS_SECS, 60, lambda exc: None) as check:
                 if time.time() - self.last_poll > IDLE_SECS or not self.first_export.is_set():
+                    check.result = "skipped: idle or starting"
                     continue
                 # Never beside an export: one engine at a time. A running export carries the plans itself.
                 if not self.export_lock.acquire(blocking=False):
+                    check.result = "skipped: export running"
                     continue
                 try:
                     env = dict(os.environ, OSRC_HOME=self.osrc_home, OSRC_HUB_FAST="1")
@@ -447,16 +446,17 @@ class Hub:
                 finally:
                     self.export_lock.release()
                 if proc.returncode != 0:
+                    check.result = "failed"
                     continue
                 doc = json.loads(proc.stdout)
                 rows = doc.get("limits") if isinstance(doc, dict) else None
                 if not isinstance(rows, list):
+                    check.result = "failed"
                     continue
                 with self.lock:
                     if self.cache is not None and self.cache.get("limits") != rows:
                         self.cache = dict(self.cache, limits=rows)
-            except Exception:
-                pass   # the full export still carries the plans; this loop only makes them sooner
+                        check.result = f"found {len(rows)}" if rows else "nothing found"
 
     def note_error(self, e):
         """Record a failed export; returns what the page should say about it ("" for nothing)."""
@@ -823,6 +823,9 @@ def make_handler(hub):
                 if not hub.first_export.wait(timeout=STARTING_WAIT):
                     return self._send_json({"generated_at": int(time.time()), "projects": [], "starting": True})
                 payload, err = hub.projects_payload()
+                alert = warning(hub.osrc_home)
+                if alert:
+                    payload = dict(payload, background_warning=alert)
                 if err:   # the page reads both: "Not live: export failing since HH:MM"
                     payload = dict(payload, export_error=err, export_error_since=hub.export_error_at or int(time.time()))
                 if hub.warming:   # a restart serving the last run's export.json until its first export lands
@@ -830,6 +833,8 @@ def make_handler(hub):
                 self._send_json(payload)
             elif path == "/api/answers":
                 self._send_json(hub.answers())
+            elif path == "/api/choices":
+                self._send_json(*choices(hub))
             else:
                 self._send_json({"error": "not found"}, 404)
 
@@ -849,7 +854,9 @@ def make_handler(hub):
                 n = int(self.headers.get("Content-Length") or 0)
             except ValueError:
                 n = 0
-            if n < 0 or n > ANSWER_MAX:
+            if u.path == "/api/choices" and n > CHOICES_MAX:
+                return self._send_json({"error": "Reply too long. Shorten your notes and try again."}, 400)
+            if n < 0 or (u.path != "/api/choices" and n > ANSWER_MAX):
                 return self._send_json({"error": "bad body"}, 400)
             raw = self.rfile.read(n) if n > 0 else b""
             self._unread = "Transfer-Encoding" in self.headers
@@ -887,6 +894,8 @@ def make_handler(hub):
                     return self._send_json(hub.cards.change(body))
                 except (OSError, ValueError, KeyError, TypeError, AttributeError):
                     return self._send_json({"error": "Cannot update this question. Check it and try again."}, 400)
+            if u.path == "/api/choices":
+                return self._send_json(*choices(hub, review=True, body=body))
             if u.path == "/api/answers":
                 rec, err = hub.write_answer(body)
                 if err:
@@ -929,8 +938,6 @@ def main():
     if port != args.port:
         sys.stderr.write("[hub] port %d busy — serving on %d instead\n" % (args.port, port))
     url = "http://127.0.0.1:%d/?t=%s" % (port, urllib.parse.quote(token))
-    # Who serves this OSRC_HOME, so work starting can open the page once per hub process.
-    # engine+ver let `mc` spot a hub still running an older install's code and restart it.
     serve_json = os.path.join(args.osrc_home, "hub", "serve.json")
     eng_rp = os.path.realpath(args.engine)
     ver = ""
@@ -941,17 +948,19 @@ def main():
     except OSError:
         pass
     record = json.dumps({"pid": os.getpid(), "port": port, "started": int(time.time()), "engine": eng_rp, "ver": ver}) + "\n"
-    hub.record = lambda: os.path.exists(serve_json) or _write_small(serve_json, record)
-    _write_small(serve_json, record)
+    def publish():
+        _write_small(serve_json, record)
+        hub.lease = hold_server(serve_json)
+    hub.record = lambda: os.path.exists(serve_json) or publish()
+    publish()
     print("[outsourcerer] hub: %s" % url, flush=True)
 
-    # The URL is out first; the first export then runs in the background and the first
-    # /api/projects waits for it (projects_payload), so the first page load is still not empty.
     def first_then_loop():
         if hub.load_saved():
             hub.first_export.set()   # the saved copy answers at once; the fresh export replaces it
         try:
-            hub.run_export()
+            with Check(hub.osrc_home, "hub-refresh", REFRESH_SECS, EXPORT_SECS) as check:
+                hub.checked_export(check)
         except Exception as e:
             hub.note_error(e)
             sys.stderr.write("[hub] initial export failed (will retry): %s\n" % e)
@@ -975,6 +984,9 @@ def main():
         httpd.serve_forever()
     except KeyboardInterrupt:
         pass
+    finally:
+        if hub.lease:
+            hub.lease.close()
 
 
 if __name__ == "__main__":

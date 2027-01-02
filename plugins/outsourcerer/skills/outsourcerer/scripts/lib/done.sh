@@ -294,7 +294,7 @@ _osrc_done_check_spawn() { # <name> <cwd> <cmd> <spec> — caller holds <name>.c
   _osrc_guarded_mutex_acquire "$lock" || return 1
   current="$(cat "$lock/owner" 2>/dev/null)"
   if [ "$current" != "$token" ]; then _osrc_guarded_mutex_release "$lock"; return 1; fi
-  ( _osrc_done_check_run "$name" "$cwd" "$cmd" "$spec"
+  ( ! type _osrc_disk_close_fds >/dev/null 2>&1 || _osrc_disk_close_fds; _osrc_done_check_run "$name" "$cwd" "$cmd" "$spec"
     if _osrc_guarded_mutex_acquire "$lock"; then
       current="$(cat "$lock/owner" 2>/dev/null)"
       if [ "$current" = "$token" ]; then

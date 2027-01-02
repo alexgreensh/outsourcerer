@@ -30,6 +30,10 @@ cat > "$TMP/driver.sh" <<EOF
 OSRC_SOURCED=1 . "$SRC" >/dev/null 2>&1
 [ -f "$HERE/../factory-tasks.sh" ] && . "$HERE/../factory-tasks.sh"
 . "$LAND"
+interrupted_check() {
+  _factory_done_eval p "\$1" "" 'exit 124'
+  [ "\${_FG_CHECK_RC:-}" = 124 ]
+}
 if ! type _task_get >/dev/null 2>&1; then
   _plan_dir() { printf '%s/plans/%s' "\$OSRC_HOME" "\$1"; }
   _plan_resolve() { local p="\${1:-}"; [ -n "\$p" ] || p="\$(cat "\$OSRC_HOME/plans/current" 2>/dev/null)"; [ -n "\$p" ] || die "no plan"; printf '%s' "\$p"; }
@@ -68,6 +72,8 @@ mk_task() {
 wt_of() { echo "$REPO/.outsourcerer/worktrees/j-$1"; }
 commit_in() { # <tid> <file> <content>
   local w; w="$(wt_of "$1")"; printf '%s\n' "$3" > "$w/$2"; git -C "$w" add "$2"; git -C "$w" commit -qm "work $1 $2"
+  local receipt="$ST/jobs/j-$1/worktree.json"
+  jq --arg h "$(git -C "$w" rev-parse HEAD)" '.head_sha=$h | .ahead+=1' "$receipt" > "$receipt.new" && mv "$receipt.new" "$receipt"
 }
 tfield() { jq -r "$2" "$PD/tasks/$1.json"; }
 efield() { jq -r "$2" "$PD/tasks/$1/evidence.json" 2>/dev/null; }
@@ -180,13 +186,14 @@ no_land_wt && ok "land: no integration worktree left after a conflict" || bad "w
 grep -q '"land_conflict"' "$PD/events.jsonl" 2>/dev/null && ok "land: conflict recorded as a task event" || bad "conflict event missing"
 
 # ---------------- merged result breaks the check ----------------
-CHK='! { [ -f x.txt ] && [ -f y.txt ]; }'
+CHK='printf "test-output\033[31m\302\233\n"; ! { [ -f x.txt ] && [ -f y.txt ]; }'
 mk_task t11 ship "$CHK"
 drv _task_update p t11 '.state="done"' >/dev/null
 commit_in t11 x.txt x
 printf 'y\n' > "$REPO/y.txt"; git -C "$REPO" add y.txt; git -C "$REPO" commit -qm "main adds y"
 m="$(git -C "$REPO" rev-parse main)"
 out="$(drv cmd_land t11 2>&1)"; rc=$?
+case "$out" in *$'\033'*|*$'\302\233'*) bad "check output leaked controls" ;; *test-output*) ok "clean check output" ;; *) bad "missing check output" ;; esac
 [ "$rc" != 0 ] && grep -q 'check fails' <<<"$out" && [ "$(git -C "$REPO" rev-parse main)" = "$m" ] \
   && [ "$(tfield t11 .state)" = done ] && [ "$(tfield t11 .land_error)" = "merge breaks check" ] && [ "$(tfield t11 .land_error_at)" != null ] && [ "$(tfield t11 .landed)" != true ] \
   && [ "$(efield t11 .land.verdict)" = check_failed ] \
@@ -359,7 +366,8 @@ mkdir -p "$(wt_of t27)/deps"; : > "$(wt_of t27)/deps/ok"
 out="$(drv cmd_land t27 --dry-run 2>&1)"; rc=$?
 [ "$rc" != 0 ] && grep -q 'clean checkout' <<<"$out" && [ "$(tfield t27 .state)" = running ] \
   && ok "land (#9): a check needing untracked deps fails on the merged result with the clean-checkout hint" || bad "deps dry run (rc=$rc out=$out)"
-out="$(drv cmd_land t27 --dry-run --setup 'exit 3' 2>&1)"; rc=$?
+out="$(drv cmd_land t27 --dry-run --setup 'printf "setup-output\033[31m\302\233\n"; exit 3' 2>&1)"; rc=$?
+case "$out" in *$'\033'*|*$'\302\233'*) bad "setup output leaked controls" ;; *setup-output*) ok "clean setup output" ;; *) bad "missing setup output" ;; esac
 [ "$rc" != 0 ] && grep -q 'setup command failed (exit 3)' <<<"$out" && ok "land (#9): a failing --setup refuses with its exit code" || bad "setup fail (rc=$rc out=$out)"
 out="$(drv cmd_land t27 --setup 'mkdir -p deps && touch deps/ok' 2>&1)"; rc=$?
 [ "$rc" = 0 ] && [ "$(tfield t27 .landed)" = true ] && [ "$(efield t27 .land.setup.cmd)" = "mkdir -p deps && touch deps/ok" ] \
@@ -729,6 +737,23 @@ drv record_outcome completed_unverified "" "" j-t93 cx some-model code 123
 [ -z "$(vrow j-t93)" ] && ok "a dry-run land records nothing" || bad "dry-run land recorded '$(vrow j-t93)'"
 ( cd "$REPO" && drv cmd_land j-t93 --check true --into main ) >/dev/null 2>&1
 [ "$(vrow j-t93)" = "passed|cx|some-model|code" ] && ok "landing a job records its pass" || bad "land verdict: '$(vrow j-t93)'"
+
+for tid in t94 t95 t96; do
+  mk_task "$tid" ship 'grep -q good retry.txt'
+  w="$(wt_of "$tid")"
+  if [ "$tid" = t95 ]; then echo bad; else echo good; fi > "$w/retry.txt"
+  drv record_outcome completed_unverified "" "" "j-$tid" cx some-model code 123
+  # Stop after evaluation, before the driver can persist a blocked verdict.
+  drv interrupted_check "$tid" >/dev/null 2>&1 && [ -z "$(vrow "j-$tid")" ] || bad "$tid interrupted evaluation"
+  case "$tid" in
+    t94) expected="passed|cx|some-model|code"; check_rc=0 ;;
+    t95) expected="failed|cx|some-model|code"; check_rc=1 ;;
+    t96) expected=""; check_rc=0; git -C "$w" commit -qm outsider --allow-empty ;;
+  esac
+  drv _factory_done_check p "$tid" >/dev/null 2>&1
+  [ "$(efield "$tid" .check.rc)" = "$check_rc" ] && [ "$(vrow "j-$tid")" = "$expected" ] \
+    && ok "$tid retry credits only the harness commit" || bad "$tid retry verdict: '$(vrow "j-$tid")'"
+done
 
 lg_land; lg_retry; lg_reviews; lg_time
 

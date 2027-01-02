@@ -171,6 +171,76 @@ For the orchestrating agent: a decision you are allowed to make is not a hold. H
 escalations in SKILL.md (direction forks, real cash, irreversible outside actions) and for anything the
 user asked to sign off.
 
+## Worker choices
+
+Record a choice from the running job when someone could care about the alternative you
+rejected. Skip naming and formatting. Use `yes` only when you know how to undo it.
+
+```sh
+outsourcerer choice add --choice "Store dates in UTC" --rejected "Local time" --undo unsure --touches imports --why "Different time zones"
+outsourcerer choice list --since-review --json
+outsourcerer choice review --seen TOKEN --flag ID "Check old dates first"
+outsourcerer choice resolve ID
+```
+
+The returned ID confirms a request in the job’s private inbox. Local Codex jobs
+(native, OpenRouter and local agentic) get that directory in workspace-write mode.
+Keep `OSRC_HOME` outside the checkout, `/tmp` and `$TMPDIR` for these jobs.
+The nearest running job owns the folder. If several share it, process ancestry
+must identify one. Run from that job’s own folder if ownership is unclear.
+Other local workers use the same inbox if they can run the CLI and write there.
+Read-only lanes, remote workers without the local state directory, text-only lanes
+and standalone sessions without a running job cannot record choices.
+
+Each job can record 64 choices of up to 32 KiB each. On each watchdog poll the
+supervisor takes a private copy of published requests. It cannot detect a choice
+the worker never records or deletes or changes before that poll. Job completion,
+listing, review and landing claim again and scan for secrets. Dates reflect import time.
+
+Landing waits for a successful job before final import. A running worker keeps
+its unfinished `.writing-*` files. After a crash or exit, import sets them aside
+in the job’s `choice-incomplete` folder and warns you. Check the contents before
+landing. Only published requests count as choices.
+
+A refusal appears under blocking for the affected job. Reviewing the list cannot
+clear that error. Errors with an unknown project appear even with `--repo`.
+Restore broken resume and worktree owner links for the job being landed.
+Cleanup keeps earlier attempts with unread requests or an overflow marker.
+After import, their choices still count even if cleanup removes the job. Crew skips and
+preserves a blocked worker while integrating eligible workers.
+Find `choice-pending`, `choice-inbox`, `choice-incomplete` and `choices` under
+`~/.outsourcerer/jobs/<id>/` by default. Inspect the pending requests and inbox, repair the file under
+its original ID and list again. If `choice-overflow` exists, reconcile the excess
+requests before clearing that marker. Polling stops after the first overflow report.
+Check any `invalid-*` marker against the
+refused files before clearing it. Keep the job and task ID files for recovery.
+
+Repeat `--rejected` or `--touches` as needed. An optional `--commit` takes a full SHA.
+Keep each field within 500 characters and leave out secrets. Only the original running
+job can use `choice withdraw ID` on an open, reversible choice. It queues the
+request in the same inbox. The importer checks the author and state again.
+If someone already reviewed, flagged or resolved it, their answer stands.
+
+`choice list` includes history. Use `--repo PATH` to narrow it and `--since-review`
+for outstanding choices. Review covers the whole snapshot by default. Repeat
+`--answered ID` to review only one to eight distinct choices from that view.
+Repeat `--flag ID "words"` for each selected choice that needs a change. Later choices stay
+open. Refreshing the list does not expire an earlier page. If another reviewer
+changed its open choices, list again.
+
+Review and resolution require terminal confirmation or a registered orchestrator
+appending `--said "exact reply"` from a person. For `no` and `unsure`, even a flagged
+choice blocks landing until resolved. With `yes`, review can wait until after landing.
+If recorded IDs are missing from history, restore the matching `rules.sqlite` before
+retrying. The same check covers bare jobs, retries, recovery, force and PRs.
+Restore original files if the database or choice records are symbolic links.
+
+For personal approvals, use a terminal outside jobs, managed lanes and delegates.
+This includes reviewing choices, changing rules, opening a hub door and releasing
+a hold as a person. Inside tmux, someone must be attached to that session, and not
+from a job. Inside screen, approvals are refused because it cannot show who is attached. A worker without a sandbox has your user rights. The terminal
+check guards against mistakes. Only isolation can restrict what that worker can do.
+
 ## The merge gate (`land`)
 
 ```

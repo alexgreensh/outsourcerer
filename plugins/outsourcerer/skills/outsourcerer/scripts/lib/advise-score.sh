@@ -346,7 +346,7 @@ $(_adv_bench_slug_rows "$_pool")
   while IFS= read -r _f; do [ -n "$_f" ] && _of+=("$_f"); done < <(_outcomes_files)
   if [ "${#_of[@]}" -gt 0 ] && have jq; then
     _par_hist="$_par_root/.par-hist.$$"
-    ( _history_fold "$category" "$_rk" "${_of[@]}" >"$_par_hist" 2>/dev/null ) & _p_hist=$!
+    ( _history_fold "$category" "$_rk" --advice "${_of[@]}" >"$_par_hist" 2>/dev/null ) & _p_hist=$!
   fi
   [ -z "${_ADV_PROF:-}" ] || _prof_mark history
 
@@ -771,11 +771,27 @@ $(_adv_bench_slug_rows "$_pool")
 
   # Recompute the recommended model's history for the human/json explanation (raw + effective).
   # Pulled from the same _hist_rows map the scorer folded — one fold, no per-candidate re-query.
-  local _rh rec_mult rec_neff rec_peff rec_scope _rhrest
-  _rh="$(_history_pick "${_hist_rows:-}" "$rec_lane" "$rec_resolved")"
-  rec_mult="${_rh%%|*}"; _rhrest="${_rh#*|}"; rec_neff="${_rhrest%%|*}"; _rhrest="${_rhrest#*|}"; rec_peff="${_rhrest%%|*}"; rec_scope="${_rh##*|}"
+  local _rh rec_mult rec_neff rec_peff rec_scope verified passed minimum provider_errors
+  _rh="$(_history_pick "${_hist_rows:-}" "$pick_lane" "$rec_resolved" --details)"
+  IFS='|' read -r rec_mult rec_neff rec_peff rec_scope verified passed minimum provider_errors <<<"$_rh"
+  # Quality belongs to the ranked row. Only the destination's outages matter after routing.
+  if [ "$rec_lane" != "$pick_lane" ]; then
+    _rh="$(_history_pick "${_hist_rows:-}" "$rec_lane" "$rec_resolved" --details)"
+    provider_errors="${_rh##*|}"
+  fi
   case "$rec_mult" in ''|*[!0-9.]*) rec_mult="1.00" ;; esac
   local rec_pct; rec_pct="$(awk -v m="$rec_mult" 'BEGIN{printf "%+.0f", (m-1)*100}')"
+  local history_note subject="the $pick_lane lane" area="across all repos"
+  case "$rec_scope" in repo*) area="in this repo" ;; esac
+  case "$rec_scope" in
+    *"this model"*) subject="this model"
+      [ "$pick_lane" = "$rec_lane" ] || subject="$subject on $pick_lane" ;;
+  esac
+  if [ "$verified" -lt "$minimum" ]; then
+    history_note="Too little history to count ($verified verified, $minimum needed)."
+  else
+    history_note="$rec_pct% to quality for $subject $area ($verified verified, $passed passed)."
+  fi
   # Ranked fallback shortlist: the SAME preference order the recommendation uses, as an ordered list so
   # a caller can retry the next candidate when the top pick hits a transport failure (rate limit / 5xx /
   # timeout). Rank groups mirror the picker (_OSRC_SHORTLIST_AWK) and the picked row
@@ -805,6 +821,7 @@ $(_adv_bench_slug_rows "$_pool")
       --arg rec_tier "$rec_tier" --arg effort "$selection_effort" --arg difficulty "$difficulty" \
       --arg rec_reason "$rec_reason" --arg has_bench "$has_bench" --argjson bench_count "$bench_count" --argjson total_count "$total_count" \
       --arg hmult "$rec_mult" --arg hneff "$rec_neff" --arg hpeff "$rec_peff" --arg hscope "$rec_scope" \
+      --arg note "$history_note" --arg pick_lane "$pick_lane" --argjson verified "$verified" --argjson passed "$passed" --argjson errors "$provider_errors" \
       --arg conserve "$conserve_notes" --arg limit_gate "$_limit_notes" \
       --arg bench_asof "$_bench_asof" --argjson bench_stale "$_bstale_json" \
       --argjson shortlist "$shortlist_json" \
@@ -824,7 +841,9 @@ $(_adv_bench_slug_rows "$_pool")
         benchmark_as_of:(if $bench_asof=="" then null else $bench_asof end),
         benchmark_coverage:((($bench_count|tostring) + "/" + ($total_count|tostring))),
         history:{multiplier:($hmult|tonumber? // 1.0), effective_samples:($hneff|tonumber? // 0),
-                 passed_effective:($hpeff|tonumber? // 0), scope:$hscope}}'
+                 passed_effective:($hpeff|tonumber? // 0), scope:$hscope,
+                 lane:$pick_lane, verified:$verified, passed:$passed, explanation:$note},
+        availability:{lane:$rec_lane, provider_errors_24h:$errors}}'
 
   else
     echo "== outsourcerer advise =="
@@ -909,10 +928,8 @@ $(_adv_bench_slug_rows "$_pool")
       echo "   speed:   ${f_tps:-?} tok/s p50 (OR 30m telemetry${f_lat:+, lat ${f_lat}ms})${f_secs:+ · ~$(awk -v s="$f_secs" 'BEGIN{printf "%.0f",s}')s/task (tbench)}"
     fi
     [ -d "$OSRC_ADVISE_DIR" ] && echo "   sources: $(_advise_src_status)"
-    # Show the local-history adjustment when there is any (else stay silent — pure benchmark pick).
-    if [ "$rec_scope" != "none" ] && awk -v n="$rec_neff" 'BEGIN{exit (n+0>0)?0:1}'; then
-      echo "   local: ${rec_pct}% from ${rec_neff} effective runs (${rec_scope}: this ${category})"
-    fi
+    echo "   history: $history_note"
+    [ "$provider_errors" -eq 0 ] || echo "   availability: $rec_lane provider errors in 24h = $provider_errors"
     echo
     if [ "$legacy_out" != 1 ] && [ -n "$results2" ]; then
       echo "--- candidates (factor table; 'unscored' = no live-source row) ---"

@@ -52,7 +52,7 @@ t "a question answered in other words is done, the open ones still wait" 'map(.s
 echo '{"id":' > "$OSRC_JOBS/j-ok/meta.json"
 t "a job whose record is broken is still listed with its id" '.job_id == "j-ok" and .status == "done"' "$(lib _job_json j-ok)"
 c="$(lib _osrc_hub_history_cands_fast)"
-case "$c" in *"j-ask|job|"*"|blocked|m|"*) ok "one unreadable job record does not empty the history of the others" ;; *) no "history: $c" ;; esac
+case "$c" in *"j-ask|job|"*"|blocked|requested m|"*) ok "one unreadable job record does not empty the history of the others" ;; *) no "history: $c" ;; esac
 t "an unreadable project never folds away as quiet" '.quiet == false and (.exportError | length) > 0' "$(lib _osrc_hub_stub_project s-x 1 now why)"
 for id in .. . a/b; do out="$(lib cmd_cancel "$id" 2>&1)"; case "$out" in *"not a job id"*) ;; *) no "cancel $id: $out" ;; esac; done; ok "cancel refuses an id that is a path"
 

@@ -10,6 +10,8 @@
 # lane in the project's repo that started inside the orchestrator's window and no other orchestrator owns.
 # Sourced by outsourcerer.sh (lib loader).
 
+[ -n "${_OSRC_MODEL_LABEL_JQ:-}" ] || . "$(dirname "${BASH_SOURCE[0]}")/model-proof.sh"
+
 # _osrc_hub_gh_slug <url|owner/name> -> "owner/name" (lowercase) for a GitHub remote, else "".
 _osrc_hub_gh_slug() {
   local u="${1:-}" host='^((https?|ssh|git)://)?([^/@[:space:]]+@)?(www\.)?github\.com[:/]' slug='^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+$'
@@ -143,21 +145,21 @@ _osrc_hub_history_lanes() {
     cands_tsv="$(_osrc_hub_history_cands_fast)"
   else
     local reg='[]' jobs='[]' jd st cands
-    [ -f "${OSRC_SESSION_REGISTRY:-}" ] && reg="$(jq -sc '
+    [ -f "${OSRC_SESSION_REGISTRY:-}" ] && reg="$(jq -sc "$_OSRC_MODEL_LABEL_JQ"'
       map(select(type == "object" and (.session_id | type) == "string")) | group_by(.session_id) | map(. as $ev | {
         id: $ev[0].session_id, src: "registry",
         start: ([$ev[] | select(.event == "start") | .ts | sub("\\.[0-9]+"; "") | fromdateiso8601? // empty] | min),
         end: (if ($ev | last | .event) == "end" then ($ev | last | .ts | sub("\\.[0-9]+"; "") | fromdateiso8601? // null) else null end),
         receipt: (if ($ev | last | .event) == "end" then ($ev | last | .receipt // "") else "" end),
-        model: ([$ev[] | .resolved_model // .model // empty] | last // ""),
+        model: ($ev | events_model),
         cwd: ([$ev[] | .cwd // empty] | last // "")})' "$OSRC_SESSION_REGISTRY" 2>/dev/null)" || reg='[]'
     jq -e 'arrays' >/dev/null 2>&1 <<<"$reg" || reg='[]'
     for jd in "$OSRC_JOBS"/*/; do
       [ -f "$jd/meta.json" ] || continue
       st="$(head -1 "$jd/status" 2>/dev/null)"
-      jobs="$jobs$(jq -c --arg st "$st" --arg end "$(cat "$jd/exit" >/dev/null 2>&1 && _osrc_hub_mt "$jd/exit" 2>/dev/null)" '
+      jobs="$jobs$(jq -c --arg st "$st" --arg end "$(cat "$jd/exit" >/dev/null 2>&1 && _osrc_hub_mt "$jd/exit" 2>/dev/null)" "$_OSRC_MODEL_LABEL_JQ"'
         [{id: (.id // ""), src: "job", start: ((.started // "0") | tostring | if test("^[0-9]+$") then tonumber else 0 end), end: ($end | if test("^[0-9]+$") then tonumber else null end),
-               status: $st, model: (.model // ""), cwd: (.worktree // .cwd // "")}]' "$jd/meta.json" 2>/dev/null)
+               status: $st, model: card_model, cwd: (.worktree // .cwd // "")}]' "$jd/meta.json" 2>/dev/null)
 " || true
     done
     cands="$(printf '%s\n' "$reg" "$jobs" | jq -cs 'add | map(select(.id != ""))')"

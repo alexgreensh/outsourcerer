@@ -84,12 +84,14 @@ _fleet_ls_group() {
     fi
     age="$(_fleet_human_age "$age")"
     case "$attn" in needs-you|stuck) attn="⚠$attn" ;; esac
-    printf '%-24.24s %-11.11s %-15.15s %-16.16s %-8.8s %-34.34s %s\n' "$name" "$kind" "$model" "$state" "$age" "$cwd" "$attn"
-  done < <(printf '%s' "$snapshot" | jq -r --arg owner "$owner" "$_OSRC_ATTN_JQ"' .items[] | select(.owner==$owner) |
+    printf '%-24.24s %-11.11s %-15s %-16.16s %-8.8s %-34.34s %s\n' "$name" "$kind" "$model" "$state" "$age" "$cwd" "$attn"
+  done < <(printf '%s' "$snapshot" | jq -r --arg owner "$owner" "$_OSRC_ATTN_JQ$_OSRC_MODEL_LABEL_JQ"' .items[] | select(.owner==$owner) |
     [(.display_name // .task_summary // .job_id // .session_id // "(unnamed)"),(.kind // .harness // "-"),
-     (if ((.observed_model // "")|length)>0 then .observed_model elif ((.requested_model // "")|length)>0 then .requested_model else (.lane // "-") end),
+     model_label,
      (.state_label // .state // "unknown"),(.status_age // 0),(.started_at // 0),(.cwd // "-"),
-     ((.attention // attn_fleet) + (if .main then "  \(.main.name) · \(.main.state) · \(.main.opener) · \(.main.opened_at) · \(.main.purpose)" else "" end)),(.self // 0)]
+     ((.attention // attn_fleet)
+      + (if .model_check=="mismatch" or .model_check=="mixed" then "  WARNING MODEL DRIFT: \(.model_target) -> \(.observed_model)" else "" end)
+      + (if .main then "  \(.main.name) · \(.main.state) · \(.main.opener) · \(.main.opened_at) · \(.main.purpose)" else "" end)),(.self // 0)]
     | map(tostring | gsub("[[:cntrl:]]"; " ")) | @tsv')
   printf '\n'
 }

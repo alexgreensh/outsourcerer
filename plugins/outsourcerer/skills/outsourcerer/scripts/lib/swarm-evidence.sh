@@ -6,7 +6,8 @@ _swarm_record_route() {
   [ "${_job_child:-0}" = 1 ] && [ -n "$jd" ] && [ "${jd%/*}" = "$OSRC_JOBS" ] || return 0
   _osrc_id_ok "${jd##*/}" && [ -f "$jd/meta.json" ] || return 0
   if [ "$#" -gt 0 ]; then model="$1"; else model="$(_osrc_route_launched_model)" || model=""; fi
-  _osrc_jq_set "$jd/meta.json" --arg m "$model" '.actual_model=$m' ||
+  _osrc_jq_set "$jd/meta.json" --arg m "$model" '.actual_model=$m |
+    del(.observed_model,.model_check,.model_target,.model_source)' ||
     printf 'Could not record the dispatched model for %s\n' "${jd##*/}" >&2
 }
 
@@ -24,7 +25,8 @@ _swarm_lane_model() {
     if [ -n "$head" ] && [ -f "$jd/worktree.json" ]; then
       jq -e --arg h "$head" '.head_sha==$h' "$jd/worktree.json" >/dev/null || return 1
     fi
-    _osrc_jq_text -er '(.actual_model // .resolved_model) | strings' "$jd/meta.json"
+    _osrc_jq_text -er 'if .model_check=="mixed" then "mixed:" + (.observed_model | strings) else
+      ((.observed_model | strings | select(.!="unknown" and .!="")) // .actual_model // .resolved_model) | strings end' "$jd/meta.json"
   else
     return 1
   fi

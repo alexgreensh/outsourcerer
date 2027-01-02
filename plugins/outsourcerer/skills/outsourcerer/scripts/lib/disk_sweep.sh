@@ -30,10 +30,11 @@ _osrc_claim_job_output() {
 }
 
 _osrc_sweep_tick() {
-  if declare -F _loop_tick >/dev/null; then _loop_tick; fi
+  # The beacon already ran this recovery and recorded its result.
+  if [ "${1:-}" != --no-loop ] && declare -F _loop_tick >/dev/null; then _loop_tick || :; fi
   [ -z "${OSRC_STEP_GROUP:-}" ] || return 0   # it would stop with this loop step (lib/loop_guard.py)
   [ -f "$OSRC_HOME/disk-claims/sweep.on" ] || return 0
-  ( set -m; nohup python3 -I "$_OSRC_FACTORY_DIR/lib/disk_pass.py" "$OSRC_HOME" _tick \
+  ( set -m; nohup python3 -I -B "$_OSRC_FACTORY_DIR/lib/disk_pass.py" "$OSRC_HOME" _tick \
       </dev/null >/dev/null 2>&1 7>&- 8>&- 9>&- & ) 2>/dev/null || true   # a sandbox may refuse the new group; the shell says so on stderr
 }
 

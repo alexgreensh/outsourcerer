@@ -72,14 +72,14 @@ CLAUDE_CODE_SESSION_ID="$H" OUTSOURCERER_DEPTH=1 bash "$ENG" lane ls >/dev/null 
 [ -e "$OSRC_HOME/hub/seen/$H" ] && bad "a delegate (depth 1) registered as an orchestrator" || ok "a delegate inside a run is not an orchestrator"
 
 echo "=== 3. hub report ==="
-out="$(as "$MC3_SID_A" hub report --name "Total Recall 1.8.6" --status building --pct 62 --eta "Tue 17 Nov" --next "Review the retries lane, then cut the release" 2>&1)"; rc=$?
+out="$(as "$MC3_SID_A" hub report --name "Garden Notes 1.8.6" --status building --pct 62 --eta "Tue 17 Nov" --next "Review the retries lane, then cut the release" 2>&1)"; rc=$?
 [ "$rc" = 0 ] && ok "report accepted: $out" || bad "report rc=$rc: $out"
 case "$out" in *"$OSRC_HOME"*|*"$T"*|*/hub/*) bad "report printed a path: $out" ;; *) ok "report never prints paths" ;; esac
 P="$(eng hub export | jq -c --arg s "$MC3_SID_A" '.projects[] | select(.id == $s)')"
-jq -e '.name == "Total Recall 1.8.6" and .status == "building" and .reported.pct == 62 and .reported.status == "building" and .eta == "Tue 17 Nov" and .next == "Review the retries lane, then cut the release"' >/dev/null <<<"$P" \
+jq -e '.name == "Garden Notes 1.8.6" and .status == "building" and .reported.pct == 62 and .reported.status == "building" and .eta == "Tue 17 Nov" and .next == "Review the retries lane, then cut the release"' >/dev/null <<<"$P" \
   && ok "every field reaches the card (the percent from the report; the report's words while fresh)" || bad "card: $P"
 as "$MC3_SID_A" hub report --pct 70 >/dev/null 2>&1
-jq -e '.pct == 70 and .eta == "Tue 17 Nov" and .name == "Total Recall 1.8.6"' "$OSRC_HOME/hub/projects/$MC3_SID_A.json" >/dev/null && ok "a later report merges, keeping other fields" || bad "merge lost fields"
+jq -e '.pct == 70 and .eta == "Tue 17 Nov" and .name == "Garden Notes 1.8.6"' "$OSRC_HOME/hub/projects/$MC3_SID_A.json" >/dev/null && ok "a later report merges, keeping other fields" || bad "merge lost fields"
 as "$MC3_SID_A" hub report --ask "Ship tonight?" --why "The fixes are merged and the free gate is green, so shipping now unblocks users." --rec "Yes, nothing is left." --option "Ship tonight" --option "Wait for tomorrow" --when "Today" --weight Critical >/dev/null \
   && as "$MC3_SID_A" hub report --ask "Bump the version?" --why "Two lanes changed the saved file format, so older builds cannot read new files." --rec "Bump to 1.9 for safety." --option "Bump to 1.9" --option "Keep 1.8" >/dev/null
 D="$(eng hub export | jq -c --arg s "$MC3_SID_A" '.projects[] | select(.id == $s) | .decisions')"
@@ -96,7 +96,7 @@ if as "$MC3_SID_A" hub report --ask "No opts?" --why "This background explanatio
 jq -e 'length == 2' "$OSRC_HOME/hub/decisions/$MC3_SID_A.json" >/dev/null && ok "a refused ask adds nothing" || bad "a refused ask was saved"
 as "$MC3_SID_A" hub report --done-ask D1 >/dev/null
 jq -e '.[0].status == "done" and .[1].status == "wait"' "$OSRC_HOME/hub/decisions/$MC3_SID_A.json" >/dev/null && ok "--done-ask closes exactly that question" || bad "done-ask"
-for args in "--status flying" "--pct 101" "--pct -3" "--pct 4x" "--name https://github.com/a/b" "--name alexgreensh/total-recall" "--name 0163abcdef0123456789" "--done-ask D9" "--eta" "--weight High" "--bogus 1"; do
+for args in "--status flying" "--pct 101" "--pct -3" "--pct 4x" "--name https://github.com/a/b" "--name alexgreensh/garden-notes" "--name 0163abcdef0123456789" "--done-ask D9" "--eta" "--weight High" "--bogus 1"; do
   # shellcheck disable=SC2086
   if as "$MC3_SID_A" hub report $args >/dev/null 2>&1; then bad "accepted bad input: $args"; else ok "rejects: $args"; fi
 done
@@ -147,7 +147,7 @@ after="$(cd "$HOME/.claude/sessions" && ls -la | cksum)"
 jq -e 'any(.[]; .name == "Marketing Site · Write a LinkedIn post" and .state == "working" and .model == "Opus 5.5")' >/dev/null <<<"$A" && ok "a working session: Project · title, model, state" || bad "C row: $A"
 jq -e 'any(.[]; (.name | startswith("Weekly Notes · Draft the launch post")) and .state == "idle" and (.idleMin | type == "number"))' >/dev/null <<<"$A" && ok "a recently idle session shows as idle N min" || bad "D row: $A"
 jq -e 'all(.[]; (.name | test("Old idle chat")) | not)' >/dev/null <<<"$A" && ok "a session idle for hours never shows" || bad "E shown: $A"
-jq -e 'all(.[]; (.name | test("TR v1.8.6|Total Recall 1.8.6")) | not)' >/dev/null <<<"$A" && ok "an orchestrator is not repeated under Also running" || bad "A repeated: $A"
+jq -e 'all(.[]; (.name | test("GN v1.8.6|Garden Notes 1.8.6")) | not)' >/dev/null <<<"$A" && ok "an orchestrator is not repeated under Also running" || bad "A repeated: $A"
 jq -e 'all(.[]; (tostring | test("[0-9a-f]{8}-[0-9a-f]{4}|/Users/|/home/|\\.mc3|github\\.com")) | not)' >/dev/null <<<"$A" && ok "rows carry no ids or paths" || bad "leak: $A"
 [ "$before" = "$after" ] && ok "read-only: the Claude sessions folder is untouched" || bad "sessions dir changed"
 
@@ -155,7 +155,7 @@ echo "=== 6. titles ==="
 jq -e 'any(.[]; .name == "Marketing Site · Widget Core")' >/dev/null <<<"$A" && ok "agent-name cleaned: [cloud] owner/ and the id dropped" || bad "agent-name: $A"
 grep -qx "Outsourcerer 0.16.2" <<<"$(eng hub export | jq -r '.projects[].name')" && ok "custom-title wins over a later ai-title; no 'Outsourcerer · Outsourcerer'" || bad "custom-title"
 rm -f "$OSRC_HOME/hub/projects/$MC3_SID_A.json"
-grep -qx "Total Recall · TR v1.8.6 build" <<<"$(eng hub export | jq -r '.projects[].name')" && ok "card with no --name: Project · last ai-title" || bad "ai-title card: $(eng hub export | jq -r '.projects[].name')"
+grep -qx "Garden Notes · GN v1.8.6 build" <<<"$(eng hub export | jq -r '.projects[].name')" && ok "card with no --name: Project · last ai-title" || bad "ai-title card: $(eng hub export | jq -r '.projects[].name')"
 
 echo "=== summary: $pass passed, $fail failed ==="
 [ "$fail" = 0 ]

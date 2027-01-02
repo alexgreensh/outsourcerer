@@ -118,9 +118,11 @@ _plan_price_notice() {
     echo "Lane ${lane:-$provider} cannot report a reliable price. If the cost is unknown, record it with outsourcerer plan cost $1 <job> <dollars>."
   done < <(printf '%s\n' "$2" | awk -F '\036' '{
     p=m=""; n=split($5, a, "\037")
-    for (i=1; i<n; i+=2) {
+    for (i=1; i<n;) {
+      if (a[i]=="--strict") { i++; continue }
       if (a[i]=="--provider") p=a[i+1]
       if (a[i]=="--model") m=a[i+1]
+      i+=2
     }
     if (!seen[p FS m]++) print p FS m
   }')

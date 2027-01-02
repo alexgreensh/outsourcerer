@@ -76,7 +76,20 @@ For each model in the alias table (`OSRC_MODEL_TABLE`), the advisory:
    labelled as such (`recommendation.measured: false`).
 3. Applies the task difficulty, requested effort, capability tier, and local outcome history to
    the benchmark score. History comes from real checks (task checks, `land`, loops): passed or failed
-   counts for the model that ran, a timeout or missing tool counts for nobody. Capable models receive a value preference; explicit frontier requirements
+   counts for the model that ran, a timeout or missing tool counts for nobody.
+   For this task class, the model on its lane needs **3 verified results in 90 days**.
+   Otherwise the lane needs 3 across its models. Below that, quality stays unchanged.
+   Each run counts once, using its latest pass, failure or [eligible revert](outcomes.md).
+   This repo takes priority with at least 3 results weighing at least 2.5 after decay.
+   Otherwise all repos count. Weight halves every 60 days. Three fresh results carry
+   3/11 of the estimate alongside 8 prior results at a 70% pass rate. The adjustment is capped at ±20%.
+
+   The history line shows actual counts and the signed change to quality. JSON also gives
+   weighted counts under `history`. The lane shown there supplied the score, even if cost
+   routing later changes lanes. `availability` counts provider errors in the last 24 hours
+   on the lane recommended after routing.
+
+   Capable models receive a value preference; explicit frontier requirements
    outweigh every adjustment. **Kimi K3's near-frontier adjustment (+20) is reasoning-shaped only:**
    it applies to a `hard` task in the `reasoning` category, never to `code`/`agentic` work. Kimi's
    edge is deep analysis; its long pure-reasoning bursts are the wrong shape for edit-run-verify,

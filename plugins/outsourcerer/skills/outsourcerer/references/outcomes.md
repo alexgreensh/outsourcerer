@@ -53,6 +53,14 @@ Set `OSRC_LEARN_REVERTS=1` for the heartbeat and `advise` to use named reverts. 
 A verified worker's revert replaces its job verdict in that model's history for that task class, once.
 The model needs at least **3** eligible results. The lane history stays unchanged.
 The recommendation reason says when a candidate used revert history. Rewrites and infrastructure failures never teach this rule.
+
+At day 14, as at days 1 and 7, only a named revert can reach advice. With learning enabled,
+the heartbeat writes a monthly `reverted` outcome tagged with `survival_sha` for a verified
+worker unless its run was blocked or abandoned. Advice reads that row only with the same opt-in.
+Kept, rewritten, followed-up and unknown results stay in the report. Later edits can reflect new requirements.
+
+Keep named reverts opt-in. Even an exact commit match can mean a rollout was cancelled.
+At the 3-result minimum, replacing one fresh pass with a revert can move quality from +12% to -1%.
 Turning it off ignores previously recorded survival feedback.
 
 The private check queue in `$OSRC_HOME/land/survival.sqlite` keeps landing identifiers, local repo and branch,

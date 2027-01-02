@@ -242,6 +242,11 @@ _crew_integrate() {
       skipped=$((skipped+1)); continue
     fi
     [ -f "$wj" ] || { echo "[crew] $label: no worktree receipt (worker fell back to shared checkout); skipping, non-learnable." >&2; record_outcome blocked provider_error "" "$jid" "" ""; skipped=$((skipped+1)); continue; }
+    if ! _choice_gate '' '' "$jid"; then
+      echo "[crew] $label: choice review required or history unavailable. Work preserved." >&2
+      _crew_verdict "$cdir" "$jid" "$label" blocked
+      skipped=$((skipped+1)); continue
+    fi
     wbr="$(jq -r '.branch // ""' "$wj" 2>/dev/null)"; wpath="$(jq -r '.path // ""' "$wj" 2>/dev/null)"
     lane="$(_job_field "$jid" '.lane')"; [ "$lane" = "?" ] && lane=""
     model="$(_job_field "$jid" '.model')"; [ "$model" = "?" ] && model=""
