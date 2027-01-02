@@ -636,6 +636,7 @@ _land_run() {
     [ -f "$wj" ] || die "land: job $jid did not run in its own worktree, so there is no branch to land (launch it with --worktree)"
     title="$(_fl_jq -r '.task_summary // .task // ""' "$OSRC_JOBS/$jid/meta.json" 2>/dev/null | head -1 | cut -c1-72)"
   fi
+  ! declare -F _ol_ended_mail >/dev/null || _ol_ended_mail "$jid" >&2
   if [ -n "$jid" ] && ! _factory_job_ok "$jid"; then
     die "land: not landing. $(_factory_job_wait_reason "$jid")"
   fi

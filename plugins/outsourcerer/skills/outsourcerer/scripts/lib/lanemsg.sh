@@ -83,14 +83,18 @@ _ol_pid_is_job() {
 # file becomes the caller's identity. A process cannot change its ancestors, which is why this
 # outranks every env variable: env is inherited or forged at will, ancestry is not.
 _ol_self_from_ancestors() {
-  local panes="" jobs="" a s d pf jp row
+  local panes="" jobs="" a s d pf jp row name
   have tmux && panes="$(tmux list-panes -a -F '#{pane_pid} #{session_name}' 2>/dev/null)"
   for d in "$OSRC_JOBS"/*/; do
     [ -d "$d" ] || continue
+    name="${d%/}"; name="${name##*/}"
+    _osrc_lane_id_ok "$name" || continue
     for pf in "$d"pid "$d"supervisor_pid; do
       [ -f "$pf" ] || continue
-      jp="$(tr -d '[:space:]' < "$pf" 2>/dev/null)"
-      [ -n "$jp" ] && jobs="$jobs$jp:$(basename "$d")/${pf##*/} "
+      jp=""
+      read -r -n 32 jp < "$pf" || [ -n "$jp" ] || continue
+      case "$jp" in ''|*[!0-9]*) continue ;; esac
+      jobs="$jobs$jp:$name/${pf##*/} "
     done
   done
   [ -z "$panes" ] && [ -z "$jobs" ] && return 1
@@ -131,6 +135,8 @@ _osrc_lane_self() {
   if _ol_self_from_ancestors; then
     case "$_OL_SELF" in all|orchestrator) _OL_SELF=""; return 1 ;; *) return 0 ;; esac
   fi
+  # Automatic previews require an ancestor match even for a valid job directory.
+  [ "${1:-}" != worker ] || return 1
   if [ -n "${OSRC_JOB_DIR:-}" ]; then
     sid="${OSRC_JOB_DIR%/}"; sid="${sid##*/}"
     if _osrc_lane_id_ok "$sid" && [ "$OSRC_JOB_DIR" = "$OSRC_JOBS/$sid" ] && [ -d "$OSRC_JOB_DIR" ]; then
@@ -317,8 +323,15 @@ osrc_lane_msg() { # [<to>] <text...>  (one argument = text for `all`: discoverie
       _osrc_lane_event msg "$rcpt" "from $from" "$(_osrc_lane_msg_next "$rcpt" "$unread")" "$owner" || true
     fi
     printf 'lane msg %s -> %s (id %s)\n' "$from" "$rcpt" "$seq" >&2
+    if { [ "$to" = all ] || [ "$from" = "$rcpt" ]; } && declare -F _ol_job_over >/dev/null && _ol_job_over "$rcpt"; then
+      _ol_saved_mail_notice "$rcpt" finished
+    fi
   done <<< "$recipients"
   return "$failed"
+}
+
+_ol_saved_mail_notice() {
+  printf 'lane msg: %s has ended (%s). Saved to its inbox. There is nobody to read it unless resumed or retried. Run outsourcerer lane inbox --job %s\n' "$1" "$2" "$1" >&2
 }
 
 _ol_inbox_header() { # <self>
@@ -402,6 +415,11 @@ _ol_inbox_sig() { # <self> <kind>
 #   harness (not checked when started already re-parented to pid 1, as under a native Windows
 #   parent). A waiting lane is alive: it renews its own file leases about once a minute.
 osrc_lane_inbox() {
+  if [ "${1:-}" = --job ]; then
+    [ "$#" = 2 ] && _ol_job_over "$2" || die "lane inbox --job needs a finished job id"
+    _ol_mail_render "$2" show
+    return
+  fi
   local session_rows="" session_stamp="" archive_rows="" archive_stamp=""
   local peek=0 wait=0 timeout="${OSRC_INBOX_WAIT_SECS:-1800}" flag=0
   case "$timeout" in ''|*[!0-9]*) timeout=1800 ;; esac

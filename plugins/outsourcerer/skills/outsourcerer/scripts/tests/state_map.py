@@ -254,6 +254,7 @@ def check(doc, scripts):
                        for src, _, dst, owner in table):
                 problems.append(f"{name}: missing {before} -> {after} in {handler}")
         preserved = {"plan_view": ("moving", "_pa_eval"),
+                     "inbox": ("unread", "_ol_mail_render"),
                      "plan_clash": ("sent", "_plan_clash_events"),
                      "reminder": ("due", "_sv_underused"),
                      "task": ("done", "_plan_assignments_ok")}

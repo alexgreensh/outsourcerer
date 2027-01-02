@@ -502,6 +502,7 @@ _osrc_cashcap_prompt() {
       "$from" "$(head -c 4000 "$OSRC_JOBS/$from/wrapup.md")"
   fi
   printf -- '--- END %s ---\n' "$title"
+  [ -z "$from" ] || ! declare -F _ol_mail_render >/dev/null || _ol_mail_render "$from" brief
 }
 
 # osrc_cashcap_resume <job> --cash-cap <usd> [--spend-ok] -> relaunch a parked job as a new bg job with
