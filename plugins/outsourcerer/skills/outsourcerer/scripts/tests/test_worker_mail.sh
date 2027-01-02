@@ -32,7 +32,7 @@ check() {
   local name="$1"; shift
   if "$@"; then echo "ok $name"; else echo "FAIL $name"; failed=1; fi
 }
-chars() { python3 -I -c 'import sys; print(len(sys.stdin.buffer.read().decode()))'; }   # wc -m counts bytes in the C locale
+chars() { python3 -I -c 'import sys; print(len(sys.stdin.buffer.read().decode()), end="")'; }   # wc -m counts bytes in the C locale
 quiet() { ! grep -Eq 'check parcel|never permission' "$err"; }
 cli --version || exit 1
 cp "$out" "$root/base"

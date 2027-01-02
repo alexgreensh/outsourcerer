@@ -1,7 +1,6 @@
 """Full paths and the shell, as this system's Python finds them."""
 import os
 import re
-import shutil
 
 
 def native(text, windows=os.name == "nt"):
@@ -9,6 +8,12 @@ def native(text, windows=os.name == "nt"):
     return re.sub(r"^/([a-zA-Z])(?:/|$)", r"\1:/", text) if windows else text
 
 
-def bash():
-    """Windows looks in its own folder before PATH, where bash is the Linux one and may not run at all."""
-    return os.name == "nt" and shutil.which("bash") or "bash"
+def bash(windows=os.name == "nt"):
+    """Windows looks in its own folder before PATH, where bash is the Linux one and may not run at all.
+    Not shutil.which: it also takes a bash.bat from the current folder, which may be someone else's repository."""
+    if windows:
+        for folder in os.environ.get("PATH", "").split(os.pathsep):
+            found = os.path.join(folder, "bash.exe")
+            if os.path.isabs(folder) and os.path.isfile(found):
+                return found
+    return "bash"

@@ -1,4 +1,5 @@
 """File evidence, read-only history and safe excerpts from worker decisions."""
+from contextlib import closing
 import json
 import os
 from pathlib import Path
@@ -159,7 +160,7 @@ def matches(database, root, paths, cwd):
     if not wanted or not database.exists():
         return []
     found = []
-    with sqlite3.connect(database.absolute().as_uri() + "?mode=ro", uri=True, timeout=.25) as db:
+    with closing(sqlite3.connect(database.absolute().as_uri() + "?mode=ro", uri=True, timeout=.25)) as db:
         if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='choices'").fetchone():
             return []
         ours = filed_under(checkouts(root))

@@ -432,10 +432,41 @@ _tops="$(_unix_top "$_libs"/*.py)"
 [ -z "$_tops" ] && ok "no shipped Python imports a Unix-only module at the top" || bad "Unix-only module imported at the top (import it inside the non-Windows branch): $_tops"
 
 # Windows Python finds the Linux bash before Git's when it is started by its bare name.
-_bare_bash() { grep -lE "\\[[[:space:]]*[\"']bash[\"']" "$@"; }
-printf 'run(["bash", "-c", x])\n' > "$TMP/bare.py"
-[ -n "$(_bare_bash "$TMP/bare.py")" ] && ok "the check sees bash started by name" || bad "the check missed bash started by name"
-_bare="$(_bare_bash "$_libs"/*.py || true)"
+_bare_bash() {
+  python3 -I - "$@" <<'PY'
+import ast, sys
+def name(node):
+    return isinstance(node, ast.Constant) and node.value == "bash"
+for path in sys.argv[1:]:
+    for node in ast.walk(ast.parse(open(path, encoding="utf-8").read())):
+        hit = isinstance(node, ast.List) and node.elts and name(node.elts[0])
+        if isinstance(node, ast.Call):
+            called = getattr(node.func, "attr", getattr(node.func, "id", ""))
+            hit = any(isinstance(a, ast.Tuple) and a.elts and name(a.elts[0]) for a in node.args) or (
+                called in ("insert", "which", "Popen", "run", "call", "check_call", "check_output")
+                and any(map(name, node.args)))
+        if hit:
+            print(path, end=" ")
+            break
+PY
+}
+_missed=""
+for _start in 'run(["bash", "-c", x])' 'run(("bash", x))' 'cmd.insert(0, "bash")' 'shutil.which("bash")'; do
+  printf '%s\n' "$_start" > "$TMP/bare.py"
+  [ -n "$(_bare_bash "$TMP/bare.py")" ] || _missed="$_missed $_start"
+done
+[ -z "$_missed" ] && ok "the check sees bash started by name" || bad "the check missed bash started by name:$_missed"
+mkdir -p "$TMP/repo" "$TMP/git"; touch "$TMP/repo/bash.exe" "$TMP/repo/bash.bat" "$TMP/git/bash.exe"
+(cd "$TMP/repo" && python3 -I - "$_libs" "$TMP/git" <<'PY') && ok "bash never comes from the current folder" || bad "bash came from the current folder"
+import os, sys
+sys.path.insert(0, sys.argv[1])
+from native_path import bash
+os.environ["PATH"] = os.pathsep.join(["", ".", sys.argv[2]])
+assert os.path.samefile(bash(True), os.path.join(sys.argv[2], "bash.exe"))
+os.environ["PATH"] = "."
+assert bash(True) == "bash" and bash(False) == "bash"
+PY
+_bare="$(_bare_bash "$_libs"/*.py "$_libs"/guards/*.py)" || _bare="the check itself failed"
 [ -z "$_bare" ] && ok "Python starts the bash it found on PATH" || bad "start bash with native_path.bash() in $_bare"
 
 echo "---"

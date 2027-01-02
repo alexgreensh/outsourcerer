@@ -1,6 +1,6 @@
 """Worker decisions, with exact review snapshots in the existing rules database."""
 import argparse
-from contextlib import nullcontext
+from contextlib import closing, nullcontext
 import hashlib
 import json
 import os
@@ -223,7 +223,7 @@ def withdraw(cid):
     else:
         reversible = False
         if witness(job / "choices" / cid).is_file():
-            with sqlite3.connect(rules.database_path().absolute().as_uri() + "?mode=ro", uri=True) as db:
+            with closing(sqlite3.connect(rules.database_path().absolute().as_uri() + "?mode=ro", uri=True)) as db:
                 row = db.execute("SELECT data FROM choices WHERE id=? AND state='open'", (cid,)).fetchone()
                 if row:
                     data = json.loads(row[0])

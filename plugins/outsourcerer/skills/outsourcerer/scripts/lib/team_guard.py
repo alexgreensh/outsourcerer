@@ -10,6 +10,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from team import active, claim, close_team, guard, locked, mail, member, reconcile, require, running, save, stamp, summary
+from native_path import bash
 
 
 def own_group(worker):
@@ -76,7 +77,7 @@ def launch(argv, jd, team, name=None):
     # Only the supervised launcher's argv supplies switches, never the requester's env.
     command = list(argv)
     if os.name == "nt":
-        command.insert(0, "bash")
+        command.insert(0, bash())
     task = command.pop()
     if name:
         task = (jd / "workers" / name / "task").read_text(encoding="utf-8")

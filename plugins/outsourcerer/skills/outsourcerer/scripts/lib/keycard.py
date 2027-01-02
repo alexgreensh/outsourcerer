@@ -3,7 +3,6 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import signal
 import stat
 import subprocess
@@ -161,10 +160,9 @@ def main():
         signal.signal(signal.SIGPIPE, signal.SIG_DFL)
     if os.name == "nt":
         # exec returns to the caller at once here, and only bash finds npm's shell shims.
-        bash = shutil.which("bash")
-        if not bash:
-            raise ValueError
-        sys.exit(subprocess.call([bash, "-c", 'exec "$@"', "_", *cmd], env=env))
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from native_path import bash
+        sys.exit(subprocess.call([bash(), "-c", 'exec "$@"', "_", *cmd], env=env))
     os.execvpe(cmd[0], cmd, env)
 
 
