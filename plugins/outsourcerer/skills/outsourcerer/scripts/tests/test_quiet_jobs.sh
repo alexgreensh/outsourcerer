@@ -51,7 +51,7 @@ fail=0
 check() { if ! "$@"; then echo "FAIL $*"; fail=1; fi; }
 (
   set +eu
-  export OSRC_HOME="$HOME/wiring"
+  export OSRC_HOME="$test_home/wiring"
   mkdir -p "$OSRC_HOME"
   . "$s/outsourcerer.sh" >/dev/null 2>&1
   export OSRC_HEARTBEAT_DISABLED=0 OSRC_PLATFORM=darwin OSRC_FLEET_SUPERVISION=1

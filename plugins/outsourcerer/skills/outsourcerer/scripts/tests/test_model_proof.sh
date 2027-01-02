@@ -2,10 +2,11 @@
 set -eo pipefail
 S="$(cd "$(dirname "$0")/.." && pwd)"
 . "$S/tests/clean_env.sh"
-. "$S/tests/lib_sandbox.sh"
-osrc_test_sandbox
+. "$S/tests/lib_sandbox.sh" || { echo "FAIL: sandbox library" >&2; exit 1; }
+osrc_test_sandbox || { echo "FAIL: sandbox" >&2; exit 1; }
 . "$S/outsourcerer.sh" >/dev/null
 set -eo pipefail
+trap 'echo "stopped at line $LINENO: $BASH_COMMAND" >&2' ERR
 have() { [ "$1" = jq ] || [ "$1" = python3 ]; }
 _fleet_cc_peer_observations() { echo '[]'; }
 _external_session_observations() { echo "$1"; }
@@ -112,7 +113,7 @@ echo '{"head_sha":"head"}' > "$jd/worktree.json"
 record_outcome completed_unverified "" "" proof gm neon code 123
 _verdict_job proof 0 head "" 0
 jq -es 'any(.[]; .run_id=="proof" and .outcome=="passed" and .model=="gemini-4-carbon-low")' "$(_outcomes_current)" >/dev/null
-[[ "$(_verdict_ran proof)" = $'gm\tgemini-4-carbon-low\t' ]]
+[ "$(_verdict_ran proof)" = $'gm\tgemini-4-carbon-low\tcode' ]
 echo 'PASS mismatch in receipt, fleet and both verdicts'
 echo '{"event":"result","result":{"response":"model: neon","usage":{"output_tokens":1}}}' > "$FIXTURE"
 attempt

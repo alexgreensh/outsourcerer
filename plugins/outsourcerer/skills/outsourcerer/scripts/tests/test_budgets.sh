@@ -35,7 +35,7 @@ expect() {
 if [ "${1:-}" != github ]; then
   main_usage='5|5'; other_usage='20|20'
   cmd_accounts protect default >/dev/null
-  [[ "$(cmd_accounts)" == *"Protected account: default"* ]]
+  [[ "$(cmd_accounts)" == *"Protected account: default"* ]] || false
   expect other 'healthy reserve goes last'
   other_usage='90|20'; main_usage='84.9|10'
   expect default '10 percent left in tighter window'

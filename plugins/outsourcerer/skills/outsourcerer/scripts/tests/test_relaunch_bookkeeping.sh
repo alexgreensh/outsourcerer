@@ -85,7 +85,7 @@ account_relaunch() (
   unset CLAUDE_CONFIG_DIR
   _osrc_spend_gate() { [ "$CLAUDE_CONFIG_DIR" = "$HOME/other" ]; }
   launch="$(_osrc_session_relaunch_gated "$SESSION_NAME" cc opus "")" || return 1
-  [[ "$launch" == *"CLAUDE_CONFIG_DIR=$(_osrc_q "$HOME/other") claude"* ]]
+  [[ "$launch" == *"CLAUDE_CONFIG_DIR=$(_osrc_q "$HOME/other") claude"* ]] || false
 )
 older_session() (
   SESSION_NAME=older-test

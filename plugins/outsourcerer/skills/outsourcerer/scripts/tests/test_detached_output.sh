@@ -5,7 +5,7 @@
 set -u
 . "$(dirname "${BASH_SOURCE[0]}")/lib_scratch.sh"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; ROOT="$(cd "$HERE/.." && pwd)"
-W="$(mktemp -d "$TMPDIR/osrc-detached.XXXXXX")" || exit 1
+W="$(mktemp -d "${TMPDIR%/}/osrc-detached.XXXXXX")" || exit 1
 export HOME="$W/home"; mkdir -p "$HOME"
 trap 'rm -rf "$W"' EXIT
 pass=0; fail=0

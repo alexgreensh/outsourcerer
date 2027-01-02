@@ -189,7 +189,7 @@ const load = window.OSRC_HUB_CHOICES(root, el, async (path, opts) => {
   find('Next cards').onclick();
   check(cards().length === 8 && tag('svg').viewBox !== '0 0 272 0', 'clamp page');
   const caption = tag('figcaption').all().map(n => n.textContent).join(' ');
-  check(caption.includes('Garden') && caption.includes('Help') && caption.includes('waits for you'), 'touches');
+  check(caption.includes('Garden') && caption.includes('Help') && caption.includes('Waiting for you'), 'touches');
   const css = fs.readFileSync(__dirname + '/../lib/hub-assets/hub-choices.css','utf8');
   assert(/\.choice-actions\s*\{[^}]*flex-wrap:wrap;[^}]*gap:8px/.test(css));
   assert.deepEqual(failures, []);

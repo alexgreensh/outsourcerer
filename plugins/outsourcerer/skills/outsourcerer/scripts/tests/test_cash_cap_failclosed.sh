@@ -170,6 +170,9 @@ echo gen-123-late > "$OSRC_JOBS/late/out.log"
   _cap_recover_claim "$d" && [ ! -e "$pd/token-legs/next" ] && [ ! -d "$d/.resume.claim" ] &&
     jq -e '.job=="prior" and .jobs==["prior"] and .state=="held" and .hold.generated' "$pd/tasks/t1.json"
 ) && ok "cancel or crash before dispatch preserves the parked task" || bad "resume transfer recovery"
+# Callers pass their own names into the task filter. A plain name bound around it hides theirs.
+names="$(sed -n '/^_task_update_locked()/,/^}/p' "$DIR/../factory-tasks.sh" | grep -oE ' as \\?\$[A-Za-z_]+' | grep -v '__' || true)"
+[ -z "$names" ] && ok "the shared task update binds only reserved names" || bad "the shared task update binds $names"
 park p1
 ( RESUME_LOG="$T/p1.log" OSRC_CASHCAP_SELF="$T/self.sh" osrc_cashcap_resume p1 --cash-cap 5 ) >/dev/null 2>&1
 ( RESUME_LOG="$T/p1.log" OSRC_CASHCAP_SELF="$T/self.sh" osrc_cashcap_resume p1 --cash-cap 9 ) >/dev/null 2>"$T/p1b.err"; rc=$?

@@ -219,7 +219,7 @@ mkdir "$OSRC_HOME/a/skills"
 if /bin/bash "$CLI" accounts check work > "$OSRC_HOME/drift" 2>&1; then exit 1; fi
 grep -q 'drift: skills' "$OSRC_HOME/drift"
 listing=$(/bin/bash "$CLI" accounts)
-[[ "$listing" == *work* && "$listing" == *hat* && "$listing" == *default* ]]
+[[ "$listing" == *work* && "$listing" == *hat* && "$listing" == *default* ]] || false
 [ "$(/bin/bash "$CLI" lane summary --json | jq '[.[] | select(.lane == "cc")] | length')" = 3 ]
 printf '{"timestamp":%s000,"five_hour":{"used_percentage":30},"seven_day":{"used_percentage":5}}\n' "$now" > "$OSRC_HOME/b/token-optimizer/rate-limits.json"
 /bin/bash "$CLI" --osrc-preflight-internal run -m fable --foreground hello >"$OSRC_HOME/auto" 2>&1
@@ -260,9 +260,9 @@ if awk -F'\t' '$1 == "work" { found = 1 } END { exit !found }' <<<"$listing"; th
 mkdir -p "$OSRC_HOME/link"
 ln -s "$CLI" "$OSRC_HOME/link/osrc"
 listing=$(/bin/bash "$OSRC_HOME/link/osrc" accounts)
-[[ "$listing" == *hat* ]]
+[[ "$listing" == *hat* ]] || false
 created=$(/bin/bash "$CLI" accounts add second)
-[[ "$created" == *'/login yourself'* ]]
+[[ "$created" == *'/login yourself'* ]] || false
 [ "$(readlink "$HOME/.claude-accounts/second/CLAUDE.md")" = "$HOME/.claude/CLAUDE.md" ]
 [ ! -e "$HOME/.claude-accounts/second/.credentials.json" ]
 /bin/bash "$CLI" accounts rm second >/dev/null

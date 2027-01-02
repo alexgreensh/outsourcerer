@@ -79,7 +79,7 @@ _scope_check_summary() {
 
 # Both ordinary updates and interrupted review transactions write through this point.
 _scope_result_filter='
-  if .result != $old then
+  if .result != $__old then
     if $__blocked then .scope_result=true else del(.scope_result) end
   else . end'
 _scope_task_json() {

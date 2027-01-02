@@ -50,7 +50,7 @@ refused() {
   local out
   if out="$( "$@" 2>&1 )"; then echo "accepted: $out"; return 1; fi
   echo "$out"
-  [[ "$out" == *"$b"* && "$out" == *bbb222* && "$out" == *ccc333* && "$out" == *"outsourcerer plan run --plan p"* ]]
+  [[ "$out" == *"$b"* && "$out" == *bbb222* && "$out" == *ccc333* && "$out" == *"outsourcerer plan run --plan p"* ]] || false
 }
 check 'landing one build detects a changed sibling after PASS' refused _land_reviews_current p "$a" aaa111 0
 _ff_reconcile p || exit 1
@@ -85,7 +85,7 @@ _task_update p "$pair" '.state="done" | .reviewed_heads={($a):"aaa111"}' --arg a
 missing() {
   local out
   out="$(_land_reviews_current p "$a" aaa111 1 2>&1)" && return 1
-  [[ "$out" == *"$b"*missing*ccc333*"fresh review"* ]]
+  [[ "$out" == *"$b"*missing*ccc333*"fresh review"* ]] || false
 }
 check 'an incomplete map blocks forced landing' missing
 _task_update p "$pair" '.deps=[$a] | .reviewed_head="aaa111" | del(.reviewed_heads)' --arg a "$a" || exit 1

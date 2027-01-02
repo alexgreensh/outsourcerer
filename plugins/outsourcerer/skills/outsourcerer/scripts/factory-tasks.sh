@@ -320,7 +320,7 @@ _task_update_locked() {
   cur="$(_task_get "$plan" "$tid")" || return 1
   now="$(_factory_now)"
   new="$(printf '%s' "$cur" | _ft_jq -ce --arg __now "$now" --argjson __blocked "${_scope_block:-false}" "$@" \
-    ".result as \$old | ($filter) | $_scope_result_filter | if .state != \"verifying\" then del(.verifying_pid, .verifying_start, .verifying_at) else . end | .updated = \$__now" 2>/dev/null)" || {
+    ".result as \$__old | ($filter) | $_scope_result_filter | if .state != \"verifying\" then del(.verifying_pid, .verifying_start, .verifying_at) else . end | .updated = \$__now" 2>/dev/null)" || {
     echo "outsourcerer: could not update $plan/$tid (the change did not apply to this task as it stands)." >&2; return 1; }
   { IFS= read -r from; IFS= read -r to; } <<<"$(printf '%s\n%s\n' "$cur" "$new" | _ft_jq -r '.state // ""')"
   local receipt="" FACTORY_EVENT_NOTE="${FACTORY_EVENT_NOTE:-}"

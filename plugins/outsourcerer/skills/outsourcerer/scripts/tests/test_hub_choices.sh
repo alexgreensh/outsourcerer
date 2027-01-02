@@ -5,6 +5,10 @@ cd "$(dirname "$0")"
 HOME="$(mktemp -d "${TMPDIR%/}/hub-choices.XXXXXX")"
 trap 'rm -rf "$HOME"' EXIT
 export HOME OSRC_HOME="$HOME"
+# Cards show state with a tint and a label, never with a thick stripe down one side.
+# (.node::before is the arrow between steps: a triangle drawn with borders.)
+stripes="$(grep -nE 'border-(left|right|inline-start|inline-end): *([3-9]|[1-9][0-9])' ../lib/hub.html ../lib/hub-assets/*.css | grep -vF '.node::before' || true)"
+[ -z "$stripes" ] || { printf 'FAIL side stripe:\n%s\n' "$stripes"; exit 1; }
 python3 -I -B hub_choices_server.py
 python3 -I -B hub_choices_recovery.py
 node hub_choices_dom.js

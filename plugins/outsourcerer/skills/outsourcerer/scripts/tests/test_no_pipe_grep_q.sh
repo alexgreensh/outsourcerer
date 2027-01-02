@@ -7,6 +7,9 @@ if ! command -v python3 >/dev/null 2>&1; then
 fi
 . "$(dirname "${BASH_SOURCE[0]}")/clean_env.sh" || exit 1   # settings and load of this machine never decide a result
 HERE="$(cd "$(dirname "$0")" && pwd)"
+# Bash 3.2 (macOS) ignores a failing bare [[ ]] or (( )) under set -e, so the check proves nothing there.
+silent="$(grep -nE '^[[:space:]]*(\[\[ .* \]\]|\(\( .* \)\))[[:space:]]*(#.*)?$' "${1:-$HERE}"/*.sh /dev/null || true)"
+[ -z "$silent" ] || { printf 'FAIL: add "|| false", old bash ignores this check:\n%s\n' "$silent" >&2; exit 1; }
 python3 - "${1:-$HERE}" <<'PY'
 import pathlib,re,shlex,sys
 # Windows runners default to cp1252: decode and print UTF-8 explicitly, never the locale.

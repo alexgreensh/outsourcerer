@@ -94,7 +94,9 @@ fan --differ=bugs --dry-run -- x > "$TMP/preview" || fail 'rule preview'
 contains "$TMP/preview" 'Starting clue: "prior incident"'
 if grep -F 'unrelated project' "$TMP/preview" >/dev/null; then fail 'cross-project rule'; fi
 printf '%s\n' '- sk-12345678901234567890' | _rules review "$TMP/item" || fail 'guard fixture'
-refuse --differ=review -- x
+fan --differ=review --dry-run -- x > "$TMP/preview" 2>&1 || fail 'a finding with a key stopped the launch'
+contains "$TMP/preview" 'prior incident'
+if grep -rF 'sk-1234567890' "$TMP/preview" "$OSRC_HOME" >/dev/null; then fail 'a key from a finding was kept'; fi
 ok 'past findings scoped to this repository and scanned before use'
 
 g="$(fan -- a b)" || fail 'ordinary fanout'

@@ -33,5 +33,5 @@ awk '/local sc=\$\?/ {start=NR}
      /chmod 600 "\$jd\/last.txt"/ {result=NR}
      /_choice_finish "\$jd"/ && !/t3_pending/ {found=1; if (receipt<=start || result<=start) exit 1}
      END {if (!found) exit 1}' "$S/outsourcerer.sh" || { echo 'FAIL receipt order'; fail=1; }
-if declare -f _session_launch_cx | grep -q _choice_codex_dir; then echo 'FAIL standalone session inbox'; fail=1; fi
+if grep -q _choice_codex_dir <<<"$(declare -f _session_launch_cx)"; then echo 'FAIL standalone session inbox'; fail=1; fi
 exit "$fail"

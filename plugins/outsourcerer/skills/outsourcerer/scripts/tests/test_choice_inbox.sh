@@ -2,7 +2,11 @@
 set -euo pipefail
 S="$(cd "$(dirname "$0")/.." && pwd -P)"
 . "$(dirname "${BASH_SOURCE[0]}")/lib_scratch.sh"
-scratch="$(mktemp -d "${HOME%/}/.choice-inbox.XXXXXXXX")"
+# Codex may write /tmp, and a CI home can sit there, so keep the state folder elsewhere.
+base="$(cd "$HOME" && pwd -P)"
+case "$base/" in /tmp/*|/private/tmp/*|"$TMPDIR"/*) base=/var/tmp ;; esac
+scratch="$(mktemp -d "$base/.choice-inbox.XXXXXXXX")"
+scratch="$(cd "$scratch" && pwd -P)"
 export HOME="$scratch/home" OSRC_HOME="$scratch/state" TMPDIR="$scratch/tmp"
 trap 'chmod u+w "$OSRC_HOME" "$OSRC_HOME/rules.sqlite" 2>/dev/null || true; rm -rf "$scratch"' EXIT
 export OSRC_JOB_DIR="$OSRC_HOME/jobs/j1" OSRC_HEARTBEAT_DISABLED=1
@@ -16,8 +20,14 @@ sflag=(--sandbox read-only)
 _choice_codex_dir
 [ "${#sflag[@]}" = 2 ]
 sflag=(--sandbox workspace-write)
-if TMPDIR="$scratch" _choice_codex_dir; then exit 1; fi
-if (cd "$scratch" && _choice_codex_dir); then exit 1; fi
+# A state folder Codex can already write never stops the job. It gets no grant and a note.
+TMPDIR="$scratch" _choice_codex_dir 2>"$scratch/note"
+[ "${#sflag[@]}" = 2 ] && grep -q 'without a separate choice folder' "$scratch/note" || { echo 'FAIL temp state folder'; exit 1; }
+cd "$scratch"; _choice_codex_dir 2>"$scratch/note"; cd "$scratch/work"
+[ "${#sflag[@]}" = 2 ] && grep -q 'without a separate choice folder' "$scratch/note" || { echo 'FAIL state folder inside the checkout'; exit 1; }
+ln -s "$scratch" "$box"
+if _choice_codex_dir 2>/dev/null; then echo 'FAIL linked inbox granted'; exit 1; fi
+rm "$box"
 _choice_codex_dir
 [ "${sflag[*]}" = "--sandbox workspace-write --add-dir $box" ]
 echo running > "$OSRC_JOB_DIR/status"

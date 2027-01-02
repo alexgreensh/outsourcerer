@@ -38,7 +38,7 @@ for args in machine 'machine ls' 'machine jobs' 'rules ls' fleet 'fleet open' 'f
   for flag in -h --help; do
     check $args "$flag"
     test "$rc" = 0
-    [[ "$(<"$HOME/out")" == *"outsourcerer ${args%% *}"* ]]
+    [[ "$(<"$HOME/out")" == *"outsourcerer ${args%% *}"* ]] || false
     test ! -s "$HOME/err"
     test ! -e "$OSRC_HOME"
     test ! -e "$HOME/probes"

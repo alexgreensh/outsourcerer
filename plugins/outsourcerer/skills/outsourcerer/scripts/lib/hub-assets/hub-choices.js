@@ -75,21 +75,23 @@ window.OSRC_HUB_CHOICES = function (root, el, api, questions) {
     let y = 14;
     for (const [name, indexes] of groups) {
       const line = el('div');
+      const waits = [], rest = [], areas = [];
       line.append(el('bdi', '', name));
       indexes.forEach((index, col) => {
         const blocked = blocks(rows[index]), x = 16 + col * 34;
         const shape = svg(blocked ? 'rect' : 'circle'), label = svg('text');
-        const attrs = blocked ? {x:x-11,y:y-11,width:22,height:22} : {cx:x,cy:y,r:11};
+        const attrs = blocked ? {x:x-11,y:y-11,width:22,height:22,rx:7} : {cx:x,cy:y,r:11};
         for (const [k,v] of Object.entries(attrs)) shape.setAttribute(k, v);
         label.setAttribute('x', x);
         label.setAttribute('y', y+5);
         label.textContent = String(index+1);
         chart.append(shape, label);
-        line.append(el('span', '', ' · ' + (index+1) + (blocked ? ' waits for you' : '')));
-        for (const area of rows[index].touches || []) {
-          line.append(el('span', '', ' / '), el('bdi', '', text(area)));
-        }
+        (blocked ? waits : rest).push(index+1);
+        for (const area of rows[index].touches || []) if (!areas.includes(text(area))) areas.push(text(area));
       });
+      if (waits.length) line.append(el('span', '', ' · Waiting for you: ' + waits.join(', ')));
+      if (rest.length) line.append(el('span', '', (waits.length ? ' · Can wait: ' : ' · ') + rest.join(', ')));
+      areas.forEach((area, i) => line.append(el('span', '', i ? ', ' : ' · Touches '), el('bdi', '', area)));
       legend.append(line);
       y += 28;
     }
@@ -209,10 +211,11 @@ window.OSRC_HUB_CHOICES = function (root, el, api, questions) {
 
     function card(row, index) {
       const item = el('article', blocks(row) ? 'card choice-blocked' : 'card');
-      item.append(el('small', '', String(index+1) + ' · '), el('bdi', '', project(row)));
+      const meta = el('p', 'choice-meta');
+      meta.append(el('span', '', String(index+1)), el('bdi', '', project(row)));
+      item.append(meta);
       if (row.question) return question(row, item);
-      if (blocks(row)) item.append(el('strong', '', row.undo === 'no' ?
-        ' · Cannot be undone. Waits for you.' : ' · May be hard to undo. Waits for you.'));
+      if (blocks(row)) meta.append(el('strong', 'pill', row.undo === 'no' ? 'Cannot be undone' : 'May be hard to undo'));
       const details = el('details');
       details.append(el('summary', '', 'Details'));
       summary(item, row.choice, row.why, details);

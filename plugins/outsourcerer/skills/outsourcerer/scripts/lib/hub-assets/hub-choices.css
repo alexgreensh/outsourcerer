@@ -10,7 +10,9 @@
 #choices h3 { margin:20px 0 10px; }
 #choices h4 { font-size:1.12rem; margin:4px 0 12px; }
 #choices article { margin:10px 0; scroll-margin-top:7rem; padding:clamp(12px,3vw,20px); }
-#choices .choice-blocked { border-inline-start:6px solid var(--hi); }
+#choices .choice-blocked { background:var(--hi-soft); }
+#choices .choice-meta { display:flex; flex-wrap:wrap; align-items:center; gap:4px 10px; margin:0 0 6px; font-size:.92rem; }
+#choices .choice-meta .pill { background:var(--hi); border-color:var(--hi); color:var(--on-hi); }
 #choices p { margin:6px 0; }
 #choices button, #choices textarea { font:inherit; color:inherit; background:var(--card); border:1.5px solid var(--edge); border-radius:12px; padding:9px 14px; }
 #choices button, #choices summary, #choices select { min-height:44px; min-width:44px; cursor:pointer; font-weight:600; }
@@ -19,12 +21,12 @@
 #choices textarea { min-height:4rem; resize:vertical; }
 #choices textarea[hidden] { display:none; }
 #choices .choice-actions { display:flex; flex-wrap:wrap; gap:8px; }
-#choices .choice-actions button { flex:1 1 6rem; }
+#choices .choice-actions button { flex:0 1 auto; padding-inline:20px; border-radius:999px; text-align:center; }
 #choices [aria-pressed="true"] { background:var(--hi); color:var(--on-hi); box-shadow:inset 0 0 0 2px currentColor; }
 #choices figure { margin:12px 0; padding:10px; border:1px solid var(--edge); border-radius:12px; }
 #choices svg { display:block; width:100%; max-width:272px; margin-bottom:6px; }
 #choices circle { fill:var(--paper); stroke:var(--ink); }
-#choices rect { fill:var(--hi); stroke:var(--ink); }
+#choices rect { fill:var(--hi); stroke:var(--hi); }
 #choices svg text { text-anchor:middle; font:bold 14px sans-serif; fill:var(--ink); }
 #choices rect + text { fill:var(--on-hi); }
 #choices figcaption { font-size:.92rem; }

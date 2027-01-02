@@ -90,7 +90,7 @@ for c in cmd_status cmd_watch cmd_result; do
 done
 
 # --- a detached worker must not warn about itself: it IS the work ---
-grep -qF '__runjob' <<<"$(awk '/Surface neglected jobs on EVERY invocation/,/esac/' "$SRC")" \
+grep -qF '__runjob' <<<"$(grep -B2 '_warn_unwatched || true ;;' "$SRC")" \
   && ok "the detached job process is exempt from its own warning" \
   || bad "a running job would warn about itself"
 
