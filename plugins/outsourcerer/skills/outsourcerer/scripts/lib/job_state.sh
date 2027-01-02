@@ -167,6 +167,16 @@ cmd_cancel() {
   fi
   [ "$guess" = 1 ] || ! _osrc_job_ended "$st" || ended=1
   if [ "${2:-}" = --strays ] && [ "$ended" = 1 ]; then
+    # A supervisor writes the ending before it stops the job. If it died in between, the main process still runs.
+    pid="$(cat "$jd/pid" 2>/dev/null)"
+    if [ ! -f "$jd/t3-job" ] && _osrc_job_pid_alive "$jd" "$pid" && _pid_start_file_match "$pid" "$jd/pid_start"; then
+      _osrc_strays_left "$jd" >/dev/null   # on record before their parent goes
+      _kill_job "$jd" "$pid"
+      if _osrc_job_pid_alive "$jd" "$pid"; then echo "the main process of $id ($pid) is still running after the kill" >&2; rc=1
+      else echo "stopped the main process of $id, which was still running"; fi
+      ! _osrc_strays_any "$jd" || _osrc_strays_stop "$jd" || rc=$?
+      return "$rc"
+    fi
     if _osrc_strays_any "$jd"; then _osrc_strays_stop "$jd"; else echo "$id left nothing running that was recorded"; fi; return
   fi
   if [ -f "$jd/t3-job" ]; then

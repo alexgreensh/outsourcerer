@@ -437,7 +437,7 @@ Only the supervisor writes the record while the job runs. After that readers onl
 in it runs and that supervisor is gone, they save a copy of the lines they checked as `children.none`. The record
 is finished while the two are equal, so a line added later opens it again.
 
-<!-- machine: strays; files: lib/strays.sh; start: traced; final: none; derived: left -->
+<!-- machine: strays; files: lib/strays.sh lib/job_state.sh; start: traced; final: none; derived: left -->
 
 | From | Event | To | Code |
 |---|---|---|---|
@@ -447,6 +447,7 @@ is finished while the two are equal, so a line added later opens it again.
 | left | Process ends by itself | none | `_osrc_strays_left` |
 | left | `result`, `cancel` or `cleanup` names it | left | `_osrc_strays_report` |
 | left | `cancel --strays` | none | `_osrc_strays_stop` |
+| left | `cancel --strays`, the supervisor died before it stopped the main process: that one is stopped first | none | `cmd_cancel` |
 | left | `cancel --strays`, a process survives (exit 1) | left | `_osrc_strays_stop` |
 | left | `cancel --strays` from under one of them: that one stays (exit 1) | left | `_osrc_strays_stop` |
 | left | `cancel --strays`, `ps` unreadable (exit 2) | left | `_osrc_strays_stop` |

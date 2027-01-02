@@ -93,7 +93,16 @@ kid="$(cat "$T/pid3")"; mine="$mine $kid"
 check "a job whose supervisor is stopped early still records what it left" eval '[ "$(cat "$jd/status")" = interrupted ] && grep -q "^$kid|" "$jd/children"'
 cmd_cancel told --strays >/dev/null 2>&1; check "so it can be stopped" gone "$kid"
 check "a supervisor stops its job only through the function that looks first" \
-  eval '! grep -n "_kill_job \"" "$DIR/../lib/watchdog.sh" "$DIR/../lib/cashcap.sh"'
+  eval '! grep -h "_kill_job \"" "$DIR/../lib/watchdog.sh" "$DIR/../lib/cashcap.sh" | grep -v "^declare -F _osrc_strays_kill "'
+
+# The ending is written before the kill. A supervisor that died in between left the main process itself running.
+job halfway; sleep 300 & main=$!; mine="$mine $main"; disown "$main" 2>/dev/null
+echo "$main" > "$jd/pid"; _pid_start_identity "$main" > "$jd/pid_start"; echo timeout > "$jd/status"; echo 124 > "$jd/exit"
+out="$(cmd_cancel halfway --strays 2>&1)"; rc=$?
+check "cancel --strays also stops a main process its supervisor never got to" eval '[ "$rc" = 0 ] && gone "$main" && grep -q "main process of halfway" <<<"$out"'
+sleep 300 & main=$!; mine="$mine $main"; disown "$main" 2>/dev/null; echo "$main" > "$jd/pid"   # the number now belongs to someone else
+echo "Mon Jan  4 10:00:00 2021" > "$jd/pid_start"; cmd_cancel halfway --strays >/dev/null 2>&1
+check "but never one whose start time does not match" kill -0 "$main"; kill "$main" 2>/dev/null
 
 # What is traced, from a fixed process list. Job 100 leads group 100; 9000 lost its parent but kept the group.
 job trace; echo 100 > "$jd/pgid"

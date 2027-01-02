@@ -15,12 +15,13 @@ Outsourcerer tells you what a finished job left running, and stuck Devin jobs ar
 
 **Under the hood**
 
-- **A half-finished update can still stop its jobs.** Each part that stops a job works without the new code, and an install that is missing it starts no new ones.
+- **A half-finished update can still stop its jobs.** Each part that stops a job works even when the new code has not arrived yet.
 - **Shell scripts are checked with ShellCheck** on pull requests and release branches. An error fails the check.
 
 **Known limits**
 
 - A process that separates from its job and loses its parent between two checks cannot be traced, so it is not named.
+- Without `jq`, a stuck Devin job can still run to the overall time limit.
 
 ## 0.27.0
 
