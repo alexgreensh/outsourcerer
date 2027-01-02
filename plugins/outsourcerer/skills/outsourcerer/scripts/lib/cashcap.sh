@@ -402,7 +402,7 @@ _osrc_cashcap_park() {
   local jd="$1" pid="$2" cap="$3" spent="$4" src="$5" seg="$6" trigger="${7:-}" id="${1##*/}" note="" gap="" n
   n="$(_osrc_cashcap_unpriced "$jd")"
   [ "${n:-0}" -gt 0 ] && gap=" ($n OpenRouter call(s) had no readable price, so real spend may be higher)"
-  [ -n "$pid" ] && _kill_job "$jd" "$pid"
+  [ -n "$pid" ] && _osrc_strays_kill "$jd" "$pid"
   if [ "$src" = delegate ]; then
     note="$(printf '%s\n' "$seg" | awk '/^[[:space:]]*OSRC::WRAPUP_END/{p=0} p{buf=buf $0 "\n"} /^[[:space:]]*OSRC::WRAPUP[[:space:]]*$/{p=1; buf=""} END{printf "%s", buf}')"
   fi

@@ -105,8 +105,9 @@ _supervise_body="$(awk '/^_supervise_run\(\)/{f=1} f{print} f&&/^}/{exit}' "$WDL
 grep -aq '\$jd/pgid' <<<"$_supervise_body" \
   && ok "source: _supervise records the delegate PGID in \$jd/pgid" \
   || bad "source: _supervise does not record a job PGID"
-grep -aq '_kill_job "\$jd" "\$pid"' <<<"$_supervise_body" \
-  && ok "source: _supervise tear-down uses _kill_job (not a bare _kill_tree)" \
+_strays_kill_body="$(awk '/^_osrc_strays_kill\(\)/{f=1} f{print} f&&/^}/{exit}' "$(dirname "$SRC")/lib/strays.sh")"
+grep -aq '_osrc_strays_kill "\$jd" "\$pid"' <<<"$_supervise_body" && grep -aq '_kill_job "\$1" "\$2"' <<<"$_strays_kill_body" \
+  && ok "source: _supervise tear-down reaches _kill_job (not a bare _kill_tree)" \
   || bad "source: _supervise still tears down with _kill_tree directly"
 # The portable isolation primitive is `set -m`, not setsid (macOS ships none).
 grep -aq 'set -m' <<<"$_supervise_body" \

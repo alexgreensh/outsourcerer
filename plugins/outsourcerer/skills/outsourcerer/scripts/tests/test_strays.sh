@@ -80,9 +80,23 @@ cmd_cancel short --strays >/dev/null 2>&1; check "and cancel --strays stops it" 
 token="$(_osrc_cleanup_guard pin "$jd")"; touch -t 202001010000 "$jd"/* "$jd"
 check "then the folder can go" eval '_osrc_cleanup_guard gc "$jd" "$token" && [ ! -e "$jd" ]'
 
+# The supervisor itself is told to stop before its first check; the worker's child is in its own session.
+job told; cat > "$T/told.sh" <<'W'
+python3 -c 'import os; os.setsid(); os.execvp("sleep", ["sleep", "300"])' >/dev/null 2>&1 </dev/null &
+echo $! > "$1"; sleep 60
+W
+( OSRC_POLL=3 _supervise "$jd" 60 90 120 bash "$T/told.sh" "$T/pid3" >/dev/null 2>&1 ) & sup=$!
+for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do [ -s "$T/pid3" ] && [ -s "$jd/pid_start.utc" ] && break; sleep 0.1; done
+sleep 0.5; kill -TERM "$sup"; wait "$sup" 2>/dev/null
+kid="$(cat "$T/pid3")"; mine="$mine $kid"
+check "a job whose supervisor is stopped early still records what it left" eval '[ "$(cat "$jd/status")" = interrupted ] && grep -q "^$kid|" "$jd/children"'
+cmd_cancel told --strays >/dev/null 2>&1; check "so it can be stopped" gone "$kid"
+check "a supervisor stops its job only through the function that looks first" \
+  eval '! grep -n "_kill_job \"" "$DIR/../lib/watchdog.sh" "$DIR/../lib/cashcap.sh"'
+
 # What is traced, from a fixed process list. Job 100 leads group 100; 9000 lost its parent but kept the group.
 job trace; echo 100 > "$jd/pgid"
-I="$T/outsourcerer 2/Other Install"; mkdir -p "$I/lib" "$T/.local/bin" "$T/lib"
+I="$T/outsourcerer 2/Other Install"; mkdir -p "$T/outsourcerer" "$I/lib" "$T/.local/bin" "$T/lib"   # a copy usually sits beside the original
 for f in "$I/outsourcerer.sh" "$I/lib/team_guard.py" "$T/.local/bin/outsourcerer" "$T/lib/hub_server.py"; do echo x > "$f"; done
 D="Mon Jan 4 10:00:00 2027"; echo "$D" > "$jd/pid_start.utc"
 _osrc_strays_ps() { cat "$T/ps"; }

@@ -225,12 +225,12 @@ _supervise_run() {
   [ -n "$_stime" ] && { _osrc_start_utc "$pid" "$jd/pid_start"; printf '%s\n' "$_stime" > "$jd/pid_start"; }
   # Canceled between the check above and the pid record: cancel saw no pid to stop, so stop it here.
   if _osrc_job_cancel_requested "$jd"; then
-    _kill_job "$jd" "$pid"; wait "$pid" 2>/dev/null; _osrc_job_mark_canceled "$jd"; echo 130 > "$jd/exit"; return 130
+    _osrc_strays_kill "$jd" "$pid"; wait "$pid" 2>/dev/null; _osrc_job_mark_canceled "$jd"; echo 130 > "$jd/exit"; return 130
   fi
   # Signal trap: kill the delegate tree if the supervisor is signaled.
-  trap '_kill_job "$jd" "$pid"; _token_finalize "$jd"; _osrc_slots_release "$jd"; printf "interrupted:signal\n" > "$jd/reason" 2>/dev/null || true; echo interrupted > "$jd/status"; exit 130' TERM INT
+  trap '_osrc_strays_kill "$jd" "$pid"; _token_finalize "$jd"; _osrc_slots_release "$jd"; printf "interrupted:signal\n" > "$jd/reason" 2>/dev/null || true; echo interrupted > "$jd/status"; exit 130' TERM INT
   if [ -f "$jd/t3-job" ]; then
-    trap '_kill_job "$jd" "$pid"; _osrc_slots_release "$jd"; printf "T3 watcher interrupted. Use resume %s.\n" "${jd##*/}" > "$jd/progress"; exit 130' TERM INT
+    trap '_osrc_strays_kill "$jd" "$pid"; _osrc_slots_release "$jd"; printf "T3 watcher interrupted. Use resume %s.\n" "${jd##*/}" > "$jd/progress"; exit 130' TERM INT
   fi
   # Exploration-spiral guard: a mutating verb that reads/greps forever grows the log, so the
   # byte-growth timer never trips. Track WRITES too. First expose "exploring?" so it can be steered;
@@ -395,7 +395,7 @@ _supervise_run() {
         printf 'permission-blocked:agy-trust-prompt\n' > "$jd/reason" 2>/dev/null || true
         echo "permission-blocked" > "$jd/status"
         echo "[outsourcerer] ABORT job $(basename "$jd"): agy prompted to trust the workspace in headless mode — a headless delegate cannot answer an interactive trust prompt. Pre-trust the workspace via --settings trustedWorkspaces (or unset OSRC_AGY_NO_TRUST)." >&2
-        _kill_job "$jd" "$pid"; _osrc_strays_note "$jd" "$pid"; echo 3 > "$jd/exit"; return 3
+        _osrc_strays_kill "$jd" "$pid"; echo 3 > "$jd/exit"; return 3
       fi
     fi
     if [ "$initialized" = "0" ] && [ $(( now - ni0 )) -ge "$noinit" ]; then
@@ -404,7 +404,7 @@ _supervise_run() {
       printf '%s\n' "$_noinit_reason" > "$jd/reason" 2>/dev/null || true
       echo wedged > "$jd/status"
       echo "[outsourcerer] job $(basename "$jd"): $_noinit_reason" >&2
-      _kill_job "$jd" "$pid"; _osrc_strays_note "$jd" "$pid"; echo 125 > "$jd/exit"; return 125
+      _osrc_strays_kill "$jd" "$pid"; echo 125 > "$jd/exit"; return 125
     fi
     if [ "$writes_due" = "1" ] && [ "$age" -ge "$nww" ] && [ "$(cat "$jd/status" 2>/dev/null)" = "running" ]; then
       _job_made_writes "$jd" "$_jcwd" || {
@@ -440,7 +440,7 @@ _supervise_run() {
       printf 'no-progress-writes-timeout:%ss\n' "$age" > "$jd/reason" 2>/dev/null || true
       echo wedged > "$jd/status"
       echo "[outsourcerer] job $(basename "$jd") stayed alive for ${age}s with ZERO file writes on a write-expecting verb ($verb); stopped at the OSRC_NOPROGRESS_KILL_SECS=${nowrite_kill}s bound. Re-run with a tighter write target or a different model." >&2
-      _kill_job "$jd" "$pid"; _osrc_strays_note "$jd" "$pid"; echo 125 > "$jd/exit"; return 125
+      _osrc_strays_kill "$jd" "$pid"; echo 125 > "$jd/exit"; return 125
     fi
     # Once marked exploring, a fresh output line buys the delegate another exploration window, but
     # neither reading nor an old warning can keep it alive forever. The same content check used for
@@ -454,7 +454,7 @@ _supervise_run() {
       printf 'exploring-timeout\n' > "$jd/reason" 2>/dev/null || true
       echo wedged > "$jd/status"
       echo "[outsourcerer] job $(basename "$jd") stayed in exploring? for ${nww_kill}s with ZERO file writes and no output growth; stopped as stalled. Re-run with a tighter write target if more exploration is genuinely needed." >&2
-      _kill_job "$jd" "$pid"; _osrc_strays_note "$jd" "$pid"; echo 125 > "$jd/exit"; return 125
+      _osrc_strays_kill "$jd" "$pid"; echo 125 > "$jd/exit"; return 125
     fi
     # SELF-HEAL backstop (LANE-AGNOSTIC): a mutating job hitting repeated permission/sandbox denials is
     # walled off — headless delegates (claude/codex/devin/local) cannot answer an interactive prompt, so it
@@ -466,7 +466,7 @@ _supervise_run() {
         printf 'permission-blocked:denials=%s\n' "$_pd" > "$jd/reason" 2>/dev/null || true
         echo "permission-blocked" > "$jd/status"
         echo "[outsourcerer] ABORT job $(basename "$jd"): $_pd permission/sandbox denials — the delegate is walled off (a protected path or sandbox that can't be auto-approved headless). Re-run with 'yolo' (bypassPermissions), from a different cwd, or with the right sandbox/--add-dir." >&2
-        _kill_job "$jd" "$pid"; _osrc_strays_note "$jd" "$pid"; echo 3 > "$jd/exit"; return 3
+        _osrc_strays_kill "$jd" "$pid"; echo 3 > "$jd/exit"; return 3
       fi
     fi
     # DEVIN PRINT-MODE HANG (LANE-AGNOSTIC, immediate): a headless devin (`-p` / print mode) that
@@ -499,11 +499,11 @@ _supervise_run() {
         printf 'permission-blocked:print-mode-hang\n' > "$jd/reason" 2>/dev/null || true
         echo "permission-blocked" > "$jd/status"
         echo "[outsourcerer] ABORT job $(basename "$jd"): devin print-mode rejected a tool exec that requires confirmation — a headless delegate cannot prompt, so it will hang silently. Re-run with 'yolo' (bypassPermissions), or restructure the prompt so the delegate ends on a file write (move validation/commit/PR creation to the orchestrator)." >&2
-        _kill_job "$jd" "$pid"; _osrc_strays_note "$jd" "$pid"; echo 3 > "$jd/exit"; return 3
+        _osrc_strays_kill "$jd" "$pid"; echo 3 > "$jd/exit"; return 3
       fi
     fi
     if [ $(( now - t0 )) -ge "$hard" ]; then
-      printf 'hard-timeout:%ss\n' "$hard" > "$jd/reason" 2>/dev/null || true; echo timeout > "$jd/status"; _kill_job "$jd" "$pid"; _osrc_strays_note "$jd" "$pid"; echo 124 > "$jd/exit"; return 124
+      printf 'hard-timeout:%ss\n' "$hard" > "$jd/reason" 2>/dev/null || true; echo timeout > "$jd/status"; _osrc_strays_kill "$jd" "$pid"; echo 124 > "$jd/exit"; return 124
     fi
     # Before declaring a stall, look for progress the LOG cannot show. A delegate that prints nothing
     # while writing files is working, and killing it is the failure this watchdog causes rather than
@@ -612,7 +612,7 @@ _supervise_run() {
         # `explain`/`status` can show it instead of a bare `wedged` verdict.
         printf 'stall-kill\n' > "$jd/reason" 2>/dev/null || true
       fi
-      _kill_job "$jd" "$pid"; _osrc_strays_note "$jd" "$pid"; echo 125 > "$jd/exit"; return 125
+      _osrc_strays_kill "$jd" "$pid"; echo 125 > "$jd/exit"; return 125
     fi
     if [ "$idle" -ge "$warn" ] && [ "$(cat "$jd/status" 2>/dev/null)" = "running" ]; then
       echo "stalled?" > "$jd/status"

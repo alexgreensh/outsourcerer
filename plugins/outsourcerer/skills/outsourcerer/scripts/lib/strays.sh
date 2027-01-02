@@ -52,7 +52,11 @@ _osrc_strays_awk() {
       }
     }
     function word() { match(args " ", / /); w = substr(args, 1, RSTART - 1); args = substr(args, RSTART + 1); sub(/^ +/, "", args); return w }
-    function exists(f) { if (!(f in found)) { found[f] = ((getline line < f) > 0); close(f) } return found[f] }
+    # Asked of the shell: macOS awk gives up on the whole list when it is made to open a folder.
+    function exists(f) {
+      if (!(f in found)) found[f] = (!index(f, "\047") && system("test -f \047" f "\047") == 0)
+      return found[f]
+    }
     # The name of the script or program a line runs, with what follows it in args. "" for code given with -c or -m.
     function program(   i, at, sh, py, from) {
       args = $0; for (i = 1; i <= 9; i++) sub(/^ *[^ ]+/, "", args); sub(/^ +/, "", args); args = substr(args, 1, 4000)
@@ -68,7 +72,7 @@ _osrc_strays_awk() {
       }
       # A path can hold spaces, and ps does not show where it ends. So a longer one counts only when that file exists.
       at = args; sub(/ .*/, "", at)
-      if ((sh || py) && args ~ /^\// && !exists(at)) {
+      if ((sh || py) && args ~ /^\/[^ ]* .*\/(outsourcerer(\.sh)?|hub_server\.py|team_guard\.py)( |$)/ && !exists(at)) {
         for (from = 1; match(substr(args, from), /\/(outsourcerer(\.sh)?|hub_server\.py|team_guard\.py)( |$)/); from += RLENGTH) {
           from += RSTART - 1; at = substr(args, 1, from + RLENGTH - 1); sub(/ $/, "", at)
           if (exists(at)) { args = substr(args, from + 1); break }
@@ -108,6 +112,14 @@ _osrc_strays_note() {
   if [ -z "$rows" ]; then [ ! -s "$1/children" ] || : > "$1/children"; return 0; fi
   { printf '%s\n' "$rows" > "$new" && mv -f "$new" "$1/children"; } 2>/dev/null || rm -f "$new" 2>/dev/null
   return 0
+}
+
+# _osrc_strays_kill <job-dir> <root-pid>: how a supervisor stops its own job. A look first, because what got away from
+# the group is found only through its parents, and one after for what came in between. rc of the kill.
+_osrc_strays_kill() {
+  local rc=0
+  _osrc_strays_note "$1" "$2"; _kill_job "$1" "$2" || rc=$?; _osrc_strays_note "$1" "$2"
+  return "$rc"
 }
 
 # _osrc_strays_add <job-dir> <rows>: an ended job's record gains what its processes started since. It keeps the age
