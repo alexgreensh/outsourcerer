@@ -78,7 +78,7 @@ window.OSRC_HUB_CHOICES = function (root, el, api, questions) {
       const waits = [], rest = [], areas = [];
       line.append(el('bdi', '', name));
       indexes.forEach((index, col) => {
-        const blocked = blocks(rows[index]), x = 16 + col * 34;
+        const blocked = blocks(rows[index]) || !!rows[index].question, x = 16 + col * 34;
         const shape = svg(blocked ? 'rect' : 'circle'), label = svg('text');
         const attrs = blocked ? {x:x-11,y:y-11,width:22,height:22,rx:7} : {cx:x,cy:y,r:11};
         for (const [k,v] of Object.entries(attrs)) shape.setAttribute(k, v);
@@ -210,12 +210,13 @@ window.OSRC_HUB_CHOICES = function (root, el, api, questions) {
     }
 
     function card(row, index) {
-      const item = el('article', blocks(row) ? 'card choice-blocked' : 'card');
+      const held = blocks(row) || !!row.question, item = el('article', held ? 'card choice-blocked' : 'card');
       const meta = el('p', 'choice-meta');
       meta.append(el('span', '', String(index+1)), el('bdi', '', project(row)));
       item.append(meta);
+      if (held) meta.append(el('strong', 'pill', row.question ? 'Question' :
+        row.undo === 'no' ? 'Cannot be undone' : 'May be hard to undo'), el('span', '', 'Waiting for you'));
       if (row.question) return question(row, item);
-      if (blocks(row)) meta.append(el('strong', 'pill', row.undo === 'no' ? 'Cannot be undone' : 'May be hard to undo'));
       const details = el('details');
       details.append(el('summary', '', 'Details'));
       summary(item, row.choice, row.why, details);

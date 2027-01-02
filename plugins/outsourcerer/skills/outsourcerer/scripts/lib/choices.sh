@@ -46,8 +46,8 @@ _choice_codex_dir() {
   [ "${_job_child:-0}" = 1 ] && [ "${sflag[1]:-}" = workspace-write ] &&
     [ -n "${OSRC_JOB_DIR:-}" ] || return 0
   local dir="$OSRC_JOB_DIR/choice-inbox"
-  # Here the sandbox already reaches the state folder, so the worker needs no extra grant.
-  _choices check-home '{}' || { echo 'Codex runs without a separate choice folder.' >&2; return 0; }
+  # A state folder inside the checkout or a temp folder is a warning, never a lost choice: grant either way.
+  _choices check-home '{}' || echo 'Codex may be able to change Outsourcerer state from here.' >&2
   [[ "${OSRC_JOB_DIR##*/}" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$ ]] || return 1
   if [ "${OSRC_JOB_DIR%/*}" != "$OSRC_HOME/jobs" ] || [ -L "$OSRC_JOB_DIR" ] ||
      [ -L "$dir" ] || ! (umask 077; mkdir -p "$dir"); then

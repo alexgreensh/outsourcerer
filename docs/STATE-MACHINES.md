@@ -1981,7 +1981,7 @@ and publication. Review tokens cover the open IDs through a fixed database row.
 |---|---|---|---|
 | pending | Use the nearest active root, including an isolation receipt on resume. Shared folders require a unique ancestor. Publish by atomic rename | queued | `publish` |
 | pending | Ambiguous job or wrong owner. Correct the job before retrying | pending | `cmd_choice` |
-| pending | Codex can already write the state folder (inside its checkout, /tmp or $TMPDIR). Start without an extra grant and say so. A linked or misplaced inbox still refuses the start | pending | `_choice_codex_dir` |
+| pending | The state folder is inside the checkout, /tmp or $TMPDIR, or the check itself fails. Warn, grant the inbox and start. A linked or misplaced inbox always refuses the start | pending | `_choice_codex_dir` |
 | pending | Invalid input, secret, cancellation or timeout before publication. Retry from the job | pending | `cmd_choice` |
 | pending | Leave unfinished writes with live workers. After exit or crash, move unpublished files from inbox or pending to choice-incomplete with a warning. Retry on the next import if moving fails | pending | `claim` |
 | queued | Watchdog claims before parsing. Overflow stops repeated claims until repaired. Exit and landing still check | queued | `_choice_tick` |

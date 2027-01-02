@@ -20,13 +20,22 @@ sflag=(--sandbox read-only)
 _choice_codex_dir
 [ "${#sflag[@]}" = 2 ]
 sflag=(--sandbox workspace-write)
-# A state folder Codex can already write never stops the job. It gets no grant and a note.
-TMPDIR="$scratch" _choice_codex_dir 2>"$scratch/note"
-[ "${#sflag[@]}" = 2 ] && grep -q 'without a separate choice folder' "$scratch/note" || { echo 'FAIL temp state folder'; exit 1; }
-cd "$scratch"; _choice_codex_dir 2>"$scratch/note"; cd "$scratch/work"
-[ "${#sflag[@]}" = 2 ] && grep -q 'without a separate choice folder' "$scratch/note" || { echo 'FAIL state folder inside the checkout'; exit 1; }
+# A state folder in a writable place never stops the job or loses its choices. It prints a note.
+granted() {
+  [ "${sflag[*]}" = "--sandbox workspace-write --add-dir $box" ] && grep -q 'may be able to change' "$scratch/note" ||
+    { echo "FAIL $1"; exit 1; }
+  sflag=(--sandbox workspace-write); rmdir "$box"
+}
+TMPDIR="$scratch" _choice_codex_dir 2>"$scratch/note"; granted 'temp state folder'
+cd "$scratch"; _choice_codex_dir 2>"$scratch/note"; granted 'state folder inside the checkout'
+# Codex can write only its working folder, so a job started below the checkout root needs the grant.
+mkdir "$scratch/.git" "$scratch/sub"; cd "$scratch/sub"
+_choice_codex_dir 2>"$scratch/note"; granted 'job in a subfolder of the checkout'
+rmdir "$scratch/.git"; cd "$scratch/work"
 ln -s "$scratch" "$box"
 if _choice_codex_dir 2>/dev/null; then echo 'FAIL linked inbox granted'; exit 1; fi
+if TMPDIR="$scratch" _choice_codex_dir 2>/dev/null; then echo 'FAIL linked inbox granted in a temp state folder'; exit 1; fi
+[ "${#sflag[@]}" = 2 ]
 rm "$box"
 _choice_codex_dir
 [ "${sflag[*]}" = "--sandbox workspace-write --add-dir $box" ]

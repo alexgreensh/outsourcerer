@@ -141,7 +141,7 @@ const load = window.OSRC_HUB_CHOICES(root, el, async (path, opts) => {
   await load();
   assert.deepEqual(cards().slice(0,3).map(c => c.all().find(n => n.tag === 'h4').textContent),
     ['Cannot undo','Which tree?','Keep the old path']);
-  assert.equal(root.all().filter(n => n.tag === 'rect').length, 2);
+  assert.equal(root.all().filter(n => n.tag === 'rect').length, 3, 'two held choices and the question');
   tag('select').value = 'Oak';
   tag('select').onchange();
   await find('Send answer').onclick();
@@ -190,6 +190,20 @@ const load = window.OSRC_HUB_CHOICES(root, el, async (path, opts) => {
   check(cards().length === 8 && tag('svg').viewBox !== '0 0 272 0', 'clamp page');
   const caption = tag('figcaption').all().map(n => n.textContent).join(' ');
   check(caption.includes('Garden') && caption.includes('Help') && caption.includes('Waiting for you'), 'touches');
+  // Everything that waits for the person says so, on its own card and in the legend.
+  const base = fixture.blocking[0];
+  data = {...fixture, blocking:[{...base, id:'held', project:'Shared', undo:'no'}], open:[{...base, id:'free', project:'Shared', undo:'yes'}]};
+  asks = [{key:'ask', project:'Shared', question:{q:'Deploy now?', why:'Tests pass', rec:'Yes'}}];
+  await load();
+  const said = cards().map(c => c.all().map(n => n.textContent).join(' '));
+  const numbers = test => said.map((s, i) => test(s) ? i+1 : 0).filter(Boolean);
+  const held = numbers(s => s.includes('Deploy now?') || s.includes('Cannot be undone'));
+  check(said.length === 3 && held.length === 2, 'two held cards of three');
+  check(numbers(s => s.includes('Waiting for you')).join() === held.join(), 'held cards say they wait');
+  const legend = tag('figcaption').all().map(n => n.textContent).join(' ');
+  const free = [1,2,3].find(n => !held.includes(n));
+  for (const n of held) check(!new RegExp('Can wait: [^·]*' + n).test(legend), 'legend says ' + n + ' can wait');
+  check(legend.includes(String(free)), 'legend lists the free card');
   const css = fs.readFileSync(__dirname + '/../lib/hub-assets/hub-choices.css','utf8');
   assert(/\.choice-actions\s*\{[^}]*flex-wrap:wrap;[^}]*gap:8px/.test(css));
   assert.deepEqual(failures, []);
