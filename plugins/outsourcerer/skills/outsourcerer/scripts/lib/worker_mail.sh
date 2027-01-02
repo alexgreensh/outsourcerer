@@ -5,19 +5,19 @@
 # followed (Windows), the current folder must be inside that job's own folder.
 _ol_arm_preview() {
   local arg
-  for arg in "$@"; do
-    # A helper that outlives the worker is not the worker.
-    case "$arg" in __*) unset OSRC_WORKER_ID; return 0 ;; esac
-  done
-  for arg in "$@"; do
-    case "$arg" in --json|--json=*|--jsonl|--osrc-*) return 0 ;; esac
-  done
   while [ "$#" -gt 0 ]; do
     case "$1" in
+      --osrc-pinned-route) [ "$#" -ge 3 ] || return 0; shift 3 ;;
+      --osrc-*) return 0 ;;   # the launch of the worker itself, which needs the name
       --provider|--account|--cap|--cash-cap|--token-cap) [ "$#" -ge 2 ] || break; shift 2 ;;
       --spend-ok|--cloud-ack|--cap=*|--cash-cap=*|--token-cap=*) shift ;;
       *) break ;;
     esac
+  done
+  # A helper that outlives the worker is not the worker. Only the command counts: a task may start with __.
+  case "${1:-}" in __*) unset OSRC_WORKER_ID; return 0 ;; esac
+  for arg in "$@"; do
+    case "$arg" in --json|--json=*|--jsonl|--osrc-*) return 0 ;; esac
   done
   case "${1:-}:${2:-}" in
     hub:export|hub:limits|tap:run|watcher:run|lane:msg-*|lane:inbox|lane:events|supervise:*|stop-guard:*) return 0 ;;
@@ -25,9 +25,11 @@ _ol_arm_preview() {
   # The engine's exit handler prints the mail after its own cleanup and before a caller's handler,
   # which may exit or delete the mailbox. Commands that add their own cleanup keep that handler.
   _OSRC_WORKER_PREVIEW=1
+  [ "${BASH_SUBSHELL:-0}" -eq 0 ] || return 0   # the engine's exit handler only runs at the top
   case "$(trap -p EXIT)" in
     *_osrc_engine_exit*) ;;
-    ''|*with-mcp*) _OSRC_ARMED_LVL="${BASH_SUBSHELL:-0}"; trap '_osrc_rc=$?; _osrc_engine_exit; exit "$_osrc_rc"' EXIT ;;
+    ''|*with-mcp*) _OSRC_CALLER_EXIT=""   # nothing armed, or a handler its caller has since removed
+      _OSRC_ARMED_LVL="${BASH_SUBSHELL:-0}"; trap '_osrc_rc=$?; _osrc_engine_exit; exit "$_osrc_rc"' EXIT ;;
     *) _osrc_exit_chain _osrc_engine_exit ;;
   esac
 }

@@ -268,6 +268,7 @@ case "$*" in --help) [ "$AGY_LOG" = no ] || echo '  --log-file   Override CLI lo
 log=""
 while [ "$#" -gt 0 ]; do case "$1" in --log-file) log="$2"; shift ;; esac; shift; done
 printf '%s\n' "$log" > "${AGY_CAPTURE:?}"
+[ -z "$log" ] || printf 'bad byte \377\n' >> "$log"
 [ -z "$log" ] || echo 'I0102 06:55:30.165566 706 tool_confirmation_manager.go:285] Print mode: soft-denying tool confirmation "ReadFile" at step 10' >> "$log"
 echo 'OSRC::PROGRESS#1 Reading the brief'
 FAKEREFUSE

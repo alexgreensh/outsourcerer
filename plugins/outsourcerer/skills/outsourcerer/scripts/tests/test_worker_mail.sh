@@ -103,6 +103,10 @@ check delivered grep -q 'late' "$box"
     OSRC_WORKER_ID=alpha; _ol_arm_preview $args
     check "helper $args" test -z "${OSRC_WORKER_ID:-}"
   done
+  for args in "--osrc-job-child-internal edit __init__.py" "choice for __init__.py" "edit __init__.py"; do
+    OSRC_WORKER_ID=alpha; _ol_arm_preview $args
+    check "keeps its name: $args" test "${OSRC_WORKER_ID:-}" = alpha
+  done
   check team_worker python3 -I -c 'import os,sys,pathlib; sys.path.insert(0,sys.argv[1])
 import team_guard as g; g.mail.sandboxed=lambda t: False; os.environ["OSRC_WORKER_ID"]="alpha"
 j=pathlib.Path("/x/jobs/alpha"); t={"exclude":""}
@@ -118,10 +122,15 @@ exits() { # <when> <handler>
     . "$src" >/dev/null 2>&1
     _team_leave() { echo cleanup >> "$LOG"; }; _ol_worker_preview() { echo mail >> "$LOG"; }
     [ "$when" != after ] || trap "$handler" EXIT
+    [ "$when" != disarmed ] || trap - EXIT
     OSRC_WORKER_ID=alpha; _ol_arm_preview status; _osrc_exit_chain "echo own >> \"\$LOG\""
     exit 7' _ "$src/outsourcerer.sh" "$1" "$2"
   got="$? $(tr '\n' ' ' < "$root/exits")"
 }
+exits disarmed 'echo caller >> "$LOG"'
+check "a removed handler stays removed" test "$got" = "7 own cleanup mail "
+LOG="$root/sub" OSRC_SOURCED=1 bash -c 'src="$1"; set --; ( trap "echo caller >> \"\$LOG\"" EXIT; . "$src" >/dev/null 2>&1; OSRC_WORKER_ID=alpha; _ol_arm_preview status )' _ "$src/outsourcerer.sh"
+check "a subshell keeps its own handler" grep -q caller "$root/sub"
 for when in before after; do
   for handler in 'echo caller >> "$LOG";' 'echo caller >> "$LOG" # note' 'rc=$?; echo caller >> "$LOG"; exit $rc'; do
     exits "$when" "$handler"

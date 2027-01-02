@@ -377,7 +377,7 @@ _session_launch_gm() {
 _agy_refused() {
   local tool
   [ -f "$1/agy.log" ] && [ ! -L "$1/agy.log" ] || return 0
-  tool="$(sed -n 's/.*soft-denying tool confirmation "\([A-Za-z0-9_.-]\{1,64\}\)".*/\1/p' "$1/agy.log" 2>/dev/null | tail -n 1)"
+  tool="$(LC_ALL=C sed -n 's/.*soft-denying tool confirmation "\([A-Za-z0-9_.-]\{1,64\}\)".*/\1/p' "$1/agy.log" 2>/dev/null | tail -n 1)"
   [ -z "$tool" ] || printf 'Gemini asked to use %s, was refused and stopped without an answer. Keep it to files in its folder, or paste what it needs into the brief.\n' "$tool"
 }
 

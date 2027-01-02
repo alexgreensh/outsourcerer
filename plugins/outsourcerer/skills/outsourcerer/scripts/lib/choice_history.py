@@ -49,7 +49,7 @@ def checkouts(root):
             continue
         if found:
             home = owner(Path(found[0]))
-            return [found[0], *(p for p in found[1:] if not os.path.exists(p) or owner(Path(p)) == home)]
+            return [found[0], *(p for p in found[1:] if not os.path.exists(p) or home and owner(Path(p)) == home)]
     return [str(outside(root))]
 
 
