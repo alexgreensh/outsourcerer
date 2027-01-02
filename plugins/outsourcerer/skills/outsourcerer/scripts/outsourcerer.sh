@@ -11374,7 +11374,7 @@ cmd_result() {
   local shown rc=0
   _token_summary "$jd" >&2
   if [ -s "$jd/last.txt" ]; then shown="$(cat "$jd/last.txt")" || rc=$?
-  else shown="$(tail -n 40 "$jd/out.log" 2>/dev/null)" || rc=$?; fi
+  else shown="$(_osrc_cc_answer "$jd/out.log")"; [ -n "$shown" ] || shown="$(tail -n 40 "$jd/out.log" 2>/dev/null)" || rc=$?; fi
   printf '%s' "$shown" || rc=$?
   # An empty-output failure intentionally has no delegate payload to print. Surface its recorded
   # reason here rather than making `result` look like a successful empty response.

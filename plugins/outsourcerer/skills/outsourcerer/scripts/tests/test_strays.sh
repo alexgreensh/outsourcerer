@@ -74,6 +74,7 @@ D="Mon Jan 4 10:00:00 2027"; echo "$D" > "$jd/pid_start.utc"
 _osrc_strays_ps() { cat "$T/ps"; }
 cat > "$T/ps" <<P
 1 0 1 S $D init
+50 1 50 S $D bash /x/outsourcerer.sh __runjob trace claude run
 100 50 100 S $D bash outsourcerer.sh run
 101 100 100 S $D /usr/bin/node a|b
 102 101 102 S $D zsh -c loop
@@ -88,6 +89,8 @@ cat > "$T/ps" <<P
 110 100 110 S $D python3 -I /x/lib/team_guard.py work /j one n bash /x/outsourcerer.sh run
 111 110 110 S $D bash /x/outsourcerer.sh run
 112 111 112 S $D vite
+130 100 100 S $D bash /x/outsourcerer.sh --osrc-pinned-route cc opus __runjob another-job claude run
+131 130 100 S $D claude
 P
 ids() { cut -d'|' -f1 | tr '\n' ' '; }
 _osrc_strays_note "$jd" 100
@@ -110,7 +113,43 @@ _osrc_strays_ps() { cat "$T/ps"; }
 # While the job runs only its supervisor writes the record, so a reader cannot undo it.
 echo running > "$jd/status"; cp "$T/ps.live" "$T/ps"; echo "102|$D|zsh" > "$jd/children"
 _osrc_strays_hold "$jd"; check "a reader never writes the record of a running job" [ "$(ids < "$jd/children")" = "102 " ]
-echo done > "$jd/status"; cp "$T/traced" "$jd/children"
+
+# A stop writes the state first and kills after, so a job can read as ended while its supervisor still works.
+echo wedged > "$jd/status"; cp "$T/traced" "$jd/children"
+check "a job that is being stopped still shows what it recorded" [ "$(_osrc_strays_left "$jd" | ids)" = "101 102 103 9000 110 111 112 " ]
+echo "700|$D|gone" > "$jd/children"; _osrc_strays_left "$jd" >/dev/null
+check "and its record is not emptied while the supervisor lives" [ -s "$jd/children" ]
+echo done > "$jd/status"
+
+# Another reader adds a child between this one's look and its emptying of the record.
+echo "102|$D|zsh" > "$jd/children"; : > "$T/looks"
+( _osrc_strays_ps() {
+    echo x >> "$T/looks"; echo "1 0 1 S $D init"
+    [ "$(grep -c . "$T/looks")" = 1 ] || { echo "105 1 102 S $D sleep 1"; echo "105|$D|sleep" >> "$jd/children"; }
+  }; _osrc_strays_left "$jd" >/dev/null )
+check "a child another reader just added is not wiped" grep -q '^105|' "$jd/children"
+
+# A team worker whose guard was killed is known from the record.
+echo "111|$D|bash" > "$jd/children"; printf '%s\n' "111 1 110 S $D bash /x/outsourcerer.sh run" "112 111 112 S $D vite" > "$T/ps"
+check "a team worker without its guard is still ours" [ "$(_osrc_strays_left "$jd" | ids)" = "111 112 " ]
+
+# ps worked for the first signal and then stopped working.
+sleep 300 & told=$!; mine="$mine $told"; echo "$told|$D|sleep" > "$jd/children"; : > "$T/looks"
+out="$(_osrc_disk_same() { :; }; _osrc_strays_ps() {
+    echo x >> "$T/looks"; [ "$(grep -c . "$T/looks")" -le 2 ] && echo "$told 1 $told S $D sleep 300"; }
+  _osrc_strays_stop "$jd" 2>&1)"; rc=$?
+check "a signal that was sent is never reported as nothing" has "$rc:$out" "2:asked 1 process(es) to stop"
+
+# Survivors in the group: success only when the group is known to be empty afterwards.
+job grp; echo 4242 > "$jd/pgid"; echo "1|x|y" > "$jd/children"
+for last in 1 2; do
+  echo running > "$jd/status"; : > "$T/looks"
+  ( _reconcile_status() { echo running; }; _osrc_strays_stop() { :; }
+    _osrc_job_group_left() { echo x >> "$T/looks"; [ "$(grep -c . "$T/looks")" -le 2 ] || return "$last"; }
+    cmd_cancel grp --strays >/dev/null 2>&1 ); echo $? >> "$T/grp"
+done
+check "cancel succeeds once the group is empty and not when that is unknown" [ "$(tr '\n' ' ' < "$T/grp")" = "0 1 " ]
+jd="$OSRC_JOBS/trace"; cp "$T/traced" "$jd/children"
 # The worker and its parents are gone; 102 runs on and has a new child.
 cat > "$T/ps" <<P
 1 0 1 S $D init
@@ -153,10 +192,15 @@ echo x > "$jd/real-output"; check "a real file still does" _agy_fs_activity "$jd
 job t3; echo done > "$jd/status"; : > "$jd/t3-job"; echo "102|$D|zsh" > "$jd/children"
 out="$(_osrc_strays_stop() { echo reached; }; cmd_cancel t3 --strays 2>&1)"
 check "cancel --strays works on an ended T3 job" has "$out" reached
+check "a plain cancel names its leftovers" has "$(_osrc_strays_report() { echo named; }; cmd_cancel t3 2>&1)" named
 
 # Claude's log opens with plain launch lines; the answer must still be found.
 printf '%s\n' '>>> [route] RESOLVED lane=ccnative' '{"type":"system"}' 7 '{"type":"result","result":"the answer"}' > "$T/out.log"
 check "a Claude job's answer is read from its log" [ "$(_osrc_cc_answer "$T/out.log")" = "the answer" ]
+job early; echo done > "$jd/status"; cp "$T/out.log" "$jd/out.log"
+check "result finds it before the job has saved it" [ "$(cmd_result early 2>/dev/null)" = "the answer" ]
+{ echo '{"type":"result","result":"first try failed"}'; cat "$T/out.log"; } > "$T/two.log"
+check "after a retry only the last answer counts" [ "$(_osrc_cc_answer "$T/two.log")" = "the answer" ]
 
 echo "RESULT: $pass passed, $fail failed"
 [ "$fail" = 0 ]

@@ -81,7 +81,10 @@ _osrc_start_utc() { ( export TZ=UTC0; _pid_start_identity "$1" 2>/dev/null ) > "
 
 # _osrc_cc_answer <out.log>: Claude's final message from its event stream. The log opens with plain launch lines,
 # so each line is parsed alone: one that is not JSON used to fail the whole read and print the raw log instead.
-_osrc_cc_answer() { jq -Rr 'fromjson? | objects | select(.type == "result") | .result // empty' "$1" 2>/dev/null; }
+# The last one counts: a failed try and its retry can share a log.
+_osrc_cc_answer() {
+  jq -nRr 'reduce (inputs | fromjson? | objects | select(.type == "result") | .result // empty) as $r (null; $r) // empty' "$1" 2>/dev/null
+}
 
 # _osrc_piped_task: the task text for `bg ... -`. A worker that gets a bare dash has nothing to do. A text that
 # starts with a dash gets a line break first, so it is never read as a flag.
@@ -164,8 +167,10 @@ cmd_cancel() {
     if [ -s "$jd/children" ]; then _osrc_strays_stop "$jd"; else echo "$id left nothing running that was recorded"; fi; return
   fi
   if [ -f "$jd/t3-job" ]; then
-    if [ "$ended" = 1 ]; then echo "$id had already ended ($st)"; return 0; fi
-    if [ "${2:-}" = --let-go ]; then _t3_let_go "$jd"; else _t3_stop "$jd"; fi; return
+    if [ "$ended" = 1 ]; then echo "$id had already ended ($st)"; _osrc_strays_report "$jd" >&2; return 0; fi
+    if [ "${2:-}" = --let-go ]; then _t3_let_go "$jd"; else _t3_stop "$jd"; fi || rc=$?
+    [ "${2:-}" != --strays ] || echo "  once it has ended, run this again to stop what it left running" >&2
+    return "$rc"
   fi
   [ "${2:-}" != --let-go ] || die "--let-go is only for T3 jobs"
   case "${2:-}" in ''|--strays) ;; *) die "cancel does not know $2 (only --strays)" ;; esac
@@ -207,7 +212,7 @@ cmd_cancel() {
   if [ "${2:-}" = --strays ] && [ -s "$jd/children" ]; then
     # What survived in its group is one of those: once it is stopped too, the cancel worked after all.
     local gone=0; _osrc_strays_stop "$jd" || gone=$?
-    if [ "$gone" != 0 ]; then rc="$gone"; elif [ "$grp" = 1 ] && ! _osrc_job_group_left "$jd"; then rc=0; fi
+    if [ "$gone" != 0 ]; then rc="$gone"; elif [ "$grp" = 1 ]; then _osrc_job_group_left "$jd" || gone=$?; [ "$gone" != 1 ] || rc=0; fi
   else _osrc_strays_report "$jd" >&2; fi
   return "$rc"
 }

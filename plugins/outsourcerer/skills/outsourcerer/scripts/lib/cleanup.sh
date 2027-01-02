@@ -995,6 +995,6 @@ cmd_gc() {
   if [ "$auto" = 1 ]; then
     echo "[outsourcerer] auto-gc: removed $removed job dirs older than $days days; checked $checked (cap $cap)"
   else
-    echo "[outsourcerer] gc: removed $removed job dirs older than $days days; skipped $skipped (non-terminal or younger$([ "$kept" = 0 ] || printf ', %s with a worktree, a resume or a process still there: cleanup <id>' "$kept"))"
+    echo "[outsourcerer] gc: removed $removed job dirs older than $days days; skipped $skipped (non-terminal or younger$([ "$kept" = 0 ] || printf ', %s with a worktree, a resume or a process still there: run cleanup to see them' "$kept"))"
   fi
 }

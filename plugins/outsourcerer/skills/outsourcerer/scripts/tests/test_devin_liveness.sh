@@ -244,13 +244,16 @@ chmod +x "$TMP/silent_upkeep.sh"
 # Its twin does real work between the upkeep lines and must live.
 jdw="$TMP/jobs/job-working"; mkdir -p "$jdw"; cp "$jdu/meta.json" "$jdw/meta.json"
 sed 's/seq 1 25/seq 1 12/; s/^done$//; s/ >> "$log"; done$/ >> "$log"; echo "$(date -u +%Y-%m-%dT%H:%M:%S.000000Z)  INFO session_db: Saved 1 message nodes" >> "$log"; done/' "$TMP/silent_upkeep.sh" > "$TMP/working.sh"
+echo 'echo "all finished"; echo "OSRC::DONE ok"' >> "$TMP/working.sh"
 ( OSRC_CPU_LIVENESS=0 OSRC_NOINIT_SECS=30 OSRC_POLL=1 _supervise "$jdw" 2 6 60 -- bash "$TMP/working.sh" >/dev/null 2>&1; echo $? > "$jdw/rc" ) & working=$!
-OSRC_CPU_LIVENESS=0 OSRC_NOINIT_SECS=30 OSRC_POLL=1 _supervise "$jdu" 2 6 60 -- bash "$TMP/silent_upkeep.sh" >/dev/null 2>&1
+# It also burns a little CPU, as a stuck Devin does; on Linux that shows up as whole seconds.
+( _tree_cpu_centis() { echo $(( $(date +%s) * 10 )); }
+  OSRC_NOINIT_SECS=30 OSRC_POLL=1 _supervise "$jdu" 2 6 60 -- bash "$TMP/silent_upkeep.sh" >/dev/null 2>&1 )
 rc_up=$?
 [ "$rc_up" = 125 ] && ok "a hung job whose log only shows upkeep is stall-killed (rc=125)" \
                    || bad "upkeep lines kept a hung job alive (rc=$rc_up)"
 wait "$working"
-[ "$(cat "$jdw/rc")" != 125 ] && grep -q 'Saved 1' "$DLOGS"/devin_20260722-333333_*.log && ok "the same job with real log lines lives" \
+[ "$(cat "$jdw/rc"):$(cat "$jdw/status")" = 0:done ] && grep -q 'Saved 1' "$DLOGS"/devin_20260722-333333_*.log && ok "the same job with real log lines lives" \
                    || bad "a working job was stall-killed (rc=$(cat "$jdw/rc"))"
 
 # ------------------------------------------------------- NO POST-MORTEM WEDGE
