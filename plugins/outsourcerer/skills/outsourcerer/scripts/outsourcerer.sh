@@ -10472,9 +10472,7 @@ run_job() {
   if [ "${OSRC_WORKTREE:-0}" = "1" ] && [ "${OSRC_WORKTREE_REQUIRED:-0}" = "1" ] && [ -z "$wt" ]; then
     echo "[outsourcerer] job $id did not start: it needs its own git worktree and one could not be created. Nothing touched your checkout. Check 'git worktree list' and free disk, then retry." >&2
     rm -f "$jd/setup" 2>/dev/null || true
-    printf 'worktree-required-unavailable\n' > "$jd/reason" 2>/dev/null || true
-    echo 1 > "$jd/exit" 2>/dev/null || true
-    if _osrc_job_cancel_requested "$jd"; then _osrc_job_mark_canceled "$jd"; else echo failed > "$jd/status"; fi
+    _osrc_job_refused "$jd" worktree-required-unavailable "$prov" "" "$verb"
     return 1
   fi
   rm -f "$jd/setup" 2>/dev/null || true   # setup finished; normal launch-grace applies from here
@@ -10489,9 +10487,7 @@ run_job() {
     done
     if [ -n "$_jm" ] && _exclude_hit "$_jm"; then
       printf "[outsourcerer] job %s did not start: you excluded '%s' (exclude list entry: %s). Pick another model with -m, or allow it again with: %s exclude rm %s\n" "$id" "$_jm" "$EXCL_HIT" "$0" "$EXCL_HIT" | tee -a "$jd/out.log" >&2
-      printf 'excluded-model:%s\n' "$_jm" > "$jd/reason" 2>/dev/null || true
-      echo 1 > "$jd/exit" 2>/dev/null || true
-      if _osrc_job_cancel_requested "$jd"; then _osrc_job_mark_canceled "$jd"; else echo failed > "$jd/status"; fi
+      _osrc_job_refused "$jd" "excluded-model:$_jm" "$prov" "$_jm" "$verb"
       return 1
     fi
   fi

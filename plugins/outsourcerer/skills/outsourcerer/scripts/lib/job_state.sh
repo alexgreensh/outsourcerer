@@ -55,6 +55,15 @@ _osrc_cancel_wins() {
   _osrc_job_cancel_requested "$1" || return 1
   _osrc_job_mark_canceled "$1"; echo 130 > "$1/exit" || true   # a full disk never lets a canceled worker start
 }
+# _osrc_job_refused <job-dir> <reason> <provider> <model> <verb>: the job ends before its worker exists. Its plan
+# reads zero tokens from the folder, and from the ledger once cleanup has removed the folder.
+_osrc_job_refused() {
+  : > "$1/never-started"
+  printf '%s\n' "$2" > "$1/reason" 2>/dev/null || true
+  echo 1 > "$1/exit" 2>/dev/null || true
+  if _osrc_job_cancel_requested "$1"; then _osrc_job_mark_canceled "$1"; else echo failed > "$1/status"; fi
+  [ ! -f "$1/task_ref" ] || OSRC_LEDGER_FORCE=1 OSRC_JOB_DIR="$1" record_ledger "$3" "$4" "" "$5" "job:${1##*/}" 0 || true
+}
 # Return 0 for survivors, 1 for an empty group and 2 if we cannot tell.
 _osrc_job_group_left() {
   local group rows

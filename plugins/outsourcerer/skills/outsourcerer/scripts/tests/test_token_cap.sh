@@ -172,9 +172,28 @@ for stop in cancel cash; do
     else eval "real$(declare -f _token_arm)"; _token_arm() { real_token_arm "$@" && : > "$1/cancel-requested"; }; fi
     _supervise "$jd" 60 120 30 -- touch "$T/ran-early" >/dev/null 2>&1
     [ ! -e "$T/ran-early" ] && { [ "$stop" = cash ] || [ -f "$pd/token-legs/early-$stop" ]; } || exit 1
-    OSRC_LEDGER_FORCE=1 OSRC_JOB_DIR="$jd" record_ledger codex stub capable explore "job:early-$stop" "" cx subscription
+    OSRC_RUN_ID="early-$stop" OSRC_LEDGER_FORCE=1 OSRC_JOB_DIR="$jd" record_ledger codex stub capable explore "job:early-$stop" "" cx subscription
+    _plan_can_claim "early-$stop" || exit 1
+    [ "$stop" = cash ] || _token_status_json "$jd" | jq -e '.tokens_used==0' >/dev/null || exit 1
+    rm -rf "$jd" "$pd/token-cache.json"   # after cleanup only the ledger knows
     _plan_can_claim "early-$stop"
   ) || check_failure "a job stopped before its worker ($stop) held its plan"
+done
+for stop in excluded worktree; do
+  (
+    set +e
+    pd="$OSRC_HOME/plans/early-$stop"; mkdir -p "$pd/tasks"
+    echo '{"token_cap":1000}' > "$pd/plan.json"
+    job "early-$stop" cx; echo launching > "$jd/status"
+    echo "early-$stop/t1" > "$jd/task_ref"
+    printf '{"id":"t1","state":"running","job":"early-%s"}\n' "$stop" > "$pd/tasks/t1.json"
+    _worktree_setup() { return 1; }; _exclude_active() { [ "$stop" = excluded ]; }; _exclude_hit() { EXCL_HIT=stub; }
+    if [ "$stop" = worktree ]; then export OSRC_WORKTREE=1 OSRC_WORKTREE_REQUIRED=1; fi
+    run_job "early-$stop" codex explore -m stub task >/dev/null 2>&1
+    [ "$(cat "$jd/status")" = failed ] && _plan_can_claim "early-$stop" || exit 1
+    rm -rf "$jd" "$pd/token-cache.json"
+    _plan_can_claim "early-$stop"
+  ) || check_failure "a job refused before its supervisor ($stop) held its plan"
 done
 job refused cc
 if OSRC_TOKEN_CAP=100 _supervise "$jd" 60 120 30 -- touch "$T/ran"; then exit 1; fi

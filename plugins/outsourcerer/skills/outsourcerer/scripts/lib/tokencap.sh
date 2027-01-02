@@ -226,7 +226,7 @@ _token_poll() {
 _token_status_json() {
   if [ -s "$1/tokencap.json" ]; then
     if [ -f "$1/.token-unknown" ]; then echo '{"tokens_used":null,"plan_tokens_used":null}'; return; fi
-    jq -c '{tokens_used:.used,token_cap:.cap,plan_tokens_used:.plan_used,plan_token_cap:.plan_cap}' "$1/tokencap.json"
+    jq -c --argjson never "$([ -f "$1/never-started" ] && echo true || echo false)" '{tokens_used:(if $never then 0 else .used end),token_cap:.cap,plan_tokens_used:.plan_used,plan_token_cap:.plan_cap}' "$1/tokencap.json"
   else printf '{}'; fi
 }
 _OSRC_LIBEND_TOKENCAP=1
