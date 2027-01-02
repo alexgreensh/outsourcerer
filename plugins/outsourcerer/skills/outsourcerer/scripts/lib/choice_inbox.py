@@ -20,11 +20,12 @@ class Refusal(Exception):
 
 
 def validate(fields):
-    if not isinstance(fields, dict) or set(fields) != {"choice", "rejected", "undo", "touches", "why", "commit"}:
+    if not isinstance(fields, dict) or set(fields) - {"revisit"} != {"choice", "rejected", "undo", "touches", "why", "commit"}:
         raise Refusal("Invalid choice fields.")
     if not all(isinstance(fields[k], list) for k in ("touches", "rejected")):
         raise Refusal("Invalid choice lists.")
     words = [fields["choice"], fields["undo"], fields["why"], *fields["touches"], *fields["rejected"]]
+    words.append(fields.get("revisit", ""))
     if any(not isinstance(w, str) or len(w) > 500 or "\0" in w for w in words):
         raise Refusal("Use text fields of at most 500 characters.")
     if not fields["choice"].strip() or fields["undo"] not in ("yes", "no", "unsure"):

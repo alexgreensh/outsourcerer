@@ -177,13 +177,35 @@ Record a choice from the running job when someone could care about the alternati
 rejected. Skip naming and formatting. Use `yes` only when you know how to undo it.
 
 ```sh
-outsourcerer choice add --choice "Store dates in UTC" --rejected "Local time" --undo unsure --touches imports --why "Different time zones"
+outsourcerer choice add --choice "Store dates in UTC" --rejected "Local time" --undo unsure --touches src/imports.py --why "Different time zones" --revisit "When imports include an offset"
+outsourcerer choice for src/imports.py
 outsourcerer choice list --since-review --json
 outsourcerer choice review --seen TOKEN --flag ID "Check old dates first"
 outsourcerer choice resolve ID
 ```
 
-The returned ID confirms a request in the job’s private inbox. Local Codex jobs
+Before changing a file whose reasons are unclear, run `outsourcerer choice for PATH`.
+Give several paths together. Use `--json` for a list or `--` before a name that looks
+like an option. It only reads this project's records, including from a worktree.
+Flags come first, then exact files before nearby files in the same folder, newest
+first in each group. Withdrawn choices stay out. No record does not mean nobody tried.
+
+At final import, each choice keeps up to 200 paths changed since the worker's
+base commit, including uncommitted files. Without a worktree or base, only
+paths given with `--touches` help. Use `--revisit` for an optional reminder of
+when to look again, up to 500 characters.
+
+Briefs show up to eight earlier choices for declared files in 4,000 characters.
+These are records only. If history cannot be read the worker can still start.
+Worker commands also show waiting messages. Only `lane inbox` marks them read.
+Land and task results warn about unread mail. A retry shows it in the brief.
+
+After review checks pass, land includes up to eight choices in 4,000 characters
+in the merge message or PR body. Crew does the same for squash commits.
+Flagged and withdrawn choices stay out. A possible secret skips that choice
+with a warning. Set `OSRC_LAND_CHOICES=0` to omit the text. Review still applies.
+
+The ID from `choice add` confirms a request in the job’s private inbox. Local Codex jobs
 (native, OpenRouter and local agentic) get that directory in workspace-write mode.
 Keep `OSRC_HOME` outside the checkout, `/tmp` and `$TMPDIR` for these jobs.
 The nearest running job owns the folder. If several share it, process ancestry

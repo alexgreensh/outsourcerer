@@ -220,6 +220,7 @@ window.OSRC_HUB_CHOICES = function (root, el, api, questions) {
       const details = el('details');
       details.append(el('summary', '', 'Details'));
       summary(item, row.choice, row.why, details);
+      if (row.revisit) item.append(el('p', '', 'Revisit: ' + text(row.revisit)));
       function line(label, values) {
         const p = el('p');
         p.append(el('strong', '', label + ' '));

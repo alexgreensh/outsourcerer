@@ -27,7 +27,7 @@ const root = el('div'), find = text => root.all().find(n => n.textContent === te
 const tag = name => root.all().find(n => n.tag === name);
 const requests = [];
 let asks = [];
-let data = {...fixture, blocking:[{...fixture.blocking[0], rejected:['<script>', 'נתיב חדש']}]}, fail = false;
+let data = {...fixture, blocking:[{...fixture.blocking[0], revisit:'After migration', rejected:['<script>', 'נתיב חדש']}]}, fail = false;
 const load = window.OSRC_HUB_CHOICES(root, el, async (path, opts) => {
   assert.equal(path, '/api/choices');
   if (opts) requests.push(JSON.parse(opts.body));
@@ -41,6 +41,7 @@ const load = window.OSRC_HUB_CHOICES(root, el, async (path, opts) => {
   await find('Try again').onclick();
   assert(root.all().indexOf(find('Keep the old path')) < root.all().indexOf(find('שלום')));
   assert(find('שלום') && find('<script>') && find('Ada'));
+  assert(find('Revisit: After migration'));
   const note = tag('textarea');
   assert(find('Change it'), 'each choice needs an explicit change button');
   find('Change it').onclick();

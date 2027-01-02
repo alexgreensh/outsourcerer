@@ -242,7 +242,8 @@ _crew_integrate() {
       skipped=$((skipped+1)); continue
     fi
     [ -f "$wj" ] || { echo "[crew] $label: no worktree receipt (worker fell back to shared checkout); skipping, non-learnable." >&2; record_outcome blocked provider_error "" "$jid" "" ""; skipped=$((skipped+1)); continue; }
-    if ! _choice_gate '' '' "$jid"; then
+    local reasons
+    if ! reasons="$(_choices reasons '{}' '' '' "$jid")"; then
       echo "[crew] $label: choice review required or history unavailable. Work preserved." >&2
       _crew_verdict "$cdir" "$jid" "$label" blocked
       skipped=$((skipped+1)); continue
@@ -306,6 +307,7 @@ _crew_integrate() {
     # squash commit (hooks off + no gpgsign + noreply identity). The message carries the worker
     # branch's deduped Co-Authored-By trailers so human attribution survives the squash.
     local _sqmsg="crew: $label" _cotr
+    [ -z "$reasons" ] || _sqmsg="$_sqmsg"$'\n\n'"$reasons"
     _cotr="$(_crew_co_trailers "$iwt" "$base_sha" "$wsha")"
     [ -n "$_cotr" ] && _sqmsg="$_sqmsg"$'\n\n'"$_cotr"
     if ! git -C "$iwt" "${hooksoff[@]}" commit -q -m "$_sqmsg" >/dev/null 2>&1; then

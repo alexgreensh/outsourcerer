@@ -52,12 +52,14 @@ record() {
 }
 if [ "${1:-}" = sandbox ]; then
   command -v codex >/dev/null || { echo 'SKIP: codex missing'; exit 0; }
+  git init -q
   # codex sandbox spells exec's --add-dir as a writable root.
   codex sandbox -c "sandbox_mode=\"${sflag[1]}\"" \
     -c "sandbox_workspace_write.writable_roots=$(jq -cn --arg box "${sflag[3]}" '[$box]')" \
     -c sandbox_workspace_write.exclude_tmpdir_env_var=true -c sandbox_workspace_write.exclude_slash_tmp=true \
     -- bash -ec '
       if touch "$OSRC_HOME/forbidden" 2>/dev/null; then exit 3; fi
+      "$@" for --json "one file" | jq -e "length == 0"
       "$@" add --choice Keep --undo no > id
       reversible="$("$@" add --choice Temporary --undo yes)"
       "$@" withdraw "$reversible"
