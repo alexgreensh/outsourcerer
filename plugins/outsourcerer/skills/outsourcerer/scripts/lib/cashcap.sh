@@ -471,6 +471,7 @@ _osrc_cashcap_ledger_json() {
   local f="${OSRC_JOB_DIR:-}/cashcap.json"
   if [ -n "${OSRC_JOB_DIR:-}" ] && [ -s "$OSRC_JOB_DIR/tokencap.json" ]; then
     if [ -f "$OSRC_JOB_DIR/.token-unknown" ]; then echo '{"in_tokens":null,"out_tokens":null}'; return; fi
+    if [ -f "$OSRC_JOB_DIR/never-started" ]; then echo '{"in_tokens":0,"out_tokens":0}'; return; fi
     jq -c '{token_cap:.cap,plan_token_cap:.plan_cap,in_tokens,out_tokens,parked}
       + (if .parked then {park_reason:"token-cap",tokens_at_park:.used} else {} end)' "$OSRC_JOB_DIR/tokencap.json"
     return

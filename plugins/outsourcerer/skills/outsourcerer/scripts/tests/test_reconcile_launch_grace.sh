@@ -141,6 +141,8 @@ canceled_at cash _osrc_cashcap_arm 1
 canceled_at cashok _osrc_cashcap_arm 0
 canceled_at team _team_arm 1
 canceled_at token _token_arm 1
+# 15. the exit code cannot be written (disk full): the canceled worker still never starts
+mkdir -p "$OSRC_HOME/jobs/J-c-full/exit"; canceled_at full _osrc_cashcap_arm 0
 
 echo "----"
 echo "RESULT: $pass passed, $fail failed"

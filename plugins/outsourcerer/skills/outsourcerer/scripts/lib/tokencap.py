@@ -154,6 +154,9 @@ def balance(pd, tasks, current=None, own_task=None):
         if job in terminal:
             known[job] = count(terminal[job])
             continue
+        if (jd / "never-started").exists():
+            terminal[job] = known[job] = 0
+            continue
         receipt = jd / "tokencap.json"
         if receipt.exists():
             state = read(receipt)

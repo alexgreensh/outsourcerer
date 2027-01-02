@@ -159,6 +159,23 @@ for kind in cash token; do
     check_failure "$kind resumed outside lost checkout"
   fi
 done
+# A job that is canceled or refused before its worker exists used zero tokens, so its plan goes on.
+for stop in cancel cash; do
+  (
+    set +e
+    pd="$OSRC_HOME/plans/early-$stop"; mkdir -p "$pd/tasks"
+    echo '{"token_cap":1000}' > "$pd/plan.json"
+    job "early-$stop" cx
+    echo "early-$stop/t1" > "$jd/task_ref"
+    printf '{"id":"t1","state":"running","job":"early-%s"}\n' "$stop" > "$pd/tasks/t1.json"
+    if [ "$stop" = cash ]; then _osrc_cashcap_arm() { _OSRC_CC_REFUSED=no; return 1; }
+    else eval "real$(declare -f _token_arm)"; _token_arm() { real_token_arm "$@" && : > "$1/cancel-requested"; }; fi
+    _supervise "$jd" 60 120 30 -- touch "$T/ran-early" >/dev/null 2>&1
+    [ ! -e "$T/ran-early" ] && { [ "$stop" = cash ] || [ -f "$pd/token-legs/early-$stop" ]; } || exit 1
+    OSRC_LEDGER_FORCE=1 OSRC_JOB_DIR="$jd" record_ledger codex stub capable explore "job:early-$stop" "" cx subscription
+    _plan_can_claim "early-$stop"
+  ) || check_failure "a job stopped before its worker ($stop) held its plan"
+done
 job refused cc
 if OSRC_TOKEN_CAP=100 _supervise "$jd" 60 120 30 -- touch "$T/ran"; then exit 1; fi
 [ ! -f "$T/ran" ]

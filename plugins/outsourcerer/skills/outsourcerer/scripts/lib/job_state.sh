@@ -53,7 +53,7 @@ _osrc_job_mark_canceled() {
 # _osrc_cancel_wins <job-dir>: rc 0 when this launch was canceled, and then says so in the job's status.
 _osrc_cancel_wins() {
   _osrc_job_cancel_requested "$1" || return 1
-  _osrc_job_mark_canceled "$1"; echo 130 > "$1/exit"
+  _osrc_job_mark_canceled "$1"; echo 130 > "$1/exit" || true   # a full disk never lets a canceled worker start
 }
 # Return 0 for survivors, 1 for an empty group and 2 if we cannot tell.
 _osrc_job_group_left() {
@@ -69,12 +69,42 @@ _osrc_job_group_left() {
 # in the local zone for versions before 0.20. Write this one first: readers go by <start-file> being there.
 _osrc_start_utc() { ( export TZ=UTC0; _pid_start_identity "$1" 2>/dev/null ) > "$2.utc" 2>/dev/null || :; }
 
-# _osrc_piped_task: the task text for `bg ... -`. A worker that gets a bare dash has nothing to do.
+# _osrc_piped_task: the task text for `bg ... -`. A worker that gets a bare dash has nothing to do. A text that
+# starts with a dash gets a line break first, so it is never read as a flag.
 _osrc_piped_task() {
-  local t=""
+  local t="" max="${_OSRC_ARG_MAX:-120000}"
+  case "${OSTYPE:-}" in msys*|cygwin*|win32*) max="${_OSRC_ARG_MAX:-24000}" ;; esac   # the system's limit for one argument
   [ -t 0 ] || t="$(cat)"
-  case "$t" in *[![:space:]]*) printf '%s' "$t" ;;
+  case "$t" in *[![:space:]]*) ;;
     *) die 'bg: "-" reads the task from a pipe or file, and nothing was there. Nothing was started. Example: bg run - < brief.md' ;; esac
+  [ "$(printf '%s' "$t" | wc -c)" -le "$max" ] ||
+    die "bg: the piped task is longer than $max bytes. Nothing was started. Save it as a file in the project and name that file in a short task."
+  case "$t" in -*) printf '\n' ;; esac
+  printf '%s' "$t"
+}
+
+# _osrc_bg_task <verb> [flags] <task...>: rc 1 when there are only flags. Sets _BG_ARGV, with the piped text in
+# place of a task that is exactly "-". A dash that is a flag's value, follows "--" or is one word of several stays.
+_osrc_bg_task() {
+  local i=1 a at=0 words=0 skip=0 sep=0 text
+  for a in "$@"; do
+    if [ "$i" = 1 ]; then i=2; continue; fi          # position 1 is the verb
+    if [ "$skip" = 1 ]; then skip=0                  # this is a flag's value
+    elif [ "$sep" = 1 ]; then words=$((words+1))
+    else case "$a" in
+      -m|--model|--tier|--with|--perm|--account|--cap|--trust-lane|--effort|--reasoning|--provider) [ "$words" != 0 ] || skip=1 ;;
+      --perm=*|--cap=*|--provider=*|--allow-downgrade|--force-lane|--spend-ok|--no-advise|--cloud-ack|--wait|--foreground) ;;
+      --) sep=1 ;;                                   # whatever follows is the task
+      *) words=$((words+1)); at="$i" ;;
+    esac; fi
+    i=$((i+1))
+  done
+  [ "$words" != 0 ] || return 1
+  _BG_ARGV=("$@")
+  if [ "$words" = 1 ] && [ "$at" = "$#" ] && [ "${!#}" = - ]; then
+    text="$(_osrc_piped_task)" || exit 1
+    _BG_ARGV=("${@:1:$#-1}" "$text")
+  fi
 }
 
 # _osrc_pid_write <pid> <file>: the file appears with the pid already in it, never empty.

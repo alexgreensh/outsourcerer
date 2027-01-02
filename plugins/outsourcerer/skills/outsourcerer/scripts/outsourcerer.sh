@@ -10012,7 +10012,7 @@ cmd_bg() {
     --provider)  [ -n "${2:-}" ] || die "--provider requires a name (devin|cc|codex|droid|cursor|hermes|warp|cline|pi|gemini|gm|claudex|local|tokenrouter|grokbot|opencode|t3)"; PROVIDER="$(_osrc_provider_alias "$2")"; [ "${_OSRC_PROVIDER_INJECTED:-0}" = "1" ] || OSRC_PROVIDER_ARG=1; PROVIDER_EXPLICIT=1; shift 2 ;;
     *) break ;;
   esac; done
-  [ $# -gt 0 ] || die "bg needs a task (e.g. bg \"map this repo\" or bg run -m glm \"...\")"; [ "${!#}" != - ] || { local _piped; _piped="$(_osrc_piped_task)" || exit 1; set -- "${@:1:$#-1}" "$_piped"; }
+  [ $# -gt 0 ] || die "bg needs a task (e.g. bg \"map this repo\" or bg run -m glm \"...\")"
   # flag-placement tolerance (part 2): --provider is ALSO legal AFTER the verb (`bg run --provider droid …`),
   # matching the main parser's documented "before OR after the subcommand" rule (see line ~2016). See
   # _bg_capture_provider for why cmd_bg must PRE-CAPTURE the provider rather than leave it to the leaf.
@@ -10038,18 +10038,9 @@ cmd_bg() {
   if [ -n "${OSRC_ACCOUNT:-}" ]; then local _bv="$1"; shift; set -- "$_bv" --account "$OSRC_ACCOUNT" "$@"; fi
   # Last parent-side gate: there must be a real task. A flags-only invocation used to mint a job whose
   # detached child then died on a usage error, which is the phantom-job pattern this block exists to
-  # stop. Skip the verb, skip flag/value pairs, and require something left over.
-  local _sawtask=0 _skipnext=0 _first=1 _a; for _a in "$@"; do
-    [ "$_first" = "1" ] && { _first=0; continue; }          # position 1 is the verb
-    [ "$_skipnext" = "1" ] && { _skipnext=0; continue; }    # this token is a flag's VALUE
-    case "$_a" in
-      -m|--model|--tier|--with|--perm|--account|--cap|--trust-lane|--effort|--reasoning|--provider) _skipnext=1 ;;
-      --perm=*|--cap=*|--provider=*|--allow-downgrade|--force-lane|--spend-ok|--no-advise|--cloud-ack|--wait|--foreground) ;;
-      --) continue ;;                                       # separator: whatever follows is the task
-      *) _sawtask=1; break ;;
-    esac
-  done
-  [ "$_sawtask" = "1" ] || die "bg: refusing to launch -- no task text was given, only flags. Nothing was started. Add the task, e.g. bg run -m glm \"map the auth flow\"."
+  # stop. `_osrc_bg_task` (lib/job_state.sh) also reads a task given as "-" from the pipe.
+  _osrc_bg_task "$@" || die "bg: refusing to launch -- no task text was given, only flags. Nothing was started. Add the task, e.g. bg run -m glm \"map the auth flow\"."
+  set -- "${_BG_ARGV[@]}"
   # Spend/cap add-on: the runnable NEXT a refusing spend/cap gate prints must be the COMPLETE
   # original command (global flags + verb + args) with --spend-ok right after `bg` —
   # _osrc_spend_next_build reads main()'s _OSRC_USER_ARGV snapshot so --provider/

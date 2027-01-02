@@ -160,6 +160,7 @@ _token_start() {
 
 _token_summary() {
   [ -s "$1/tokencap.json" ] || return 0
+  if [ -f "$1/never-started" ]; then echo 'tokens 0, never started'; return; fi
   if [ -f "$1/.token-unknown" ]; then echo 'tokens unknown'; return; fi
   jq -r '"tokens \(.used // "unknown")" + (if .cap>0 then "/\(.cap)" else "" end)
     + (if .plan_cap then " plan \(.plan_used // "unknown")/\(.plan_cap)" else "" end)' "$1/tokencap.json"

@@ -116,9 +116,11 @@ _agy_fs_activity() {
 # Byte-growth watchdog + OSRC:: semantic layer + exit contract (0 done / 2 done? / 3 blocked /
 # 124 timeout / 125 wedged / other = delegate rc).
 _supervise() {
-  local rc=0
+  local rc=0 _ran=1
   _supervise_run "$@" || rc=$?
-  if [ -f "$1/tokencap.json" ]; then _token_finalize "$1"; fi
+  # Canceled or refused before the worker existed: it used no tokens, which is not the same as "usage unknown".
+  [ "$_ran" = 1 ] || : > "$1/never-started" || _ran=1
+  if [ "$_ran" = 1 ] && [ -f "$1/tokencap.json" ]; then _token_finalize "$1"; fi
   _osrc_slots_release "$1"
   if [ -f "$1/team.json" ]; then
     _team_record finish "${1##*/}"
@@ -128,6 +130,7 @@ _supervise() {
 }
 _supervise_run() {
   local jd="$1" warn="$2" kill_after="$3" hard="$4"; shift 4
+  _ran=0
   [ "${1:-}" = "--" ] && shift
   # Job dir private, out.log restricted. The job dir usually already exists (the launcher claimed
   # it); _mkdir_private treats that as success and re-applies the mode either way. 600 out.log
@@ -145,6 +148,7 @@ _supervise_run() {
   _osrc_supervisor_record "$jd"
   if _osrc_cancel_wins "$jd"; then return 130; fi
   echo running > "$jd/status"
+  if _osrc_cancel_wins "$jd"; then return 130; fi   # a cancel between those two lines was just overwritten
   # Launch the delegate as its OWN process-group leader so a wedged descendant that
   # re-parents to PID 1 when its parent dies can still be reached by `kill -- -PGID`.
   # The ppid tree walk alone misses exactly that case: a grandchild immune to SIGTERM
@@ -192,6 +196,7 @@ _supervise_run() {
   if _osrc_cancel_wins "$jd"; then return 130; fi   # the limits above take time: never start a worker that was canceled
   local _mon=0; case "$-" in *m*) _mon=1 ;; esac
   [ "$_mon" = 1 ] || set -m
+  _ran=1
   ( OSRC_JOB_DIR="$jd" exec "$@" </dev/null >> "$jd/out.log" 2>&1 ) &
   local pid=$! _pgid="" _shell_pgid=""
   _pgid="$(ps -o pgid= -p "$pid" 2>/dev/null | tr -d ' ')"

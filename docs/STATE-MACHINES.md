@@ -413,6 +413,9 @@ at or above the overshoot threshold ends the wrap-up wait immediately.
 Once armed, only the new job can resume. Cleanup follows the original
 worktree owner and waits for the last continuation to stop.
 
+A job canceled or refused before its worker starts leaves `never-started` in its
+folder and counts as zero tokens. A missing reading after that point is unknown.
+
 Cancellation and watchdog stops need a final reading too. A surviving
 process makes usage unknown even after a total was cached. Unknown usage
 holds new claims until the receipt is repaired.
