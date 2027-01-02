@@ -9643,7 +9643,7 @@ _devin_live_mtime() {
       # Symlink discipline, matching _devin_sandboxed_proxy_tls_hint: never stat through a
       # planted link.
       [ -L "$f" ] && continue
-      m="$(_mtime "$f")"; [ -n "$m" ] || continue
+      if [ "${2:-}" = work ]; then m="$(_devin_log_worked "$f")"; else m="$(_mtime "$f")"; fi; [ -n "$m" ] || continue   # lib/devin-health.sh
       if [ -z "$newest" ] || [ "$m" -gt "$newest" ]; then newest="$m"; fi
     done
   done

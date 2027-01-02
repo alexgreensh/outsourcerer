@@ -145,6 +145,20 @@ mt3="$(_devin_live_mtime "$$")" || mt3=""
 [ -z "$mt3" ] && ok "claims no liveness once the descendant is gone" \
               || bad "still claimed liveness with no live descendant"
 
+# Upkeep lines go on while a job is stuck, so only other lines count as work.
+up='INFO chisel_agent::skills_loading: skills discovery: cwd=/x'
+db='INFO session_db_call: chisel_agent::session_db: close time.busy=1ms time.idle=1ms'
+wl="$TMP/work.log"
+printf '%s\n' '2026-07-22T10:00:00.123456Z  INFO connect_post{path="/GetChatMessage"}: client: close' \
+  "2026-07-22T10:00:15.000000Z  $up" "2026-07-22T10:01:00.000000Z  $db" > "$wl"
+[ "$(_devin_log_worked "$wl")" = 1784714400 ] && ok "upkeep after the last real line does not count as work" \
+  || bad "last real work read as '$(_devin_log_worked "$wl")'"
+printf '%s\n' "2026-07-22T10:00:15.000000Z  $up" "2026-07-22T10:01:00.000000Z  $db" > "$wl"
+[ -z "$(_devin_log_worked "$wl")" ] && ok "a log of upkeep alone is no sign of work" || bad "upkeep alone counted as work"
+echo 'another format' > "$wl"
+[ "$(_devin_log_worked "$wl")" = "$(_mtime "$wl")" ] && ok "an unknown log format falls back to the file's age" \
+  || bad "an unknown log format lost its fallback"
+
 # ---------------------------------------------------------------- runtime
 # A delegate that prints NOTHING but whose devin log keeps growing must survive a stall
 # window it would otherwise be killed in.
@@ -213,6 +227,21 @@ st_dead="$(cat "$jd2/status" 2>/dev/null)"
 [ "$(cat "$jd2/reason" 2>/dev/null)" = "silent-delegate" ] \
   && ok "hung job reason is silent-delegate, not no-init" \
   || bad "hung job reason is '$(cat "$jd2/reason" 2>/dev/null)', expected silent-delegate"
+
+# The same hang with Devin's own upkeep still written every second: the log is fresh, the job is not.
+jdu="$TMP/jobs/job-upkeep"; mkdir -p "$jdu"
+printf '{"verb":"explore","lane":"dv","cwd":"%s"}\n' "$WORK" > "$jdu/meta.json"
+cat > "$TMP/silent_upkeep.sh" <<EOF
+#!/usr/bin/env bash
+log="$DLOGS/devin_20260722-333333_\$\$.log"
+echo "\$(date -u +%Y-%m-%dT%H:%M:%S.000000Z)  INFO connect_post: client: close" > "\$log"
+for i in \$(seq 1 25); do sleep 1; echo "\$(date -u +%Y-%m-%dT%H:%M:%S.000000Z)  $up" >> "\$log"; done
+EOF
+chmod +x "$TMP/silent_upkeep.sh"
+OSRC_CPU_LIVENESS=0 OSRC_NOINIT_SECS=30 OSRC_POLL=1 _supervise "$jdu" 2 6 60 -- bash "$TMP/silent_upkeep.sh" >/dev/null 2>&1
+rc_up=$?
+[ "$rc_up" = 125 ] && ok "a hung job whose log only shows upkeep is stall-killed (rc=125)" \
+                   || bad "upkeep lines kept a hung job alive (rc=$rc_up)"
 
 # ------------------------------------------------------- NO POST-MORTEM WEDGE
 # Sibling watchdog defect found while fixing the above. The poll loop only re-tests its while

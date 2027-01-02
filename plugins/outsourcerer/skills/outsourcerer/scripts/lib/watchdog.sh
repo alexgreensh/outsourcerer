@@ -551,7 +551,7 @@ _supervise_run() {
     # showed it still reading files. Ask devin's log directly instead. OSRC_DEVIN_LIVENESS=0 disables.
     if [ "$idle" -ge "$warn" ] && [ "${OSRC_DEVIN_LIVENESS:-1}" = "1" ]; then
       local _dmt
-      if _dmt="$(_devin_live_mtime "$pid")" && [ -n "$_dmt" ] && [ "$_dmt" -gt "$last_change" ] && [ "$_dmt" -le "$(date +%s)" ]; then
+      if _dmt="$(_devin_live_mtime "$pid" work)" && [ -n "$_dmt" ] && [ "$_dmt" -gt "$last_change" ] && [ "$_dmt" -le "$(date +%s)" ]; then
         last_change="$_dmt"; idle=$(( now - last_change ))
         [ "$(cat "$jd/status" 2>/dev/null)" = "stalled?" ] && echo running > "$jd/status"
       fi
