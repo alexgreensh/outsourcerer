@@ -2,6 +2,15 @@
 
 All notable changes to the Outsourcerer plugin are documented here.
 
+## 0.26.1
+
+Fixes for jobs that are just starting, and for jobs canceled before their worker starts.
+
+- **A job that is still starting is no longer reported as interrupted.** This could happen when its status was read in the moment before its process was on record.
+- **A job canceled during launch stays canceled.** Its worker could start anyway while spending, team or token limits were being set up.
+- **A job stopped before its worker starts counts as zero tokens.** It used to read as "token usage unknown", which held every other task in a plan with a token cap.
+- **`bg run - < brief.md` reads the task from the pipe.** The worker used to get a bare dash. An empty pipe, or a text too long to pass on, is refused with the reason and nothing starts.
+
 ## 0.26.0
 
 Model advice now learns from work that passed its checks, and the choices workers make on their own reach you as cards you can answer from a phone.
