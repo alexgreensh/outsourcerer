@@ -1581,12 +1581,11 @@ The engine identity takes priority over the pane shell. Compaction keeps the
 original launch time for the 600-second renewal window. A failed renewal check
 keeps the question open for another poll.
 
-<!-- machine: inbox; files: lib/lanemsg.sh lib/lane_replies.sh lib/choices.sh; start: absent; final: read; derived: absent unread awaiting paused notice -->
+<!-- machine: inbox; files: lib/lanemsg.sh lib/lane_replies.sh; start: absent; final: read; derived: absent unread awaiting paused notice -->
 
 | From | Event | To | Code |
 |---|---|---|---|
 | absent | Append message | unread | `_ol_msg_write` |
-| unread | Worker command or retry brief shows the message as data. Task result and land report unread mail. Only lane inbox advances the cursor | unread | `_choice_unread` |
 | absent | Failed append or lock timeout, retry | absent | `_ol_msg_write` |
 | unread | Peer mail in personal or shared inbox, exit 3 until read | unread | `_ol_check_unread_peer` |
 | awaiting | Peer tries to reply before reading, question stays open | awaiting | `_ol_check_unread_peer` |

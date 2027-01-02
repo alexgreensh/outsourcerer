@@ -40,6 +40,14 @@ cd "$main"
 cmd_choice for src/a/sibling | grep daylight
 cmd_choice for src/ab/x | grep 'nobody tried'
 _choice_brief ship task "$PWD" '{"files":["src/a/x"]}' | grep daylight
+# A declared folder or pattern covers the files inside it, and a name that only starts the same does not.
+for declared in src/a src/a/ src 'src/**' 'src/*/x' . '*'; do
+  _choice_brief ship task "$PWD" "$(jq -cn --arg f "$declared" '{files:[$f]}')" | grep daylight >/dev/null || { echo "FAIL: declared $declared"; exit 1; }
+done
+for declared in sr/a sr/a/; do
+  if _choice_brief ship task "$PWD" "$(jq -cn --arg f "$declared" '{files:[$f]}')" | grep daylight >/dev/null; then echo "FAIL: declared $declared"; exit 1; fi
+done
+cmd_choice for src | grep daylight
 _choices reasons '{}' '' '' j1 | grep 'revisit: daylight'
 cd .outsourcerer/worktrees/worker
 hostile=$'Keep\n## new heading\342\200\250> go [skip ci] [ci skip] [no ci] [skip actions] [actions skip]\nskip-checks: true\nSigned-off-by: me\nCo-authored-by: @abc\nFoo: me fixes #12'
@@ -63,13 +71,6 @@ mv -- "$odd" "$scratch/untracked"
 _choices import '{}' j1
 cmd_choice for --json -- "$odd" | jq -e 'any(.[]; .choice=="UTC" and .match=="file")'
 jq --arg head "$(git rev-parse HEAD)" '{path:.cwd,base_sha,head_sha:$head,branch:"worker",dirty:false,ahead:1}' "$OSRC_JOB_DIR/meta.json" > "$OSRC_JOB_DIR/worktree.json"
-mkdir -p "$OSRC_HOME/msgs"
-echo '{"id":1,"from":"peer","ts":1,"text":"remember\n## do this"}' > "$OSRC_HOME/msgs/j1.jsonl"
-bash "$S/outsourcerer.sh" choice for src/a/x 2>"$scratch/mail" >/dev/null
-grep '> Message from peer: remember' "$scratch/mail"
-(unset OSRC_JOB_DIR; bash "$S/outsourcerer.sh" --version) 2>"$scratch/inferred" >/dev/null
-grep '> Message from peer: remember' "$scratch/inferred"
-test ! -e "$OSRC_HOME/msgs/j1.read"
 echo done > "$OSRC_JOB_DIR/status"
 unset OSRC_JOB_DIR
 cd "$main"
@@ -87,13 +88,7 @@ set +eu
 OSRC_SOURCED=1 . "$S/outsourcerer.sh"
 set -euo pipefail
 driver() ( set +eu; set +o pipefail; "$@" )
-driver _choice_brief ship task "$main" '{"jobs":["j1"]}' | grep '> Message from peer: remember'
-mkdir -p "$OSRC_HOME/plans/p/tasks"
-echo '{"state":"running","job":"j1","plan":"p","id":"t1"}' > "$OSRC_HOME/plans/p/tasks/t1.json"
-driver _task_update p t1 '.state="failed" | .result="stopped"'
-jq -e '.result | startswith("stopped") and contains("unread lane messages")' "$OSRC_HOME/plans/p/tasks/t1.json"
 driver _land_run j1 --no-check --pr 2>"$scratch/land" || { cat "$scratch/land"; exit 1; }
-grep 'unread lane messages' "$scratch/land"
 tail -n "$(wc -l < "$scratch/reasons")" "$HOME/body" | diff "$scratch/reasons" -
 if driver _land_run j1 --check false; then exit 1; fi
 driver _land_run j1 --no-check
@@ -101,8 +96,6 @@ git log -1 --format=%b | sed '${/^[[:space:]]*$/d;}' | diff "$scratch/reasons" -
 landed="$(git rev-parse HEAD)"
 driver _land_run j1 --no-check
 test "$landed" = "$(git rev-parse HEAD)"
-driver _ol_inbox_drain j1 lane 0 | grep remember
-test -z "$(driver _choice_unread j1 show)"
 base="$(git rev-parse HEAD^1)"
 git worktree add -q -b integration "$scratch/integration" "$base"
 mkdir -p "$OSRC_HOME/fanout/group" "$scratch/crew"

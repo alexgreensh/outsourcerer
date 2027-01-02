@@ -197,8 +197,7 @@ when to look again, up to 500 characters.
 
 Briefs show up to eight earlier choices for declared files in 4,000 characters.
 These are records only. If history cannot be read the worker can still start.
-Worker commands also show waiting messages. Only `lane inbox` marks them read.
-Land and task results warn about unread mail. A retry shows it in the brief.
+A declared folder or pattern covers the files inside it.
 
 After review checks pass, land includes up to eight choices in 4,000 characters
 in the merge message or PR body. Crew does the same for squash commits.

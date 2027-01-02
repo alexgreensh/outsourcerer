@@ -323,7 +323,6 @@ _task_update_locked() {
     ".result as \$__old | ($filter) | $_scope_result_filter | if .state != \"verifying\" then del(.verifying_pid, .verifying_start, .verifying_at) else . end | .updated = \$__now" 2>/dev/null)" || {
     echo "outsourcerer: could not update $plan/$tid (the change did not apply to this task as it stands)." >&2; return 1; }
   { IFS= read -r from; IFS= read -r to; } <<<"$(printf '%s\n%s\n' "$cur" "$new" | _ft_jq -r '.state // ""')"
-  _choice_result_note
   local receipt="" FACTORY_EVENT_NOTE="${FACTORY_EVENT_NOTE:-}"
   _rules_prepare "$intent" || return 1
   f="$(_task_file "$plan" "$tid")"
@@ -1229,6 +1228,7 @@ _task_deadline() {
 
 _task_cli_hold() { _rules_hold @hold "$@"; }
 
+# After a passed check, save a scout's report and fill an empty result.
 _task_finish_from_output() {
   local plan="$1" tid="$2" t job shape rep sum
   t="$(_task_get "$plan" "$tid")" || return 0
@@ -1237,11 +1237,11 @@ _task_finish_from_output() {
   if [ "$shape" = scout ] && [ ! -s "$rep" ] && [ -n "$job" ] && [ -s "$OSRC_JOBS/$job/last.txt" ]; then
     _factory_write_file "$rep" < "$OSRC_JOBS/$job/last.txt" || true
   fi
-  if _ft_jq -e --arg note "$(_choice_notice "$job")" '(.result // "") == "" or .result == $note' <<<"$t" >/dev/null; then
+  if [ -z "$(printf '%s' "$t" | _ft_jq -r '.result // ""')" ]; then
     if [ -s "$rep" ]; then sum="$(_factory_trim 600 < "$rep")"
     elif [ -n "$job" ] && [ -s "$OSRC_JOBS/$job/last.txt" ]; then sum="$(_factory_trim 600 < "$OSRC_JOBS/$job/last.txt")"
     else sum=""; fi
-    [ -n "$sum" ] && _task_update "$plan" "$tid" '.result = ([$s, .result] | map(select(length>0)) | join("\n"))' --arg s "$sum" || true
+    [ -n "$sum" ] && _task_update "$plan" "$tid" '.result = $s' --arg s "$sum" || true
   fi
 }
 # Restore the previous state if interrupted during verification.

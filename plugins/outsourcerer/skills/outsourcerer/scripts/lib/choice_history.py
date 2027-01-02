@@ -100,6 +100,10 @@ def relative(path, root, cwd):
         return ""
 
 
+def inside(name, wanted):
+    return any(name.startswith(p + "/") or p == "." for p in wanted)
+
+
 def matches(database, root, paths, cwd):
     wanted = {relative(p, root, cwd) for p in paths} - {""}
     if not wanted or not database.exists():
@@ -117,7 +121,7 @@ def matches(database, root, paths, cwd):
             names.extend(relative(p, root, root) for p in data.get("touches", [])
                          if "://" not in p and ("/" in p or Path(p).suffix or p in wanted))
             exact = next((p for p in names if p in wanted), None)
-            hit = exact or next((p for p in names if p and os.path.dirname(p) in folders), None)
+            hit = exact or next((p for p in names if p and (os.path.dirname(p) in folders or inside(p, wanted))), None)
             if hit:
                 row = dict(data, id=cid, state=state, created=created, status=status(state, data),
                            path=hit, match="file" if exact else "folder")
@@ -138,6 +142,13 @@ def record(row, quoted=False):
                 line = line.translate(str.maketrans("<>&`", "‹›＆‘"))
             lines.append("> " + label + ": " + line)
     return "\n".join(lines)
+
+
+def declared(path):
+    """A declared pattern such as src/**/*.py stands for the folder above its first wildcard."""
+    parts = Path(path).parts
+    fixed = [p for p in parts[:next((i for i, p in enumerate(parts) if set(p) & set("*?[")), len(parts))]]
+    return str(Path(*fixed)) if fixed else "."
 
 
 def brief(rows):

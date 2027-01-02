@@ -17591,8 +17591,8 @@ main() {
     esac
   done
   ! declare -F _osrc_name_resolve >/dev/null || { _osrc_name_resolve "$@"; set -- ${_OSRC_NAMED[@]+"${_OSRC_NAMED[@]}"}; }; local cmd="${1:-}"; shift || true   # aliases -> canonical verb first (lib/naming.sh)
-  _choice_worker_mail "$cmd" "${1:-}" >&2
   ! declare -F _osrc_help_only >/dev/null || ! _osrc_help_only "$cmd" "$@" || exit 0   # asking for help never launches
+  # Help must not refresh the watcher or report unrelated jobs.
   case "$warn_verb" in
     __runjob|__heartbeat-beacon|disk|watch|watcher|waitfor|status|result|logs|cancel|gc|rundown|bearings|fleet|stop-guard|supervise|lane|review|team|lease|"") ;;
     *) [ "$cmd:${1:-}" = choice:for ] || [ "${OSRC_STREAM:-0}" = "1" ] || _warn_unwatched || true ;;
