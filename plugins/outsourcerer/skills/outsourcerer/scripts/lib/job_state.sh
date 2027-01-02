@@ -64,6 +64,14 @@ _osrc_job_group_left() {
 # in the local zone for versions before 0.20. Write this one first: readers go by <start-file> being there.
 _osrc_start_utc() { ( export TZ=UTC0; _pid_start_identity "$1" 2>/dev/null ) > "$2.utc" 2>/dev/null || :; }
 
+# _osrc_piped_task: the task text for `bg ... -`. A worker that gets a bare dash has nothing to do.
+_osrc_piped_task() {
+  local t=""
+  [ -t 0 ] || t="$(cat)"
+  case "$t" in *[![:space:]]*) printf '%s' "$t" ;;
+    *) die 'bg: "-" reads the task from a pipe or file, and nothing was there. Nothing was started. Example: bg run - < brief.md' ;; esac
+}
+
 # _osrc_pid_write <pid> <file>: the file appears with the pid already in it, never empty.
 _osrc_pid_write() {
   { printf '%s\n' "$1" > "$2.new" && mv -f "$2.new" "$2"; } 2>/dev/null || printf '%s\n' "$1" > "$2"

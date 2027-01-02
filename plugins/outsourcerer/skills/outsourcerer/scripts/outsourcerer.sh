@@ -10012,7 +10012,7 @@ cmd_bg() {
     --provider)  [ -n "${2:-}" ] || die "--provider requires a name (devin|cc|codex|droid|cursor|hermes|warp|cline|pi|gemini|gm|claudex|local|tokenrouter|grokbot|opencode|t3)"; PROVIDER="$(_osrc_provider_alias "$2")"; [ "${_OSRC_PROVIDER_INJECTED:-0}" = "1" ] || OSRC_PROVIDER_ARG=1; PROVIDER_EXPLICIT=1; shift 2 ;;
     *) break ;;
   esac; done
-  [ $# -gt 0 ] || die "bg needs a task (e.g. bg \"map this repo\" or bg run -m glm \"...\")"
+  [ $# -gt 0 ] || die "bg needs a task (e.g. bg \"map this repo\" or bg run -m glm \"...\")"; [ "${!#}" != - ] || { local _piped; _piped="$(_osrc_piped_task)" || exit 1; set -- "${@:1:$#-1}" "$_piped"; }
   # flag-placement tolerance (part 2): --provider is ALSO legal AFTER the verb (`bg run --provider droid …`),
   # matching the main parser's documented "before OR after the subcommand" rule (see line ~2016). See
   # _bg_capture_provider for why cmd_bg must PRE-CAPTURE the provider rather than leave it to the leaf.
