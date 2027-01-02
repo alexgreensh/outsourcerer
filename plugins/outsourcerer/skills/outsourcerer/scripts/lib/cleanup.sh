@@ -268,7 +268,7 @@ _osrc_cleanup_verdict() {
       # A job dir is the lane's evidence. SAFE only when it finished clean AND its
       # result was collected, or it is past the same 3-day TTL gc uses; a blocked
       # or failed dir keeps its evidence until then (review finding 4).
-      local jstat
+      local jstat; ! _osrc_strays_hold "$pp" || { printf 'ASK\tsomething it started may still be running (cancel %s --strays)\n' "$sess"; return 0; }
       jstat="$(_reconcile_status "$sess" 2>/dev/null || printf '?')"
       case "$jstat" in
         # 'done?' means finished-but-unverified: it keeps evidence like any
@@ -474,7 +474,7 @@ _osrc_cleanup_verify_clones() {
 _osrc_cleanup_dryrun() {
   have jq 2>/dev/null || die "cleanup needs jq"
   local mf="$OSRC_HOME/created.jsonl" items n_safe n_ask n_gone
-  _osrc_cleanup_verify_clones
+  _osrc_cleanup_verify_clones; _osrc_strays_all
   if [ ! -f "$mf" ]; then
     echo "[outsourcerer] cleanup: no manifest yet ($mf). Nothing Outsourcerer-created is recorded."
     _osrc_cleanup_remote_branches
@@ -952,7 +952,7 @@ cmd_gc() {
     # proportional shell walk as history grows.
     if [ "$auto" = 1 ] && [ "$checked" -ge "$cap" ]; then break; fi
     # Kept jobs stay the oldest, so they do not use up the sample (they get their own bound).
-    if _osrc_wt_receipt_live "$d" || { [ -d "$d/.resume.claim" ] && _cap_claim_active "$d"; }; then
+    if _osrc_wt_receipt_live "$d" || _osrc_strays_hold "$d" || { [ -d "$d/.resume.claim" ] && _cap_claim_active "$d"; }; then
       kept=$((kept+1)); skipped=$((skipped+1))
       if [ "$auto" = 1 ] && [ "$kept" -ge $((cap * 10)) ]; then break; fi
       continue

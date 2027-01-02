@@ -31,7 +31,15 @@ outsourcerer.sh watch  $ID        # poll until terminal (add --for N to cap seco
 outsourcerer.sh result $ID        # print ONLY the final message (last.txt), the thing to read
 outsourcerer.sh logs   $ID -n 80  # raw stream, forensics only
 outsourcerer.sh cancel $ID        # kill the tree, mark canceled
+outsourcerer.sh cancel $ID --strays   # also stop what the job started and left running
 ```
+
+**Left running.** A worker can start something in the background, finish, and leave it going. The supervisor
+writes down the job's processes while it runs. Afterwards `result`, `cancel` and `cleanup` name any that are
+still alive, with their age and CPU use. Nothing stops them by itself, because a worker may have been asked to
+leave a server up: if nobody needs them, run `cancel $ID --strays`. It checks each process's start time first,
+so a reused number is never touched. The job's folder is kept until they are gone. Not covered: a process that
+detached within one check (`OSRC_POLL`, 10 seconds), anything under tmux or screen, and Windows.
 
 **Parallel fan-out** builds directly on this: `fanout` launches N of these supervised jobs at once
 (concurrency-capped), tracks them as a group, and collects their final messages. Same watchdog, same

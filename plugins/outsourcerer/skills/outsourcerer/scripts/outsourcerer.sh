@@ -11382,7 +11382,7 @@ cmd_result() {
     printf '\n>>> [outsourcerer] FAILED: empty-output — the delegate exited without output beyond launcher/disclosure lines; there is no result to trust.\n' >&2
     _job_error "$jd" >&2; [ "$rc" -eq 0 ] && rc=1
   fi
-  ! declare -F _ol_ended_mail >/dev/null || _ol_ended_mail "$id" >&2
+  ! declare -F _ol_ended_mail >/dev/null || _ol_ended_mail "$id" >&2; _osrc_strays_report "$jd" >&2
   # If this is a failed devin job and the recognizable TLS/proxy hint is not
   # already in the surfaced text, re-scan devin's own log and append it to STDERR (the cause lives
   # in ~/.local/share/devin/cli/logs/, not out.log; stderr keeps it out of the result payload).

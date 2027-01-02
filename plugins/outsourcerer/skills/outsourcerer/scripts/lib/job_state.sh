@@ -14,6 +14,7 @@
 #   failed              nonzero exit, empty output, refused launch, or a launch that never came up
 #   wedged timeout      stopped by the watchdog
 #   interrupted         its processes are gone and nothing recorded an ending (_reconcile_status)
+#   (left behind)       not a state: an ended job whose own processes still run. lib/strays.sh has that map.
 #   canceled            `cancel`. Final: a worker still launching must not start, and a job that already
 #                       ended keeps its own ending
 # launching and the live states move forward only; an ended state never changes.
@@ -160,6 +161,10 @@ cmd_cancel() {
     if [ "${2:-}" = --let-go ]; then _t3_let_go "$jd"; else _t3_stop "$jd"; fi; return
   fi
   [ "${2:-}" != --let-go ] || die "--let-go is only for T3 jobs"
+  case "${2:-}" in ''|--strays) ;; *) die "cancel does not know $2 (only --strays)" ;; esac
+  if [ "${2:-}" = --strays ] && [ "$ended" = 1 ]; then
+    if [ -s "$jd/children" ]; then _osrc_strays_stop "$jd"; else echo "$id left nothing running that was recorded"; fi; return
+  fi
   # Marker first, then the pid: _supervise writes the pid, then reads the marker, so one of the two
   # always sees the other and a job canceled while it launches cannot start.
   if [ "$ended" = 0 ] && ! { : > "$jd/cancel-requested"; } 2>/dev/null; then
@@ -195,6 +200,7 @@ cmd_cancel() {
   case "$_clane" in
     cline) echo "  warning: Cline uses detached hub/spoke processes, and a spoke may survive this cancel. Look: ps -axo pid,command | awk '/[c]line/'" >&2 ;;
   esac
+  if [ "${2:-}" = --strays ] && [ -s "$jd/children" ]; then _osrc_strays_stop "$jd" || rc=1; else _osrc_strays_report "$jd" >&2; fi
   return "$rc"
 }
 _OSRC_LIBEND_JOBSTATE=1   # last line: the loader proves this lib loaded whole (_osrc_spend_libs_ok)

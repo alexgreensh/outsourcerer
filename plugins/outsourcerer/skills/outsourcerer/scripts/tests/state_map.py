@@ -29,6 +29,7 @@ WRITES = {
     "watcher": r'\b_ws_state=' + WORD + r'\b',
     "screen_cache": (r'(?P<fresh>mv -f "\$pf\.\$\$" "\$pf")'
                      r'|(?P<stale>hub/cache/scr/\.wanted)'),
+    "strays": r'(?P<traced>mv -f "\$1/children\.new")|(?P<none>rm -f "\$1/children" 2)',
     "export": (r'(?P<warming>self\.warming = True)|(?P<running>self\.export_lock\.acquire)'
                r'|(?P<cached>self\.cache = data)|(?P<failed>self\.export_error = msg)'),
     "probe": (r'(?P<fresh>mv -f "\$f\.\$\$" "\$f")|(?P<failed>"ok":false)'

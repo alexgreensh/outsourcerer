@@ -105,7 +105,7 @@ _agy_fs_activity() {
              ! -name '*pid_start' ! -name '*pid_start.utc' ! -name 'supervisor_pid' \
              ! -name 'meta.json' ! -name 'meta.json.tmp' ! -name 'reason' ! -name 'exit' \
              ! -name 'progress' ! -name '.fsmark' ! -name '.startmark' \
-             ! -name 'nowrite_age' ! -name 'started_at' ! -name 'lockwait' \
+             ! -name 'nowrite_age' ! -name 'children' ! -name 'children.new' ! -name 'started_at' ! -name 'lockwait' \
              ! -name 'worktree.json' ! -name 'last.txt' ! -name 'agy-staged-home' ! -name 'agy.log' -print 2>/dev/null | head -1)"
     [ -n "$hit" ] && return 0
   fi
@@ -304,6 +304,7 @@ _supervise_run() {
     # gets killed post-mortem and reported `wedged` instead of `done`. Break and let the normal
     # `wait` + OSRC:: classification below decide what actually happened.
     kill -0 "$pid" 2>/dev/null || break
+    _osrc_strays_note "$jd" "$pid"   # lib/strays.sh
     _choice_tick "$jd"
     now=$(date +%s)
     # Time frozen by the disk policy (lib/disk_policy.sh) is not the job's: shift every clock past it.

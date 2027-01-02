@@ -427,6 +427,25 @@ Before `launching` a job has no record, so `status` and `supervise` cannot see i
 minute prints a warning, and again every five minutes, until the record exists or the launcher ends
 (`lib/launch_watch.sh`). It never stops or retries a launch.
 
+## Processes a job left running
+
+The supervisor records a job's processes in `children` while they can still be traced. This is separate
+from the job's own state, which never changes because of it. A process counts only when its number and its
+start time both match the record. If `ps` cannot be read, the record and the processes stay as they are.
+
+<!-- machine: strays; files: lib/strays.sh; start: traced; final: none; derived: left -->
+
+| From | Event | To | Code |
+|---|---|---|---|
+| traced | Supervisor check, process alive | traced | `_osrc_strays_note` |
+| traced | Supervisor check, process gone | none | `_osrc_strays_note` |
+| traced | Job ends first, in any way | left | `_osrc_strays_left` |
+| left | Process ends by itself | none | `_osrc_strays_left` |
+| left | `result`, `cancel` or `cleanup` names it | left | `_osrc_strays_report` |
+| left | `cancel --strays` | none | `_osrc_strays_stop` |
+| left | `cancel --strays`, a process survives (exit 1) | left | `_osrc_strays_stop` |
+| left | `cancel --strays`, `ps` unreadable (exit 2) | left | `_osrc_strays_stop` |
+
 ## Difference cards
 
 The assignment stays in the saved prompt or plan task. Coverage is derived per attempt.

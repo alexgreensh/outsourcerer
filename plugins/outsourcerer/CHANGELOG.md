@@ -2,6 +2,17 @@
 
 All notable changes to the Outsourcerer plugin are documented here.
 
+## Unreleased
+
+**Nothing left running unseen**
+
+- **When a job ends but something it started is still running, Outsourcerer says so.** `result`, `cancel` and `cleanup` name each process with its age and CPU use. Before, a forgotten loop could use the computer for hours.
+- **`cancel ID --strays` stops them.** It never happens by itself, since a worker may have been asked to leave a server up, and it never touches a process it cannot prove is the job's.
+
+**Under the hood**
+
+- **Every shell script is checked with ShellCheck on each change.** A broken script fails the automatic checks.
+
 ## 0.27.0
 
 Workers now see what was decided before them and the messages waiting for them. Jobs that are just starting, or canceled early, report correctly.

@@ -1,0 +1,107 @@
+#!/usr/bin/env bash
+# A job can end while something it started keeps running (a busy loop ran for two hours that way). The job
+# must remember its processes, say what is left, and stop it only when asked. lib/strays.sh.
+. "$(dirname "${BASH_SOURCE[0]}")/lib_scratch.sh"
+set -uo pipefail
+DIR="$(cd "$(dirname "$0")" && pwd)"
+T="$(mktemp -d "$TMPDIR/osrc-strays.XXXXXX")" || exit 1
+export HOME="$T" OSRC_HOME="$T/state" OSRC_HEARTBEAT_DISABLED=1 OSRC_POLL=1
+mine=""
+finish() { local p; for p in $mine; do kill -KILL "$p" 2>/dev/null; done; rm -rf "$T"; }
+set --
+. "$DIR/../outsourcerer.sh" >/dev/null 2>&1
+trap finish EXIT
+mkdir -p "$OSRC_JOBS"
+pass=0; fail=0
+ok()  { echo "PASS: $1"; pass=$((pass+1)); }
+bad() { echo "FAIL: $1"; fail=$((fail+1)); }
+check() { local what="$1"; shift; if "$@"; then ok "$what"; else bad "$what"; fi; }
+alive() { kill -0 "$1" 2>/dev/null; }
+gone() { local i=0; while alive "$1"; do i=$((i+1)); [ "$i" -lt 30 ] || return 1; sleep 0.1; done; }
+has() { grep -qF -- "$2" <<<"$1"; }
+hasnt() { ! has "$@"; }
+
+# A worker that starts one child in its own session, works for three polls and finishes.
+cat > "$T/worker.sh" <<'W'
+python3 -c 'import os,sys; os.setsid(); os.execvp("sleep", ["sleep", "300"])' >/dev/null 2>&1 </dev/null &
+echo $! > "$1"
+sleep 3.5
+echo "all finished"; echo "OSRC::DONE ok"
+W
+job() { jd="$OSRC_JOBS/$1"; mkdir -p "$jd"; printf '{"verb":"run","lane":"test"}\n' > "$jd/meta.json"; }
+
+job left; _supervise "$jd" 60 90 120 bash "$T/worker.sh" "$T/pid" >/dev/null 2>&1
+kid="$(cat "$T/pid")"; mine="$mine $kid"
+check "the job itself ended as done" [ "$(cat "$jd/status")" = done ]
+check "its child outlived it" alive "$kid"
+check "the record names that child" grep -q "^$kid|" "$jd/children"
+out="$(cmd_result left 2>&1 >/dev/null)"
+check "result says what was left running" has "$out" "sleep (pid $kid"
+check "result gives the command that stops it" has "$out" "cancel left --strays"
+check "the report never shows the full command" hasnt "$out" "sleep 300"
+out="$(_osrc_strays_all)"; check "cleanup lists it" has "$out" "(pid $kid"
+check "its folder is held while it runs" _osrc_strays_hold "$jd"
+echo 1 > "$jd/exit"; touch -t 202001010000 "$jd/status"; cmd_gc >/dev/null 2>&1
+check "old-job cleanup keeps the folder while it runs" [ -s "$jd/children" ]
+cmd_cancel left >/dev/null 2>&1; check "a plain cancel of an ended job stops nothing" alive "$kid"
+
+# The number now belongs to another program: same pid, another start time.
+cp "$jd/children" "$T/saved"; sed "s/^$kid|[^|]*|/$kid|Mon Jan 1 00:00:00 2001|/" "$T/saved" > "$jd/children"
+check "a reused number is not ours" eval '! _osrc_strays_left "$jd" >/dev/null'
+cmd_cancel left --strays >/dev/null 2>&1; check "and is never stopped" alive "$kid"
+cp "$T/saved" "$jd/children"
+
+# ps says nothing: unknown is not "none".
+( _osrc_strays_ps() { :; }; _osrc_strays_note "$jd" 1; cmp -s "$T/saved" "$jd/children" ); rc=$?
+check "an empty ps keeps the record" [ "$rc" = 0 ]
+( _osrc_strays_ps() { :; }; cmd_cancel left --strays >/dev/null 2>&1 ); rc=$?
+check "and cancel says it could not check" [ "$rc" = 2 ]
+check "without stopping anything" alive "$kid"
+
+out="$(cmd_cancel left --strays 2>&1)"; rc=$?
+check "cancel --strays stops it" gone "$kid"
+check "and says so" [ "$rc:$out" = "0:stopped 1 process(es) that left left running" ]
+check "the record is gone with it" [ ! -e "$jd/children" ]
+check "its folder is free again" eval '! _osrc_strays_hold "$jd"'
+
+# What is traced, from a fixed process list. Job 100 leads group 100; 9000 lost its parent but kept the group.
+job trace; echo 100 > "$jd/pgid"
+D="Mon Jan 4 10:00:00 2027"
+_osrc_strays_ps() { cat "$T/ps"; }
+cat > "$T/ps" <<P
+1 0 1 S $D init
+100 50 100 S $D bash outsourcerer.sh run
+101 100 100 S $D /usr/bin/node a|b
+102 101 102 S $D zsh -c loop
+103 102 103 S $D sleep 1
+9000 1 100 S $D helper
+200 101 200 S $D tmux new -d
+201 200 201 S $D zsh of-another-person
+300 101 300 S $D bash /x/outsourcerer.sh bg run
+301 300 301 S $D claude
+104 101 100 Z $D (gone)
+500 1 500 S $D stranger
+P
+_osrc_strays_note "$jd" 100
+check "children, grandchildren and the group are traced; shared, other jobs and strangers are not" \
+  [ "$(cut -d'|' -f1 "$jd/children" | tr '\n' ' ')" = "101 102 103 9000 " ]
+# The worker and its parents are gone; 102 runs on and has a new child.
+cat > "$T/ps" <<P
+1 0 1 S $D init
+102 1 102 S $D zsh -c loop
+105 102 102 S $D sleep 1
+101 1 101 S Mon Jan 4 11:11:11 2027 someone-else
+600 1 100 S $D newcomer-in-a-reused-group
+P
+check "only the recorded process counts as left" [ "$(_osrc_strays_left "$jd" | cut -d'|' -f1)" = 102 ]
+_osrc_strays_note "$jd" 100
+check "a later look follows its new child and drops the rest" \
+  [ "$(cut -d'|' -f1 "$jd/children" | tr '\n' ' ')" = "102 105 " ]
+
+# The record is our bookkeeping, not work: it must not keep a silent Gemini job alive.
+job quiet; : > "$jd/.fsmark"; touch -t 202001010000 "$jd/.fsmark" "$jd/meta.json"; echo x > "$jd/children"
+check "the record does not count as progress" eval '! _agy_fs_activity "$jd" ""'
+echo x > "$jd/real-output"; check "a real file still does" _agy_fs_activity "$jd" ""
+
+echo "RESULT: $pass passed, $fail failed"
+[ "$fail" = 0 ]
