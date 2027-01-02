@@ -53,6 +53,30 @@ class History(unittest.TestCase):
         data = dict(choice="drop", revisit="sk-" + "0" * 20)
         self.assertEqual(h.reasons([data, dict(choice="keep")]), "decision: keep")
 
+    def test_side_checkout(self):
+        # 0.26.0 filed choices under the side checkout they were made in.
+        side = self.home / "side"
+        h.git(self.root, "-c", "user.name=t", "-c", "user.email=t@example.com",
+              "commit", "-q", "--allow-empty", "-m", "start")
+        h.git(self.root, "worktree", "add", "-q", str(side), "-b", "side")
+        with sqlite3.connect(self.db) as db:
+            for cid, scope in (("side", side), ("stranger", self.home / "other")):
+                db.execute("INSERT INTO choices VALUES(?,?,?,?,?)", (
+                    cid, str(scope), "open", 9, json.dumps(dict(choice=cid, undo="yes", touches=["src/x"]))))
+        for root in (self.root, side):
+            found = [r["id"] for r in h.matches(self.db, root, ["src/x"], root)]
+            self.assertIn("side", found)
+            self.assertIn("5", found)
+            self.assertNotIn("stranger", found)
+
+    def test_linked_path(self):
+        link = self.home / "link"
+        link.symlink_to(self.root)
+        (self.root / "src").mkdir()
+        for path in ("src/x", "src/new"):
+            self.assertEqual(h.relative(str(link / path), self.root, self.root), path)
+        self.assertEqual(h.relative(str(self.home / "other"), self.root, self.root), "")
+
     def test_missing_worktree(self):
         home = self.home
         (home / "meta.json").write_text(json.dumps(dict(cwd=str(self.root), base_sha="1"*40)))

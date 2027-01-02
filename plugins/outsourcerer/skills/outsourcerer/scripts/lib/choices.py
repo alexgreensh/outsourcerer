@@ -267,10 +267,11 @@ def ingest(job, final):
             with rules.database() as db:
                 db.execute("BEGIN IMMEDIATE")
                 schema(db)
-                row = db.execute("SELECT scope,data FROM choices WHERE id=?", (cid,)).fetchone()
+                row = db.execute("SELECT data FROM choices WHERE id=?", (cid,)).fetchone()
                 if row:
-                    saved = json.loads(row[1])
-                    if row[0] != scope or any(saved[k] != v for k, v in {**actor, **fields}.items()):
+                    # The project name can differ once a checkout is gone. Job, plan and task cannot.
+                    saved = json.loads(row[0])
+                    if any(saved[k] != v for k, v in {**actor, **fields}.items()):
                         raise Refusal("Conflicting choice ID.")
                 else:
                     state = "open"
@@ -508,6 +509,8 @@ def main(action, proof, *argv):
         # Apply queued withdrawals before validating the snapshot. New rows are
         # outside its boundary, and failed imports remain visible on the next list.
         errors = []
+        if getattr(args, "repo", None):
+            args.repo = history.project(Path(args.repo))
         collect(errors=errors, repo=getattr(args, "repo", None))
     elif action == "withdraw":
         return withdraw(args.id)

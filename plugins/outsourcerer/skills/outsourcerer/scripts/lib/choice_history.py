@@ -22,16 +22,23 @@ def checkout(root):
     return Path(os.fsdecode(git(root, "rev-parse", "--show-toplevel")[:-1])).resolve()
 
 
-def project(root):
+def checkouts(root):
+    """Every checkout of this repository, the main one first."""
     if not root.is_absolute():
-        return str(root)
+        return [str(root)]
     try:
-        first = git(root, "worktree", "list", "--porcelain", "-z").split(b"\0", 1)[0]
-        if first.startswith(b"worktree "):
-            return str(Path(os.fsdecode(first[9:])).resolve())
+        found = [str(Path(os.fsdecode(line[9:])).resolve())
+                 for line in git(root, "worktree", "list", "--porcelain", "-z").split(b"\0")
+                 if line.startswith(b"worktree ")]
+        if found:
+            return found
     except (OSError, subprocess.SubprocessError):
         pass
-    return str(root).rsplit("/.outsourcerer/worktrees/", 1)[0]
+    return [str(root).rsplit("/.outsourcerer/worktrees/", 1)[0]]
+
+
+def project(root):
+    return checkouts(root)[0]
 
 
 def changed(job):
@@ -94,10 +101,14 @@ def status(state, data):
 def relative(path, root, cwd):
     if not path:
         return ""
-    try:
-        return Path(os.path.abspath(cwd / path)).relative_to(root).as_posix()
-    except ValueError:
-        return ""
+    full = os.path.abspath(cwd / path)
+    # The second form finds a repository reached through a linked folder, such as /tmp on a Mac.
+    for name in (full, os.path.join(os.path.realpath(os.path.dirname(full)), os.path.basename(full))):
+        try:
+            return Path(name).relative_to(root).as_posix()
+        except ValueError:
+            continue
+    return ""
 
 
 def inside(name, wanted):
@@ -113,9 +124,13 @@ def matches(database, root, paths, cwd):
     with sqlite3.connect(database.absolute().as_uri() + "?mode=ro", uri=True, timeout=.25) as db:
         if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='choices'").fetchone():
             return []
-        rows = db.execute("SELECT id,state,created,data FROM choices WHERE scope=? AND state!='withdrawn' "
-                          "ORDER BY created DESC,rowid DESC", (project(root),))
-        for cid, state, created, raw in rows:
+        # 0.26.0 filed a choice under the checkout it was made in, not under the main one.
+        scopes = set(checkouts(root))
+        rows = db.execute("SELECT id,state,created,data,scope FROM choices WHERE state!='withdrawn' "
+                          "ORDER BY created DESC,rowid DESC")
+        for cid, state, created, raw, scope in rows:
+            if scope not in scopes:
+                continue
             data = json.loads(raw)
             names = list(data.get("files", []))
             names.extend(relative(p, root, root) for p in data.get("touches", [])
